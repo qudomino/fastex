@@ -267,6 +267,12 @@ impl Engine {
             self.prim_names.entry((p.cmd, p.chr)).or_insert(p.name);
             self.prim_lookup.insert(p.name, (p.cmd, p.chr));
         }
+        for &(name, cmd, chr) in WEB2C_PRIMITIVES {
+            let cs = self.cs.multi(name);
+            self.st.write(Loc::Meaning(cs), Meaning::Simple(cmd, chr), LEVEL_ONE);
+            self.prim_names.entry((cmd, chr)).or_insert(name);
+            self.prim_lookup.insert(name, (cmd, chr));
+        }
         let frozen = [
             (Frozen::Protection, Meaning::Simple(Cmd::UNDEFINED_CS, 0)),
             (Frozen::Cr, Meaning::Simple(Cmd::CAR_RET, crate::codes::CR_CODE)),
@@ -319,3 +325,13 @@ impl Engine {
 }
 
 pub const RELAX_CHR: u32 = 256;
+
+pub const PARTOKEN_NAME_CHR: u32 = 1;
+
+const WEB2C_PRIMITIVES: &[(&str, Cmd, u32)] = &[
+    ("tracingstacklevels", Cmd::ASSIGN_INT, crate::state::TRACING_STACK_LEVELS_CODE),
+    ("partokenname", Cmd::AFTER_GROUP, PARTOKEN_NAME_CHR),
+    ("partokencontext", Cmd::ASSIGN_INT, crate::state::PARTOKEN_CONTEXT_CODE),
+    ("showstream", Cmd::ASSIGN_INT, crate::state::SHOW_STREAM_CODE),
+    ("synctex", Cmd::ASSIGN_INT, crate::state::SYNCTEX_CODE),
+];

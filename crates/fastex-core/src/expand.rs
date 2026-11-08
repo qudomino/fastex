@@ -4,7 +4,7 @@ use crate::cs::{CsName, Frozen};
 use crate::engine::{Engine, R, RELAX_CHR, ScannerStatus};
 use crate::input::{FileName, InputLevel, LineState, Source, TokLevel, TokenType};
 use crate::scan::SPACE_TOKEN;
-use crate::state::{Loc, Meaning};
+use crate::state::{Loc, Meaning, TRACING_STACK_LEVELS_CODE};
 use crate::token::{CsId, Token};
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -277,9 +277,23 @@ impl Engine {
         };
         if self.int_par(codes::TRACING_MACROS_CODE) > 0 {
             self.begin_diagnostic();
-            self.print_ln();
-            self.print_cs(cs);
-            self.token_show(&mac.toks);
+            let stack_levels = self.int_par(TRACING_STACK_LEVELS_CODE);
+            let depth = self.input_stack.len() as i32;
+            if stack_levels > 0 && depth >= stack_levels {
+                self.print_char(b'~' as u32);
+                self.print_char(b'~' as u32);
+                self.print_cs(cs);
+            } else {
+                self.print_ln();
+                if stack_levels > 0 {
+                    self.print_char(b'~' as u32);
+                    for _ in 0..depth {
+                        self.print_char(b'.' as u32);
+                    }
+                }
+                self.print_cs(cs);
+                self.token_show(&mac.toks);
+            }
             self.end_diagnostic(false);
         }
         let toks = &mac.toks;
@@ -438,7 +452,10 @@ impl Engine {
                         self.arg_buf[..].into()
                     };
                     args.push(arg.clone());
-                    if self.int_par(codes::TRACING_MACROS_CODE) > 0 {
+                    let stack_levels = self.int_par(TRACING_STACK_LEVELS_CODE);
+                    if self.int_par(codes::TRACING_MACROS_CODE) > 0
+                        && (stack_levels == 0 || (self.input_stack.len() as i32) < stack_levels)
+                    {
                         self.begin_diagnostic();
                         self.print_nl("");
                         self.print(match_chr);
@@ -921,6 +938,25 @@ impl Engine {
         self.print_char(b'(' as u32);
         self.open_parens += 1;
         self.slow_print(&full);
+        let stack_levels = self.int_par(TRACING_STACK_LEVELS_CODE);
+        if stack_levels > 0 {
+            self.begin_diagnostic();
+            self.print_ln();
+            self.print_char(b'~' as u32);
+            let v = self.input_stack.len() as i32 - 1;
+            if v < stack_levels {
+                for _ in 0..v {
+                    self.print_char(b'.' as u32);
+                }
+            } else {
+                self.print_char(b'~' as u32);
+            }
+            self.slow_print("INPUT ");
+            let base = full.rsplit('/').next().unwrap_or(&full).to_string();
+            self.slow_print(&base);
+            self.print_ln();
+            self.end_diagnostic(false);
+        }
         let elc = self.int_par(codes::END_LINE_CHAR_CODE);
         let inactive = !(0..=255).contains(&elc);
         if let InputLevel::File(f) = &mut self.cur {

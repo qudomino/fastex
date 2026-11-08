@@ -316,6 +316,12 @@ impl Loc {
 
 pub const TOKS_PARS: usize = 16;
 
+pub const TRACING_STACK_LEVELS_CODE: u32 = INT_PARS;
+pub const PARTOKEN_CONTEXT_CODE: u32 = INT_PARS + 1;
+pub const SHOW_STREAM_CODE: u32 = INT_PARS + 2;
+pub const SYNCTEX_CODE: u32 = INT_PARS + 3;
+pub const ALL_INT_PARS: u32 = INT_PARS + 4;
+
 pub struct Eqtb {
     pub meanings: Vec<Cell<Meaning>>,
     pub int_pars: Vec<Cell<i32>>,
@@ -462,6 +468,7 @@ fn default_int_par(code: u32) -> i32 {
         PDF_GAMMA_CODE => 1000,
         PDF_IMAGE_GAMMA_CODE => 2200,
         PDF_IMAGE_HICOLOR_CODE => 1,
+        SHOW_STREAM_CODE => -1,
         _ => 0,
     }
 }
@@ -489,7 +496,7 @@ impl Eqtb {
         let cells = |n: usize, v: i32| (0..n).map(|_| Cell::new(v, LEVEL_ONE)).collect::<Vec<_>>();
         Eqtb {
             meanings: Vec::new(),
-            int_pars: (0..INT_PARS).map(|i| Cell::new(default_int_par(i), LEVEL_ONE)).collect(),
+            int_pars: (0..ALL_INT_PARS).map(|i| Cell::new(default_int_par(i), LEVEL_ONE)).collect(),
             dimen_pars: (0..DIMEN_PARS).map(|i| Cell::new(default_dimen_par(i), LEVEL_ONE)).collect(),
             glue_pars: (0..GLUE_PARS).map(|_| Cell::new(Glue::ZERO, LEVEL_ONE)).collect(),
             toks_pars: (0..TOKS_PARS).map(|_| Cell::new(None, LEVEL_ZERO)).collect(),

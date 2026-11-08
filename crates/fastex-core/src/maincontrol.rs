@@ -134,6 +134,12 @@ impl Engine {
                 self.get_token()?;
                 self.after_token = Some(self.cur_tok);
             }
+            Cmd::AFTER_GROUP if self.cur_chr == crate::engine::PARTOKEN_NAME_CHR => {
+                self.get_token()?;
+                if let Some(cs) = self.cur_cs {
+                    self.par_loc = cs;
+                }
+            }
             Cmd::AFTER_GROUP => {
                 self.get_token()?;
                 let t = self.cur_tok;
@@ -968,10 +974,18 @@ impl Engine {
         self.back_list(out)
     }
 
+    fn adjust_selector_for_show_stream(&mut self) {
+        let stream = self.int_par(crate::state::SHOW_STREAM_CODE);
+        if (0..Selector::NO_PRINT.0 as i32).contains(&stream) && self.out.writes[stream as usize].is_some() {
+            self.out.selector = Selector(stream as u8);
+        }
+    }
+
     fn show_whatever(&mut self) -> R<()> {
         let mut long = false;
         match self.cur_chr {
             SHOW_LISTS_CODE => {
+                self.adjust_selector_for_show_stream();
                 self.begin_diagnostic();
                 self.show_activities();
                 long = true;
@@ -979,6 +993,7 @@ impl Engine {
             SHOW_BOX_CODE => {
                 self.scan_register_num()?;
                 let b = self.st.eqtb.boxes[self.cur_val as usize].v.clone();
+                self.adjust_selector_for_show_stream();
                 self.begin_diagnostic();
                 self.print_nl("> \\box");
                 self.print_int(self.cur_val);
@@ -991,6 +1006,7 @@ impl Engine {
             }
             SHOW_CODE => {
                 self.get_token()?;
+                self.adjust_selector_for_show_stream();
                 self.print_nl("> ");
                 if let Some(cs) = self.cur_cs {
                     self.sprint_cs(cs);
@@ -1000,11 +1016,13 @@ impl Engine {
                 self.print_meaning_of(&m);
             }
             SHOW_GROUPS => {
+                self.adjust_selector_for_show_stream();
                 self.begin_diagnostic();
                 self.show_save_groups();
                 long = true;
             }
             SHOW_IFS => {
+                self.adjust_selector_for_show_stream();
                 self.begin_diagnostic();
                 self.print_nl("");
                 self.print_ln();
@@ -1039,6 +1057,7 @@ impl Engine {
             }
             _ => {
                 let toks = self.the_toks()?;
+                self.adjust_selector_for_show_stream();
                 self.print_nl("> ");
                 self.token_show(&toks);
             }
@@ -1053,6 +1072,14 @@ impl Engine {
                 self.print_raw(" (see the transcript file)");
                 self.out.selector = Selector::TERM_AND_LOG;
             }
+        }
+        if self.out.selector < Selector::NO_PRINT {
+            self.print_ln();
+            self.out.selector = if self.interaction == Interaction::Batch { Selector::NO_PRINT } else { Selector::TERM_ONLY };
+            if self.log_opened {
+                self.out.selector = Selector(self.out.selector.0 + 2);
+            }
+            return Ok(());
         }
         if self.interaction < Interaction::ErrorStop {
             self.help_lines.clear();

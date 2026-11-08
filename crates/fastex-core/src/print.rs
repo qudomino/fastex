@@ -214,7 +214,10 @@ impl Engine {
 
     pub fn print_nl(&mut self, s: &str) {
         let sel = self.out.selector;
-        if (self.out.term_offset > 0 && sel.odd()) || (self.out.file_offset > 0 && sel >= Selector::LOG_ONLY) {
+        if sel < Selector::NO_PRINT
+            || (self.out.term_offset > 0 && sel.odd())
+            || (self.out.file_offset > 0 && sel >= Selector::LOG_ONLY)
+        {
             self.print_ln();
         }
         self.print_raw(s);
