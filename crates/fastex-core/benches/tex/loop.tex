@@ -1,0 +1,10 @@
+%% steps: 1000
+% Plain TeX's \loop ... \repeat: tail recursion with a \let and an \advance per iteration.
+\def\loop#1\repeat{\def\body{#1}\iterate}
+\def\iterate{\body \let\next\iterate \else\let\next\relax\fi \next}
+\let\repeat=\fi
+\countdef\i=10
+%% step
+\i=0 \loop\ifnum\i<1000 \advance\i by 1 \repeat
+%% end
+\message{\the\i}

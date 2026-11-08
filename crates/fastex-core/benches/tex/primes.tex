@@ -1,0 +1,115 @@
+%% steps: 300
+% Primes with an incremental sieve over a multimap in \count registers, ported from
+% Texcraft's performance suite (https://github.com/jamespfennell/texcraft,
+% performance/benches/primes.tex). Changes: the outer loop is unrolled into one step
+% per prime, and the result is shown with \message instead of being typeset.
+\def\while#1#2{
+  \ifnum #1
+    #2%
+    \while{#1}{#2}\fi
+}
+\countdef \DStart 1000
+\countdef \DEnd 1001
+\countdef \pos 1002
+\DStart = 2000
+\DEnd = 2000
+\def\getD#1#2{%
+    \pos = #1%
+    \advance \pos by \DStart%
+    #2= \count \pos \relax%
+}
+\def\setD#1#2{%
+    \pos = #1%
+    \advance \pos by \DStart%
+    \global \count \pos = #2\relax%
+}
+\countdef \i 1003
+\countdef \j 1004
+\countdef \k 1005
+\countdef \l 1006
+\countdef \m 1007
+\countdef \n 1008
+\countdef \o 1009
+\countdef \q 1010
+\q = 2
+\def\insert#1#2{
+    {
+        \i = \DStart\relax
+        \while{\i < \DEnd}{
+            \getD \i \j
+            \ifnum \j = 0 \relax
+                \setD{\i}{#1}
+                \advance \i by 1
+                \setD{\i}{#2}
+                \i = \DEnd
+                \advance \i by 1
+            \else
+                \advance \i by 2
+            \fi
+        }
+        \ifnum \i = \DEnd \relax
+            \setD{\i}{#1}
+            \advance \i by 1
+            \setD{\i}{#2}
+            \global\advance\DEnd by 2
+        \fi
+    }
+}
+\def\foreach#1{
+    \i = \DStart\relax
+    \while{\i < \DEnd}{
+        \getD \i \j
+        \ifnum \j > 0 \relax
+            \advance \i by 1
+            \getD \i \k
+            #1\j\k
+            \advance \i by 1
+        \else
+            \advance \i by 2
+        \fi
+    }
+}
+\def\delete#1{
+    {
+        \i = \DStart\relax
+        \while{\i < \DEnd}{
+            \getD \i \j
+            \ifnum \j = #1 \relax
+                \setD{\i}{0}
+            \fi
+            \advance \i by 2
+        }
+    }
+}
+\def\propagateD{
+    \m = 0
+    \def\visitor##1##2{
+        \ifnum ##1 = \q \relax
+            \l = \q
+            \advance \l by ##2\relax
+            \insert{\l}{##2}
+            \advance \m by 1
+        \fi
+    }
+    \foreach{\visitor}
+}
+\def\nextPrime{
+    \n = -1\relax
+    \while{\n < 0}{
+        \propagateD
+        \ifnum \m = 0 \relax
+            \n = \q
+            \multiply \n by \n \relax
+            \insert{\n}{\q}
+            \n = \q
+        \else
+            \delete{\q}
+        \fi
+        \advance \q by 1
+    }
+}
+%% step
+\nextPrime
+\advance\o by 1
+%% end
+\message{\the\n}

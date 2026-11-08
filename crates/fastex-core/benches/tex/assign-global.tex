@@ -1,0 +1,8 @@
+%% steps: 1000
+% The same assignments made \global inside a group.
+\countdef\ca=10 \countdef\cb=11 \dimendef\da=10
+%% step
+{\ten{\ten{\global\ca=1 \global\cb=2 \global\da=1pt \gdef\m{}\global\let\n\m
+  \global\ca=3 \global\cb=4 \global\da=2pt \gdef\m{x}\global\let\n\relax}}}
+%% end
+\message{\the\ca}

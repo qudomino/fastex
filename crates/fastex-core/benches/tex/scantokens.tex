@@ -1,0 +1,7 @@
+%% steps: 1000
+% Token-list scanning: \detokenize into \edef, re-detokenizing, and re-reading with \scantokens.
+%% step
+\ten{\edef\m{\detokenize{\a\b\c{#}xyz abc \foo\bar 123}}\edef\n{\detokenize\expandafter{\m}}%
+  \scantokens{\def\q{abc}}}
+%% end
+\message{\n}

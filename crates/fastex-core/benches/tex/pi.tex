@@ -1,0 +1,110 @@
+%% steps: 300
+% Digits of pi with the Rabinowitz-Wagon spigot, ported from Texcraft's performance suite
+% (https://github.com/jamespfennell/texcraft, performance/benches/digits_of_pi.tex).
+% Changes: the outer loop is unrolled into one step per digit, and the digits are
+% collected with \message instead of being typeset.
+\def\while#1#2{%
+  \ifnum #1%
+    #2%
+    \while{#1}{#2}\fi%
+}
+\countdef \tempTwo 32756
+\def\modulus#1#2{%
+  \tempTwo = #1%
+  \divide \tempTwo by #2%
+  \multiply \tempTwo by #2%
+  \multiply \tempTwo by -1%
+  \advance \tempTwo by #1%
+  #1= \tempTwo%
+}
+\countdef \n 32767
+\n = @STEPS@
+\def\result{\count}
+\countdef \resultIndex 32766
+\resultIndex = 25196
+\countdef \len 32765
+\len = \n
+\multiply \len by 10
+\divide \len by 3
+\def\r{\count}
+\countdef \i 32764
+\i = 0
+\while{\i < \len}{
+  \r \i = 2
+  \advance \i by 1
+}
+\countdef \j 32763
+\countdef \carry 32761
+\countdef \preDigit 32760
+\countdef \firstPreDigit 32759
+\firstPreDigit = -1
+\countdef \numTrailingPreDigits 32758
+\numTrailingPreDigits = 0
+\countdef \outerLoopIndex 32757
+\outerLoopIndex = 0
+\def\piStep{%
+  \advance \outerLoopIndex by 1
+  \i = \len
+  \while{\i > 0}{
+    \advance \i by -1
+    \multiply \r \i by 10
+    \advance \r \i by \carry
+    \j = 2
+    \multiply \j by \i
+    \advance \j by 1
+    \carry = \r \i
+    \divide \carry by \j
+    \multiply \carry by \i
+    \ifnum \i > 0 \modulus{\r\i}{\j} \fi
+  }
+  \preDigit = \r 0
+  \divide \preDigit by 10
+  \ifnum \preDigit < 9
+    \ifnum \firstPreDigit > -1
+      \result\resultIndex = \firstPreDigit
+      \advance\resultIndex by 1
+    \fi
+    \while{\numTrailingPreDigits > 0}{
+      \result\resultIndex = 9
+      \advance\resultIndex by 1
+      \advance\numTrailingPreDigits by -1
+    }
+    \firstPreDigit = \preDigit
+  \fi
+  \ifnum \preDigit = 9
+    \advance\numTrailingPreDigits by 1
+  \fi
+  \ifnum \preDigit = 10
+    \ifnum \firstPreDigit < 9
+      \advance \firstPreDigit by 1
+    \else
+      \firstPreDigit = 0
+    \fi
+    \result\resultIndex = \firstPreDigit
+    \advance\resultIndex by 1
+    \while{\numTrailingPreDigits > 0}{
+      \result\resultIndex = 0
+      \advance\resultIndex by 1
+      \advance\numTrailingPreDigits by -1
+    }
+    \firstPreDigit = 0
+  \fi
+  \modulus{\r 0}{10}%
+}
+%% step
+\piStep
+%% end
+\while{\resultIndex < \n}{\result\resultIndex-1\advance\resultIndex1}
+\advance\n by 25196
+\countdef \s 32755
+\i=25196
+\def\digits{}
+\while{\i<\n}{%
+  \ifnum \result\i>-1 \xdef\digits{\digits\the\result\i}\fi%
+  \ifnum \i=25196 \xdef\digits{\digits.}\fi %
+  \advance\i by 1%
+  \s=\i%
+  \modulus{\s}{20}%
+  \ifnum \s=0 \fi%
+}
+\message{pi=\digits}

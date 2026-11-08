@@ -1,0 +1,11 @@
+%% steps: 1000
+% e-TeX expressions: \numexpr, \dimexpr and \glueexpr in assignments, tests and \the.
+\countdef\ca=10 \dimendef\da=10 \skipdef\sa=10
+%% step
+\ten{\ten{\ca=\numexpr(\ca+7)*3/3-7\relax
+  \da=\dimexpr(\da+1.5pt)*3/3-1.5pt\relax
+  \sa=\glueexpr\sa+1pt plus 2fil-1pt plus 2fil\relax
+  \ifnum\numexpr\ca*2+1\relax>0 \fi
+  \edef\t{\the\numexpr\ca+100*3\relax}}}
+%% end
+\message{\the\ca,\the\da,\the\sa,\t}

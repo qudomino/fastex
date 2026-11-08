@@ -1,0 +1,12 @@
+%% steps: 1000
+% Nested \ifx, \ifnum, \ifodd, \ifdim, \ifcase, \ifdefined, \unless, and skipped branches.
+\def\x{x}\def\y{y}\let\z\x
+\countdef\i=10 \i=5 \dimendef\d=10 \d=3pt
+%% step
+\ten{\ten{\ifx\x\y \relax\else\ifx\x\z\ifnum\i<10 \ifnum\i=5 \ifodd\i\ifdim\d>1pt
+  \ifcase\i \or\or\or\or\or\relax\else\relax\fi\fi\fi\fi\fi\fi\fi
+  \ifdefined\x\fi \unless\ifx\x\y\fi
+  \iffalse skipped text with \ifx nested \fi conditionals and words \else\fi
+  \ifnum\i>10 more skipped \relax\ifcase\i a\or b\fi tokens\fi}}
+%% end
+\message{done}

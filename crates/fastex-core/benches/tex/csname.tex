@@ -1,0 +1,14 @@
+%% steps: 1000
+% \csname definition and lookup of existing names, plus ten new names per step.
+\countdef\i=10 \countdef\j=11
+\def\loopcs{\ifnum\i<100
+  \expandafter\def\csname item\number\i\endcsname{}%
+  \csname item\number\i\endcsname
+  \expandafter\let\expandafter\x\csname item\number\i\endcsname
+  \ifcsname item\number\i\endcsname\fi
+  \advance\i1
+  \expandafter\loopcs\fi}
+%% step
+\i=0 \loopcs \ten{\global\advance\j1 \expandafter\def\csname new\number\j\endcsname{}}
+%% end
+\message{\the\j}

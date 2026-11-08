@@ -1,0 +1,10 @@
+%% steps: 1000
+% \advance, \multiply and \divide on count, dimen and skip registers, and register copies.
+\countdef\ca=10 \countdef\cb=11 \dimendef\da=10 \dimendef\db=11 \skipdef\sa=10
+%% step
+\ten{\ten{\advance\ca by 7 \multiply\ca by 3 \divide\ca by 3 \advance\ca by -7
+  \advance\da by 1.5pt \multiply\da by 3 \divide\da by 3 \advance\da by -1.5pt
+  \advance\sa by 1pt plus 2fil minus 3pt \advance\sa by -1pt plus -2fil minus -3pt
+  \cb=\ca \db=\da}}
+%% end
+\message{\the\ca,\the\da,\the\sa}

@@ -1,0 +1,9 @@
+%% steps: 1000
+% Forty nested groups, each making ten local assignments: save-stack and journal pressure.
+\countdef\ca=10 \countdef\cb=11 \countdef\cc=12 \dimendef\da=10 \skipdef\sa=10 \toksdef\ta=10
+\def\level#1{{\ca=#1 \cb=#1 \cc=#1 \da=#1pt \sa=#1pt \def\m{#1}\let\n\m \ta={#1}\count#1=#1 \dimen#1=#1pt
+  \ifnum#1<40 \expandafter\level\expandafter{\number\numexpr#1+1\relax}\fi}}
+%% step
+\level{1}
+%% end
+\message{\the\ca}

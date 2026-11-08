@@ -1,0 +1,7 @@
+%% steps: 1000
+% The same local assignments inside one group per step: the first write of each location saves it.
+\countdef\ca=10 \countdef\cb=11 \dimendef\da=10
+%% step
+{\ten{\ten{\ca=1 \cb=2 \da=1pt \def\m{}\let\n\m \ca=3 \cb=4 \da=2pt \def\m{x}\let\n\relax}}}
+%% end
+\message{\the\ca}

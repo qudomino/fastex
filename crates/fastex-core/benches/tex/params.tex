@@ -1,0 +1,11 @@
+%% steps: 1000
+% Nine-parameter macros, delimited and undelimited, and a delimiter that needs backtracking.
+\def\nineu#1#2#3#4#5#6#7#8#9{}
+\def\nined#1,#2,#3,#4,#5,#6,#7,#8,#9.{\nineu{#1}{#2}{#3}{#4}{#5}{#6}{#7}{#8}{#9}}
+\def\find#1abc#2\stop{}
+\long\def\para#1\endpara{}
+%% step
+\ten{\ten{\nined alpha,beta,{gamma},delta,epsilon,zeta,eta,theta,iota.\find ab ab abx aabab aabc rest of it\stop}}
+\ten{\para Words of a sentence that is read as one delimited argument up to the end. \endpara}
+%% end
+\message{done}
