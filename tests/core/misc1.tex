@@ -1,0 +1,37 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\^=7
+\showboxdepth=2 \showboxbreadth=3
+\setbox300\hbox{\hbox{\hbox{\hbox{\vrule}}}\kern1pt\kern2pt\kern3pt\kern4pt}
+\showbox300
+\tracingonline=1 \showbox300
+\showboxbreadth=-1 \showbox300
+\showboxdepth=-1 \showbox300
+\showboxdepth=100 \showboxbreadth=100
+\tracingassigns=1 \tracingrestores=1 \tracinggroups=1
+{\setbox300\hbox{\kern1pt} \setbox300\box300 \global\setbox301\copy300 \setbox302\box303}
+\tracingassigns=0 \tracingrestores=0 \tracinggroups=0
+\setbox1\hbox to 100000pt{\hskip 0pt plus 1sp\vrule}\showbox1
+\setbox1\hbox to -100000pt{\hskip 0pt minus 1sp}\showbox1
+\setbox1\hbox to 1pt{\hskip 0pt plus -1sp}\showbox1
+\setbox1\hbox to 3pt{\hskip 0pt plus 1pt minus 1fil\hskip 0pt plus 2fill}\showbox1
+\skip0=0pt plus 0fil \skip1=1pt \hbadness=-1
+\setbox1\hbox to 3pt{\vrule\hskip\skip0\vrule\hskip 0pt\vrule\hskip-\skip0\vrule\hskip\skip1\vrule}
+\setbox1\vbox{\hsize=100pt \parfillskip=0pt plus 1fil \parskip=0pt \lineskip=0pt \baselineskip=0pt \noindent\vrule\hskip\skip0\vrule\par
+\noindent\hskip0pt\par \showlists}
+\setbox1\hbox{\spaceskip=2pt plus 1pt minus 1pt \xspaceskip=5pt \sfcode`\A=999 \sfcode`\B=1500 \sfcode`\C=3000
+\ \spacefactor=999 \ \spacefactor=1500 \ \spacefactor=2000 \ \xspaceskip=0pt\ \spacefactor=3000 \ \showthe\spacefactor
+\char65\showthe\spacefactor \char66 \showthe\spacefactor \char67 \showthe\spacefactor
+\noboundary\char68 \showthe\spacefactor x\noboundary}
+\showbox1
+\setbox1\hbox{\vrule\showthe\lastnodetype\penalty0 \showthe\lastnodetype\kern0pt \showthe\lastnodetype
+\hskip0pt\showthe\lastnodetype \special{}\showthe\lastnodetype \mark{}\showthe\lastnodetype
+\hbox{}\showthe\lastnodetype\vbox{}\showthe\lastnodetype\insert1{}\showthe\lastnodetype
+\vadjust{}\showthe\lastnodetype\discretionary{}{}{}\showthe\lastnodetype}
+\setbox1\vbox{\showthe\lastnodetype\hrule\showthe\prevdepth\hbox{}\showthe\prevdepth\showthe\lastnodetype
+\prevdepth=2pt \showthe\prevdepth \pagediscards \splitdiscards \showthe\lastnodetype}
+\showthe\lastnodetype \showthe\lastskip \showthe\pagegoal
+\setbox1\hbox{\hskip 3pt\showthe\lastskip}
+\setbox1\vbox{\noindent\hbox{}\vadjust{\kern2pt\showlists}}
+\setbox1\hbox{\discretionary{\showlists}{\kern1pt\showlists}{\kern2pt\showlists}}
+\setbox2\vbox{\hbox{\showthe\prevgraf}\prevgraf=3 \hbox{\showthe\prevgraf}\showlists}
+\showbox1
+\end

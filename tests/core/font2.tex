@@ -1,0 +1,14 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\^=7
+\tracingonline=1 \showboxdepth=100 \showboxbreadth=100
+\font\ec=ecrm1000 \ec
+\setbox0\hbox{``quoted'' ,,low'' x''\noboundary y'' z''\char27 '' -- --- ffi ffl !` ?` <<x>>}
+\showbox0
+\setbox0\hbox{''\relax x '{}' ''\hbox{} '''' \char`\'\char`\' \char16\char16}
+\showbox0
+\setbox0\hbox{\noboundary''y \noboundary ``\noboundary}
+\showbox0
+\font\tt=ectt1000 \setbox0\hbox{\tt ``x'' -- fi <<y>>}
+\showbox0
+\setbox0\hbox{\ec\setlanguage3 a\language=4 b\showlists}
+\setbox0\vbox{\language=2 \noindent a\language=5 b\setlanguage6 c\language=6 d\showlists\par}
+\end

@@ -1,0 +1,24 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\^=7
+\tracingonline=1 \showboxdepth=100 \showboxbreadth=100
+\font\tenrm=cmr10 \tenrm \font\tenit=cmti10 \font\bigrm=cmr10 at 12pt
+\setbox0\hbox{office affluent fjord AVAV Toy. ``quote'' --- -- ? ! fi\/ ff\/x}
+\showbox0
+\setbox0\hbox{\tenit fluffy kerned A\/V ``f'' \bigrm Wave}
+\showbox0
+\setbox0\hbox{f\noboundary f i\char`f\char`l \char`f{}l f\relax i\hskip 1pt\unskip x}
+\showbox0
+\sfcode`\.=3000 \sfcode`\,=1250 \sfcode`\)=0 \sfcode`\A=999
+\setbox0\hbox{A. B, C) D? A A, a\ b \spaceskip=1pt plus 2pt minus 3pt c. d}
+\showbox0
+\setbox0\hbox{\accent 18 e\accent`\^ A\accent 127 \tenit o\accent 18\char`E}
+\showbox0
+\setbox0\hbox{co-op \hyphenchar\tenrm=`- co-op\- x\discretionary{a}{b}{c}}
+\showbox0
+\setbox0\vbox{\hsize=200pt \parfillskip=0pt plus 1fil \parindent=10pt \baselineskip=12pt
+\pretolerance=1000 Hello world, office.\par \showlists}
+\showbox0
+\setbox0\hbox to 30pt{Overfull material here}
+\setbox0\hbox to 300pt{Underfull material}
+\tracinglostchars=1 \setbox0\hbox{\char200 x}
+\showthe\fontdimen2\tenrm \showthe\fontdimen1\tenit
+\end

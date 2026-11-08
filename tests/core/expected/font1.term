@@ -1,0 +1,327 @@
+(./font1.tex
+> \box0=
+\hbox(6.94444+1.94444)x231.0837
+.\tenrm o
+.\tenrm ^^N (ligature ffi)
+.\tenrm c
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm a
+.\tenrm ^^O (ligature ffl)
+.\tenrm u
+.\tenrm e
+.\tenrm n
+.\kern-0.27779
+.\tenrm t
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm f
+.\tenrm j
+.\tenrm o
+.\tenrm r
+.\tenrm d
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm A
+.\kern-1.11113
+.\tenrm V
+.\kern-1.11113
+.\tenrm A
+.\kern-1.11113
+.\tenrm V
+.\glue 3.33333 plus 1.66498 minus 1.11221
+.\tenrm T
+.\kern-0.83334
+.\tenrm o
+.\kern-0.27779
+.\tenrm y
+.\kern-0.83334
+.\tenrm .
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm \ (ligature ``)
+.\tenrm q
+.\tenrm u
+.\tenrm o
+.\tenrm t
+.\tenrm e
+.\tenrm " (ligature '')
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm | (ligature ---)
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm { (ligature --)
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm ?
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm !
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm ^^L (ligature fi)
+.\kern 0.0
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm ^^K (ligature ff)
+.\kern 0.77779
+.\tenrm x
+
+! OK.
+l.5 \showbox0
+             
+> \box0=
+\hbox(8.19998+1.94444)x122.38132
+.\tenit ^^M (ligature fl)
+.\tenit u
+.\tenit ^^K (ligature ff)
+.\tenit y
+.\glue 3.57774 plus 1.53333 minus 1.0222
+.\tenit k
+.\tenit e
+.\tenit r
+.\tenit n
+.\tenit e
+.\kern-0.51112
+.\tenit d
+.\glue 3.57774 plus 1.53333 minus 1.0222
+.\tenit A
+.\kern 0.0
+.\tenit V
+.\glue 3.57774 plus 1.53178 minus 1.02322
+.\tenit \ (ligature ``)
+.\tenit f
+.\kern1.04306
+.\tenit " (ligature '')
+.\glue 3.57774 plus 1.53333 minus 1.0222
+.\bigrm W
+.\kern-1.00002
+.\bigrm a
+.\kern-0.33334
+.\bigrm v
+.\kern-0.33334
+.\bigrm e
+
+! OK.
+l.7 \showbox0
+             
+> \box0=
+\hbox(6.94444+0.0)x38.05568
+.\tenrm f
+.\tenrm f
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm i
+.\tenrm ^^M (ligature fl)
+.\tenrm f
+.\tenrm l
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm f
+.\tenrm i
+.\tenrm x
+
+! OK.
+l.9 \showbox0
+             
+> \box0=
+\hbox(7.5+2.5)x113.50015
+.\tenrm A
+.\tenrm .
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm B
+.\tenrm ,
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm C
+.\tenrm )
+.\glue 3.33333 plus 1.66498 minus 1.11221
+.\tenrm D
+.\tenrm ?
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm A
+.\glue 3.33333 plus 1.66498 minus 1.11221
+.\tenrm A
+.\tenrm ,
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm a
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm b
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm c
+.\tenrm .
+.\glue 2.11111 plus 6.0 minus 1.0
+.\tenrm d
+
+! OK.
+l.12 \showbox0
+              
+> \box0=
+\hbox(9.47221+0.0)x23.83884
+.\kern -0.27779 (for accent)
+.\tenrm ^^R
+.\kern -4.72223 (for accent)
+.\tenrm e
+.\kern 1.25 (for accent)
+.\hbox(6.94444+0.0)x5.00002, shifted -2.52777
+..\tenrm ^
+.\kern -6.25002 (for accent)
+.\tenrm A
+.\kern 1.13193 (for accent)
+.\tenrm ^^?
+.\kern -6.13194 (for accent)
+.\tenit o
+.\kern 1.46805 (for accent)
+.\hbox(6.94444+0.0)x5.11108, shifted -2.52777
+..\tenit ^^R
+.\kern -6.57913 (for accent)
+.\tenit E
+
+! OK.
+l.14 \showbox0
+              
+> \box0=
+\hbox(4.30554+1.94444)x63.05565
+.\tenrm c
+.\tenrm o
+.\tenrm -
+.\tenrm o
+.\tenrm p
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm c
+.\tenrm o
+.\tenrm -
+.\tenrm o
+.\tenrm p
+.\discretionary
+..\tenrm -
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm x
+.\discretionary replacing 1
+..\tenrm a
+.|\tenrm b
+.\tenrm c
+
+! OK.
+l.16 \showbox0
+              
+
+### internal vertical mode entered at line 17
+\hbox(6.94444+1.94444)x200.0, glue set 108.86098fil
+.\hbox(0.0+0.0)x10.0
+.\tenrm H
+.\tenrm e
+.\tenrm l
+.\tenrm l
+.\tenrm o
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm w
+.\kern-0.27779
+.\tenrm o
+.\tenrm r
+.\tenrm l
+.\tenrm d
+.\tenrm ,
+.\glue 3.33333 plus 2.08331 minus 0.88889
+.\tenrm o
+.\tenrm ^^N (ligature ffi)
+.\tenrm c
+.\tenrm e
+.\tenrm .
+.\penalty 10000
+.\glue(\parfillskip) 0.0 plus 1.0fil
+.\glue(\rightskip) 0.0
+prevdepth 1.94444, prevgraf 1 line
+### vertical mode entered at line 0
+prevdepth ignored
+
+! OK.
+l.18 ...e=1000 Hello world, office.\par \showlists
+                                                  }
+> \box0=
+\vbox(8.88889+0.0)x200.0
+.\hbox(6.94444+1.94444)x200.0, glue set 108.86098fil
+..\hbox(0.0+0.0)x10.0
+..\tenrm H
+..\tenrm e
+..\tenrm l
+..\tenrm l
+..\tenrm o
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm w
+..\kern-0.27779
+..\tenrm o
+..\tenrm r
+..\tenrm l
+..\tenrm d
+..\tenrm ,
+..\glue 3.33333 plus 2.08331 minus 0.88889
+..\tenrm o
+..\tenrm ^^N (ligature ffi)
+..\tenrm c
+..\tenrm e
+..\tenrm .
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+
+! OK.
+l.19 \showbox0
+              
+
+Overfull \hbox (64.25018pt too wide) detected at line 20
+\tenrm Overfull material here
+
+\hbox(6.94444+0.0)x30.0, glue set - 1.0
+.\tenrm O
+.\tenrm v
+.\kern-0.27779
+.\tenrm e
+.\tenrm r
+.\tenrm f
+.\tenrm u
+.\tenrm l
+.\tenrm l
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm m
+.\tenrm a
+.\tenrm t
+.\tenrm e
+.\tenrm r
+.\tenrm i
+.\tenrm a
+.\tenrm l
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm h
+.\tenrm e
+.\tenrm r
+.\tenrm e
+
+
+Underfull \hbox (badness 10000) detected at line 21
+\tenrm Underfull material
+
+\hbox(6.94444+0.0)x300.0, glue set 131.63402
+.\tenrm U
+.\tenrm n
+.\tenrm d
+.\tenrm e
+.\tenrm r
+.\tenrm f
+.\tenrm u
+.\tenrm l
+.\tenrm l
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm m
+.\tenrm a
+.\tenrm t
+.\tenrm e
+.\tenrm r
+.\tenrm i
+.\tenrm a
+.\tenrm l
+
+Missing character: There is no ^^c8 in font cmr10!
+> 3.33333pt.
+<recently read> \tenrm 
+                       
+l.23 \showthe\fontdimen2\tenrm
+                               \showthe\fontdimen1\tenit
+> 0.25pt.
+<recently read> \tenit 
+                       
+l.23 ...fontdimen2\tenrm \showthe\fontdimen1\tenit
+                                                  
+ )
+(see the transcript file for additional information)
+No pages of output.
+Transcript written on font1.log.

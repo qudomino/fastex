@@ -53,3 +53,20 @@ fn paragraphs_and_box_diagnostics() {
 fn errors_groups_and_tracing() {
     check("err1");
 }
+
+#[test]
+fn display_limits_registers_space_factor_and_node_types() {
+    check("misc1");
+}
+
+#[test]
+#[ignore = "needs TFM loading with ligature/kern programs in read_font_info"]
+fn ligatures_kerns_accents_and_spaces_in_computer_modern() {
+    check("font1");
+}
+
+#[test]
+#[ignore = "needs TFM loading with ligature/kern programs in read_font_info"]
+fn boundary_character_kerns_and_language_whatsits_in_ec_fonts() {
+    check("font2");
+}

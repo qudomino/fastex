@@ -1,0 +1,164 @@
+(./font2.tex
+> \box0=
+\hbox(6.8872+1.94397)x184.89929
+.\ec ^^P (ligature ``)
+.\ec q
+.\ec u
+.\ec o
+.\ec t
+.\ec e
+.\ec d
+.\ec ^^Q (ligature '')
+.\kern0.83313
+.\glue 3.33252 plus 1.66626 minus 1.11084
+.\ec ^^R (ligature ,,)
+.\ec l
+.\ec o
+.\kern-0.27771
+.\ec w
+.\ec ^^Q (ligature '')
+.\kern0.83313
+.\glue 3.33252 plus 1.66626 minus 1.11084
+.\ec x
+.\ec ^^Q (ligature '')
+.\ec y
+.\ec ^^Q (ligature '')
+.\kern0.83313
+.\glue 3.33252 plus 1.66626 minus 1.11084
+.\ec z
+.\ec ^^Q (ligature '')
+.\ec ^^[
+.\kern0.77759
+.\ec ^^Q (ligature '')
+.\kern0.83313
+.\glue 3.33252 plus 1.66626 minus 1.11084
+.\ec ^^U (ligature --)
+.\glue 3.33252 plus 1.66626 minus 1.11084
+.\ec ^^V (ligature ---)
+.\glue 3.33252 plus 1.66626 minus 1.11084
+.\ec ^^^ (ligature ffi)
+.\glue 3.33252 plus 1.66626 minus 1.11084
+.\ec ^^_ (ligature ffl)
+.\glue 3.33252 plus 1.66626 minus 1.11084
+.\ec ^^bd (ligature !`)
+.\glue 3.33252 plus 1.66626 minus 1.11084
+.\ec ^^be (ligature ?`)
+.\glue 3.33252 plus 1.66626 minus 1.11084
+.\ec ^^S (ligature <<)
+.\ec x
+.\ec ^^T (ligature >>)
+
+! OK.
+l.5 \showbox0
+             
+
+> \box0=
+\hbox(6.8872+0.0)x53.0426
+.\ec ^^Q (ligature '')
+.\kern0.83313
+.\ec x
+.\glue 3.33252 plus 1.66626 minus 1.11084
+.\ec '
+.\ec '
+.\glue 3.33252 plus 1.66626 minus 1.11084
+.\ec ^^Q (ligature '')
+.\kern0.83313
+.\hbox(0.0+0.0)x0.0
+.\glue 3.33252 plus 1.66626 minus 1.11084
+.\ec ^^Q (ligature '')
+.\kern1.11084
+.\ec ^^Q (ligature '')
+.\kern0.83313
+.\glue 3.33252 plus 1.66626 minus 1.11084
+.\ec ^^Q (ligature '')
+.\ec ^^P
+.\kern1.11084
+.\ec ^^P
+.\kern0.83313
+
+! OK.
+l.7 \showbox0
+             
+
+> \box0=
+\hbox(6.8872+1.94397)x15.27405
+.\ec ^^Q (ligature '')
+.\ec y
+.\glue 3.33252 plus 1.66626 minus 1.11084
+.\ec ^^P (ligature ``)
+
+! OK.
+l.9 \showbox0
+             
+
+> \box0=
+\hbox(6.10962+2.22168)x62.98462
+.\tt ^^P (ligature ``)
+.\tt x
+.\tt ^^Q (ligature '')
+.\glue 5.24872
+.\tt ^^U (ligature --)
+.\glue 5.24872
+.\tt f
+.\tt i
+.\glue 5.24872
+.\tt ^^S (ligature <<)
+.\tt y
+.\tt ^^T (ligature >>)
+
+! OK.
+l.11 \showbox0
+              
+
+
+### restricted horizontal mode entered at line 12
+\setlanguage3 (hyphenmin 1,1)
+\ec a
+\ec b
+spacefactor 1000
+### vertical mode entered at line 0
+prevdepth ignored
+
+! OK.
+l.12 ...{\ec\setlanguage3 a\language=4 b\showlists
+                                                  }
+
+
+### horizontal mode entered at line 13 (language2:hyphenmin1,1)
+\ec a
+\setlanguage5 (hyphenmin 1,1)
+\ec b
+\setlanguage6 (hyphenmin 1,1)
+\setlanguage5 (hyphenmin 1,1)
+\ec c
+\setlanguage6 (hyphenmin 1,1)
+\ec d
+spacefactor 1000, current language 6
+### internal vertical mode entered at line 13
+prevdepth ignored
+### vertical mode entered at line 0
+prevdepth ignored
+
+! OK.
+l.13 ...=5 b\setlanguage6 c\language=6 d\showlists
+                                                  \par}
+
+
+Overfull \hbox (20.55054pt too wide) in paragraph at lines 13--13
+\ec a[]b[][]c[]d
+
+\hbox(6.8872+0.0)x0.0
+.\ec a
+.\setlanguage5 (hyphenmin 1,1)
+.\ec b
+.\setlanguage6 (hyphenmin 1,1)
+.\setlanguage5 (hyphenmin 1,1)
+.\ec c
+.\setlanguage6 (hyphenmin 1,1)
+.\ec d
+.\penalty 10000
+.\glue(\parfillskip) 0.0
+.\glue(\rightskip) 0.0
+
+ )
+No pages of output.

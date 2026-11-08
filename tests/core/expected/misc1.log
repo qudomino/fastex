@@ -1,0 +1,405 @@
+(./misc1.tex
+> \box300=
+\hbox(0.0+0.0)x10.4
+.\hbox(0.0+0.0)x0.4
+..\hbox(0.0+0.0)x0.4 []
+.\kern 1.0
+.\kern 2.0
+.etc.
+
+
+! OK.
+l.4 \showbox300
+               
+
+> \box300=
+\hbox(0.0+0.0)x10.4
+.\hbox(0.0+0.0)x0.4
+..\hbox(0.0+0.0)x0.4 []
+.\kern 1.0
+.\kern 2.0
+.etc.
+
+! OK.
+l.5 \tracingonline=1 \showbox300
+                                
+
+> \box300=
+\hbox(0.0+0.0)x10.4
+.\hbox(0.0+0.0)x0.4
+..\hbox(0.0+0.0)x0.4 []
+.\kern 1.0
+.\kern 2.0
+.\kern 3.0
+.\kern 4.0
+
+! OK.
+l.6 \showboxbreadth=-1 \showbox300
+                                  
+
+> \box300= []
+
+! OK.
+l.7 \showboxdepth=-1 \showbox300
+                                
+
+{into \tracingassigns=1}
+{changing \tracingrestores=0}
+{into \tracingrestores=1}
+{changing \tracinggroups=0}
+{into \tracinggroups=1}
+{entering simple group (level 1) at line 10}
+{entering hbox group (level 2) at line 10}
+{leaving hbox group (level 2) entered at line 10}
+{changing \box300=
+\hbox(0.0+0.0)x10.4 []}
+{into \box300=
+\hbox(0.0+0.0)x1.0 []}
+{changing \box300=void}
+{into \box300=
+\hbox(0.0+0.0)x1.0 []}
+{globally changing \box301=void}
+{into \box301=
+\hbox(0.0+0.0)x1.0 []}
+{reassigning \box302=void}
+{restoring \box300=
+\hbox(0.0+0.0)x10.4 []}
+{leaving simple group (level 1) entered at line 10}
+{changing \tracingassigns=1}
+! Dimension too large.
+<to be read again> 
+                   {
+l.12 \setbox1\hbox to 100000pt{
+                               \hskip 0pt plus 1sp\vrule}\showbox1
+I can't work with sizes bigger than about 19 feet.
+Continue and I'll use the largest value I can.
+
+
+Underfull \hbox (badness 10000) detected at line 12
+ |
+
+\hbox(0.0+0.0)x16383.99998, glue set >20000.0
+.\glue 0.0 plus 0.00002
+.\rule(*+*)x0.4
+
+> \box1=
+\hbox(0.0+0.0)x16383.99998, glue set >20000.0
+.\glue 0.0 plus 0.00002
+.\rule(*+*)x0.4
+
+! OK.
+l.12 ...0000pt{\hskip 0pt plus 1sp\vrule}\showbox1
+                                                  
+
+! Dimension too large.
+<to be read again> 
+                   {
+l.13 \setbox1\hbox to -100000pt{
+                                \hskip 0pt minus 1sp}\showbox1
+I can't work with sizes bigger than about 19 feet.
+Continue and I'll use the largest value I can.
+
+
+Overfull \hbox (16383.99997pt too wide) detected at line 13
+ 
+
+\hbox(0.0+0.0)x-16383.99998, glue set - 1.0
+.\glue 0.0 minus 0.00002
+
+> \box1=
+\hbox(0.0+0.0)x-16383.99998, glue set - 1.0
+.\glue 0.0 minus 0.00002
+
+! OK.
+l.13 ...o -100000pt{\hskip 0pt minus 1sp}\showbox1
+                                                  
+
+
+Underfull \hbox (badness 10000) detected at line 14
+ 
+
+\hbox(0.0+0.0)x1.0, glue set < -20000.0
+.\glue 0.0 plus -0.00002
+
+> \box1=
+\hbox(0.0+0.0)x1.0, glue set < -20000.0
+.\glue 0.0 plus -0.00002
+
+! OK.
+l.14 ...hbox to 1pt{\hskip 0pt plus -1sp}\showbox1
+                                                  
+
+> \box1=
+\hbox(0.0+0.0)x3.0, glue set 1.5fill
+.\glue 0.0 plus 1.0 minus 1.0fil
+.\glue 0.0 plus 2.0fill
+
+! OK.
+l.15 ... minus 1fil\hskip 0pt plus 2fill}\showbox1
+                                                  
+
+
+Underfull \hbox (badness 10000) detected at line 17
+|| | | |
+
+\hbox(0.0+0.0)x3.0
+.\rule(*+*)x0.4
+.\glue 0.0
+.\rule(*+*)x0.4
+.\glue 0.0
+.\rule(*+*)x0.4
+.\glue 0.0
+.\rule(*+*)x0.4
+.\glue 1.0
+.\rule(*+*)x0.4
+
+
+### internal vertical mode entered at line 18
+\hbox(0.0+0.0)x100.0, glue set 99.20001fil
+.\rule(*+*)x0.4
+.\glue 0.0
+.\rule(*+*)x0.4
+.\penalty 10000
+.\glue(\parfillskip) 0.0 plus 1.0fil
+.\glue(\rightskip) 0.0
+\glue(\parskip) 0.0
+\glue(\baselineskip) 0.0
+\hbox(0.0+0.0)x100.0, glue set 100.0fil
+.\penalty 10000
+.\glue(\parfillskip) 0.0 plus 1.0fil
+.\glue(\rightskip) 0.0
+prevdepth 0.0, prevgraf 1 line
+### vertical mode entered at line 0
+prevdepth ignored
+
+! OK.
+l.19 \noindent\hskip0pt\par \showlists
+                                      }
+
+> 3000.
+l.21 ...\ \spacefactor=3000 \ \showthe\spacefactor
+                                                  
+
+> 999.
+l.22 \char65\showthe\spacefactor
+                                 \char66 \showthe\spacefactor \char67 \showt...
+
+
+> 1000.
+l.22 ...e\spacefactor \char66 \showthe\spacefactor
+                                                   \char67 \showthe\spacefactor
+
+
+> 3000.
+l.22 ...e\spacefactor \char67 \showthe\spacefactor
+                                                  
+
+> 999.
+l.23 \noboundary\char68 \showthe\spacefactor
+                                             x\noboundary}
+
+> \box1=
+\hbox(0.0+0.0)x12.0
+.\glue(\spaceskip) 2.0 plus 1.0 minus 1.0
+.\glue(\spaceskip) 2.0 plus 1.0 minus 1.0
+.\glue(\spaceskip) 2.0 plus 1.0 minus 1.0
+.\glue(\spaceskip) 2.0 plus 1.0 minus 1.0
+.\glue(\spaceskip) 2.0 plus 1.0 minus 1.0
+.\glue(\spaceskip) 2.0 plus 1.0 minus 1.0
+
+! OK.
+l.24 \showbox1
+              
+
+> 3.
+l.25 \setbox1\hbox{\vrule\showthe\lastnodetype
+                                              \penalty0 \showthe\lastnodetyp...
+
+
+> 13.
+l.25 ...astnodetype\penalty0 \showthe\lastnodetype
+                                                  \kern0pt \showthe\lastnode...
+
+
+> 12.
+l.25 ...lastnodetype\kern0pt \showthe\lastnodetype
+                                                  
+
+> 11.
+l.26 \hskip0pt\showthe\lastnodetype
+                                    \special{}\showthe\lastnodetype \mark{}\...
+
+
+> 9.
+l.26 ...stnodetype \special{}\showthe\lastnodetype
+                                                   \mark{}\showthe\lastnodetype
+
+
+> 5.
+l.26 ...\lastnodetype \mark{}\showthe\lastnodetype
+                                                  
+
+> 1.
+l.27 \hbox{}\showthe\lastnodetype
+                                 \vbox{}\showthe\lastnodetype\insert1{}\show...
+
+
+> 2.
+l.27 ...e\lastnodetype\vbox{}\showthe\lastnodetype
+                                                  \insert1{}\showthe\lastnod...
+
+
+> 4.
+l.27 ...astnodetype\insert1{}\showthe\lastnodetype
+                                                  
+
+> 6.
+l.28 \vadjust{}\showthe\lastnodetype
+                                    \discretionary{}{}{}\showthe\lastnodetype}
+
+> 8.
+l.28 ...e\discretionary{}{}{}\showthe\lastnodetype
+                                                  }
+
+> -1.
+l.29 \setbox1\vbox{\showthe\lastnodetype
+                                        \hrule\showthe\prevdepth\hbox{}\show...
+
+
+> -1000.0pt.
+l.29 ...owthe\lastnodetype\hrule\showthe\prevdepth
+                                                  \hbox{}\showthe\prevdepth\...
+
+
+> 0.0pt.
+l.29 ...showthe\prevdepth\hbox{}\showthe\prevdepth
+                                                  \showthe\lastnodetype
+
+> 1.
+l.29 ...x{}\showthe\prevdepth\showthe\lastnodetype
+                                                  
+
+> 2.0pt.
+l.30 \prevdepth=2pt \showthe\prevdepth
+                                       \pagediscards \splitdiscards \showthe...
+
+
+> 1.
+l.30 ...cards \splitdiscards \showthe\lastnodetype
+                                                  }
+
+> -1.
+l.31 \showthe\lastnodetype
+                           \showthe\lastskip \showthe\pagegoal
+
+> 0.0pt.
+l.31 \showthe\lastnodetype \showthe\lastskip
+                                             \showthe\pagegoal
+
+> 16383.99998pt.
+l.31 ...detype \showthe\lastskip \showthe\pagegoal
+                                                  
+
+> 3.0pt.
+l.32 \setbox1\hbox{\hskip 3pt\showthe\lastskip
+                                              }
+
+
+### internal vertical mode entered at line 33
+\kern 2.0
+prevdepth ignored
+### horizontal mode entered at line 33 (language0:hyphenmin1,1)
+\hbox(0.0+0.0)x0.0
+spacefactor 1000
+### internal vertical mode entered at line 33
+prevdepth ignored
+### vertical mode entered at line 0
+prevdepth ignored
+
+! OK.
+<recently read> \showlists 
+                           
+l.33 ...noindent\hbox{}\vadjust{\kern2pt\showlists
+                                                  }}
+
+
+### restricted horizontal mode entered at line 34
+spacefactor 1000
+### restricted horizontal mode entered at line 34
+\discretionary
+spacefactor 1000
+### vertical mode entered at line 0
+prevdepth ignored
+
+! OK.
+l.34 \setbox1\hbox{\discretionary{\showlists
+                                            }{\kern1pt\showlists}{\kern2pt\s...
+
+
+
+### restricted horizontal mode entered at line 34
+\kern 1.0
+spacefactor 1000
+### restricted horizontal mode entered at line 34
+\discretionary
+spacefactor 1000
+### vertical mode entered at line 0
+prevdepth ignored
+
+! OK.
+<recently read> \showlists 
+                           
+l.34 ...scretionary{\showlists}{\kern1pt\showlists
+                                                  }{\kern2pt\showlists}}
+
+
+### restricted horizontal mode entered at line 34
+\kern 2.0
+spacefactor 1000
+### restricted horizontal mode entered at line 34
+\discretionary
+|\kern 1.0
+spacefactor 1000
+### vertical mode entered at line 0
+prevdepth ignored
+
+! OK.
+<recently read> \showlists 
+                           
+l.34 ...ts}{\kern1pt\showlists}{\kern2pt\showlists
+                                                  }}
+
+> 0.
+l.35 \setbox2\vbox{\hbox{\showthe\prevgraf
+                                          }\prevgraf=3 \hbox{\showthe\prevgr...
+
+
+> 3.
+l.35 ...evgraf}\prevgraf=3 \hbox{\showthe\prevgraf
+                                                  }\showlists}
+
+
+### internal vertical mode entered at line 35
+\hbox(0.0+0.0)x0.0
+\glue(\baselineskip) 0.0
+\hbox(0.0+0.0)x0.0
+prevdepth 0.0, prevgraf 3 lines
+### vertical mode entered at line 0
+prevdepth ignored
+
+! OK.
+l.35 ...vgraf=3 \hbox{\showthe\prevgraf}\showlists
+                                                  }
+
+> \box1=
+\hbox(0.0+0.0)x2.0
+.\discretionary replacing 1
+.|\kern 1.0
+.\kern 2.0
+
+! OK.
+l.36 \showbox1
+              
+
+ )
+No pages of output.
