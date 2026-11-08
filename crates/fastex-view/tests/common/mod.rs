@@ -11,6 +11,8 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
 
+pub const BUILD_WAIT: Duration = Duration::from_secs(if cfg!(debug_assertions) { 600 } else { 60 });
+
 pub struct Server {
     child: Child,
     stdin: ChildStdin,
@@ -126,8 +128,10 @@ impl Server {
     }
 
     pub fn next_message(&mut self) -> Value {
-        let message =
-            self.incoming.recv_timeout(Duration::from_secs(60)).expect("the server says something within 60 s");
+        let message = self
+            .incoming
+            .recv_timeout(BUILD_WAIT)
+            .unwrap_or_else(|_| panic!("the server says nothing within {BUILD_WAIT:?}"));
         if message["method"] == "window/logMessage" {
             let text = message["params"]["message"].as_str().unwrap().to_string();
             eprintln!("[log] {text}");
@@ -235,9 +239,9 @@ impl Preview {
     pub async fn next_build(&mut self) -> Value {
         self.sent.clear();
         loop {
-            let next = tokio::time::timeout(Duration::from_secs(60), self.socket.next())
+            let next = tokio::time::timeout(BUILD_WAIT, self.socket.next())
                 .await
-                .expect("a preview update within 60 s");
+                .unwrap_or_else(|_| panic!("no preview update within {BUILD_WAIT:?}"));
             let Some(Ok(Message::Text(text))) = next else { panic!("socket closed early: {next:?}") };
             let value: Value = serde_json::from_str(&text).unwrap();
             if value["t"] == "fonts" {
