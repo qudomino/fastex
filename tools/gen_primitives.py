@@ -122,6 +122,9 @@ def main(web, out_dir):
             seen.add(name)
             prims.append((name, cmd, chr_expr))
 
+    etex = []
+    for m in re.finditer(r"@<Generate all \\eTeX[^@]*@>=\n(.*?)\n@ ", src, re.S):
+        etex += [n for n in re.findall(r'primitive\("([^"]*)"', m.group(1)) if n not in etex]
     wanted = {n for n in defs if n not in cmd_names and (n.endswith(EXPORTED_SUFFIXES) or n in EXPORTED_NAMES)}
     real_bases = set()
     for _, cmd, e in prims:
@@ -167,6 +170,11 @@ def main(web, out_dir):
             esc = name.replace("\\", "\\\\").replace('"', '\\"')
             chr_src = symbolic(e, cmd in REAL_BASE_CMDS)
             f.write(f'    Primitive {{ name: "{esc}", cmd: Cmd::{cmd.upper()}, chr: {chr_src} }},\n')
+        f.write("];\n\n")
+        f.write("/// The primitives e-TeX generates only when it enters extended mode.\n")
+        f.write("pub static ETEX_PRIMITIVES: &[&str] = &[\n")
+        for name in etex:
+            f.write(f'    "{name}",\n')
         f.write("];\n")
     print(f"{len(cmd_names)} commands, {len(codes)} codes, {len(prims)} primitives", file=sys.stderr)
 
