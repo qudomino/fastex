@@ -18,6 +18,7 @@ pub mod linebreak;
 pub mod lists;
 pub mod maincontrol;
 pub mod math;
+pub mod mathmode;
 pub mod metrics;
 pub mod mlist;
 pub mod nest;

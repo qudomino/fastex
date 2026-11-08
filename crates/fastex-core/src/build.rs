@@ -156,13 +156,14 @@ impl Engine {
             Cmd::ENDV | Cmd::PAR_END | Cmd::STOP | Cmd::VSKIP | Cmd::UN_VBOX | Cmd::VALIGN | Cmd::HRULE if m => {
                 self.insert_dollar_sign()?
             }
-            Cmd::MATH_SHIFT if h => self.not_yet("math mode")?,
+            Cmd::MATH_SHIFT if h => self.init_math()?,
+            _ if m => self.math_control()?,
             _ => self.not_yet("this command in the current mode")?,
         }
         Ok(false)
     }
 
-    fn not_yet(&mut self, what: &str) -> R<()> {
+    pub(crate) fn not_yet(&mut self, what: &str) -> R<()> {
         self.print_err("fastex does not implement ");
         self.print_raw(what);
         self.print_raw(" yet: ");
@@ -188,10 +189,11 @@ impl Engine {
     }
 
     pub fn insert_dollar_sign(&mut self) -> R<()> {
-        self.print_err("fastex does not implement math mode yet, so this math-only command is dropped: ");
-        self.print_cmd_chr(self.cur_cmd, self.cur_chr);
-        self.help(&["pdfTeX would insert a `$' here and start a formula; math belongs to a later slice of fastex."]);
-        self.error()
+        self.back_input()?;
+        self.cur_tok = Token::char(Cmd::MATH_SHIFT, b'$' as u32);
+        self.print_err("Missing $ inserted");
+        self.help(&["I've inserted a begin-math/end-math symbol since I think", "you left one out. Proceed, with fingers crossed."]);
+        self.ins_error()
     }
 
     fn scan_moved_box(&mut self) -> R<()> {
@@ -256,9 +258,10 @@ impl Engine {
                 self.ins_error()
             }
             codes::OUTPUT_GROUP => self.resume_page_builder(),
-            codes::NO_ALIGN_GROUP | codes::VCENTER_GROUP | codes::MATH_CHOICE_GROUP | codes::MATH_GROUP => {
-                Err(self.confusion("rightbrace"))
-            }
+            codes::VCENTER_GROUP => self.finish_vcenter(),
+            codes::MATH_CHOICE_GROUP => self.build_choices(),
+            codes::MATH_GROUP => self.finish_math_group(),
+            codes::NO_ALIGN_GROUP => Err(self.confusion("rightbrace")),
             _ => Err(self.confusion("rightbrace")),
         }
     }
@@ -299,10 +302,11 @@ impl Engine {
             b.rehash();
             if self.mode.unsigned_abs() == codes::HMODE {
                 self.space_factor = 1000;
+                self.cur_list.push(Node::Box(Rc::new(b)));
             } else {
-                return self.not_yet("\\indent in math mode");
+                let n = crate::math::Noad { nucleus: crate::math::MathField::SubBox(Rc::new(b)), ..crate::math::Noad::new() };
+                self.cur_list.push(Node::Noad(Rc::new(n)));
             }
-            self.cur_list.push(Node::Box(Rc::new(b)));
         }
         Ok(())
     }

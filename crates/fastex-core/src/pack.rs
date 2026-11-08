@@ -513,7 +513,8 @@ impl Engine {
                 self.space_factor = 1000;
                 self.cur_list.push(Node::Box(b));
             } else {
-                return Err(self.confusion("math box"));
+                let n = crate::math::Noad { nucleus: crate::math::MathField::SubBox(b), ..crate::math::Noad::new() };
+                self.cur_list.push(Node::Noad(Rc::new(n)));
             }
         } else if box_context < codes::SHIP_OUT_FLAG as i32 {
             let (n, global) = if box_context < codes::GLOBAL_BOX_FLAG as i32 {

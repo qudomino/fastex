@@ -88,6 +88,7 @@ impl Engine {
                 self.lists.reswitch = true;
                 return Ok(false);
             }
+            Cmd::LEFT_BRACE if self.mode.unsigned_abs() == codes::MMODE => self.math_left_brace()?,
             Cmd::LEFT_BRACE => self.new_save_level(codes::SIMPLE_GROUP)?,
             Cmd::BEGIN_GROUP => self.new_save_level(codes::SEMI_SIMPLE_GROUP)?,
             Cmd::END_GROUP => {
