@@ -3,6 +3,8 @@ mod engine;
 mod engine_builder;
 mod lsp_preview;
 mod server;
+mod sourcemap;
+mod synctex;
 
 use std::path::{Path, PathBuf};
 

@@ -4,6 +4,19 @@
 //! which fonts, glyph outlines, runs and pages its client holds, so a rebuild sends
 //! only the runs that are new; a client keeps the DOM of every run it already shows
 //! and only moves it.
+//!
+//! The same socket carries source-map queries from the client. Each carries an
+//! `id` that its reply repeats:
+//!
+//! - `{"t":"inverse","id":1,"page":0,"x":…,"y":…}`, a point on a page in sp,
+//!   answers `{"t":"inverse","id":1,"gen":…,"source":{"file":…,"line":…,"column":…}}`
+//!   or `"source":null`;
+//! - `{"t":"forward","id":2,"file":…,"line":…,"column":…}` answers
+//!   `{"t":"forward","id":2,"gen":…,"targets":[{"page":0,"x":…,"y":…,"w":…,"h":…}]}`.
+//!
+//! Lines count from 1 and columns are byte offsets counted from 0, or null.
+//! `/inverse?page=&x=&y=` and `/forward?file=&line=&column=` answer the same over
+//! HTTP.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -15,8 +28,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use axum::Router;
-use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Query, State};
 use axum::response::{Html, IntoResponse, Json};
 use axum::routing::get;
 use fastex_display::runs::{Run, runs};
@@ -28,6 +41,7 @@ use serde_json::json;
 use tokio::sync::watch;
 
 use crate::engine::{Engine, Format, Output, RunResult};
+use crate::sourcemap::SourceMap;
 
 const CLIENT_HTML: &str = include_str!("client.html");
 const CLIENT_JS: &str = include_str!("client.js");
@@ -56,6 +70,8 @@ pub struct Snapshot {
     run_bodies: HashMap<u64, Arc<str>>,
     tex_ms: f64,
     convert_ms: f64,
+    source_map: Arc<SourceMap>,
+    document: Option<PathBuf>,
 }
 
 impl Snapshot {
@@ -70,8 +86,16 @@ impl Snapshot {
         )
     }
 
+    /// Names the document the snapshot shows, which clients use to remember
+    /// their place in it.
+    pub fn with_document(mut self, document: &Path) -> Snapshot {
+        self.document = Some(document.to_path_buf());
+        self
+    }
+
     fn keep_pages_of(&mut self, previous: &Snapshot) {
         self.pages = previous.pages.clone();
+        self.source_map = previous.source_map.clone();
         self.fonts = previous.fonts.clone();
         self.glyph_paths = previous.glyph_paths.clone();
         self.run_bodies = previous.run_bodies.clone();
@@ -170,6 +194,7 @@ pub struct Report {
     pub warnings: Vec<String>,
     pub log: String,
     pub success: bool,
+    pub source_map: Option<SourceMap>,
 }
 
 /// Turns finished TeX runs into snapshots, reusing pages, fonts and glyph outlines
@@ -216,12 +241,13 @@ impl Builder {
             .map(|p| (p.clone(), fingerprint(p)))
             .collect();
         let run = self.engine.run(Output::Dvi);
+        let source = self.engine.source.clone();
         if let Ok(run) = &run
             && !run.inputs.is_empty()
         {
             self.inputs = run.inputs.iter().cloned().collect();
         }
-        self.pages.snapshot(run, previous)
+        self.pages.snapshot(run, previous).with_document(&source)
     }
 }
 
@@ -264,6 +290,7 @@ impl Pages {
         snapshot.ok = run.success && snapshot.errors.is_empty();
         snapshot.warnings = conversion.warnings;
         self.fill(&mut snapshot, &conversion.document.pages);
+        snapshot.source_map = Arc::new(run.source_map.unwrap_or_default());
         snapshot.convert_ms = millis(convert_started.elapsed());
         self.report(&snapshot);
         snapshot
@@ -292,6 +319,7 @@ impl Pages {
         }
         let started = Instant::now();
         self.fill(&mut snapshot, pages);
+        snapshot.source_map = Arc::new(report.source_map.unwrap_or_default());
         snapshot.convert_ms = millis(started.elapsed());
         self.report(&snapshot);
         snapshot
@@ -464,7 +492,68 @@ fn doc_value(s: &Snapshot) -> serde_json::Value {
         "engine": s.engine,
         "tex_ms": s.tex_ms,
         "convert_ms": s.convert_ms,
+        "sync": !s.source_map.is_empty(),
+        "document": s.document,
     })
+}
+
+fn inverse_reply(s: &Snapshot, page: usize, x: i32, y: i32) -> serde_json::Value {
+    json!({ "t": "inverse", "gen": s.generation, "source": s.source_map.inverse(page, x, y) })
+}
+
+fn forward_reply(s: &Snapshot, file: &Path, line: u32, column: Option<u32>) -> serde_json::Value {
+    json!({ "t": "forward", "gen": s.generation, "targets": s.source_map.forward(file, line, column) })
+}
+
+/// The reply to a source-map query from a client, or an explanation of what is
+/// wrong with it.
+fn answer(s: &Snapshot, query: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let int =
+        |name: &str| query[name].as_i64().ok_or_else(|| format!("a {} query needs an integer `{name}`", query["t"]));
+    let mut reply = match query["t"].as_str() {
+        Some("inverse") => {
+            let page = usize::try_from(int("page")?).map_err(|_| "`page` counts from 0".to_string())?;
+            inverse_reply(s, page, int("x")? as i32, int("y")? as i32)
+        }
+        Some("forward") => {
+            let file = query["file"].as_str().ok_or("a forward query needs a `file`")?;
+            let line = u32::try_from(int("line")?).map_err(|_| "`line` counts from 1".to_string())?;
+            let column = query["column"].as_u64().map(|c| c as u32);
+            forward_reply(s, Path::new(file), line, column)
+        }
+        other => return Err(format!("unknown query type {other:?}; expected \"inverse\" or \"forward\"")),
+    };
+    reply["id"] = query["id"].clone();
+    Ok(reply)
+}
+
+fn number<T: std::str::FromStr>(query: &HashMap<String, String>, name: &str) -> Result<T, String> {
+    let value = query.get(name).ok_or_else(|| format!("missing query parameter `{name}`"))?;
+    value.parse().map_err(|_| format!("query parameter `{name}` is not a number: {value:?}"))
+}
+
+async fn inverse(
+    State(snapshots): State<watch::Receiver<Arc<Snapshot>>>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
+    let bad = |message: String| (axum::http::StatusCode::BAD_REQUEST, message);
+    let page = number(&query, "page").map_err(bad)?;
+    let x = number(&query, "x").map_err(bad)?;
+    let y = number(&query, "y").map_err(bad)?;
+    let s = snapshots.borrow().clone();
+    Ok(Json(inverse_reply(&s, page, x, y)))
+}
+
+async fn forward(
+    State(snapshots): State<watch::Receiver<Arc<Snapshot>>>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
+    let bad = |message: String| (axum::http::StatusCode::BAD_REQUEST, message);
+    let file = query.get("file").ok_or_else(|| bad("missing query parameter `file`".to_string()))?;
+    let line = number(&query, "line").map_err(bad)?;
+    let column = query.get("column").and_then(|c| c.parse().ok());
+    let s = snapshots.borrow().clone();
+    Ok(Json(forward_reply(&s, Path::new(file), line, column)))
 }
 
 async fn log(State(snapshots): State<watch::Receiver<Arc<Snapshot>>>) -> impl IntoResponse {
@@ -570,20 +659,31 @@ impl ClientState {
 
 async fn serve_client(mut socket: WebSocket, mut snapshots: watch::Receiver<Arc<Snapshot>>) {
     let mut state = ClientState::default();
+    let mut shown: Arc<Snapshot> = Arc::default();
     loop {
         let snapshot = snapshots.borrow_and_update().clone();
-        if snapshot.generation > 0 {
+        if snapshot.generation > 0 && snapshot.generation != shown.generation {
             for message in state.messages_for(&snapshot) {
                 if socket.send(Message::Text(message.into())).await.is_err() {
                     return;
                 }
             }
+            shown = snapshot;
         }
         tokio::select! {
             changed = snapshots.changed() => if changed.is_err() { return },
             incoming = socket.recv() => match incoming {
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
-                Some(Ok(_)) => continue,
+                Some(Ok(Message::Text(text))) => {
+                    let reply = match serde_json::from_str(&text) {
+                        Ok(query) => answer(&shown, &query).unwrap_or_else(|error| json!({ "t": "error", "error": error })),
+                        Err(error) => json!({ "t": "error", "error": format!("a query must be JSON: {error}") }),
+                    };
+                    if socket.send(Message::Text(reply.to_string().into())).await.is_err() {
+                        return;
+                    }
+                }
+                Some(Ok(_)) => {}
             },
         }
     }
@@ -655,6 +755,8 @@ pub async fn serve(
         .route("/ws", get(websocket))
         .route("/status", get(status))
         .route("/log", get(log))
+        .route("/inverse", get(inverse))
+        .route("/forward", get(forward))
         .with_state(snapshots);
     axum::serve(listener, app).await?;
     Ok(())

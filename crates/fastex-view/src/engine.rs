@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 
+use crate::sourcemap::{SourceMap, normalize};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, clap::ValueEnum)]
 pub enum Format {
     Latex,
@@ -57,6 +59,8 @@ pub struct RunResult {
     pub inputs: BTreeSet<PathBuf>,
     pub elapsed: Duration,
     pub success: bool,
+    /// Read from SyncTeX, with files named as the editor knows them.
+    pub source_map: Option<SourceMap>,
 }
 
 impl Engine {
@@ -115,6 +119,8 @@ impl Engine {
         };
         let produced = self.out_dir.join(format!("{jobname}.{extension}"));
         let _ = std::fs::remove_file(&produced);
+        let synctex = self.out_dir.join(format!("{jobname}.synctex"));
+        let _ = std::fs::remove_file(&synctex);
         let started = Instant::now();
         let mut command = Command::new(program);
         command
@@ -123,6 +129,7 @@ impl Engine {
             .arg("-interaction=nonstopmode")
             .arg("-file-line-error")
             .arg("-recorder")
+            .arg("-synctex=-1")
             .arg(format!("-output-directory={}", self.out_dir.display()))
             .arg(&self.source)
             .stdin(Stdio::null())
@@ -166,7 +173,9 @@ impl Engine {
                 produced.display()
             );
         }
+        let source_map = fresh.then(|| self.source_map(&synctex)).flatten();
         Ok(Some(RunResult {
+            source_map,
             output: fresh.then_some(produced),
             log_tail,
             log,
@@ -175,6 +184,22 @@ impl Engine {
             elapsed,
             success: status.success(),
         }))
+    }
+
+    fn source_map(&self, synctex: &Path) -> Option<SourceMap> {
+        let shadow = self.search_first.as_deref().map(normalize);
+        let working_dir = normalize(&self.working_dir);
+        let rename = |path: PathBuf| match shadow.as_deref().and_then(|s| path.strip_prefix(s).ok()) {
+            Some(relative) => normalize(&working_dir.join(relative)),
+            None => path,
+        };
+        match crate::synctex::read(synctex, &self.working_dir, rename) {
+            Ok(map) => Some(map),
+            Err(error) => {
+                eprintln!("fastex: no source map for this build: {error:#}");
+                None
+            }
+        }
     }
 
     fn recorded_inputs(&self, jobname: &str) -> BTreeSet<PathBuf> {

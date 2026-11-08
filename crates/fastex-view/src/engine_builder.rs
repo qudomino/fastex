@@ -20,6 +20,7 @@ use fastex_core::format::Format as Dumped;
 use fastex_core::input::FileSystem;
 use fastex_core::state::{LEVEL_ONE, Loc};
 use fastex_display::Page;
+use fastex_display::spans::SpanTable;
 use fastex_font::FontStore;
 
 use crate::engine::Format;
@@ -99,6 +100,9 @@ pub struct Done {
     pub start: Duration,
     /// The run itself, including the display list built at each `\shipout`.
     pub run: Duration,
+    /// The source positions behind the pages' span ids, when the engine records them;
+    /// relative paths are relative to the job's `dir`.
+    pub spans: Option<SpanTable>,
 }
 
 /// A handle on the engine thread.
@@ -223,6 +227,7 @@ impl Worker {
             format_load,
             start: Duration::ZERO,
             run: Duration::ZERO,
+            spans: None,
         };
         let format = match &self.formats[&job.format] {
             Loaded::Ready(format) => format,

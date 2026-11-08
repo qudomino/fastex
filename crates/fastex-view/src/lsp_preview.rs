@@ -14,6 +14,7 @@ use tokio::sync::watch;
 use crate::engine::{Engine, Format, Output, RunResult, detect_format_in};
 use crate::engine_builder::{Done, FastexEngine, Job, Outcome};
 use crate::server::{self, Pages, Report, Snapshot};
+use crate::sourcemap::SourceMap;
 
 /// Which engine builds the preview.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
@@ -158,8 +159,8 @@ impl PreviewBuilder {
         }
     }
 
-    fn publish(&mut self, snapshot: Snapshot) -> String {
-        let snapshot = Arc::new(snapshot);
+    fn publish(&mut self, snapshot: Snapshot, project: &Project) -> String {
+        let snapshot = Arc::new(snapshot.with_document(&project.main));
         let summary = snapshot.summary();
         self.current = snapshot.clone();
         let _ = self.publish.send(snapshot);
@@ -183,7 +184,7 @@ impl PreviewBuilder {
             .to_string_lossy()
             .into_owned();
         let job = Job {
-            dir,
+            dir: dir.clone(),
             main,
             buffers: project
                 .buffers
@@ -222,11 +223,14 @@ impl PreviewBuilder {
             warnings: done.warnings,
             log: done.log,
             success,
+            source_map: done.spans.as_ref().map(|spans| {
+                SourceMap::from_spans(&done.pages, spans, &self.pages.store, &dir, |path| path)
+            }),
         };
         let snapshot = self
             .pages
             .snapshot_of_pages(&done.pages, report, &self.current);
-        let summary = self.publish(snapshot);
+        let summary = self.publish(snapshot, project);
         Attempt::Published(format!(
             "{summary}; {format_part}, engine start {}",
             millis(done.start)
@@ -250,7 +254,7 @@ impl PreviewBuilder {
             run
         });
         let snapshot = self.pages.snapshot(run, &self.current);
-        let mut summary = self.publish(snapshot);
+        let mut summary = self.publish(snapshot, project);
         if !overlay.outside.is_empty() {
             summary.push_str(&format!(
                 "; {} open buffers lie outside {} and are not seen by TeX",
