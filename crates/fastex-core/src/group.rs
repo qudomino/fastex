@@ -16,6 +16,22 @@ pub enum SaveEntry {
     Restore { loc: Loc, old: Value, level: Level },
     InsertToken(Token),
     Int(i32),
+    /// e-TeX's `restore_sa`: the sparse-register saves of an enclosing level, put
+    /// aside when the first sparse register is saved at a deeper one.
+    RestoreSa { chain: Vec<SparseSave>, level: Level },
+}
+
+/// A saved value of a register above 255, which e-TeX keeps in a sparse array and
+/// saves on a chain of its own rather than on the save stack.
+#[derive(Clone)]
+pub struct SparseSave {
+    loc: Loc,
+    old: Value,
+    level: Level,
+}
+
+fn is_sparse(loc: Loc) -> bool {
+    matches!(loc, Loc::Count(n) | Loc::Dimen(n) | Loc::Skip(n) | Loc::MuSkip(n) | Loc::Toks(n) | Loc::Box(n) if n > 255)
 }
 
 impl SaveEntry {
@@ -27,14 +43,24 @@ impl SaveEntry {
             SaveEntry::Restore { loc, old, level } => (loc.key(), old.hash64() ^ ((*level as u64) << 48)),
             SaveEntry::InsertToken(t) => (2, t.0 as u64),
             SaveEntry::Int(v) => (3, *v as u32 as u64),
+            SaveEntry::RestoreSa { chain, level } => (4, chain_hash(chain).0 ^ ((*level as u64) << 48)),
         };
         h3(depth as u64, a, b)
     }
 }
 
+fn chain_hash(chain: &[SparseSave]) -> H128 {
+    chain
+        .iter()
+        .enumerate()
+        .fold(H128::default(), |h, (i, s)| h ^ h3(i as u64, s.loc.key(), s.old.hash64() ^ ((s.level as u64) << 48)))
+}
+
 #[derive(Default, Clone)]
 pub struct SaveStack {
     entries: Vec<SaveEntry>,
+    sa_chain: Vec<SparseSave>,
+    sa_level: Level,
 }
 
 impl SaveStack {
@@ -63,7 +89,21 @@ impl SaveStack {
         if cfg!(feature = "no-journal") {
             return H128::default();
         }
-        self.entries.iter().enumerate().fold(H128::default(), |h, (depth, e)| h ^ e.hash(depth))
+        let sparse = h3(5, chain_hash(&self.sa_chain).0, self.sa_level as u64);
+        self.entries.iter().enumerate().fold(sparse, |h, (depth, e)| h ^ e.hash(depth))
+    }
+
+    fn save_old(&mut self, cur_level: Level, loc: Loc, old: Value, level: Level) {
+        if !is_sparse(loc) {
+            self.push(SaveEntry::Restore { loc, old, level });
+            return;
+        }
+        if cur_level != self.sa_level {
+            let chain = std::mem::take(&mut self.sa_chain);
+            self.push(SaveEntry::RestoreSa { chain, level: self.sa_level });
+            self.sa_level = cur_level;
+        }
+        self.sa_chain.push(SparseSave { loc, old, level });
     }
 }
 
@@ -273,7 +313,7 @@ impl Engine {
         self.assign_trace(loc, "changing");
         if level != self.cur_level && self.cur_level > LEVEL_ONE {
             let (old, old_level) = self.st.read_value(loc);
-            self.save.push(SaveEntry::Restore { loc, old, level: old_level });
+            self.save.save_old(self.cur_level, loc, old, old_level);
         }
         let cur_level = self.cur_level;
         self.st.write(loc, v, cur_level);
@@ -314,21 +354,28 @@ impl Engine {
                 }
                 SaveEntry::InsertToken(t) => after.push(t),
                 SaveEntry::Int(_) => {}
-                SaveEntry::Restore { loc, old, level } => {
-                    let tracing = self.int_par(codes::TRACING_RESTORES_CODE) > 0;
-                    let (_, cur_level) = self.st.read_value(loc);
-                    if cur_level == LEVEL_ONE {
-                        if tracing {
-                            self.restore_trace(loc, "retaining");
-                        }
-                    } else {
-                        self.st.write_value(loc, old, level);
-                        if tracing {
-                            self.restore_trace(loc, "restoring");
-                        }
+                SaveEntry::Restore { loc, old, level } => self.restore_saved(loc, old, level),
+                SaveEntry::RestoreSa { chain, level } => {
+                    let restored = std::mem::replace(&mut self.save.sa_chain, chain);
+                    self.save.sa_level = level;
+                    for s in restored.into_iter().rev() {
+                        self.restore_saved(s.loc, s.old, s.level);
                     }
                 }
             }
+        }
+    }
+
+    fn restore_saved(&mut self, loc: Loc, old: Value, level: Level) {
+        let (_, cur_level) = self.st.read_value(loc);
+        let what = if cur_level == LEVEL_ONE {
+            "retaining"
+        } else {
+            self.st.write_value(loc, old, level);
+            "restoring"
+        };
+        if self.int_par(codes::TRACING_RESTORES_CODE) > 0 {
+            self.restore_trace(loc, what);
         }
     }
 
