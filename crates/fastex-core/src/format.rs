@@ -1,13 +1,10 @@
 //! Formats kept in memory: what `\dump` would write to a `.fmt` file, loaded into
 //! fresh engines the way `pdftex -fmt` loads one.
 
-use crate::cmd::Cmd;
-use crate::codes;
 use crate::cs::Interner;
 use crate::engine::{Engine, Interaction, Stop};
 use crate::font::Font;
-use crate::input::{FileSystem, InputLevel, LineState};
-use crate::print::Selector;
+use crate::input::FileSystem;
 use crate::state::State;
 use crate::trie::Hyphenation;
 
@@ -51,22 +48,8 @@ impl Engine {
     /// Runs `first_line` as `pdftex -ini` does when it makes a format, and keeps what
     /// `\dump` would store. The job is then closed, so its log is complete.
     pub fn dump_format(&mut self, first_line: &str) -> Result<Format, DumpError> {
-        let first_line = first_line.trim_end_matches([' ', '\t']);
-        if let InputLevel::File(f) = &mut self.cur {
-            f.buf = first_line.chars().map(|c| c as u32).collect();
-            f.state = LineState::NewLine;
-            let elc = self.st.eqtb.int(codes::END_LINE_CHAR_CODE);
-            Self::firm_up_line(f, elc, !(0..=255).contains(&elc));
-        }
-        self.first_line = first_line.to_string();
-        self.out.selector =
-            if self.interaction == Interaction::Batch { Selector::NO_PRINT } else { Selector::TERM_ONLY };
-        let starts_with_escape =
-            first_line.chars().next().is_some_and(|c| self.st.eqtb.cat(c as u32) == Cmd::ESCAPE.0 as i32);
         let ran = (|| {
-            if !first_line.is_empty() && !starts_with_escape {
-                self.start_input()?;
-            }
+            self.begin_run(first_line)?;
             self.main_control()?;
             let dumping = self.cur_chr == 1;
             self.final_cleanup()?;
@@ -104,6 +87,7 @@ impl Engine {
         e.hyphenation = format.hyphenation.clone();
         e.interaction = format.interaction;
         e.out.printable = format.printable;
+        e.ini = false;
         e.fix_date_and_time();
         e
     }

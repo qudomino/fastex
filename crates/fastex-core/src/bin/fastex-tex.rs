@@ -1,6 +1,8 @@
 use fastex_core::engine::{Engine, Interaction};
 use fastex_core::input::FileSystem;
-use std::io::Write;
+use fastex_core::print::MAX_ERROR_LINE;
+use fastex_core::terminal::{Terminal, requested_format};
+use std::io::{Read, Write};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -25,17 +27,37 @@ fn main() -> ExitCode {
             _ => words.push(arg),
         }
     }
-    if words.is_empty() {
-        eprintln!(
-            "usage: fastex-tex [-ini] [-no-journal] [-interaction=MODE] [-translate-file=TCX] FILE-OR-FIRST-LINE"
-        );
-        return ExitCode::from(2);
-    }
-    let first_line = words.join(" ");
     let cwd = std::env::current_dir().expect("the current directory is readable");
     let mut engine = Engine::new(FileSystem::new(&cwd));
     engine.interaction = interaction;
     engine.st.journaling = journaling;
+    for (var, field) in [
+        ("error_line", &mut engine.out.error_line),
+        ("half_error_line", &mut engine.out.half_error_line),
+        ("max_print_line", &mut engine.out.max_print_line),
+    ] {
+        if let Some(v) = std::env::var(var).ok().and_then(|v| v.trim().parse::<usize>().ok()) {
+            *field = v;
+        }
+    }
+    engine.out.error_line = engine.out.error_line.clamp(45, MAX_ERROR_LINE - 1);
+    engine.out.half_error_line = engine.out.half_error_line.clamp(30, engine.out.error_line - 15);
+    engine.out.max_print_line = engine.out.max_print_line.max(60);
+    let first_line = if words.is_empty() {
+        let mut input = Vec::new();
+        std::io::stdin().read_to_end(&mut input).ok();
+        let line = Terminal::new(&input).first_line(&mut engine.out.term);
+        match line {
+            Some(line) => line,
+            None => return ExitCode::from(1),
+        }
+    } else {
+        words.join(" ")
+    };
+    if let Some(name) = requested_format(&first_line) {
+        eprintln!("fastex-tex: formats live only in memory, so `&{name}' cannot be loaded");
+        return ExitCode::from(2);
+    }
     if let Some(name) = translate_file {
         if let Err(e) = engine.read_tcx_file(&name) {
             eprintln!("fastex-tex: {e}");

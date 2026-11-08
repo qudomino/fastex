@@ -339,6 +339,7 @@ impl Engine {
             write_loc,
             read_files,
             first_line,
+            ini: _,
             start_time,
             random_seed,
             mode: _,

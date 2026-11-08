@@ -121,6 +121,7 @@ pub struct Engine {
     pub write_loc: CsId,
     pub read_files: Vec<Option<ReadFile>>,
     pub first_line: String,
+    pub ini: bool,
     pub start_time: std::time::Instant,
     pub random_seed: i32,
 
@@ -242,6 +243,7 @@ impl Engine {
             write_loc: CsId(0),
             read_files: (0..17).map(|_| None).collect(),
             first_line: String::new(),
+            ini: true,
             start_time: std::time::Instant::now(),
             random_seed: 0,
             mode: crate::codes::VMODE as i32,

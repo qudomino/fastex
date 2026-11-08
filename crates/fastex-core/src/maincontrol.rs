@@ -1367,14 +1367,27 @@ impl Engine {
         r.map(|()| RunState::Finished).or_else(|s| if s == Stop::End { Ok(RunState::Finished) } else { Err(s) })
     }
 
-    fn begin_run(&mut self, first_line: &str) -> R<()> {
+    pub(crate) fn begin_run(&mut self, first_line: &str) -> R<()> {
         use crate::input::InputLevel;
         let first_line = first_line.trim_end_matches([' ', '\t']);
+        let chars: Vec<u32> = first_line.chars().map(|c| c as u32).collect();
+        let mut loc = chars.iter().take_while(|&&c| c == b' ' as u32).count();
+        if chars.get(loc) == Some(&(b'&' as u32)) {
+            loc += chars[loc..].iter().take_while(|&&c| c != b' ' as u32).count();
+            loc += chars[loc..].iter().take_while(|&&c| c == b' ' as u32).count();
+        }
+        if self.ini && chars.get(loc) == Some(&(b'*' as u32)) {
+            loc += 1;
+        }
+        self.out.term.extend_from_slice(b"entering extended mode\n");
+        let starts_with_escape = chars.get(loc).is_some_and(|&c| self.st.eqtb.cat(c) == Cmd::ESCAPE.0 as i32);
+        let has_more = loc < chars.len();
         if let InputLevel::File(f) = &mut self.cur {
-            f.buf = first_line.chars().map(|c| c as u32).collect();
+            f.buf = chars;
             f.state = crate::input::LineState::NewLine;
             let elc = self.st.eqtb.int(codes::END_LINE_CHAR_CODE);
             Self::firm_up_line(f, elc, !(0..=255).contains(&elc));
+            f.loc = loc;
         }
         self.first_line = first_line.to_string();
         self.out.selector = if self.interaction == Interaction::Batch {
@@ -1382,11 +1395,7 @@ impl Engine {
         } else {
             Selector::TERM_ONLY
         };
-        let starts_with_escape = first_line
-            .chars()
-            .next()
-            .is_some_and(|c| self.st.eqtb.cat(c as u32) == Cmd::ESCAPE.0 as i32);
-        if !first_line.is_empty() && !starts_with_escape {
+        if has_more && !starts_with_escape {
             self.start_input()?;
         }
         Ok(())

@@ -44,6 +44,7 @@ pub mod scan;
 pub mod shipout;
 pub mod state;
 pub mod stats;
+pub mod terminal;
 pub mod tfm;
 pub mod token;
 pub mod tounicode;
