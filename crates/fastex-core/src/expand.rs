@@ -56,6 +56,7 @@ impl Engine {
                 self.cur_tok = Token::cs(self.frozen(Frozen::EndV));
                 return self.back_input();
             }
+            crate::stats::bump(crate::stats::Counter::PrimitiveExpansion);
             if self.int_par(codes::TRACING_COMMANDS_CODE) > 1 {
                 self.show_cur_cmd_chr();
             }
@@ -268,6 +269,7 @@ impl Engine {
     }
 
     pub fn macro_call(&mut self) -> R<()> {
+        crate::stats::bump(crate::stats::Counter::MacroCall);
         let save_scanner_status = self.scanner_status;
         let save_warning_index = self.warning_index;
         let cs = self.cur_cs.expect("macros are reached through a control sequence");

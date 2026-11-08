@@ -2,6 +2,7 @@ use crate::cmd::Cmd;
 use crate::codes::{DIMEN_PARS, GLUE_PARS, INT_PARS};
 use crate::hash::{H128, h2, h3};
 use crate::node::BoxRef;
+use crate::stats::{Counter, bump};
 use crate::token::{CsId, Macro, TokList};
 use rustc_hash::FxHasher;
 use std::hash::{Hash, Hasher};
@@ -762,6 +763,7 @@ impl State {
     where
         Slots: Slot<T>,
     {
+        bump(Counter::Assignment);
         if cfg!(feature = "no-journal") || !self.journaling {
             let c = <Slots as Slot<T>>::cell(&mut self.eqtb, loc);
             c.v = v;
@@ -779,6 +781,7 @@ impl State {
         c.epoch = epoch;
         self.hash ^= old_t ^ new_t;
         if first {
+            bump(Counter::JournalPush);
             self.journal.push(JournalEntry { loc, old: old.wrap(), level: old_level });
         }
     }

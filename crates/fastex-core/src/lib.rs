@@ -25,6 +25,7 @@ pub mod primitives;
 pub mod print;
 pub mod scan;
 pub mod state;
+pub mod stats;
 pub mod tfm;
 pub mod token;
 pub mod trie;

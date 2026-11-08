@@ -33,6 +33,10 @@ fn main() -> ExitCode {
     engine.interaction = interaction;
     engine.st.journaling = journaling;
     let result = engine.run(&first_line);
+    if fastex_core::stats::enabled() {
+        let counts: Vec<String> = fastex_core::stats::snapshot().iter().map(|(name, n)| format!("{name}={n}")).collect();
+        eprintln!("fastex-stats {}", counts.join(" "));
+    }
     std::io::stdout().write_all(&engine.out.term).ok();
     if let Some(log) = &engine.log_name {
         std::fs::write(cwd.join(log), &engine.out.log).ok();

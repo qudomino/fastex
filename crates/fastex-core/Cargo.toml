@@ -6,6 +6,7 @@ license.workspace = true
 
 [features]
 no-journal = []
+stats = []
 
 [dependencies]
 fastex-kpse.workspace = true

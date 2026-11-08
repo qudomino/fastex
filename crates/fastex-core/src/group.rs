@@ -40,6 +40,7 @@ pub struct SaveStack {
 
 impl SaveStack {
     pub fn push(&mut self, e: SaveEntry) {
+        crate::stats::bump(crate::stats::Counter::SavePush);
         if !cfg!(feature = "no-journal") {
             self.hash ^= e.hash(self.entries.len());
         }

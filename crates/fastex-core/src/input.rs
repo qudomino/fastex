@@ -431,6 +431,7 @@ impl Engine {
     }
 
     pub fn get_next(&mut self) -> R<()> {
+        crate::stats::bump(crate::stats::Counter::GetNext);
         'restart: loop {
             self.cur_cs = None;
             match &mut self.cur {
