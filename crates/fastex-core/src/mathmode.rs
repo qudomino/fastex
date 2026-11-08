@@ -390,7 +390,7 @@ impl Engine {
                     return self.report_illegal_case();
                 }
                 if self.cur_group == codes::MATH_SHIFT_GROUP {
-                    self.not_yet("alignments (\\halign in displays)")
+                    self.init_align()
                 } else {
                     self.off_save()
                 }
@@ -732,7 +732,7 @@ impl Engine {
         Ok(())
     }
 
-    fn flush_math(&mut self) {
+    pub(crate) fn flush_math(&mut self) {
         self.cur_list.clear();
         self.lists.math.incompleat_noad = None;
     }
@@ -768,7 +768,7 @@ impl Engine {
         Ok(false)
     }
 
-    fn check_that_another_dollar_follows(&mut self) -> R<()> {
+    pub(crate) fn check_that_another_dollar_follows(&mut self) -> R<()> {
         self.get_x_token()?;
         if self.cur_cmd != Cmd::MATH_SHIFT {
             self.print_err("Display math should end with $$");
@@ -928,7 +928,7 @@ impl Engine {
         self.resume_after_display()
     }
 
-    fn resume_after_display(&mut self) -> R<()> {
+    pub(crate) fn resume_after_display(&mut self) -> R<()> {
         if self.cur_group != codes::MATH_SHIFT_GROUP {
             return Err(self.confusion("display"));
         }

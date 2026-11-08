@@ -917,10 +917,6 @@ impl Engine {
     }
 
 
-    pub fn insert_v_template(&mut self) -> R<()> {
-        Err(self.confusion("alignments are not implemented yet"))
-    }
-
     pub fn show_context(&mut self) {
         let depth = self.input_stack.len();
         let mut nn: i32 = -1;

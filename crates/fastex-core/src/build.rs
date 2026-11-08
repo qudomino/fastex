@@ -125,9 +125,9 @@ impl Engine {
             Cmd::OMIT => self.omit_error()?,
             Cmd::END_CS_NAME => self.cs_error()?,
             Cmd::VALIGN if h && self.cur_chr > 0 => self.append_lr_node()?,
-            Cmd::HALIGN if v => self.not_yet("alignments (\\halign)")?,
-            Cmd::VALIGN if h => self.not_yet("alignments (\\valign)")?,
-            Cmd::ENDV if v || h => self.not_yet("alignments")?,
+            Cmd::HALIGN if v => self.init_align()?,
+            Cmd::VALIGN if h => self.init_align()?,
+            Cmd::ENDV if v || h => self.do_endv()?,
             Cmd::VMOVE | Cmd::HMOVE | Cmd::LAST_ITEM | Cmd::VADJUST | Cmd::ITAL_CORR | Cmd::MAC_PARAM => {
                 self.report_illegal_case()?
             }
@@ -261,7 +261,7 @@ impl Engine {
             codes::VCENTER_GROUP => self.finish_vcenter(),
             codes::MATH_CHOICE_GROUP => self.build_choices(),
             codes::MATH_GROUP => self.finish_math_group(),
-            codes::NO_ALIGN_GROUP => Err(self.confusion("rightbrace")),
+            codes::NO_ALIGN_GROUP => self.end_no_align_group(),
             _ => Err(self.confusion("rightbrace")),
         }
     }
@@ -514,7 +514,7 @@ impl Engine {
         Ok(())
     }
 
-    fn do_assignments(&mut self) -> R<()> {
+    pub(crate) fn do_assignments(&mut self) -> R<()> {
         loop {
             self.get_nonblank_nonrelax_noncall()?;
             if self.cur_cmd <= Cmd::MAX_NON_PREFIXED_COMMAND {

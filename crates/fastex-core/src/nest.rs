@@ -48,6 +48,7 @@ pub struct Lists {
     pub lr_save: Vec<u8>,
     pub breaker: Box<crate::linebreak::Breaker>,
     pub math: crate::math::MathAux,
+    pub align: crate::align::Alignments,
 }
 
 #[derive(Clone, Debug)]
