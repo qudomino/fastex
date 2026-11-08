@@ -1028,8 +1028,9 @@ impl Engine {
             };
             self.ins_list(ins)?;
             self.print_raw(" of ");
-            if let Some(w) = self.warning_index {
-                self.sprint_cs(w);
+            match self.warning_index {
+                Some(w) => self.sprint_cs(w),
+                None => self.print_raw("???"),
             }
             self.help(&[
                 "I suspect you have forgotten a `}', causing me",
