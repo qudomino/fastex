@@ -178,6 +178,8 @@ pub enum PathCommand {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Outline {
     pub commands: Vec<PathCommand>,
+    /// Horizontal advance in glyph-space units, as the font program declares it.
+    pub advance: f32,
 }
 
 impl Outline {
@@ -279,6 +281,7 @@ mod tests {
                 PathCommand::CurveTo(1.0, 2.0, 3.0, 4.0, 5.0, 6.0),
                 PathCommand::Close,
             ],
+            ..Outline::default()
         };
         assert_eq!(outline.to_svg_path(), "M0 0L10.5 0C1 2 3 4 5 6Z");
     }

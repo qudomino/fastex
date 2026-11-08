@@ -135,3 +135,17 @@ fn store_applies_slant() {
         face.matrix
     );
 }
+
+#[test]
+fn outlines_carry_the_declared_advance() {
+    let cmr10 = load("cmr10.pfb");
+    let a = cmr10.glyph_by_name("a").unwrap();
+    assert_eq!(cmr10.outline(a).unwrap().advance, 500.0);
+    let accented = load("lmr10.pfb");
+    let eacute = accented.glyph_by_name("eacute").unwrap();
+    let e = accented.glyph_by_name("e").unwrap();
+    assert_eq!(
+        accented.outline(eacute).unwrap().advance,
+        accented.outline(e).unwrap().advance
+    );
+}

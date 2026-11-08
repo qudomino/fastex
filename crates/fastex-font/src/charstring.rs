@@ -36,6 +36,7 @@ pub fn interpret(font: &Type1Font, glyph: u32) -> Result<Outline, CharstringErro
     machine.finish_contour();
     Ok(Outline {
         commands: machine.commands,
+        advance: machine.advance.unwrap_or(0.0) as f32,
     })
 }
 
@@ -47,6 +48,7 @@ struct Machine<'a> {
     y: f64,
     origin: (f64, f64),
     sbx: f64,
+    advance: Option<f64>,
     commands: Vec<PathCommand>,
     contour_open: bool,
     pending_move: Option<(f64, f64)>,
@@ -84,6 +86,7 @@ impl<'a> Machine<'a> {
             y: 0.0,
             origin: (0.0, 0.0),
             sbx: 0.0,
+            advance: None,
             commands: Vec::new(),
             contour_open: false,
             pending_move: None,
@@ -251,14 +254,16 @@ impl<'a> Machine<'a> {
         }
         match op {
             13 => {
-                let [sbx, _wx] = self.args("hsbw")?;
+                let [sbx, wx] = self.args("hsbw")?;
                 self.sbx = sbx;
+                self.advance.get_or_insert(wx);
                 self.x = self.origin.0 + sbx;
                 self.y = self.origin.1;
             }
             1207 => {
-                let [sbx, sby, _wx, _wy] = self.args("sbw")?;
+                let [sbx, sby, wx, _wy] = self.args("sbw")?;
                 self.sbx = sbx;
+                self.advance.get_or_insert(wx);
                 self.x = self.origin.0 + sbx;
                 self.y = self.origin.1 + sby;
             }
