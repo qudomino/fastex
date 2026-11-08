@@ -23,7 +23,7 @@ use notify::{RecursiveMode, Watcher};
 use serde_json::json;
 use tokio::sync::watch;
 
-use crate::engine::{Engine, Format, Output};
+use crate::engine::{Engine, Format, Output, RunResult};
 
 const CLIENT_HTML: &str = include_str!("client.html");
 
@@ -35,7 +35,7 @@ struct PageEntry {
 }
 
 #[derive(Default)]
-struct Snapshot {
+pub struct Snapshot {
     generation: u64,
     ok: bool,
     errors: Vec<String>,
@@ -49,6 +49,16 @@ struct Snapshot {
 }
 
 impl Snapshot {
+    pub fn summary(&self) -> String {
+        format!(
+            "{} pages, TeX {} ms, display list {} ms, {} TeX errors",
+            self.pages.len(),
+            self.tex_ms,
+            self.convert_ms,
+            self.errors.len()
+        )
+    }
+
     fn keep_pages_of(&mut self, previous: &Snapshot) {
         self.pages = previous.pages.clone();
         self.fonts = previous.fonts.clone();
@@ -106,15 +116,22 @@ fn page_message(page: &Page, hash: u64) -> String {
     )
 }
 
-struct Builder {
-    engine: Engine,
+/// Turns finished TeX runs into snapshots, reusing pages, fonts and glyph outlines
+/// already prepared for earlier snapshots.
+#[derive(Default)]
+pub struct Pages {
     store: FontStore,
     converter: Converter,
     path_cache: HashMap<(FaceId, GlyphId), Arc<str>>,
     page_cache: HashMap<u64, Arc<PageEntry>>,
+    generation: u64,
+}
+
+struct Builder {
+    engine: Engine,
+    pages: Pages,
     inputs: HashSet<PathBuf>,
     fingerprints: HashMap<PathBuf, Fingerprint>,
-    generation: u64,
 }
 
 type Fingerprint = Option<(std::time::SystemTime, u64)>;
@@ -126,8 +143,6 @@ fn fingerprint(path: &Path) -> Fingerprint {
 
 impl Builder {
     fn build(&mut self, previous: &Snapshot) -> Snapshot {
-        self.generation += 1;
-        let started = Instant::now();
         let watched_dir = self
             .engine
             .source
@@ -141,11 +156,24 @@ impl Builder {
             .filter(|p| p.starts_with(&watched_dir))
             .map(|p| (p.clone(), fingerprint(p)))
             .collect();
+        let run = self.engine.run(Output::Dvi);
+        if let Ok(run) = &run
+            && !run.inputs.is_empty()
+        {
+            self.inputs = run.inputs.iter().cloned().collect();
+        }
+        self.pages.snapshot(run, previous)
+    }
+}
+
+impl Pages {
+    pub fn snapshot(&mut self, run: Result<RunResult>, previous: &Snapshot) -> Snapshot {
+        self.generation += 1;
         let mut snapshot = Snapshot {
             generation: self.generation,
             ..Snapshot::default()
         };
-        let run = match self.engine.run(Output::Dvi) {
+        let run = match run {
             Ok(run) => run,
             Err(error) => {
                 snapshot.errors = vec![format!("{error:#}")];
@@ -156,9 +184,6 @@ impl Builder {
         snapshot.tex_ms = millis(run.elapsed);
         snapshot.errors = run.errors.clone();
         snapshot.log_tail = run.log_tail.clone();
-        if !run.inputs.is_empty() {
-            self.inputs = run.inputs.iter().cloned().collect();
-        }
         let Some(dvi) = run.output else {
             snapshot
                 .errors
@@ -226,12 +251,11 @@ impl Builder {
         self.page_cache = page_cache;
         snapshot.convert_ms = millis(convert_started.elapsed());
         eprintln!(
-            "fastex: build {} — {} pages, TeX {:.0} ms, DVI→display list {:.1} ms, total {:.0} ms{}",
+            "fastex: build {} — {} pages, TeX {:.0} ms, DVI→display list {:.1} ms{}",
             snapshot.generation,
             snapshot.pages.len(),
             snapshot.tex_ms,
             snapshot.convert_ms,
-            millis(started.elapsed()),
             if snapshot.errors.is_empty() {
                 String::new()
             } else {
@@ -240,7 +264,9 @@ impl Builder {
         );
         snapshot
     }
+}
 
+impl Builder {
     fn is_relevant(&self, path: &Path) -> bool {
         if path.starts_with(&self.engine.out_dir) {
             return false;
@@ -417,29 +443,39 @@ pub fn run(source: &Path, format: Option<Format>, port: u16, out_dir: PathBuf) -
     let (publish, snapshots) = watch::channel(Arc::new(Snapshot::default()));
     let builder = Builder {
         engine,
-        store: FontStore::new(),
-        converter: Converter::new(),
-        path_cache: HashMap::new(),
-        page_cache: HashMap::new(),
+        pages: Pages::default(),
         inputs: HashSet::new(),
         fingerprints: HashMap::new(),
-        generation: 0,
     };
     std::thread::spawn(move || build_loop(builder, change_rx, publish));
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(async move {
-        let app = Router::new()
-            .route("/", get(index))
-            .route("/ws", get(websocket))
-            .route("/status", get(status))
-            .with_state(snapshots);
-        let address = SocketAddr::from(([127, 0, 0, 1], port));
-        let listener = tokio::net::TcpListener::bind(address)
-            .await
-            .with_context(|| format!("cannot listen on {address}"))?;
+        let listener = bind(port).await?;
         eprintln!("fastex: serving http://{}", listener.local_addr()?);
-        axum::serve(listener, app).await?;
+        serve(listener, snapshots).await?;
         drop(watcher);
         Ok(())
     })
+}
+
+pub async fn bind(port: u16) -> Result<tokio::net::TcpListener> {
+    let address = SocketAddr::from(([127, 0, 0, 1], port));
+    tokio::net::TcpListener::bind(address)
+        .await
+        .with_context(|| format!("cannot listen on {address}"))
+}
+
+/// Serves the viewer page and pushes every snapshot published on `snapshots` to
+/// connected clients.
+pub async fn serve(
+    listener: tokio::net::TcpListener,
+    snapshots: watch::Receiver<Arc<Snapshot>>,
+) -> Result<()> {
+    let app = Router::new()
+        .route("/", get(index))
+        .route("/ws", get(websocket))
+        .route("/status", get(status))
+        .with_state(snapshots);
+    axum::serve(listener, app).await?;
+    Ok(())
 }
