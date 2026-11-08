@@ -462,7 +462,7 @@ impl Engine {
             Whatsit::Open { stream, name } => {
                 self.print_write_whatsit("openout", *stream);
                 self.print_char(b'=' as u32);
-                self.print_file_name(name);
+                self.print_file_name(name, "");
             }
             Whatsit::Write { stream, toks } => {
                 self.print_write_whatsit("write", *stream);
@@ -487,21 +487,6 @@ impl Engine {
                 self.print_int(*rhm);
                 self.print_char(b')' as u32);
             }
-        }
-    }
-
-    pub fn print_file_name(&mut self, name: &str) {
-        let quote = name.contains(' ');
-        if quote {
-            self.print_char(b'"' as u32);
-        }
-        for c in name.chars() {
-            if c != '"' {
-                self.print(c as u32);
-            }
-        }
-        if quote {
-            self.print_char(b'"' as u32);
         }
     }
 

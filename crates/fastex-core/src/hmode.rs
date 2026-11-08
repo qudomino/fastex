@@ -323,7 +323,7 @@ impl Engine {
                     Label::Lig
                 }
                 Label::Lig => {
-                    let start = self.font_metrics(f).lig_kern_start(s.main_i);
+                    let start = TypesetMetrics::lig_kern_start(self.font_metrics(f), s.main_i);
                     match start {
                         Some(k) if s.cur_r != NON_CHAR => {
                             s.main_k = k;

@@ -1,5 +1,6 @@
 use crate::engine::Engine;
 use crate::font::{CharInfo, Font};
+use crate::tfm::LigKern;
 use crate::state::Glue;
 
 pub const NON_CHAR: u32 = 256;
@@ -29,28 +30,29 @@ impl TypesetMetrics for Font {
         self.char_info(c).copied()
     }
 
-    fn lig_kern_start(&self, _c: u32) -> Option<usize> {
-        None
+    fn lig_kern_start(&self, c: u32) -> Option<usize> {
+        self.char_info(c).and_then(|i| Font::lig_kern_start(self, i))
     }
 
     fn lig_kern_step(&self, k: usize) -> LigKernStep {
-        panic!("font {} has no ligature/kern program, so instruction {k} cannot be read", self.name)
+        let s = self.lig_kern[k];
+        LigKernStep { skip: s.skip, next: s.next, op: s.op, rem: s.remainder }
     }
 
-    fn lig_kern_kern(&self, _step: LigKernStep) -> i32 {
-        0
+    fn lig_kern_kern(&self, step: LigKernStep) -> i32 {
+        self.char_kern(&LigKern { skip: step.skip, next: step.next, op: step.op, remainder: step.rem })
     }
 
     fn bchar_label(&self) -> Option<usize> {
-        None
+        self.bchar_label
     }
 
     fn bchar(&self) -> u32 {
-        NON_CHAR
+        self.bchar
     }
 
     fn false_bchar(&self) -> u32 {
-        NON_CHAR
+        self.false_bchar
     }
 }
 
@@ -69,7 +71,7 @@ impl Engine {
     }
 
     pub fn font_hyphen_char(&self, f: u32) -> i32 {
-        self.fonts[f as usize].hyphen_char
+        self.hyphen_char(f as usize)
     }
 
     pub fn font_file_name(&self, f: u32) -> String {
@@ -77,7 +79,7 @@ impl Engine {
     }
 
     pub fn font_identifier_text(&self, f: u32) -> String {
-        self.fonts[f as usize].id_text.clone()
+        self.font_id_text(f as usize).to_string()
     }
 
     pub fn font_sizes(&self, f: u32) -> (i32, i32) {

@@ -334,7 +334,7 @@ impl Engine {
         Ok(())
     }
 
-    fn print_file_name(&mut self, name: &str, area: &str) {
+    pub fn print_file_name(&mut self, name: &str, area: &str) {
         let quote = name.contains(' ') || area.contains(' ');
         if quote {
             self.print_char(b'"' as u32);
