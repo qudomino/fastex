@@ -54,3 +54,27 @@ fn display_pages_from_the_engine_equal_the_conversion_of_its_dvi() {
     assert!(converted.stats.color_specials > 0);
     assert!(engine.display_warnings().iter().all(|w| !w.contains("could not be displayed")));
 }
+
+#[test]
+fn pages_painted_in_pdf_mode_carry_the_spans_of_dvi_mode() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("display").join("pdf-spans");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("generated.tex"), DOCUMENT).unwrap();
+    let spans_of = |first_line: &str| {
+        let mut engine = Engine::new(FileSystem::new(&dir));
+        engine.interaction = Interaction::Nonstop;
+        engine.enable_display(FontStore::new());
+        let _ = engine.run(first_line);
+        let table = engine.span_table();
+        let pages: Vec<Vec<(u32, Option<u32>)>> = engine
+            .shipped_pages()
+            .iter()
+            .map(|p| p.items.iter().filter_map(|i| table.get(i.span?)).map(|s| (s.line, s.column)).collect())
+            .collect();
+        pages
+    };
+    let dvi = spans_of("generated.tex");
+    let pdf = spans_of("\\pdfoutput=1 \\input generated");
+    assert!(dvi.len() > 1 && dvi.iter().all(|p| !p.is_empty()), "every DVI page has spans");
+    assert_eq!(pdf, dvi, "PDF mode gives the items it paints the spans DVI mode does");
+}
