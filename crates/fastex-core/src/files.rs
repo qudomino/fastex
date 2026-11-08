@@ -124,7 +124,7 @@ impl Engine {
             self.print_nl("\\openout");
             self.print_int(j as i32);
             self.print_raw(" = `");
-            self.slow_print(&file);
+            self.print_file_name(&file, "");
             self.print_raw("'.");
             self.print_nl("");
             self.print_ln();
