@@ -1639,6 +1639,17 @@ impl Engine {
             let mut line = Vec::new();
             match &mut self.read_files[m] {
                 None => {
+                    if self.interaction > crate::engine::Interaction::Nonstop {
+                        if n < 0 {
+                            return Err(self.prompt_input(""));
+                        }
+                        self.print_ln();
+                        self.sprint_cs(r);
+                        return Err(self.prompt_input("="));
+                    }
+                    if let crate::input::InputLevel::File(f) = &mut self.cur {
+                        f.limit = -1;
+                    }
                     return Err(self.fatal_error("*** (cannot \\read from terminal in nonstop modes)"));
                 }
                 Some(rf) => {

@@ -1,7 +1,7 @@
 use crate::cmd::Cmd;
 use crate::codes;
 use crate::cs::Frozen;
-use crate::engine::{Engine, R, STACK_SIZE, ScannerStatus};
+use crate::engine::{Engine, Interaction, R, STACK_SIZE, ScannerStatus};
 use crate::print::Selector;
 use crate::state::Meaning;
 use crate::token::{CsId, TokList, Token};
@@ -781,6 +781,17 @@ impl Engine {
         }
         if self.out.selector < Selector::LOG_ONLY {
             self.open_log_file();
+        }
+        if self.interaction > Interaction::Nonstop {
+            let InputLevel::File(f) = &mut self.cur else { unreachable!() };
+            if inactive {
+                f.limit += 1;
+            }
+            if f.limit == 0 {
+                self.print_nl("(Please type a command or say `\\end')");
+            }
+            self.print_ln();
+            return Err(self.prompt_input("*"));
         }
         Err(self.fatal_error("*** (job aborted, no legal \\end found)"))
     }

@@ -629,6 +629,10 @@ impl Engine {
         }
         self.print_char(b'.' as u32);
         self.show_context();
+        if self.interaction == Interaction::ErrorStop {
+            self.print_ln();
+            return Err(self.prompt_input("? "));
+        }
         self.error_count += 1;
         if self.error_count == 100 {
             self.print_nl("(That makes 100 errors; please try again.)");
@@ -653,6 +657,14 @@ impl Engine {
         }
         self.print_ln();
         Ok(())
+    }
+
+    pub fn prompt_input(&mut self, prompt: &str) -> Stop {
+        self.print_raw(prompt);
+        if let crate::input::InputLevel::File(f) = &mut self.cur {
+            f.limit = -1;
+        }
+        self.fatal_error("End of file on the terminal!")
     }
 
     pub fn give_err_help(&mut self) {
