@@ -14,7 +14,7 @@ const model = {
   pages: new Map(),
 };
 
-const stats = { patches: [], lastDoc: null };
+const stats = { patches: [], lastDoc: null, lastSource: null, lastTargets: null };
 let slots = [];
 const slotOf = new WeakMap();
 const runOfNode = new WeakMap();
@@ -32,6 +32,7 @@ function vscodeHost() {
     saveState: state => api.setState(state),
     openLog: () => api.postMessage({ type: "openLog" }),
     copy: text => api.postMessage({ type: "copy", text }),
+    revealSource: source => api.postMessage({ type: "revealSource", ...source }),
   };
 }
 
@@ -54,6 +55,7 @@ function browserHost() {
     },
     openLog: () => window.open(new URL("log", base).href, "_blank"),
     copy: text => navigator.clipboard?.writeText(text).catch(() => {}),
+    revealSource: source => document.dispatchEvent(new CustomEvent("fastex:source", { detail: source })),
   };
 }
 
@@ -560,6 +562,7 @@ function showStatus(doc) {
   ui.root.classList.toggle("failed", failed);
   ui.status.textContent =
     `build ${doc.gen} · ${doc.pages.length} pages · ${doc.engine} ${doc.tex_ms} ms · display list ${doc.convert_ms} ms` +
+    ` · sync ${doc.sync ? "on" : "off"}` +
     (errors.length ? ` · ${errors.length} errors` : "");
   ui.status.classList.toggle("error", failed);
   ui.errors.textContent = errors.join("\n");
@@ -594,7 +597,10 @@ function reset() {
   currentDoc = null;
 }
 
+let socket = null;
 let connections = 0;
+let requestId = 0;
+const pending = new Map();
 
 function socketUrl() {
   if (config.socket) return config.socket;
@@ -606,6 +612,7 @@ function connect() {
   let waitingTimer = setTimeout(() => showWaiting(currentDoc ? "Reconnecting…" : "Waiting for the first build…"), currentDoc ? 1500 : 400);
   ws.onopen = () => {
     if (connections++ > 0) reset();
+    socket = ws;
   };
   ws.onmessage = event => {
     const msg = JSON.parse(event.data);
@@ -631,13 +638,32 @@ function connect() {
         clearTimeout(waitingTimer);
         applyDoc(msg);
         break;
+      case "inverse":
+      case "forward": {
+        const resolve = pending.get(msg.id);
+        pending.delete(msg.id);
+        resolve?.(msg);
+        break;
+      }
     }
   };
   ws.onclose = () => {
     clearTimeout(waitingTimer);
+    if (socket === ws) socket = null;
+    for (const resolve of pending.values()) resolve(null);
+    pending.clear();
     waitingTimer = setTimeout(() => showWaiting(currentDoc ? "Reconnecting…" : "Waiting for the preview server…"), currentDoc ? 1500 : 400);
     setTimeout(connect, 1000);
   };
+}
+
+function request(message) {
+  if (!socket || socket.readyState !== WebSocket.OPEN) return Promise.resolve(null);
+  const id = ++requestId;
+  return new Promise(resolve => {
+    pending.set(id, resolve);
+    socket.send(JSON.stringify({ ...message, id }));
+  });
 }
 
 function textNodesIn(range) {
@@ -735,7 +761,11 @@ function followFocus() {
   if (run && run.nextSibling !== selectionEnd) run.after(selectionEnd);
 }
 
+let press = null;
+
 pagesEl.addEventListener("mousedown", event => {
+  const selection = getSelection();
+  press = { x: event.clientX, y: event.clientY, hadSelection: !!selection && !selection.isCollapsed };
   const layer = event.target instanceof Element ? event.target.closest(".text") : null;
   if (event.button !== 0 || !layer) return;
   if (selectionEnd.parentNode !== layer) layer.appendChild(selectionEnd);
@@ -747,6 +777,69 @@ window.addEventListener("mouseup", () => ui.root.classList.remove("selecting"));
 document.addEventListener("selectionchange", () => {
   if (ui.root.classList.contains("selecting")) followFocus();
 });
+
+pagesEl.addEventListener("click", event => {
+  const start = press;
+  press = null;
+  if (!start || event.button !== 0 || event.detail !== 1 || event.shiftKey || event.altKey || start.hadSelection) return;
+  if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) return;
+  const selection = getSelection();
+  if (selection && !selection.isCollapsed) return;
+  const pageEl = event.target instanceof Element ? event.target.closest(".page") : null;
+  const slot = pageEl && slotOf.get(pageEl);
+  const page = slot && model.pages.get(slot.hash);
+  if (!page) return;
+  const box = pageEl.getBoundingClientRect();
+  const x = Math.round(((event.clientX - box.left) / box.width) * page.w);
+  const y = Math.round(((event.clientY - box.top) / box.height) * page.h);
+  inverseSearch(slot.index, x, y);
+});
+
+async function inverseSearch(page, x, y) {
+  const reply = await request({ t: "inverse", page, x, y });
+  stats.lastSource = reply?.source ?? null;
+  if (reply?.source) host.revealSource(reply.source);
+}
+
+async function forwardSearch(file, line, column) {
+  const reply = await request({ t: "forward", file, line, column: column ?? null });
+  const targets = reply?.targets ?? [];
+  stats.lastTargets = targets;
+  if (targets.length) reveal(targets);
+  return targets;
+}
+
+function reveal(targets) {
+  const page = targets[0].page;
+  const slot = slots[page];
+  const pageData = slot && model.pages.get(slot.hash);
+  if (!pageData) return;
+  for (const old of pagesEl.querySelectorAll(".mark")) old.remove();
+  const pad = 1.5 * SP_PER_PT;
+  let top = Infinity;
+  let bottom = -Infinity;
+  for (const target of targets.filter(t => t.page === page)) {
+    const mark = document.createElement("div");
+    mark.className = "mark";
+    const x = target.x - pad, y = target.y - pad, w = target.w + 2 * pad, h = target.h + 2 * pad;
+    mark.style.left = (100 * x) / pageData.w + "%";
+    mark.style.top = (100 * y) / pageData.h + "%";
+    mark.style.width = (100 * w) / pageData.w + "%";
+    mark.style.height = (100 * h) / pageData.h + "%";
+    mark.addEventListener("animationend", () => mark.remove());
+    slot.el.appendChild(mark);
+    top = Math.min(top, y);
+    bottom = Math.max(bottom, y + h);
+  }
+  const box = slot.el.getBoundingClientRect();
+  const scale = box.height / pageData.h;
+  const markTop = box.top + top * scale;
+  const markBottom = box.top + bottom * scale;
+  const margin = Math.min(80, innerHeight / 6);
+  if (markTop < margin || markBottom > innerHeight - margin) {
+    window.scrollTo({ top: scrollY + markTop - innerHeight / 3, behavior: "smooth" });
+  }
+}
 
 function positionKey() {
   return currentDoc?.document || "";
@@ -781,7 +874,8 @@ window.addEventListener("message", event => {
   const message = event.data;
   if (!message || typeof message !== "object") return;
   if (message.type === "config") setDebug(message.debug);
+  else if (message.type === "forward") forwardSearch(message.file, message.line, message.column);
 });
 
-window.fastex = { model, stats, ink, selectedText, setDebug, get slots() { return slots; } };
+window.fastex = { model, stats, ink, inverseSearch, forwardSearch, selectedText, setDebug, get slots() { return slots; } };
 connect();
