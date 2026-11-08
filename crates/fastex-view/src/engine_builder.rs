@@ -32,6 +32,16 @@ pub fn ini_file(format: Format) -> &'static str {
     }
 }
 
+/// The program name TeX Live runs each format as, which selects the kpathsea
+/// search paths (`TEXINPUTS.pdflatex` and the like) and names the program in
+/// pdfTeX warnings.
+pub fn progname(format: Format) -> &'static str {
+    match format {
+        Format::Plain => "pdftex",
+        Format::Latex => "pdflatex",
+    }
+}
+
 /// The `-translate-file` TeX Live's fmtutil.cnf gives every pdfTeX format, which
 /// makes characters 128-255 print as themselves in logs and `\write` files.
 pub const TRANSLATE_FILE: &str = "cp227.tcx";
@@ -165,7 +175,7 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
 
 fn dump(format: Format, scratch: &Path) -> Loaded {
     let ini = ini_file(format);
-    let mut engine = Tex::new(FileSystem::new(scratch));
+    let mut engine = Tex::new(FileSystem::with_progname(scratch, progname(format)));
     engine.interaction = Interaction::Nonstop;
     engine.st.journaling = false;
     if let Err(e) = engine.read_tcx_file(TRANSLATE_FILE) {
@@ -223,7 +233,7 @@ impl Worker {
         };
         let started = Instant::now();
         let main_path = job.dir.join(&job.main);
-        let mut fs = FileSystem::new(&job.dir);
+        let mut fs = FileSystem::with_progname(&job.dir, progname(job.format));
         for (name, data) in self.writes.get(&main_path).into_iter().flatten() {
             fs.add_overlay(format!("./{name}"), data.clone());
         }

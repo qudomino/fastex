@@ -14,6 +14,8 @@ use std::io::{BufRead, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
+const PROGNAME: &str = "pdflatex";
+
 fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     payload
         .downcast_ref::<&str>()
@@ -23,7 +25,7 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
 }
 
 fn make_format(scratch: &Path) -> Format {
-    let mut engine = Engine::new(FileSystem::new(scratch));
+    let mut engine = Engine::new(FileSystem::with_progname(scratch, PROGNAME));
     engine.interaction = Interaction::Nonstop;
     engine.st.journaling = false;
     engine.read_tcx_file("cp227.tcx").unwrap_or_else(|e| panic!("fmtutil's translation file: {e}"));
@@ -33,7 +35,7 @@ fn make_format(scratch: &Path) -> Format {
 }
 
 fn run_once(format: &Format, dir: &Path, main: &str) -> Result<String, String> {
-    let mut engine = Engine::from_format(format, FileSystem::new(dir));
+    let mut engine = Engine::from_format(format, FileSystem::with_progname(dir, PROGNAME));
     engine.interaction = Interaction::Nonstop;
     engine.st.write(Loc::IntPar(PDF_OUTPUT_CODE as u16), 0i32, LEVEL_ONE);
     let ran = catch_unwind(AssertUnwindSafe(|| engine.run(main)));
