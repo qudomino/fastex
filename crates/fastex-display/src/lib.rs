@@ -9,6 +9,9 @@ use std::num::NonZeroU32;
 
 use serde::Serialize;
 
+mod compose;
+pub mod runs;
+
 pub type Sp = i32;
 
 pub const SP_PER_PT: f64 = 65536.0;
