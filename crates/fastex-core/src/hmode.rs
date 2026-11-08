@@ -82,7 +82,7 @@ impl Engine {
         }
         let online = codes::TRACING_ONLINE_CODE as usize;
         let old_setting = self.st.eqtb.int_pars[online].v;
-        if lost > 1 {
+        if self.etex_ex && lost > 1 {
             self.st.eqtb.int_pars[online].v = 1;
         }
         if lost > 2 {

@@ -1,0 +1,13 @@
+%! compat
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\$=3 \catcode`\^=7
+\show\eTeXversion \show\numexpr \show\protected \show\pdfstrcmp
+\count256=1 \toksdef\t=300 \showthe\count255
+\tracingonline=1 \tracingrestores=1 \tracingassigns=1
+{\count1=0 \count1=0 \aftergroup\x \aftergroup\y \aftergroup\z}
+\def\x{\message{x}}\def\y{\message{y}}\def\z{\message{z}}
+\global\par
+\tracingcommands=3 \global\long\count2=1
+\showboxdepth=10 \showboxbreadth=100 \hsize=100pt \parindent=0pt
+\font\trip=cmr10 \trip
+\setbox1=\vbox{\noindent A $$\fam=-1 B$$ C\par}\showbox1
+\end

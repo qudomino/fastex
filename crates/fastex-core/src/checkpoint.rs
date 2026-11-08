@@ -340,6 +340,7 @@ impl Engine {
             read_files,
             first_line,
             ini: _,
+            etex_ex: _,
             start_time,
             random_seed,
             mode: _,

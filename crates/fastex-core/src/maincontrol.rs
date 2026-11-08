@@ -284,12 +284,14 @@ impl Engine {
                 self.print_err("You can't use a prefix with `");
                 self.print_cmd_chr(self.cur_cmd, self.cur_chr);
                 self.print_char(b'\'' as u32);
-                self.help(&[
-                    "I'll pretend you didn't say \\long or \\outer or \\global or \\protected.",
-                ]);
+                self.help(&[if self.etex_ex {
+                    "I'll pretend you didn't say \\long or \\outer or \\global or \\protected."
+                } else {
+                    "I'll pretend you didn't say \\long or \\outer or \\global."
+                }]);
                 return self.back_error();
             }
-            if self.int_par(codes::TRACING_COMMANDS_CODE) > 2 {
+            if self.etex_ex && self.int_par(codes::TRACING_COMMANDS_CODE) > 2 {
                 self.show_cur_cmd_chr();
             }
         }
@@ -302,9 +304,13 @@ impl Engine {
             self.print_esc("long");
             self.print_raw("' or `");
             self.print_esc("outer");
-            self.help(&["I'll pretend you didn't say \\long or \\outer or \\protected here."]);
-            self.print_raw("' or `");
-            self.print_esc("protected");
+            if self.etex_ex {
+                self.help(&["I'll pretend you didn't say \\long or \\outer or \\protected here."]);
+                self.print_raw("' or `");
+                self.print_esc("protected");
+            } else {
+                self.help(&["I'll pretend you didn't say \\long or \\outer here."]);
+            }
             self.print_raw("' with `");
             self.print_cmd_chr(self.cur_cmd, self.cur_chr);
             self.print_char(b'\'' as u32);
@@ -1283,7 +1289,9 @@ impl Engine {
             self.print_raw("inside a group at level ");
             self.print_int(self.cur_level as i32 - 1);
             self.print_char(b')' as u32);
-            self.show_save_groups();
+            if self.etex_ex {
+                self.show_save_groups();
+            }
         }
         while !self.cond_stack.is_empty() {
             self.print_nl("(");
@@ -1375,8 +1383,13 @@ impl Engine {
         }
         if self.ini && chars.get(loc) == Some(&(b'*' as u32)) {
             loc += 1;
+            if !self.etex_ex {
+                self.enter_extended_mode();
+            }
         }
-        self.out.term.extend_from_slice(b"entering extended mode\n");
+        if self.etex_ex {
+            self.out.term.extend_from_slice(b"entering extended mode\n");
+        }
         let starts_with_escape = chars.get(loc).is_some_and(|&c| self.st.eqtb.cat(c) == Cmd::ESCAPE.0 as i32);
         let has_more = loc < chars.len();
         if let InputLevel::File(f) = &mut self.cur {

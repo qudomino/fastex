@@ -167,7 +167,9 @@ impl Engine {
         } else {
             self.line_break(true)?;
             let just_box = self.lists.just_box.clone().expect("line_break leaves its last line in just_box");
-            j = Some(Rc::new(self.display_prototype_box(&just_box)));
+            if self.etex_ex {
+                j = Some(Rc::new(self.display_prototype_box(&just_box)));
+            }
             x = self.text_direction_before_display();
             w = self.pre_display_width(&just_box, x);
         }
@@ -177,7 +179,9 @@ impl Engine {
         self.define(Loc::IntPar(codes::CUR_FAM_CODE as u16), -1, false);
         self.define(Loc::DimenPar(codes::PRE_DISPLAY_SIZE_CODE as u16), w, false);
         self.lists.math.lr_box = j;
-        self.define(Loc::IntPar(codes::PRE_DISPLAY_DIRECTION_CODE as u16), x, false);
+        if self.etex_ex {
+            self.define(Loc::IntPar(codes::PRE_DISPLAY_DIRECTION_CODE as u16), x, false);
+        }
         self.define(Loc::DimenPar(codes::DISPLAY_WIDTH_CODE as u16), l, false);
         self.define(Loc::DimenPar(codes::DISPLAY_INDENT_CODE as u16), s, false);
         self.begin_every(codes::EVERY_DISPLAY_LOC, codes::EVERY_DISPLAY_TEXT)?;

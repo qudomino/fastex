@@ -10,10 +10,12 @@ fn main() -> ExitCode {
     let mut words: Vec<String> = Vec::new();
     let mut journaling = true;
     let mut translate_file = None;
+    let (mut ini, mut etex) = (false, false);
     for arg in std::env::args().skip(1) {
         let option = if arg.starts_with("--") { &arg[1..] } else { arg.as_str() };
         match option {
-            "-ini" | "-etex" => {}
+            "-ini" => ini = true,
+            "-etex" => etex = true,
             "-no-journal" => journaling = false,
             "-interaction=batchmode" => interaction = Interaction::Batch,
             "-interaction=nonstopmode" => interaction = Interaction::Nonstop,
@@ -31,6 +33,9 @@ fn main() -> ExitCode {
     let mut engine = Engine::new(FileSystem::new(&cwd));
     engine.interaction = interaction;
     engine.st.journaling = journaling;
+    if ini && !etex {
+        engine.enter_compatibility_mode();
+    }
     for (var, field) in [
         ("error_line", &mut engine.out.error_line),
         ("half_error_line", &mut engine.out.half_error_line),

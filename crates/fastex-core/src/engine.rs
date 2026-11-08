@@ -2,7 +2,7 @@ use crate::cmd::Cmd;
 use crate::cs::{Frozen, Interner};
 use crate::font::Font;
 use crate::input::{FileSystem, InputLevel};
-use crate::primitives::PRIMITIVES;
+use crate::primitives::{ETEX_PRIMITIVES, PRIMITIVES};
 use crate::print::{Out, Selector};
 use crate::arith::Arith;
 use crate::expand::CondEntry;
@@ -122,6 +122,7 @@ pub struct Engine {
     pub read_files: Vec<Option<ReadFile>>,
     pub first_line: String,
     pub ini: bool,
+    pub etex_ex: bool,
     pub start_time: std::time::Instant,
     pub random_seed: i32,
 
@@ -244,6 +245,7 @@ impl Engine {
             read_files: (0..17).map(|_| None).collect(),
             first_line: String::new(),
             ini: true,
+            etex_ex: true,
             start_time: std::time::Instant::now(),
             random_seed: 0,
             mode: crate::codes::VMODE as i32,
@@ -291,6 +293,34 @@ impl Engine {
         let seed = initial_random_seed();
         e.set_random_seed(seed);
         e
+    }
+
+    /// e-TeX's compatibility mode, in which INITEX starts unless `-etex` or a first
+    /// line beginning with `*` asks for extended mode: the e-TeX primitives are
+    /// undefined and the e-TeX extensions of TeX's own commands are off.
+    pub fn enter_compatibility_mode(&mut self) {
+        let journaling = self.st.journaling;
+        self.st.journaling = false;
+        for &name in ETEX_PRIMITIVES {
+            let cs = self.cs.multi(name);
+            self.st.write(Loc::Meaning(cs), Meaning::Simple(Cmd::UNDEFINED_CS, 0), LEVEL_ONE);
+            self.prim_lookup.remove(name);
+        }
+        self.st.journaling = journaling;
+        self.etex_ex = false;
+    }
+
+    /// e-TeX's extended mode: generates the e-TeX primitives.
+    pub fn enter_extended_mode(&mut self) {
+        let journaling = self.st.journaling;
+        self.st.journaling = false;
+        for p in PRIMITIVES.iter().filter(|p| ETEX_PRIMITIVES.contains(&p.name)) {
+            let cs = self.cs.multi(p.name);
+            self.st.write(Loc::Meaning(cs), Meaning::Simple(p.cmd, p.chr), LEVEL_ONE);
+            self.prim_lookup.insert(p.name, (p.cmd, p.chr));
+        }
+        self.st.journaling = journaling;
+        self.etex_ex = true;
     }
 
     fn install_primitives(&mut self) {

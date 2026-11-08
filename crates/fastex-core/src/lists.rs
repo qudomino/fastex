@@ -262,7 +262,7 @@ impl Engine {
                     self.print_raw(", shifted ");
                     self.print_scaled(b.shift);
                 }
-                if b.kind == BoxKind::H && b.lr_mode == DLIST {
+                if self.etex_ex && b.kind == BoxKind::H && b.lr_mode == DLIST {
                     self.print_raw(", display");
                 }
                 self.node_list_display(&b.list, dt, bm);

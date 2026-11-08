@@ -99,8 +99,10 @@ impl Engine {
         self.print_two(dt.minutes / 60);
         self.print_char(b':' as u32);
         self.print_two(dt.minutes % 60);
-        self.out.ln();
-        self.print_raw("entering extended mode");
+        if self.etex_ex {
+            self.out.ln();
+            self.print_raw("entering extended mode");
+        }
         self.print_nl("**");
         let first: Vec<u32> = self.first_line.chars().map(|c| c as u32).collect();
         for c in first {

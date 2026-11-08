@@ -165,6 +165,9 @@ impl Engine {
     }
 
     pub fn scan_register_num(&mut self) -> R<()> {
+        if !self.etex_ex {
+            return self.scan_eight_bit_int();
+        }
         self.scan_bounded(
             MAX_REG_NUM,
             "Bad register code",

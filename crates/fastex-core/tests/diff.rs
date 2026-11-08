@@ -20,6 +20,7 @@ struct Case {
     interaction: String,
     first_line: Option<String>,
     translate_file: Option<String>,
+    compat: bool,
     xfail: Option<String>,
 }
 
@@ -67,6 +68,7 @@ fn load_case(category: &str, path: &Path) -> Case {
     let mut first_line = None;
     let mut translate_file = None;
     let mut xfail = None;
+    let mut compat = false;
     for line in String::from_utf8_lossy(&main).lines() {
         let Some(d) = line.strip_prefix("%! ") else { break };
         if let Some(v) = d.strip_prefix("interaction=") {
@@ -75,6 +77,8 @@ fn load_case(category: &str, path: &Path) -> Case {
             first_line = Some(v.to_string());
         } else if let Some(v) = d.strip_prefix("translate-file ") {
             translate_file = Some(v.trim().to_string());
+        } else if d.trim() == "compat" {
+            compat = true;
         } else if let Some(v) = d.strip_prefix("xfail ") {
             xfail = Some(v.trim().to_string());
         } else {
@@ -89,6 +93,7 @@ fn load_case(category: &str, path: &Path) -> Case {
         interaction,
         first_line,
         translate_file,
+        compat,
         xfail,
     }
 }
@@ -126,7 +131,11 @@ impl Case {
     }
 
     fn args(&self) -> Vec<String> {
-        let mut args = vec!["-ini".into(), "-etex".into(), format!("-interaction={}", self.interaction)];
+        let mut args = vec!["-ini".into()];
+        if !self.compat {
+            args.push("-etex".into());
+        }
+        args.push(format!("-interaction={}", self.interaction));
         args.extend(self.translate_file.iter().map(|t| format!("-translate-file={t}")));
         args.push(self.first_line.clone().unwrap_or_else(|| format!("{}.tex", self.name)));
         args

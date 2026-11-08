@@ -306,7 +306,7 @@ impl Engine {
             let c = <Slots as Slot<T>>::cell(&mut self.st.eqtb, loc);
             (c.v.same(&v), c.level)
         };
-        if same {
+        if same && self.etex_ex {
             self.assign_trace(loc, "reassigning");
             return;
         }
@@ -336,7 +336,14 @@ impl Engine {
             let e = self.save.pop().expect("save stack holds a boundary for every open group");
             match e {
                 SaveEntry::Boundary { group, boundary, .. } => {
-                    if !after.is_empty() {
+                    if !self.etex_ex {
+                        let t = self.cur_tok;
+                        for tok in after.drain(..) {
+                            self.cur_tok = tok;
+                            self.back_input()?;
+                        }
+                        self.cur_tok = t;
+                    } else if !after.is_empty() {
                         after.reverse();
                         self.back_input_list(after)?;
                     }

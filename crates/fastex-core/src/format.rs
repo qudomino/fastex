@@ -20,6 +20,7 @@ pub struct Format {
     hyphenation: Hyphenation,
     interaction: Interaction,
     printable: [bool; 256],
+    etex_ex: bool,
     /// The job name at the time of the dump, which pdfTeX names the format after.
     pub name: String,
 }
@@ -156,6 +157,7 @@ impl Engine {
             hyphenation: self.hyphenation.clone(),
             interaction: self.interaction,
             printable: self.out.printable,
+            etex_ex: self.etex_ex,
             name: self.job_name.clone().unwrap_or_else(|| "texput".to_string()),
         }
     }
@@ -171,6 +173,9 @@ impl Engine {
         e.hyphenation = format.hyphenation.clone();
         e.interaction = format.interaction;
         e.out.printable = format.printable;
+        if !format.etex_ex {
+            e.enter_compatibility_mode();
+        }
         e.ini = false;
         e.fix_date_and_time();
         e
