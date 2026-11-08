@@ -144,7 +144,6 @@ texlab and other TeX language servers analyse LaTeX statically: they parse it as
   5. Semantic tokens under the real catcodes.
   6. Find references, and rename for labels and user macros. Names built with `\csname` are excluded from rename, since it cannot be done safely.
   7. Outline from the sectioning that actually ran; inlay hints with equation, section and page numbers.
-- **Transition.** It runs alongside texlab, advertising only the capabilities it implements, until texlab is redundant.
 - **Limits.**
   - It works where the engine can run the document: pdfLaTeX-compatible documents, and XeTeX-style ones once Unicode lands.
   - Formatting is out of scope.
