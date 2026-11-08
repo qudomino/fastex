@@ -1,1 +1,9 @@
 /target
+/.claude/
+*.aux
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+/tests/corpus/*.log
+/tests/corpus/*.pdf
+/tests/corpus/*.dvi
