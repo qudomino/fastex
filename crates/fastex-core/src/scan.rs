@@ -586,12 +586,14 @@ impl Engine {
     pub fn scan_glue(&mut self, level: u32) -> R<()> {
         let mu = level == MU_VAL;
         let negative = self.scan_sign()?;
+        self.scanned_internal_glue = false;
         if self.cur_cmd >= Cmd::MIN_INTERNAL && self.cur_cmd <= Cmd::MAX_INTERNAL {
             self.scan_something_internal(level, negative)?;
             if self.cur_val_level >= GLUE_VAL {
                 if self.cur_val_level != level {
                     self.mu_error()?;
                 }
+                self.scanned_internal_glue = !negative;
                 return Ok(());
             }
             if self.cur_val_level == INT_VAL {
@@ -734,7 +736,7 @@ impl Engine {
                     }
                 }
                 Cmd::SET_PREV_GRAF => {
-                    self.cur_val = if self.mode == 0 { 0 } else { self.prev_graf };
+                    self.cur_val = if self.mode == 0 { 0 } else { self.enclosing_prev_graf() };
                     self.cur_val_level = INT_VAL;
                 }
                 Cmd::SET_PAGE_INT => {

@@ -1,0 +1,454 @@
+(./par1.tex
+> 1000.
+l.6 ...0pt\ \vrule width 20pt \showthe\spacefactor
+                                                  
+
+
+### horizontal mode entered at line 6 (language0:hyphenmin1,1)
+\hbox(0.0+0.0)x15.0
+\kern 1.0
+\rule(*+*)x10.0
+\glue 0.0
+\rule(*+*)x20.0
+spacefactor 2000
+### internal vertical mode entered at line 6
+\penalty 2
+\glue(\parskip) 3.0 plus 1.0
+prevdepth ignored
+### vertical mode entered at line 0
+prevdepth ignored
+
+! OK.
+l.7 \spacefactor=2000 \showlists
+                                 \par \showthe\prevgraf
+
+> 1.
+l.7 ...ctor=2000 \showlists \par \showthe\prevgraf
+                                                  
+
+
+### horizontal mode entered at line 8 (language0:hyphenmin1,1)
+\kern 1.0
+\hbox(0.0+0.0)x0.0
+.\penalty 1
+spacefactor 1000
+### internal vertical mode entered at line 6
+\penalty 2
+\glue(\parskip) 3.0 plus 1.0
+\hbox(0.0+0.0)x100.0, glue set 54.0fil
+.\hbox(0.0+0.0)x15.0
+.\kern 1.0
+.\rule(*+*)x10.0
+.\glue 0.0
+.\rule(*+*)x20.0
+.\penalty 10000
+.\glue(\parfillskip) 0.0 plus 1.0fil
+.\glue(\rightskip) 0.0
+\glue(\parskip) 3.0 plus 1.0
+prevdepth 0.0
+### vertical mode entered at line 0
+prevdepth ignored
+
+! OK.
+l.8 \noindent\hbox{}\showlists
+                              \par
+
+
+### internal vertical mode entered at line 6
+\penalty 2
+\glue(\parskip) 3.0 plus 1.0
+\hbox(0.0+0.0)x100.0, glue set 54.0fil
+.\hbox(0.0+0.0)x15.0
+.\kern 1.0
+.\rule(*+*)x10.0
+.\glue 0.0
+.\rule(*+*)x20.0
+.\penalty 10000
+.\glue(\parfillskip) 0.0 plus 1.0fil
+.\glue(\rightskip) 0.0
+\glue(\parskip) 3.0 plus 1.0
+\glue(\baselineskip) 12.0
+\hbox(0.0+0.0)x100.0, glue set 99.0fil
+.\kern 1.0
+.\hbox(0.0+0.0)x0.0
+..\penalty 1
+.\penalty 10000
+.\glue(\parfillskip) 0.0 plus 1.0fil
+.\glue(\rightskip) 0.0
+\glue(\parskip) 3.0 plus 1.0
+\glue(\baselineskip) 12.0
+\hbox(0.0+0.0)x100.0, glue set 76.6fil
+.\glue(\leftskip) 3.0
+.\hbox(0.0+0.0)x15.0
+.\kern 1.0
+.\rule(*+*)x0.4
+.\penalty 10000
+.\glue(\parfillskip) 0.0 plus 1.0fil
+.\glue(\rightskip) 4.0 plus 2.0
+prevdepth 0.0, prevgraf 1 line
+### vertical mode entered at line 0
+prevdepth ignored
+
+! OK.
+l.10 \showlists
+                \showthe\prevgraf \prevgraf=7 \hbox{\vbox{\showthe\prevgraf}}
+
+> 1.
+l.10 \showlists \showthe\prevgraf
+                                  \prevgraf=7 \hbox{\vbox{\showthe\prevgraf}}
+
+> 0.
+l.10 ... \prevgraf=7 \hbox{\vbox{\showthe\prevgraf
+                                                  }}
+
+
+### internal vertical mode entered at line 6
+\penalty 2
+\glue(\parskip) 3.0 plus 1.0
+\hbox(0.0+0.0)x100.0, glue set 54.0fil
+.\hbox(0.0+0.0)x15.0
+.\kern 1.0
+.\rule(*+*)x10.0
+.\glue 0.0
+.\rule(*+*)x20.0
+.\penalty 10000
+.\glue(\parfillskip) 0.0 plus 1.0fil
+.\glue(\rightskip) 0.0
+\glue(\parskip) 3.0 plus 1.0
+\glue(\baselineskip) 12.0
+\hbox(0.0+0.0)x100.0, glue set 99.0fil
+.\kern 1.0
+.\hbox(0.0+0.0)x0.0
+..\penalty 1
+.\penalty 10000
+.\glue(\parfillskip) 0.0 plus 1.0fil
+.\glue(\rightskip) 0.0
+\glue(\parskip) 3.0 plus 1.0
+\glue(\baselineskip) 12.0
+\hbox(0.0+0.0)x100.0, glue set 76.6fil
+.\glue(\leftskip) 3.0
+.\hbox(0.0+0.0)x15.0
+.\kern 1.0
+.\rule(*+*)x0.4
+.\penalty 10000
+.\glue(\parfillskip) 0.0 plus 1.0fil
+.\glue(\rightskip) 4.0 plus 2.0
+\glue(\baselineskip) 12.0
+\hbox(0.0+0.0)x0.0
+.\penalty 1
+.\vbox(0.0+0.0)x0.0
+..\penalty 2
+\glue(\parskip) 3.0 plus 1.0
+\glue(\baselineskip) 12.0
+\hbox(0.0+0.0)x90.0, glue set 81.6fil, shifted 10.0
+.\glue(\leftskip) 3.0
+.\kern 1.0
+.\rule(*+*)x0.4
+.\penalty 10000
+.\glue(\parfillskip) 0.0 plus 1.0fil
+.\glue(\rightskip) 4.0 plus 2.0
+\glue(\parskip) 3.0 plus 1.0
+\glue(\baselineskip) 12.0
+\hbox(0.0+0.0)x100.0, glue set 91.6fil
+.\glue(\leftskip) 3.0
+.\kern 1.0
+.\rule(*+*)x0.4
+.\penalty 10000
+.\glue(\parfillskip) 0.0 plus 1.0fil
+.\glue(\rightskip) 4.0 plus 2.0
+\glue(\parskip) 3.0 plus 1.0
+\glue(\baselineskip) 12.0
+\hbox(0.0+0.0)x90.0, glue set 81.6fil, shifted 10.0
+.\glue(\leftskip) 3.0
+.\kern 1.0
+.\rule(*+*)x0.4
+.\penalty 10000
+.\glue(\parfillskip) 0.0 plus 1.0fil
+.\glue(\rightskip) 4.0 plus 2.0
+\glue(\parskip) 3.0 plus 1.0
+\glue(\baselineskip) 12.0
+\hbox(0.0+0.0)x50.0, glue set 41.6fil, shifted 1.0
+.\glue(\leftskip) 3.0
+.\kern 1.0
+.\rule(*+*)x0.4
+.\penalty 10000
+.\glue(\parfillskip) 0.0 plus 1.0fil
+.\glue(\rightskip) 4.0 plus 2.0
+\glue(\parskip) 3.0 plus 1.0
+\glue(\baselineskip) 12.0
+\hbox(0.0+0.0)x50.0, glue set 41.6fil, shifted 1.0
+.\glue(\leftskip) 3.0
+.\kern 1.0
+.\rule(*+*)x0.4
+.\penalty 10000
+.\glue(\parfillskip) 0.0 plus 1.0fil
+.\glue(\rightskip) 4.0 plus 2.0
+prevdepth 0.0, prevgraf 1 line
+### vertical mode entered at line 0
+prevdepth ignored
+
+! OK.
+l.16 \showlists
+               }
+
+> \box1=
+\vbox(120.0+0.0)x100.0
+.\penalty 2
+.\glue(\parskip) 3.0 plus 1.0
+.\hbox(0.0+0.0)x100.0, glue set 54.0fil
+..\hbox(0.0+0.0)x15.0
+..\kern 1.0
+..\rule(*+*)x10.0
+..\glue 0.0
+..\rule(*+*)x20.0
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\glue(\parskip) 3.0 plus 1.0
+.\glue(\baselineskip) 12.0
+.\hbox(0.0+0.0)x100.0, glue set 99.0fil
+..\kern 1.0
+..\hbox(0.0+0.0)x0.0
+...\penalty 1
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\glue(\parskip) 3.0 plus 1.0
+.\glue(\baselineskip) 12.0
+.\hbox(0.0+0.0)x100.0, glue set 76.6fil
+..\glue(\leftskip) 3.0
+..\hbox(0.0+0.0)x15.0
+..\kern 1.0
+..\rule(*+*)x0.4
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 4.0 plus 2.0
+.\glue(\baselineskip) 12.0
+.\hbox(0.0+0.0)x0.0
+..\penalty 1
+..\vbox(0.0+0.0)x0.0
+...\penalty 2
+.\glue(\parskip) 3.0 plus 1.0
+.\glue(\baselineskip) 12.0
+.\hbox(0.0+0.0)x90.0, glue set 81.6fil, shifted 10.0
+..\glue(\leftskip) 3.0
+..\kern 1.0
+..\rule(*+*)x0.4
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 4.0 plus 2.0
+.\glue(\parskip) 3.0 plus 1.0
+.\glue(\baselineskip) 12.0
+.\hbox(0.0+0.0)x100.0, glue set 91.6fil
+..\glue(\leftskip) 3.0
+..\kern 1.0
+..\rule(*+*)x0.4
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 4.0 plus 2.0
+.\glue(\parskip) 3.0 plus 1.0
+.\glue(\baselineskip) 12.0
+.\hbox(0.0+0.0)x90.0, glue set 81.6fil, shifted 10.0
+..\glue(\leftskip) 3.0
+..\kern 1.0
+..\rule(*+*)x0.4
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 4.0 plus 2.0
+.\glue(\parskip) 3.0 plus 1.0
+.\glue(\baselineskip) 12.0
+.\hbox(0.0+0.0)x50.0, glue set 41.6fil, shifted 1.0
+..\glue(\leftskip) 3.0
+..\kern 1.0
+..\rule(*+*)x0.4
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 4.0 plus 2.0
+.\glue(\parskip) 3.0 plus 1.0
+.\glue(\baselineskip) 12.0
+.\hbox(0.0+0.0)x50.0, glue set 41.6fil, shifted 1.0
+..\glue(\leftskip) 3.0
+..\kern 1.0
+..\rule(*+*)x0.4
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 4.0 plus 2.0
+
+! OK.
+l.17 \showbox1
+              
+
+
+Overfull \hbox (11.0pt too wide) in paragraph at lines 18--18
+| 
+
+\hbox(0.0+0.0)x10.0
+.\kern 1.0
+.\rule(*+*)x20.0
+.\penalty 10000
+.\glue(\parfillskip) 0.0 plus 1.0fil
+.\glue(\rightskip) 0.0
+
+
+Overfull \hbox (2.0pt too wide) detected at line 19
+|
+
+\hbox(0.0+0.0)x5.0
+.\penalty 1
+.\rule(*+*)x7.0
+
+> \box2=
+\vbox(20.0+0.0)x100.0
+.\penalty 2
+.\glue(\parskip) 3.0 plus 1.0
+.\kern 8.0
+.\hbox(0.0+0.0)x100.0, glue set 98.6fil
+..\kern 1.0
+..\rule(*+*)x0.4
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\kern 9.0
+.\mark{m}
+.\insert3, natural size 0.0; split(0.0,0.0); float cost 0
+
+! OK.
+l.22 \showbox2
+              
+
+
+Overfull \hbox (0.5pt too wide) detected at line 25
+|
+
+\hbox(0.0+0.0)x10.0
+.\penalty 1
+.\rule(*+*)x10.5
+
+> \box2=
+\hbox(0.0+0.0)x10.0
+.\penalty 1
+.\rule(*+*)x10.5
+
+! OK.
+l.25 ...hbox to 10pt{\vrule width 10.5pt}\showbox2
+                                                  
+
+
+Overfull \hbox (1.5pt too wide) detected at line 26
+||
+
+\hbox(0.0+0.0)x10.0
+.\penalty 1
+.\rule(*+*)x11.5
+.\rule(*+*)x5.0
+
+> \box2=
+\hbox(0.0+0.0)x10.0
+.\penalty 1
+.\rule(*+*)x11.5
+.\rule(*+*)x5.0
+
+! OK.
+l.26 ...hbox to 10pt{\vrule width 11.5pt}\showbox2
+                                                  
+
+
+Tight \hbox (badness 6) detected at line 27
+ |
+
+\hbox(0.0+0.0)x10.0, glue set - 0.4
+.\penalty 1
+.\glue 0.0 minus 5.0
+.\rule(*+*)x12.0
+
+> \box2=
+\hbox(0.0+0.0)x10.0, glue set - 0.4
+.\penalty 1
+.\glue 0.0 minus 5.0
+.\rule(*+*)x12.0
+
+! OK.
+l.27 ...p 0pt minus 5pt\vrule width 12pt}\showbox2
+                                                  
+
+
+Loose \hbox (badness 1) detected at line 28
+ 
+
+\hbox(0.0+0.0)x10.0, glue set 0.2
+.\penalty 1
+.\glue 0.0 plus 50.0
+
+> \box2=
+\hbox(0.0+0.0)x10.0, glue set 0.2
+.\penalty 1
+.\glue 0.0 plus 50.0
+
+! OK.
+l.28 ...box to 10pt{\hskip 0pt plus 50pt}\showbox2
+                                                  
+
+
+Loose \hbox (badness 30) detected at line 29
+ |
+
+\hbox(0.0+0.0)x10.4, glue set 0.66667
+.\penalty 1
+.\glue 0.0 plus 15.0
+.\rule(*+*)x0.4
+
+> \box2=
+\hbox(0.0+0.0)x10.4, glue set 0.66667
+.\penalty 1
+.\glue 0.0 plus 15.0
+.\rule(*+*)x0.4
+
+! OK.
+l.29 ... 10pt{\hskip 0pt plus 15pt\vrule}\showbox2
+                                                  
+
+
+Overfull \vbox (2.0pt too high) detected at line 31
+
+\vbox(10.0+0.0)x0.0
+.\penalty 2
+.\rule(12.0+0.0)x*
+
+
+Overfull \vbox (1.0pt too high) detected at line 32
+
+\vbox(10.0+0.0)x0.0, glue set - 1.0
+.\penalty 2
+.\glue 0.0 minus 1.0
+.\rule(12.0+0.0)x*
+
+
+Underfull \vbox (badness 1558) detected at line 33
+
+\vbox(10.0+0.0)x0.0, glue set 2.5
+.\penalty 2
+.\glue 0.0 plus 4.0
+
+
+Tight \vbox (badness 2) detected at line 34
+
+\vbox(-0.6+0.0)x0.0, glue set - 0.25
+.\penalty 2
+.\glue 0.0 minus 4.0
+.\rule(0.4+0.0)x*
+
+> \box2=
+\vbox(3.4+2.0)x0.0
+.\penalty 2
+.\rule(0.4+5.0)x*
+
+! OK.
+l.35 ...t \setbox2\vbox{\hrule depth 5pt}\showbox2
+                                                  
+
+> 0.
+l.36 \showthe\badness
+                     
+
+ )
+No pages of output.

@@ -1,0 +1,28 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\^=7
+\tracingonline=1 \showboxdepth=100 \showboxbreadth=100
+\baselineskip=12pt plus 1pt \lineskip=1pt \lineskiplimit=2pt
+\setbox1\vbox{\hbox{\vrule height 5pt depth 2pt}\hbox{\vrule height 3pt depth 1pt}
+\prevdepth=-1000pt \hbox{\vrule height 9pt}\hbox{\vrule height 11pt depth 4pt}
+\showthe\prevdepth \prevdepth=3pt \hbox{\vrule height 8pt}
+\showlists}
+\showbox1
+\setbox2\hbox{\leaders\hrule\hskip 10pt plus 1fil \cleaders\hbox{\vrule width 2pt}\hskip 5pt
+ \xleaders\copy1\hfil \leaders\vrule height 3pt\hfill}
+\showbox2
+\setbox3\vbox{\leaders\vrule\vskip 4pt \leaders\hbox to 7pt{}\vfil}
+\showbox3
+\setbox4\hbox{\unhcopy2 \kern 3pt\unskip\unkern\penalty7\hskip2pt\unskip\unpenalty
+ \showthe\lastpenalty \showthe\lastkern \showthe\lastskip \showthe\lastnodetype}
+\showbox4
+\setbox5\vbox{\unvbox1 \setbox6\lastbox \showbox6 \unskip \showthe\lastnodetype \showlists}
+\showbox5 \showbox1
+\setbox7\hbox{\hbox{a}\vrule\hbox{b}\global\setbox8\lastbox}\showbox7 \showbox8
+\setbox9\vbox{\hrule\vadjust{\kern1pt}\insert100{\hrule}\mark{foo}\marks3{bar}}
+\showbox9
+\setbox9\vbox{\hbox{\vadjust{\kern2pt}\vadjust pre{\kern3pt}\insert200{\hrule\kern2pt}\mark{x}\vrule}}
+\showbox9
+\setbox9\hbox{\discretionary{\vrule}{\kern1pt}{\hbox{}\kern2pt}\-\hbox{}}
+\showbox9
+\setbox9\hbox{\special{sp}\write3{w\the\count0}\openout4=foo \closeout5\immediate\write-1{now}}
+\showbox9
+\end

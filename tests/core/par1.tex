@@ -1,0 +1,37 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\^=7
+\tracingonline=1 \showboxdepth=100 \showboxbreadth=100
+\baselineskip=12pt \lineskip=1pt \lineskiplimit=0pt \parskip=3pt plus 1pt
+\hsize=100pt \parfillskip=0pt plus 1fil \parindent=15pt \pretolerance=100
+\everypar{\kern1pt}\everyhbox{\penalty1}\everyvbox{\penalty2}
+\setbox1\vbox{\vrule width 10pt\ \vrule width 20pt \showthe\spacefactor
+\spacefactor=2000 \showlists \par \showthe\prevgraf
+\noindent\hbox{}\showlists\par
+\indent\leftskip=3pt \rightskip=4pt plus 2pt\vrule\par
+\showlists \showthe\prevgraf \prevgraf=7 \hbox{\vbox{\showthe\prevgraf}}
+\hangindent=10pt \hangafter=-2 \noindent\vrule\par
+\hangindent=-10pt \hangafter=2 \noindent\vrule\par
+\hangindent=10pt \hangafter=0 \noindent\vrule\par
+\parshape 2 1pt 50pt 2pt 60pt \noindent\vrule\par
+\parshape 3 1pt 50pt 2pt 60pt 3pt 70pt \prevgraf=1 \noindent\vrule\par
+\showlists}
+\showbox1
+\setbox2\vbox{\hsize=10pt \noindent\vrule width 20pt\par}
+\setbox2\vbox{\noindent\hbox to 5pt{\vrule width 7pt}\par}
+\setbox2\vbox{\noindent\hskip 0pt plus 1pt\vrule\hskip 3pt\par}
+\setbox2\vbox{\noindent\vrule\vadjust{\kern 9pt}\vadjust pre{\kern 8pt}\mark{m}\insert3{}\par}
+\showbox2
+\hbadness=10000 \setbox2\hbox to 10pt{} \setbox2\hbox to 10pt{\hskip 0pt plus 1pt}
+\hbadness=0 \hfuzz=1pt \overfullrule=5pt
+\setbox2\hbox to 10pt{\vrule width 10.5pt}\showbox2
+\setbox2\hbox to 10pt{\vrule width 11.5pt}\showbox2
+\setbox2\hbox to 10pt{\hskip 0pt minus 5pt\vrule width 12pt}\showbox2
+\setbox2\hbox to 10pt{\hskip 0pt plus 50pt}\showbox2
+\setbox2\hbox spread 10pt{\hskip 0pt plus 15pt\vrule}\showbox2
+\vbadness=0 \vfuzz=0pt
+\setbox2\vbox to 10pt{\hrule height 12pt}
+\setbox2\vbox to 10pt{\vskip 0pt minus 1pt\hrule height 12pt}
+\setbox2\vbox to 10pt{\vskip 0pt plus 4pt}
+\setbox2\vbox spread -1pt{\vskip 0pt minus 4pt\hrule}
+\boxmaxdepth=2pt \setbox2\vbox{\hrule depth 5pt}\showbox2
+\showthe\badness
+\end

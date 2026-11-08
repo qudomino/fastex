@@ -39,6 +39,12 @@ A `Token` is a `u32`:
 
 Characters are 21-bit Unicode code points. In pdfTeX mode input is decoded byte by byte, so only 0–255 occur.
 
+## Nodes and the semantic nest
+
+A list under construction is a `Vec<Node>`; TeX's `head`/`tail` pointers become the vector and its last element. Nodes are small values. Everything that holds a sublist (boxes, insertions, adjustments, discretionaries, unset boxes) sits behind an `Rc`, so cloning a list is shallow. A finished box is an immutable `Rc<BoxNode>` whose content hash is computed once, when it is packaged, from its fields and the hashes of its nodes; nested boxes reuse their cached hash. Box registers share these `Rc`s. `\copy` makes a fresh `Rc` with a shallow copy of the top-level list, so that the pointer identity used by "reassigning" tracing behaves as in TeX. Changing a box after it has been built (`\wd`, or a shift from `\raise`) rebuilds only the top-level node.
+
+The semantic nest is a `Vec<ListState>` below the current level. The current level's `mode`, `prev_depth`, `space_factor`, `prev_graf` and list live directly in the engine, as `cur_list` does in tex.web. A nest snapshot clones the levels; the list vectors hold only `Rc`s and scalars, so the clone costs one copy per node, not per subtree. The nest hash is computed on demand from the levels and the hashes of their nodes. At paragraph-end checkpoints the nest is a single vertical level whose contribution list is short, so both operations are cheap.
+
 Token lists are immutable shared slices with a precomputed content hash. Macro arguments are slices too, kept on a parameter stack as in tex.web.
 
 ## Checkpoints

@@ -1,0 +1,23 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\^=7
+\tracingonline=1 \showboxdepth=100 \showboxbreadth=100
+\setbox0\hbox{\vrule width 1pt height 2pt depth 3pt\hskip 3pt plus 1fil minus 2pt\kern 4pt\kern-1pt\penalty 50}
+\showbox0
+\setbox1\vbox{\hrule\vskip 2pt\hrule height 1pt depth 1pt width 10pt\kern3pt\penalty-100}
+\showbox1
+\setbox2\hbox to 20pt{\hskip 0pt plus 2pt\vrule width 5pt}
+\showbox2
+\setbox3\hbox to 5pt{\hskip 0pt minus 1fil\vrule width 7pt}
+\showbox3
+\setbox4\vtop{\hrule height 3pt depth 1pt\vskip 5pt\hrule height 2pt}
+\showbox4
+\setbox5\vbox to 30pt{\hrule height 3pt\vfil\hrule\vss}
+\showbox5
+\setbox6\hbox{\hfil\hfill\hss\hfilneg\hskip 1pt plus 1filll minus 2fill}
+\showbox6
+\setbox7\hbox{\box0 \copy1 \raise 2pt\hbox{}\lower 3pt\copy2}
+\showbox7 \showbox0 \showbox1
+\message{\the\wd7, \the\ht7, \the\dp7}
+\wd7=100pt \ht7=-2pt \dp7=7pt \showbox7
+{\global\setbox8\hbox{A}\setbox9\hbox{}}\showbox8 \showbox9
+\setbox10\vbox{\moveright 5pt\hbox to 3pt{}\moveleft 2pt\copy2}\showbox10
+\end

@@ -1,0 +1,405 @@
+(./err1.tex
+! You can't use `\lastbox' in vertical mode.
+l.3 \lastbox
+             \unskip \unkern \unpenalty
+Sorry...I usually can't take things from the current page.
+This \lastbox will therefore be void.
+
+! You can't use `\unkern' in vertical mode.
+l.3 \lastbox \unskip \unkern
+                             \unpenalty
+Sorry...I usually can't take things from the current page.
+Try `I\kern-\lastkern' instead.
+
+! You can't use `\unpenalty' in vertical mode.
+l.3 \lastbox \unskip \unkern \unpenalty
+                                       
+Sorry...I usually can't take things from the current page.
+Perhaps you can make the output routine do it.
+
+! Incompatible list can't be unboxed.
+<to be read again> 
+                   }
+l.4 ...box0\hbox{\unhbox1 \setbox1\vbox{}\unhbox1}
+                                                  
+Sorry, Pandora. (You sneaky devil.)
+I refuse to unbox an \hbox in vertical mode or vice versa.
+And I can't open any boxes in math mode.
+
+! Incompatible list can't be unboxed.
+l.5 \setbox0\vbox{\setbox1\hbox{}\unvbox1 
+                                          \moveleft 1pt\raise 1pt\hbox{}\raise}
+Sorry, Pandora. (You sneaky devil.)
+I refuse to unbox an \hbox in vertical mode or vice versa.
+And I can't open any boxes in math mode.
+
+! A <box> was supposed to be here.
+<to be read again> 
+                   \raise 
+l.5 ...\setbox1\hbox{}\unvbox1 \moveleft 1pt\raise
+                                                   1pt\hbox{}\raise}
+I was expecting to see \hbox or \vbox or \copy or \box or
+something like that. So you might find something missing in
+your output. But keep trying; you can fix this later.
+
+! You can't use `\raise' in internal vertical mode.
+<recently read> \raise 
+                       
+l.5 ...\setbox1\hbox{}\unvbox1 \moveleft 1pt\raise
+                                                   1pt\hbox{}\raise}
+Sorry, but I'm not programmed to handle this case;
+I'll just pretend that you didn't ask for it.
+If you're in the wrong mode, you might be able to
+return to the right one by typing `I}' or `I$' or `I\par'.
+
+! Missing number, treated as zero.
+<to be read again> 
+                   }
+l.5 ...vbox1 \moveleft 1pt\raise 1pt\hbox{}\raise}
+                                                  
+A number should have been here; I inserted `0'.
+(If you can't figure out why I needed to see a number,
+look up `weird error' in the index to The TeXbook.)
+
+! Illegal unit of measure (pt inserted).
+<to be read again> 
+                   }
+l.5 ...vbox1 \moveleft 1pt\raise 1pt\hbox{}\raise}
+                                                  
+Dimensions can be in units of em, ex, in, pt, pc,
+cm, mm, dd, cc, nd, nc, bp, or sp; but yours is a new one!
+I'll assume that you meant to say pt, for printer's points.
+To recover gracefully from this error, it's best to
+delete the erroneous units; e.g., type `2' to delete
+two letters. (See Chapter 27 of The TeXbook.)
+
+! A <box> was supposed to be here.
+<to be read again> 
+                   }
+l.5 ...vbox1 \moveleft 1pt\raise 1pt\hbox{}\raise}
+                                                  
+I was expecting to see \hbox or \vbox or \copy or \box or
+something like that. So you might find something missing in
+your output. But keep trying; you can fix this later.
+
+! You can't use `\moveleft' in restricted horizontal mode.
+l.6 \setbox0\vbox{\setbox0\hbox{\moveleft
+                                          1pt\hbox{} \hrule \vskip 1pt \lead...
+Sorry, but I'm not programmed to handle this case;
+I'll just pretend that you didn't ask for it.
+If you're in the wrong mode, you might be able to
+return to the right one by typing `I}' or `I$' or `I\par'.
+
+! You can't use `\hrule' here except with leaders.
+l.6 ...x{\setbox0\hbox{\moveleft 1pt\hbox{} \hrule
+                                                   \vskip 1pt \leaders\hrule...
+To put a horizontal rule in an hbox or an alignment,
+you should use \leaders or \hrulefill (see The TeXbook).
+
+! Missing } inserted.
+<inserted text> 
+                }
+...
+l.6 ...ox0\hbox{\moveleft 1pt\hbox{} \hrule \vskip
+                                                   1pt \leaders\hrule\vskip ...
+I've inserted something that you may have forgotten.
+(See the <inserted text> above.)
+With luck, this will get me unwedged. But if you
+really didn't forget anything, try typing `2' now; then
+my insertion and my current dilemma will both disappear.
+
+! Leaders not followed by proper glue.
+<to be read again> 
+                   x
+l.6 ...ers\hrule\vskip 1pt \leaders\hbox{}\relax x
+                                                  }}
+You should say `\leaders <box or rule><hskip or vskip>'.
+I found the <box or rule>, but there's no suitable
+<hskip or vskip>, so I'm ignoring these leaders.
+
+! Too many }'s.
+l.6 ...s\hrule\vskip 1pt \leaders\hbox{}\relax x}}
+                                                  
+You've closed more groups than you opened.
+Such booboos are generally harmless, so keep going.
+
+! Leaders not followed by proper glue.
+<to be read again> 
+                   \hskip 
+l.7 \setbox0\vbox{\leaders\vrule\hskip
+                                       1pt \leaders\hrule height 1pt\vskip 1...
+You should say `\leaders <box or rule><hskip or vskip>'.
+I found the <box or rule>, but there's no suitable
+<hskip or vskip>, so I'm ignoring these leaders.
+
+! Leaders not followed by proper glue.
+<to be read again> 
+                   \vskip 
+l.7 ...e\hskip 1pt \leaders\hrule height 1pt\vskip
+                                                   1pt}\showbox0
+You should say `\leaders <box or rule><hskip or vskip>'.
+I found the <box or rule>, but there's no suitable
+<hskip or vskip>, so I'm ignoring these leaders.
+
+> \box0=
+\vbox(1.0+0.0)x0.0
+.\hbox(0.0+0.0)x0.0
+..\hbox(0.0+0.0)x0.0
+..\penalty 10000
+..\glue(\parfillskip) 0.0
+..\glue(\rightskip) 0.0
+.\glue 1.0
+
+! OK.
+l.7 ...eaders\hrule height 1pt\vskip 1pt}\showbox0
+                                                  
+
+! You can't \insert255.
+<to be read again> 
+                   {
+l.8 \setbox0\hbox{\insert255{
+                             }\vadjust{\vrule}\discretionary{\penalty3\kern3...
+I'm changing to \insert0; box 255 is special.
+
+
+Overfull \hbox (0.4pt too wide) in paragraph at lines 8--8
+[]|
+
+\hbox(0.0+0.0)x0.0
+.\hbox(0.0+0.0)x0.0
+.\rule(*+*)x0.4
+.\penalty 10000
+.\glue(\parfillskip) 0.0
+.\glue(\rightskip) 0.0
+
+! Improper discretionary list.
+<recently read> }
+                 
+l.8 ...st{\vrule}\discretionary{\penalty3\kern3pt}
+                                                  {\vrule}{\hskip1pt}}\showbox0
+Discretionary lists must contain only boxes and kerns.
+
+The following discretionary sublist has been deleted:
+\penalty 3
+\kern 3.0
+
+! Improper discretionary list.
+<recently read> }
+                 
+l.8 ...onary{\penalty3\kern3pt}{\vrule}{\hskip1pt}
+                                                  }\showbox0
+Discretionary lists must contain only boxes and kerns.
+
+The following discretionary sublist has been deleted:
+\glue 1.0
+
+> \box0=
+\hbox(0.0+0.0)x0.0
+.\insert0, natural size 0.0; split(0.0,0.0); float cost 0
+.\vadjust
+..\hbox(0.0+0.0)x0.0
+...\hbox(0.0+0.0)x0.0
+...\rule(*+*)x0.4
+...\penalty 10000
+...\glue(\parfillskip) 0.0
+...\glue(\rightskip) 0.0
+.\discretionary
+.|\rule(*+*)x0.4
+
+! OK.
+l.8 ...alty3\kern3pt}{\vrule}{\hskip1pt}}\showbox0
+                                                  
+
+! You can't use `\lastskip' in restricted horizontal mode.
+l.9 \setbox0\hbox{\lastskip
+                            \/ \accent 65 B}
+Sorry, but I'm not programmed to handle this case;
+I'll just pretend that you didn't ask for it.
+If you're in the wrong mode, you might be able to
+return to the right one by typing `I}' or `I$' or `I\par'.
+
+! Misplaced alignment tab character &.
+l.10 \setbox0\hbox{&
+                    \span\cr\noalign\omit\endcsname}
+I can't figure out why you would want to use a tab mark
+here. If you just want an ampersand, the remedy is
+simple: Just type `I\&' now. But if some right brace
+up above has ended a previous alignment prematurely,
+you're probably due for more error messages, and you
+might try typing `S' now just to see what is salvageable.
+
+! Misplaced \span.
+l.10 \setbox0\hbox{&\span
+                         \cr\noalign\omit\endcsname}
+I can't figure out why you would want to use a tab mark
+or \cr or \span just now. If something like a right brace
+up above has ended a previous alignment prematurely,
+you're probably due for more error messages, and you
+might try typing `S' now just to see what is salvageable.
+
+! Misplaced \cr.
+l.10 \setbox0\hbox{&\span\cr
+                            \noalign\omit\endcsname}
+I can't figure out why you would want to use a tab mark
+or \cr or \span just now. If something like a right brace
+up above has ended a previous alignment prematurely,
+you're probably due for more error messages, and you
+might try typing `S' now just to see what is salvageable.
+
+! Misplaced \noalign.
+l.10 \setbox0\hbox{&\span\cr\noalign
+                                    \omit\endcsname}
+I expect to see \noalign only after the \cr of
+an alignment. Proceed, and I'll ignore this case.
+
+! Misplaced \omit.
+l.10 \setbox0\hbox{&\span\cr\noalign\omit
+                                         \endcsname}
+I expect to see \omit only after tab marks or the \cr of
+an alignment. Proceed, and I'll ignore this case.
+
+! Extra \endcsname.
+l.10 ...box0\hbox{&\span\cr\noalign\omit\endcsname
+                                                  }
+I'm ignoring this, since I wasn't doing a \csname.
+
+
+### hbox group (level 1) entered at line 11 (\setbox0=\hbox{)
+### bottom level
+
+! OK.
+l.11 \setbox0\hbox{\setbox3\hbox{}\showgroups
+                                             \begingroup\vbox to 3pt{\showgr...
+
+
+
+### vbox group (level 3) entered at line 11 (\vbox to3.0pt{)
+### semi simple group (level 2) entered at line 11 (\begingroup)
+### hbox group (level 1) entered at line 11 (\setbox0=\hbox{)
+### bottom level
+
+! OK.
+l.11 ...wgroups\begingroup\vbox to 3pt{\showgroups
+                                                  }\endgroup}
+
+
+### disc group (level 4) entered at line 12 (\discretionary{}{)
+### vbox group (level 3) entered at line 12 (\leaders\vbox{)
+### vtop group (level 2) entered at line 12 (\moveright2.0pt\vtop spread1.0pt{)
+### vbox group (level 1) entered at line 12 (\setbox0=\vbox{)
+### bottom level
+
+! OK.
+l.12 ...\leaders\vbox{\discretionary{}{\showgroups
+                                                  }{}}\vfil}}
+
+
+### insert group (level 4) entered at line 13 (\insert0{)
+### insert group (level 3) entered at line 13 (\insert0{)
+### vbox group (level 2) entered at line 13 (\raise2.0pt\vbox{)
+### hbox group (level 1) entered at line 13 (\setbox0=\hbox{)
+### bottom level
+
+! OK.
+l.13 ...ox{\noindent\vadjust{\insert 4{\showgroups
+                                                  }}}}
+
+
+### restricted horizontal mode entered at line 14
+\setlanguage5 (hyphenmin 1,1)
+spacefactor 1000
+### vertical mode entered at line 0
+prevdepth ignored
+
+! OK.
+l.14 ...hbox{\setlanguage 5 \language=3 \showlists
+                                                  }
+
+! You can't use `\setlanguage' in internal vertical mode.
+l.15 \setbox9\vbox{\setlanguage
+                               1 }\tracingcommands=2
+Sorry, but I'm not programmed to handle this case;
+I'll just pretend that you didn't ask for it.
+If you're in the wrong mode, you might be able to
+return to the right one by typing `I}' or `I$' or `I\par'.
+
+{vertical mode: \setbox}
+{restricted horizontal mode: \ignorespaces}
+{\relax}
+{\noboundary}
+{\kern}
+{\noboundary}
+{the letter x}
+{\hskip}
+{end-group character }}
+{vertical mode: blank space  }
+{\tracingcommands}
+
+### horizontal mode entered at line 18 (language0:hyphenmin1,1)
+\rule(*+*)x0.4
+spacefactor 1000
+### internal vertical mode entered at line 18
+prevdepth ignored
+### vertical mode entered at line 0
+prevdepth ignored
+
+! OK.
+<recently read> \showlists 
+                           
+l.18 ...vbox{\noindent\language=7 \vrule\showlists
+                                                  \par\showthe\lastpenalty\s...
+
+
+
+Overfull \hbox (0.4pt too wide) in paragraph at lines 18--18
+|
+
+\hbox(0.0+0.0)x0.0
+.\rule(*+*)x0.4
+.\penalty 10000
+.\glue(\parfillskip) 0.0
+.\glue(\rightskip) 0.0
+
+> 0.
+l.18 ...7 \vrule\showlists\par\showthe\lastpenalty
+                                                  \showlists}
+
+
+### internal vertical mode entered at line 18
+\hbox(0.0+0.0)x0.0
+.\rule(*+*)x0.4
+.\penalty 10000
+.\glue(\parfillskip) 0.0
+.\glue(\rightskip) 0.0
+prevdepth 0.0, prevgraf 1 line
+### vertical mode entered at line 0
+prevdepth ignored
+
+! OK.
+l.18 ...howlists\par\showthe\lastpenalty\showlists
+                                                  }
+
+Missing character: There is no a in font nullfont!
+Missing character: There is no b in font nullfont!
+Missing character: There is no c in font nullfont!
+Missing character: There is no d in font nullfont!
+! Missing character: There is no e ("65) in font nullfont.
+l.21 \tracinglostchars=3 \setbox0\hbox{e
+                                        }
+
+
+### vtop group (level 3) entered at line 23 (\vtop{)
+### vbox group (level 2) entered at line 23 (\setbox1=\vbox{)
+### semi simple group (level 1) entered at line 23 (\begingroup)
+### bottom level
+
+! OK.
+l.23 \begingroup \setbox1\vbox{\vtop{\showgroups
+                                                }}
+
+ )
+(\end occurred inside a group at level 1)
+
+### semi simple group (level 1) entered at line 23 (\begingroup)
+### bottom level
+No pages of output.

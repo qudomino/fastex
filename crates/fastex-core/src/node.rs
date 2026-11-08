@@ -1,5 +1,6 @@
-use crate::hash::{Domain, H128, Stream, variant_key};
+use crate::hash::{Domain, H128, Stream};
 use crate::state::Glue;
+use crate::token::TokList;
 use std::rc::Rc;
 
 pub type BoxRef = Option<Rc<BoxNode>>;
@@ -10,19 +11,85 @@ pub enum BoxKind {
     V,
 }
 
+pub const NULL_FLAG: i32 = -0x4000_0000;
+
+pub const NORMAL: u8 = 0;
+pub const STRETCHING: u8 = 1;
+pub const SHRINKING: u8 = 2;
+
+pub const EXPLICIT: u8 = 1;
+pub const ACC_KERN: u8 = 2;
+pub const AUTO_KERN: u8 = 3;
+
+pub const COND_MATH_GLUE: u8 = 98;
+pub const MU_GLUE: u8 = 99;
+pub const A_LEADERS: u8 = 100;
+pub const C_LEADERS: u8 = 101;
+pub const X_LEADERS: u8 = 102;
+
+pub const BEFORE: u8 = 0;
+pub const AFTER: u8 = 1;
+
+pub const HLIST_NODE: i32 = 0;
+pub const VLIST_NODE: i32 = 1;
+pub const RULE_NODE: i32 = 2;
+pub const INS_NODE: i32 = 3;
+pub const MARK_NODE: i32 = 4;
+pub const ADJUST_NODE: i32 = 5;
+pub const LIGATURE_NODE: i32 = 6;
+pub const DISC_NODE: i32 = 7;
+pub const WHATSIT_NODE: i32 = 8;
+pub const MATH_NODE: i32 = 9;
+pub const GLUE_NODE: i32 = 10;
+pub const KERN_NODE: i32 = 11;
+pub const PENALTY_NODE: i32 = 12;
+pub const UNSET_NODE: i32 = 13;
+
 #[derive(Clone, Debug)]
 pub enum Node {
     Char { font: u32, c: u32 },
+    Box(Rc<BoxNode>),
     Rule { width: i32, height: i32, depth: i32 },
-    Glue { glue: Glue, subtype: u16 },
+    Ins(Rc<InsNode>),
+    Mark(Rc<MarkNode>),
+    Adjust(Rc<AdjustNode>),
+    Ligature(Rc<LigatureNode>),
+    Disc(Rc<DiscNode>),
+    Whatsit(Rc<Whatsit>),
+    Math { width: i32, subtype: u8 },
+    Glue(GlueNode),
     Kern { width: i32, subtype: u8 },
     Penalty(i32),
-    Box(Rc<BoxNode>),
+    Unset(Rc<UnsetNode>),
 }
 
-pub const RUNNING: i32 = -0x4000_0000;
+#[derive(Clone, Debug)]
+pub struct GlueNode {
+    pub spec: Glue,
+    pub subtype: u8,
+    pub leader: Option<Rc<Node>>,
+    pub is_zero_glue: bool,
+}
 
-#[derive(Debug)]
+impl GlueNode {
+    pub fn new(spec: Glue) -> GlueNode {
+        GlueNode { spec, subtype: NORMAL, leader: None, is_zero_glue: false }
+    }
+
+    pub fn param(spec: Glue, code: u32) -> GlueNode {
+        GlueNode { spec, subtype: code as u8 + 1, leader: None, is_zero_glue: is_zero_glue_value(&spec) }
+    }
+
+    pub fn skip_param(spec: Glue, code: u32) -> GlueNode {
+        GlueNode { spec, subtype: code as u8 + 1, leader: None, is_zero_glue: false }
+    }
+}
+
+pub fn is_zero_glue_value(g: &Glue) -> bool {
+    g.width == 0 && g.stretch == 0 && g.shrink == 0
+}
+
+#[derive(Clone, Debug)]
 pub struct BoxNode {
     pub kind: BoxKind,
     pub width: i32,
@@ -33,11 +100,13 @@ pub struct BoxNode {
     pub glue_sign: u8,
     pub glue_order: u8,
     pub list: Vec<Node>,
+    list_hash: H128,
     pub hash: H128,
 }
 
 impl BoxNode {
     pub fn new(kind: BoxKind, width: i32, height: i32, depth: i32, list: Vec<Node>) -> BoxNode {
+        let list_hash = list_hash(&list);
         let mut b = BoxNode {
             kind,
             width,
@@ -45,13 +114,18 @@ impl BoxNode {
             depth,
             shift: 0,
             glue_set: 0.0,
-            glue_sign: 0,
-            glue_order: 0,
+            glue_sign: NORMAL,
+            glue_order: NORMAL,
             list,
+            list_hash,
             hash: H128::default(),
         };
         b.rehash();
         b
+    }
+
+    pub fn null_box() -> BoxNode {
+        BoxNode::new(BoxKind::H, 0, 0, 0, Vec::new())
     }
 
     pub fn rehash(&mut self) {
@@ -62,35 +136,272 @@ impl BoxNode {
         }
         s.push(self.glue_set.to_bits());
         s.push(((self.glue_sign as u64) << 8) | self.glue_order as u64);
-        for n in &self.list {
-            s.push(node_hash(n));
-        }
+        s.push(self.list_hash.0);
+        s.push(self.list_hash.1);
         self.hash = s.finish();
+    }
+
+    pub fn set_list(&mut self, list: Vec<Node>) {
+        self.list_hash = list_hash(&list);
+        self.list = list;
+        self.rehash();
+    }
+
+    pub fn take_list(self) -> Vec<Node> {
+        self.list
+    }
+
+    pub fn node_type(&self) -> i32 {
+        match self.kind {
+            BoxKind::H => HLIST_NODE,
+            BoxKind::V => VLIST_NODE,
+        }
     }
 }
 
-fn node_hash(n: &Node) -> u64 {
+#[derive(Clone, Debug)]
+pub struct InsNode {
+    pub number: u16,
+    pub height: i32,
+    pub depth: i32,
+    pub split_top: Glue,
+    pub float_cost: i32,
+    pub list: Vec<Node>,
+}
+
+#[derive(Clone)]
+pub struct MarkNode {
+    pub class: i32,
+    pub toks: TokList,
+}
+
+#[derive(Clone, Debug)]
+pub struct AdjustNode {
+    pub pre: bool,
+    pub list: Vec<Node>,
+}
+
+#[derive(Clone, Debug)]
+pub struct LigatureNode {
+    pub font: u32,
+    pub c: u32,
+    pub subtype: u8,
+    pub orig: Vec<u32>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DiscNode {
+    pub pre: Vec<Node>,
+    pub post: Vec<Node>,
+    pub replace_count: u16,
+}
+
+#[derive(Clone)]
+pub enum Whatsit {
+    Open { stream: i32, name: Rc<str> },
+    Write { stream: i32, toks: TokList },
+    Close { stream: i32 },
+    Special { toks: TokList },
+    LateSpecial { toks: TokList },
+    Language { lang: i32, lhm: i32, rhm: i32 },
+}
+
+impl std::fmt::Debug for MarkNode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Mark(class {}, {} tokens)", self.class, self.toks.toks.len())
+    }
+}
+
+impl std::fmt::Debug for Whatsit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Whatsit::Open { stream, name } => write!(f, "Open({stream}, {name})"),
+            Whatsit::Write { stream, toks } => write!(f, "Write({stream}, {} tokens)", toks.toks.len()),
+            Whatsit::Close { stream } => write!(f, "Close({stream})"),
+            Whatsit::Special { toks } => write!(f, "Special({} tokens)", toks.toks.len()),
+            Whatsit::LateSpecial { toks } => write!(f, "LateSpecial({} tokens)", toks.toks.len()),
+            Whatsit::Language { lang, lhm, rhm } => write!(f, "Language({lang}, {lhm}, {rhm})"),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct UnsetNode {
+    pub kind: BoxKind,
+    pub width: i32,
+    pub height: i32,
+    pub depth: i32,
+    pub span_count: u16,
+    pub glue_stretch: i32,
+    pub glue_shrink: i32,
+    pub glue_order: u8,
+    pub glue_sign: u8,
+    pub list: Vec<Node>,
+}
+
+impl Node {
+    pub fn node_type(&self) -> i32 {
+        match self {
+            Node::Char { .. } => -1,
+            Node::Box(b) => b.node_type(),
+            Node::Rule { .. } => RULE_NODE,
+            Node::Ins(_) => INS_NODE,
+            Node::Mark(_) => MARK_NODE,
+            Node::Adjust(_) => ADJUST_NODE,
+            Node::Ligature(_) => LIGATURE_NODE,
+            Node::Disc(_) => DISC_NODE,
+            Node::Whatsit(_) => WHATSIT_NODE,
+            Node::Math { .. } => MATH_NODE,
+            Node::Glue(_) => GLUE_NODE,
+            Node::Kern { .. } => KERN_NODE,
+            Node::Penalty(_) => PENALTY_NODE,
+            Node::Unset(_) => UNSET_NODE,
+        }
+    }
+
+    pub fn is_char_node(&self) -> bool {
+        matches!(self, Node::Char { .. })
+    }
+
+    pub fn new_rule() -> Node {
+        Node::Rule { width: NULL_FLAG, height: NULL_FLAG, depth: NULL_FLAG }
+    }
+
+    pub fn kern(width: i32, subtype: u8) -> Node {
+        Node::Kern { width, subtype }
+    }
+}
+
+pub fn list_hash(list: &[Node]) -> H128 {
     let mut s = Stream::new(Domain::Node);
-    s.push(variant_key(n));
+    for n in list {
+        node_hash(n, &mut s);
+    }
+    s.finish()
+}
+
+fn push_glue(s: &mut Stream, g: &Glue) {
+    s.push(g.hash64());
+}
+
+fn push_toks(s: &mut Stream, t: &TokList) {
+    s.push(t.hash.0);
+    s.push(t.hash.1);
+}
+
+fn push_list(s: &mut Stream, list: &[Node]) {
+    let h = list_hash(list);
+    s.push(h.0);
+    s.push(h.1);
+}
+
+fn node_hash(n: &Node, s: &mut Stream) {
+    s.push(n.node_type() as u32 as u64);
     match n {
-        Node::Char { font, c } => {
-            s.push(*font as u64);
-            s.push(*c as u64);
-        }
-        Node::Rule { width, height, depth } => [width, height, depth].iter().for_each(|x| s.push(**x as u32 as u64)),
-        Node::Glue { glue, subtype } => {
-            s.push(glue.hash64());
-            s.push(*subtype as u64);
-        }
-        Node::Kern { width, subtype } => {
-            s.push(*width as u32 as u64);
-            s.push(*subtype as u64);
-        }
-        Node::Penalty(p) => s.push(*p as u32 as u64),
+        Node::Char { font, c } => s.push(((*font as u64) << 32) | *c as u64),
         Node::Box(b) => {
             s.push(b.hash.0);
             s.push(b.hash.1);
         }
+        Node::Rule { width, height, depth } => {
+            for x in [width, height, depth] {
+                s.push(*x as u32 as u64);
+            }
+        }
+        Node::Ins(i) => {
+            s.push(((i.number as u64) << 32) | i.float_cost as u32 as u64);
+            s.push(((i.height as u32 as u64) << 32) | i.depth as u32 as u64);
+            push_glue(s, &i.split_top);
+            push_list(s, &i.list);
+        }
+        Node::Mark(m) => {
+            s.push(m.class as u32 as u64);
+            push_toks(s, &m.toks);
+        }
+        Node::Adjust(a) => {
+            s.push(a.pre as u64);
+            push_list(s, &a.list);
+        }
+        Node::Ligature(l) => {
+            s.push(((l.font as u64) << 40) | ((l.subtype as u64) << 32) | l.c as u64);
+            for &c in &l.orig {
+                s.push(c as u64);
+            }
+        }
+        Node::Disc(d) => {
+            s.push(d.replace_count as u64);
+            push_list(s, &d.pre);
+            push_list(s, &d.post);
+        }
+        Node::Whatsit(w) => match &**w {
+            Whatsit::Open { stream, name } => {
+                s.push(*stream as u32 as u64);
+                for b in name.bytes() {
+                    s.push(b as u64);
+                }
+            }
+            Whatsit::Write { stream, toks } => {
+                s.push(1 << 32 | *stream as u32 as u64);
+                push_toks(s, toks);
+            }
+            Whatsit::Close { stream } => s.push(2 << 32 | *stream as u32 as u64),
+            Whatsit::Special { toks } => {
+                s.push(3 << 32);
+                push_toks(s, toks);
+            }
+            Whatsit::LateSpecial { toks } => {
+                s.push(4 << 32);
+                push_toks(s, toks);
+            }
+            Whatsit::Language { lang, lhm, rhm } => {
+                s.push(5 << 32 | *lang as u32 as u64);
+                s.push(((*lhm as u32 as u64) << 32) | *rhm as u32 as u64);
+            }
+        },
+        Node::Math { width, subtype } => s.push(((*subtype as u64) << 32) | *width as u32 as u64),
+        Node::Glue(g) => {
+            push_glue(s, &g.spec);
+            s.push(((g.subtype as u64) << 1) | g.is_zero_glue as u64);
+            if let Some(l) = &g.leader {
+                node_hash(l, s);
+            }
+        }
+        Node::Kern { width, subtype } => s.push(((*subtype as u64) << 32) | *width as u32 as u64),
+        Node::Penalty(p) => s.push(*p as u32 as u64),
+        Node::Unset(u) => {
+            s.push(u.kind as u64);
+            for x in [u.width, u.height, u.depth, u.glue_stretch, u.glue_shrink] {
+                s.push(x as u32 as u64);
+            }
+            s.push(((u.span_count as u64) << 16) | ((u.glue_order as u64) << 8) | u.glue_sign as u64);
+            push_list(s, &u.list);
+        }
     }
-    s.finish().0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn boxes_with_equal_content_hash_equal() {
+        let inner = || Node::Box(Rc::new(BoxNode::new(BoxKind::H, 5, 2, 1, vec![Node::Penalty(3)])));
+        let a = BoxNode::new(BoxKind::V, 10, 20, 0, vec![inner(), Node::kern(4, EXPLICIT)]);
+        let b = BoxNode::new(BoxKind::V, 10, 20, 0, vec![inner(), Node::kern(4, EXPLICIT)]);
+        assert_eq!(a.hash, b.hash);
+        let c = BoxNode::new(BoxKind::V, 10, 20, 0, vec![inner(), Node::kern(4, NORMAL)]);
+        assert_ne!(a.hash, c.hash);
+    }
+
+    #[test]
+    fn shifting_a_box_changes_its_hash_without_rehashing_the_list() {
+        let mut a = BoxNode::new(BoxKind::H, 1, 1, 1, vec![Node::Penalty(0)]);
+        let before = a.hash;
+        a.shift = 7;
+        a.rehash();
+        assert_ne!(before, a.hash);
+        a.shift = 0;
+        a.rehash();
+        assert_eq!(before, a.hash);
+    }
 }

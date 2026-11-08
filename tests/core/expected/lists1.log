@@ -1,0 +1,273 @@
+(./lists1.tex
+> 4.0pt.
+l.6 \showthe\prevdepth
+                       \prevdepth=3pt \hbox{\vrule height 8pt}
+
+
+### internal vertical mode entered at line 4
+\hbox(5.0+2.0)x0.4
+.\rule(5.0+2.0)x0.4
+\glue(\baselineskip) 7.0 plus 1.0
+\hbox(3.0+1.0)x0.4
+.\rule(3.0+1.0)x0.4
+\hbox(9.0+0.0)x0.4
+.\rule(9.0+*)x0.4
+\glue(\lineskip) 1.0
+\hbox(11.0+4.0)x0.4
+.\rule(11.0+4.0)x0.4
+\glue(\lineskip) 1.0
+\hbox(8.0+0.0)x0.4
+.\rule(8.0+*)x0.4
+prevdepth 0.0
+### vertical mode entered at line 0
+prevdepth ignored
+
+! OK.
+l.7 \showlists
+              }
+
+> \box1=
+\vbox(52.0+0.0)x0.4
+.\hbox(5.0+2.0)x0.4
+..\rule(5.0+2.0)x0.4
+.\glue(\baselineskip) 7.0 plus 1.0
+.\hbox(3.0+1.0)x0.4
+..\rule(3.0+1.0)x0.4
+.\hbox(9.0+0.0)x0.4
+..\rule(9.0+*)x0.4
+.\glue(\lineskip) 1.0
+.\hbox(11.0+4.0)x0.4
+..\rule(11.0+4.0)x0.4
+.\glue(\lineskip) 1.0
+.\hbox(8.0+0.0)x0.4
+..\rule(8.0+*)x0.4
+
+! OK.
+l.8 \showbox1
+             
+
+> \box2=
+\hbox(52.0+0.0)x15.0
+.\leaders 10.0 plus 1.0fil
+..\rule(0.4+0.0)x*
+.\cleaders 5.0
+..\hbox(0.0+0.0)x2.0
+...\rule(*+*)x2.0
+.\xleaders 0.0 plus 1.0fil
+..\vbox(52.0+0.0)x0.4
+...\hbox(5.0+2.0)x0.4
+....\rule(5.0+2.0)x0.4
+...\glue(\baselineskip) 7.0 plus 1.0
+...\hbox(3.0+1.0)x0.4
+....\rule(3.0+1.0)x0.4
+...\hbox(9.0+0.0)x0.4
+....\rule(9.0+*)x0.4
+...\glue(\lineskip) 1.0
+...\hbox(11.0+4.0)x0.4
+....\rule(11.0+4.0)x0.4
+...\glue(\lineskip) 1.0
+...\hbox(8.0+0.0)x0.4
+....\rule(8.0+*)x0.4
+.\leaders 0.0 plus 1.0fill
+..\rule(3.0+*)x0.4
+
+! OK.
+l.11 \showbox2
+              
+
+> \box3=
+\vbox(4.0+0.0)x7.0
+.\leaders 4.0
+..\rule(*+*)x0.4
+.\leaders 0.0 plus 1.0fil
+..\hbox(0.0+0.0)x7.0
+
+! OK.
+l.13 \showbox3
+              
+
+> 0.
+l.15  \showthe\lastpenalty
+                           \showthe\lastkern \showthe\lastskip \showthe\last...
+
+
+> 0.0pt.
+l.15  \showthe\lastpenalty \showthe\lastkern
+                                             \showthe\lastskip \showthe\last...
+
+
+> 0.0pt plus 1.0fill.
+l.15 ...enalty \showthe\lastkern \showthe\lastskip
+                                                   \showthe\lastnodetype}
+
+> 11.
+l.15 ...rn \showthe\lastskip \showthe\lastnodetype
+                                                  }
+
+> \box4=
+\hbox(52.0+0.0)x15.0
+.\leaders 10.0 plus 1.0fil
+..\rule(0.4+0.0)x*
+.\cleaders 5.0
+..\hbox(0.0+0.0)x2.0
+...\rule(*+*)x2.0
+.\xleaders 0.0 plus 1.0fil
+..\vbox(52.0+0.0)x0.4
+...\hbox(5.0+2.0)x0.4
+....\rule(5.0+2.0)x0.4
+...\glue(\baselineskip) 7.0 plus 1.0
+...\hbox(3.0+1.0)x0.4
+....\rule(3.0+1.0)x0.4
+...\hbox(9.0+0.0)x0.4
+....\rule(9.0+*)x0.4
+...\glue(\lineskip) 1.0
+...\hbox(11.0+4.0)x0.4
+....\rule(11.0+4.0)x0.4
+...\glue(\lineskip) 1.0
+...\hbox(8.0+0.0)x0.4
+....\rule(8.0+*)x0.4
+.\leaders 0.0 plus 1.0fill
+..\rule(3.0+*)x0.4
+
+! OK.
+l.16 \showbox4
+              
+
+> \box6=
+\hbox(8.0+0.0)x0.4
+.\rule(8.0+*)x0.4
+
+! OK.
+l.17 ...\vbox{\unvbox1 \setbox6\lastbox \showbox6 
+                                                  \unskip \showthe\lastnodet...
+
+
+> 1.
+l.17 ...ox \showbox6 \unskip \showthe\lastnodetype
+                                                   \showlists}
+
+
+### internal vertical mode entered at line 17
+\hbox(5.0+2.0)x0.4
+.\rule(5.0+2.0)x0.4
+\glue(\baselineskip) 7.0 plus 1.0
+\hbox(3.0+1.0)x0.4
+.\rule(3.0+1.0)x0.4
+\hbox(9.0+0.0)x0.4
+.\rule(9.0+*)x0.4
+\glue(\lineskip) 1.0
+\hbox(11.0+4.0)x0.4
+.\rule(11.0+4.0)x0.4
+prevdepth ignored
+### vertical mode entered at line 0
+prevdepth ignored
+
+! OK.
+l.17 ...6 \unskip \showthe\lastnodetype \showlists
+                                                  }
+
+> \box5=
+\vbox(43.0+0.0)x0.4
+.\hbox(5.0+2.0)x0.4
+..\rule(5.0+2.0)x0.4
+.\glue(\baselineskip) 7.0 plus 1.0
+.\hbox(3.0+1.0)x0.4
+..\rule(3.0+1.0)x0.4
+.\hbox(9.0+0.0)x0.4
+..\rule(9.0+*)x0.4
+.\glue(\lineskip) 1.0
+.\hbox(11.0+4.0)x0.4
+..\rule(11.0+4.0)x0.4
+
+! OK.
+l.18 \showbox5 
+               \showbox1
+
+> \box1=void
+
+! OK.
+l.18 \showbox5 \showbox1
+                        
+
+> \box7=
+\hbox(0.0+0.0)x0.4
+.\hbox(0.0+0.0)x0.0
+.\rule(*+*)x0.4
+
+! OK.
+l.19 ...\hbox{b}\global\setbox8\lastbox}\showbox7 
+                                                  \showbox8
+
+> \box8=
+\hbox(0.0+0.0)x0.0
+
+! OK.
+l.19 ...global\setbox8\lastbox}\showbox7 \showbox8
+                                                  
+
+! You can't use `\vadjust' in internal vertical mode.
+<recently read> \vadjust 
+                         
+l.20 \setbox9\vbox{\hrule\vadjust
+                                 {\kern1pt}\insert100{\hrule}\mark{foo}\mark...
+Sorry, but I'm not programmed to handle this case;
+I'll just pretend that you didn't ask for it.
+If you're in the wrong mode, you might be able to
+return to the right one by typing `I}' or `I$' or `I\par'.
+
+> \box9=
+\vbox(1.4+0.0)x0.0
+.\rule(0.4+0.0)x*
+.\kern 1.0
+.\insert100, natural size 0.4; split(0.0,0.0); float cost 0
+..\rule(0.4+0.0)x*
+.\mark{foo}
+.\marks3{bar}
+
+! OK.
+l.21 \showbox9
+              
+
+> \box9=
+\vbox(5.0+0.0)x0.4
+.\kern 3.0
+.\hbox(0.0+0.0)x0.4
+..\rule(*+*)x0.4
+.\kern 2.0
+.\insert200, natural size 2.4; split(0.0,0.0); float cost 0
+..\rule(0.4+0.0)x*
+..\kern 2.0
+.\mark{x}
+
+! OK.
+l.23 \showbox9
+              
+
+> \box9=
+\hbox(0.0+0.0)x2.0
+.\discretionary replacing 2
+..\rule(*+*)x0.4
+.|\kern 1.0
+.\hbox(0.0+0.0)x0.0
+.\kern 2.0
+.\discretionary
+.\hbox(0.0+0.0)x0.0
+
+! OK.
+l.25 \showbox9
+              
+
+now
+> \box9=
+\hbox(0.0+0.0)x0.0
+.\special{sp}
+.\write3{w\the \count 0}
+.\openout4=foo
+.\closeout5
+
+! OK.
+l.27 \showbox9
+              
+
+ )
+No pages of output.

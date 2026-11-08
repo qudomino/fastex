@@ -141,6 +141,8 @@ pub struct Engine {
     pub rng_state: u64,
     pub cur_list: Vec<crate::node::Node>,
     pub node_prefix: String,
+    pub lists: crate::nest::Lists,
+    pub scanned_internal_glue: bool,
 }
 
 pub struct ReadFile {
@@ -247,6 +249,8 @@ impl Engine {
             rng_state: 0x9e37_79b9_7f4a_7c15,
             cur_list: Vec::new(),
             node_prefix: String::new(),
+            lists: crate::nest::Lists::default(),
+            scanned_internal_glue: false,
         };
         e.par_loc = e.cs.multi("par");
         e.write_loc = e.cs.multi("write");

@@ -1,0 +1,176 @@
+(./boxes1.tex
+> \box0=
+\hbox(2.0+3.0)x7.0
+.\rule(2.0+3.0)x1.0
+.\glue 3.0 plus 1.0fil minus 2.0
+.\kern 4.0
+.\kern -1.0
+.\penalty 50
+
+! OK.
+l.4 \showbox0
+             
+
+> \box1=
+\vbox(7.4+0.0)x10.0
+.\rule(0.4+0.0)x*
+.\glue 2.0
+.\rule(1.0+1.0)x10.0
+.\kern 3.0
+.\penalty -100
+
+! OK.
+l.6 \showbox1
+             
+
+
+Underfull \hbox (badness 10000) detected at line 7
+ |
+
+\hbox(0.0+0.0)x20.0, glue set 7.5
+.\glue 0.0 plus 2.0
+.\rule(*+*)x5.0
+
+> \box2=
+\hbox(0.0+0.0)x20.0, glue set 7.5
+.\glue 0.0 plus 2.0
+.\rule(*+*)x5.0
+
+! OK.
+l.8 \showbox2
+             
+
+> \box3=
+\hbox(0.0+0.0)x5.0, glue set - 2.0fil
+.\glue 0.0 minus 1.0fil
+.\rule(*+*)x7.0
+
+! OK.
+l.10 \showbox3
+              
+
+> \box4=
+\vbox(3.0+8.0)x0.0
+.\rule(3.0+1.0)x*
+.\glue 5.0
+.\rule(2.0+0.0)x*
+
+! OK.
+l.12 \showbox4
+              
+
+> \box5=
+\vbox(30.0+0.0)x0.0, glue set 13.3fil
+.\rule(3.0+0.0)x*
+.\glue 0.0 plus 1.0fil
+.\rule(0.4+0.0)x*
+.\glue 0.0 plus 1.0fil minus 1.0fil
+
+! OK.
+l.14 \showbox5
+              
+
+> \box6=
+\hbox(0.0+0.0)x1.0
+.\glue 0.0 plus 1.0fil
+.\glue 0.0 plus 1.0fill
+.\glue 0.0 plus 1.0fil minus 1.0fil
+.\glue 0.0 plus -1.0fil
+.\glue 1.0 plus 1.0filll minus 2.0fill
+
+! OK.
+l.16 \showbox6
+              
+
+> \box7=
+\hbox(7.4+3.0)x37.0
+.\hbox(2.0+3.0)x7.0
+..\rule(2.0+3.0)x1.0
+..\glue 3.0 plus 1.0fil minus 2.0
+..\kern 4.0
+..\kern -1.0
+..\penalty 50
+.\vbox(7.4+0.0)x10.0
+..\rule(0.4+0.0)x*
+..\glue 2.0
+..\rule(1.0+1.0)x10.0
+..\kern 3.0
+..\penalty -100
+.\hbox(0.0+0.0)x0.0, shifted -2.0
+.\hbox(0.0+0.0)x20.0, glue set 7.5, shifted 3.0
+..\glue 0.0 plus 2.0
+..\rule(*+*)x5.0
+
+! OK.
+l.18 \showbox7 
+               \showbox0 \showbox1
+
+> \box0=void
+
+! OK.
+l.18 \showbox7 \showbox0 
+                         \showbox1
+
+> \box1=
+\vbox(7.4+0.0)x10.0
+.\rule(0.4+0.0)x*
+.\glue 2.0
+.\rule(1.0+1.0)x10.0
+.\kern 3.0
+.\penalty -100
+
+! OK.
+l.18 \showbox7 \showbox0 \showbox1
+                                  
+
+37.0pt, 7.4pt, 3.0pt
+> \box7=
+\hbox(-2.0+7.0)x100.0
+.\hbox(2.0+3.0)x7.0
+..\rule(2.0+3.0)x1.0
+..\glue 3.0 plus 1.0fil minus 2.0
+..\kern 4.0
+..\kern -1.0
+..\penalty 50
+.\vbox(7.4+0.0)x10.0
+..\rule(0.4+0.0)x*
+..\glue 2.0
+..\rule(1.0+1.0)x10.0
+..\kern 3.0
+..\penalty -100
+.\hbox(0.0+0.0)x0.0, shifted -2.0
+.\hbox(0.0+0.0)x20.0, glue set 7.5, shifted 3.0
+..\glue 0.0 plus 2.0
+..\rule(*+*)x5.0
+
+! OK.
+l.20 \wd7=100pt \ht7=-2pt \dp7=7pt \showbox7
+                                            
+
+> \box8=
+\hbox(0.0+0.0)x0.0
+
+! OK.
+l.21 ...\setbox8\hbox{A}\setbox9\hbox{}}\showbox8 
+                                                  \showbox9
+
+> \box9=void
+
+! OK.
+l.21 ...hbox{A}\setbox9\hbox{}}\showbox8 \showbox9
+                                                  
+
+> \box10=
+\vbox(0.0+0.0)x18.0
+.\hbox(0.0+0.0)x3.0, shifted 5.0
+.\glue(\baselineskip) 0.0
+.\hbox(0.0+0.0)x20.0, glue set 7.5, shifted -2.0
+..\glue 0.0 plus 2.0
+..\rule(*+*)x5.0
+
+! OK.
+l.22 ...box to 3pt{}\moveleft 2pt\copy2}\showbox10
+                                                  
+
+ )
+No pages of output.

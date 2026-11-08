@@ -37,7 +37,9 @@ impl Engine {
             self.begin_toks_param(&t, crate::input::TokenType(codes::EVERY_JOB_TEXT as u8))?;
         }
         loop {
-            self.get_x_token()?;
+            if !std::mem::take(&mut self.lists.reswitch) {
+                self.get_x_token()?;
+            }
             if self.int_par(codes::TRACING_COMMANDS_CODE) > 0 {
                 self.show_cur_cmd_chr();
             }
@@ -59,7 +61,8 @@ impl Engine {
                             break;
                         }
                     }
-                    return self.dispatch();
+                    self.lists.reswitch = true;
+                    return Ok(false);
                 }
                 let s = self.scanner_status;
                 self.scanner_status = crate::engine::ScannerStatus::Normal;
@@ -82,12 +85,8 @@ impl Engine {
                         self.cur_cs = Some(self.frozen(Frozen::Relax));
                     }
                 }
-                return self.dispatch();
-            }
-            Cmd::STOP => {
-                if self.its_all_over()? {
-                    return Ok(true);
-                }
+                self.lists.reswitch = true;
+                return Ok(false);
             }
             Cmd::LEFT_BRACE => self.new_save_level(codes::SIMPLE_GROUP)?,
             Cmd::BEGIN_GROUP => self.new_save_level(codes::SEMI_SIMPLE_GROUP)?,
@@ -145,13 +144,9 @@ impl Engine {
             Cmd::CASE_SHIFT => self.shift_case()?,
             Cmd::XRAY => self.show_whatever()?,
             Cmd::EXTENSION => self.do_extension()?,
-            _ => self.typesetting_command()?,
+            _ => return self.build_lists(),
         }
         Ok(false)
-    }
-
-    fn its_all_over(&mut self) -> R<bool> {
-        Ok(true)
     }
 
     pub fn handle_right_brace(&mut self) -> R<()> {
@@ -563,7 +558,7 @@ impl Engine {
                     let v = self.cur_val;
                     self.int_error(v)?;
                 } else {
-                    self.prev_graf = self.cur_val;
+                    self.set_enclosing_prev_graf(self.cur_val);
                 }
             }
             Cmd::SET_PAGE_DIMEN => {
@@ -990,11 +985,7 @@ impl Engine {
                 self.print_char(b'=' as u32);
                 match b {
                     None => self.print_raw("void"),
-                    Some(b) => {
-                        let depth = self.int_par(codes::SHOW_BOX_DEPTH_CODE);
-                        let breadth = self.int_par(codes::SHOW_BOX_BREADTH_CODE);
-                        self.show_box(&b, depth, breadth);
-                    }
+                    Some(b) => self.show_list(&[crate::node::Node::Box(b)]),
                 }
                 long = true;
             }
@@ -1094,9 +1085,8 @@ impl Engine {
                     self.back_input()
                 }
             }
-            codes::OPEN_NODE | codes::WRITE_NODE | codes::CLOSE_NODE | codes::SPECIAL_NODE => {
-                self.deferred_extension()
-            }
+            codes::OPEN_NODE | codes::WRITE_NODE | codes::CLOSE_NODE | codes::SPECIAL_NODE => self.deferred_extension(),
+            codes::SET_LANGUAGE_CODE => self.set_language(),
             _ => self.pdf_extension(),
         }
     }
@@ -1186,24 +1176,9 @@ impl Engine {
         Ok(())
     }
 
-    fn deferred_extension(&mut self) -> R<()> {
-        self.print_err(
-            "Deferred \\openout, \\write, \\closeout and \\special are not supported yet",
-        );
-        self.help(&["fastex only supports \\immediate file operations before typesetting exists."]);
-        self.error()
-    }
-
     fn pdf_extension(&mut self) -> R<()> {
         self.print_err("This pdfTeX extension is not supported yet");
         self.help(&["fastex has no PDF backend yet."]);
-        self.error()
-    }
-
-    fn typesetting_command(&mut self) -> R<()> {
-        self.print_err("Typesetting is not implemented yet: ");
-        self.print_cmd_chr(self.cur_cmd, self.cur_chr);
-        self.help(&["fastex implements only macro expansion and assignments so far."]);
         self.error()
     }
 

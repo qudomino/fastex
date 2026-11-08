@@ -1,0 +1,55 @@
+use fastex_core::engine::{Engine, Interaction};
+use fastex_core::input::FileSystem;
+use std::path::{Path, PathBuf};
+
+fn corpus_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/core")
+}
+
+fn from_file_line(text: &[u8], name: &str) -> String {
+    let text = String::from_utf8_lossy(text);
+    let marker = format!("(./{name}.tex");
+    let start = text.find(&marker).unwrap_or_else(|| panic!("the transcript of {name} never opens {marker}"));
+    let line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
+    text[line_start..].to_string()
+}
+
+fn run_ini(name: &str) -> (String, String) {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("pdftex-parity").join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(corpus_dir().join(format!("{name}.tex")), dir.join(format!("{name}.tex"))).unwrap();
+    let mut engine = Engine::new(FileSystem::new(&dir));
+    engine.interaction = Interaction::Nonstop;
+    let _ = engine.run(&format!("{name}.tex"));
+    (from_file_line(&engine.out.term, name), from_file_line(&engine.out.log, name))
+}
+
+fn check(name: &str) {
+    let expected = |ext: &str| {
+        std::fs::read_to_string(corpus_dir().join("expected").join(format!("{name}.{ext}")))
+            .unwrap_or_else(|e| panic!("missing recorded pdfTeX output for {name}.{ext}: {e}"))
+    };
+    let (term, log) = run_ini(name);
+    assert_eq!(term, expected("term"), "terminal output of {name} differs from pdfTeX");
+    assert_eq!(log, expected("log"), "log of {name} differs from pdfTeX");
+}
+
+#[test]
+fn boxes_glue_kerns_and_rules() {
+    check("boxes1");
+}
+
+#[test]
+fn lists_leaders_unboxing_and_baselines() {
+    check("lists1");
+}
+
+#[test]
+fn paragraphs_and_box_diagnostics() {
+    check("par1");
+}
+
+#[test]
+fn errors_groups_and_tracing() {
+    check("err1");
+}
