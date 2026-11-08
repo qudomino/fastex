@@ -12,6 +12,15 @@ pub struct DateTime {
     pub month: i32,
     pub day: i32,
     pub minutes: i32,
+    pub seconds: i32,
+}
+
+fn source_date_epoch() -> Option<i64> {
+    std::env::var("SOURCE_DATE_EPOCH").ok().and_then(|s| s.parse::<i64>().ok())
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
 impl DateTime {
@@ -19,15 +28,17 @@ impl DateTime {
         let days = secs.div_euclid(86400);
         let rem = secs.rem_euclid(86400);
         let (y, m, d) = civil_from_days(days);
-        DateTime { year: y, month: m, day: d, minutes: (rem / 60) as i32 }
+        DateTime { year: y, month: m, day: d, minutes: (rem / 60) as i32, seconds: (rem % 60) as i32 }
     }
 
     pub fn now() -> DateTime {
-        let secs = std::env::var("SOURCE_DATE_EPOCH")
-            .ok()
-            .and_then(|s| s.parse::<i64>().ok())
-            .unwrap_or_else(|| SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0));
-        DateTime::from_unix(secs)
+        let forced = std::env::var("FORCE_SOURCE_DATE").is_ok_and(|v| v == "1");
+        let secs = if forced { source_date_epoch() } else { None };
+        DateTime::from_unix(secs.unwrap_or_else(unix_now))
+    }
+
+    pub fn start_time() -> DateTime {
+        DateTime::from_unix(source_date_epoch().unwrap_or_else(unix_now))
     }
 }
 
@@ -139,8 +150,9 @@ impl Engine {
     }
 
     pub fn creation_date(&self) -> String {
-        let dt = self.date;
-        format!("D:{:04}{:02}{:02}{:02}{:02}00Z", dt.year, dt.month, dt.day, dt.minutes / 60, dt.minutes % 60)
+        let dt = self.start_date;
+        let seconds = dt.seconds.min(59);
+        format!("D:{:04}{:02}{:02}{:02}{:02}{:02}Z", dt.year, dt.month, dt.day, dt.minutes / 60, dt.minutes % 60, seconds)
     }
 
     pub fn unif_rand(&mut self, x: i32) -> i32 {
