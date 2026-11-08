@@ -129,7 +129,30 @@ These follow `pdftex.web`'s order. Each step is byte-checked against pdfTeX:
 - On macro-heavy work the interpreter is at least as fast as pdfTeX.
 - TikZ-heavy documents are 5× faster where native versions apply.
 
-### M10 — PDF output (last)
+### M10 — A language server built on the engine
+texlab and other TeX language servers analyse LaTeX statically: they parse it as if its syntax were fixed and guess meaning from a bundled database of package commands. TeX's syntax and meaning are only defined by running it (catcodes, `\makeatletter`, verbatim, `\def`/`\let`/`\csname`, environments defined by packages). The engine runs the document and knows the exact state at every checkpoint, so its language server can be correct instead of approximate.
+
+- **Two layers.**
+  - **Syntactic:** a fast, error-tolerant parser for positions and for the line being typed, since documents are often broken mid-edit.
+  - **Semantic:** the engine's state at the last good checkpoint before the cursor, at most one edit stale, so queries stay well under 50 ms without running the engine per keystroke.
+- **Source provenance.** Tokens read from files carry their position. Macro bodies carry their definition site, and arguments carry their call site. Provenance is tracked per input level, not per token, to keep it off the hot path. Shared with the preview's source sync; its cost is measured against M3's gate.
+- **Features, in order.**
+  1. Diagnostics: TeX errors and warnings (undefined references, overfull lines, multiply-defined labels) from the actual run, at exact source positions and updated on every edit.
+  2. Go to definition for any control sequence, via where its current meaning was assigned. Also `\ref` → `\label` and `\cite` → bibliography entry.
+  3. Hover: a control sequence's meaning at that point (what `\show` prints), a reference's real number, and a rendered preview of a formula from the display list.
+  4. Completion: the commands, environments and labels actually defined at the cursor; argument counts from parameter text; math-only commands only in math mode.
+  5. Semantic tokens under the real catcodes.
+  6. Find references, and rename for labels and user macros. Names built with `\csname` are excluded from rename, since it cannot be done safely.
+  7. Outline from the sectioning that actually ran; inlay hints with equation, section and page numbers.
+- **Transition.** It runs alongside texlab, advertising only the capabilities it implements, until texlab is redundant.
+- **Limits.**
+  - It works where the engine can run the document: pdfLaTeX-compatible documents, and XeTeX-style ones once Unicode lands.
+  - Formatting is out of scope.
+  - Bibliography databases are parsed by our own `.bib` support (see Later).
+
+**Exit:** on the corpus, diagnostics, definitions, hover and completion are correct where texlab's differ, and completion and hover answer within 50 ms on a 300-page book.
+
+### M11 — PDF output (last)
 Output is a text-extractable PDF identical to pdfTeX's apart from byte order. It has subset Type 1 fonts and ToUnicode maps, and compression runs in parallel.
 
 **Exit:**
@@ -142,6 +165,7 @@ The PDF backend comes last: the preview needs only the display list, and PDF out
 
 ### Later, not scheduled
 - **Unicode and OpenType** (XeTeX-like). The core's types are already Unicode-wide.
+- **Our own bibliography processing.** A `.bib` parser for the language server first. Then BibTeX/biber processing in-process, with `.bst` styles for BibTeX and biblatex's data model for biber, checked against their output. The bibliography becomes a tracked dependency like cross-references, instead of an external tool run between passes.
 - **Semantic, reflowable HTML export.** Out of scope; the preview is fixed-layout.
 
 ## Measurement
