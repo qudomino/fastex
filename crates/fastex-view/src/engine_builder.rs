@@ -1,6 +1,7 @@
 //! Builds with fastex's own engine, in process. The engine is not `Send`, so it
-//! lives on a thread of its own, which also keeps the formats it has loaded: each
-//! build starts a fresh engine from a copy of the document's format.
+//! lives on a thread of its own, which also keeps the formats it has loaded and one
+//! engine per format: each build restores that engine to the checkpoint taken when
+//! it was started from the format, which undoes only what the previous build changed.
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -12,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
+use fastex_core::checkpoint::EngineCheckpoint;
 use fastex_core::codes::PDF_OUTPUT_CODE;
 use fastex_core::engine::{Engine as Tex, History, Interaction};
 use fastex_core::format::Format as Dumped;
@@ -104,7 +106,8 @@ impl FastexEngine {
             .name("fastex-engine".to_string())
             .stack_size(256 << 20)
             .spawn(move || {
-                let mut worker = Worker { scratch, formats: HashMap::new(), writes: HashMap::new() };
+                let mut worker =
+                    Worker { scratch, formats: HashMap::new(), engines: HashMap::new(), writes: HashMap::new() };
                 for job in incoming {
                     if finished.send(worker.build(job, &flag)).is_err() {
                         return;
@@ -144,6 +147,7 @@ enum Loaded {
 struct Worker {
     scratch: PathBuf,
     formats: HashMap<Format, Loaded>,
+    engines: HashMap<Format, (Tex, EngineCheckpoint)>,
     writes: HashMap<PathBuf, Vec<(String, Rc<[u8]>)>>,
 }
 
@@ -223,9 +227,20 @@ impl Worker {
             }
             fs.add_overlay(path.to_string_lossy().into_owned(), data);
         }
-        let mut engine = Tex::from_format(format, fs);
-        engine.interaction = Interaction::Nonstop;
-        engine.st.write(Loc::IntPar(PDF_OUTPUT_CODE as u16), 0i32, LEVEL_ONE);
+        let reused = self.engines.remove(&job.format);
+        let (mut engine, start) = match reused {
+            Some((mut engine, start)) => {
+                engine.restart_with(&start, fs).expect("a checkpoint taken before the job starts has no files open");
+                (engine, start)
+            }
+            None => {
+                let mut engine = Tex::from_format(format, fs);
+                engine.interaction = Interaction::Nonstop;
+                engine.st.write(Loc::IntPar(PDF_OUTPUT_CODE as u16), 0i32, LEVEL_ONE);
+                let start = engine.checkpoint();
+                (engine, start)
+            }
+        };
         engine.set_interrupt(interrupt.clone());
         engine.enable_display(std::mem::take(&mut done.store));
         done.start = started.elapsed();
@@ -238,6 +253,7 @@ impl Worker {
             done.pages = display.pages;
         }
         done.errors = errors_in(&done.log);
+        let panicked = ran.is_err();
         done.outcome = match ran {
             Err(payload) => Outcome::Panicked(panic_message(payload.as_ref())),
             Ok(_) if interrupt.load(Ordering::Relaxed) && engine.history == History::FatalErrorStop => {
@@ -251,6 +267,9 @@ impl Worker {
                 }
             },
         };
+        if !panicked {
+            self.engines.insert(job.format, (engine, start));
+        }
         done
     }
 }
