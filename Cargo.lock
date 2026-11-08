@@ -313,6 +313,7 @@ name = "fastex-core"
 version = "0.1.0"
 dependencies = [
  "fastex-kpse",
+ "libc",
  "md-5",
  "rustc-hash",
 ]

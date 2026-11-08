@@ -1,4 +1,4 @@
-%% steps: 1000
+%% steps: 2000
 % Plain TeX's \loop ... \repeat: tail recursion with a \let and an \advance per iteration.
 \def\loop#1\repeat{\def\body{#1}\iterate}
 \def\iterate{\body \let\next\iterate \else\let\next\relax\fi \next}

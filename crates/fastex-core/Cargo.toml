@@ -13,6 +13,17 @@ fastex-kpse.workspace = true
 rustc-hash = "2"
 md5 = { package = "md-5", version = "0.10" }
 
+[dev-dependencies]
+libc.workspace = true
+
 [[test]]
 name = "diff"
+harness = false
+
+[[bench]]
+name = "interp"
+harness = false
+
+[[bench]]
+name = "checkpoint"
 harness = false
