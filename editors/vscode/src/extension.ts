@@ -34,7 +34,13 @@ async function startServer(): Promise<void> {
   const config = vscode.workspace.getConfiguration("fastex");
   const serverOptions: ServerOptions = {
     command: config.get<string>("path", "fastex"),
-    args: ["lsp", "--port", String(config.get<number>("port", 0))],
+    args: [
+      "lsp",
+      "--port",
+      String(config.get<number>("port", 0)),
+      "--engine",
+      config.get<string>("engine", "auto"),
+    ],
     transport: TransportKind.stdio,
   };
   const clientOptions: LanguageClientOptions = {

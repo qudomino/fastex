@@ -4,7 +4,7 @@ Shows a live preview of the LaTeX or plain TeX document being edited, in a panel
 
 The extension starts `fastex lsp`, a language server that only receives document changes (`didOpen`, `didChange`, `didClose`). It offers no completion, diagnostics or other language features, so it runs alongside texlab or LaTeX Workshop without duplicating anything. It activates on the `latex` and `tex` language ids those extensions already define.
 
-For now the preview is built by TeX Live: `pdflatex` or `pdftex` in DVI mode, run on the project with unsaved buffers overlaid.
+The preview is built either by fastex's own engine, in process, or by TeX Live (`pdflatex` or `pdftex` in DVI mode), on the project with unsaved buffers overlaid. By default plain TeX documents use fastex and LaTeX documents use TeX Live. When fastex meets a construct it does not implement yet, that build falls back to TeX Live, and the output channel says why. The preview's `/log` page shows the log of the latest build.
 
 ## Build
 
@@ -31,4 +31,5 @@ The server's log, including the preview's address, is in the **fastex** output c
 | `fastex.path` | `fastex` | The executable; a bare name is looked up on `PATH`. |
 | `fastex.debounceMs` | `80` | How long the buffers must stay unchanged before a rebuild. |
 | `fastex.main` | empty | The root document. If empty, it is taken from `% !TEX root = …` lines or from the open file that has `\documentclass` or `\bye`. |
+| `fastex.engine` | `auto` | `auto` (fastex for plain TeX, TeX Live for LaTeX), `fastex` or `texlive`. |
 | `fastex.port` | `0` | The preview server's port; `0` picks a free one. |
