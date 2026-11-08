@@ -83,6 +83,18 @@ enum Command {
         #[arg(long)]
         exact_glyphs: bool,
     },
+    /// Compare a PNG of one page, such as a viewer screenshot, against pdftoppm's rendering of a PDF.
+    CompareImage {
+        image: PathBuf,
+        pdf: PathBuf,
+        #[arg(long, default_value_t = 1)]
+        page: usize,
+        #[arg(long, default_value_t = 96.0)]
+        dpi: f64,
+        /// Where to write the difference image.
+        #[arg(long)]
+        diff: Option<PathBuf>,
+    },
 }
 
 pub fn default_out_dir(source: &Path) -> PathBuf {
@@ -225,5 +237,12 @@ fn main() -> Result<()> {
                 },
             )
         }
+        Command::CompareImage {
+            image,
+            pdf,
+            page,
+            dpi,
+            diff,
+        } => compare::image(&image, &pdf, page, dpi, diff.as_deref()),
     }
 }

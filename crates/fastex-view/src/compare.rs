@@ -250,6 +250,51 @@ fn check_layout(
     check
 }
 
+fn fit_to(image: &Gray, width: usize, height: usize) -> Gray {
+    let mut pixels = vec![255u8; width * height];
+    for y in 0..height.min(image.height) {
+        let columns = width.min(image.width);
+        pixels[y * width..y * width + columns]
+            .copy_from_slice(&image.pixels[y * image.width..y * image.width + columns]);
+    }
+    Gray {
+        width,
+        height,
+        pixels,
+    }
+}
+
+/// Compares a screenshot of one page, cropped or padded with white to the size of
+/// the reference, against pdftoppm's rendering of that page of `pdf`, and prints
+/// the metrics as one JSON line.
+pub fn image(png: &Path, pdf: &Path, page: usize, dpi: f64, diff: Option<&Path>) -> Result<()> {
+    let pixmap = tiny_skia::Pixmap::load_png(png)
+        .with_context(|| format!("cannot read {}", png.display()))?;
+    let reference_path = png.with_extension("ref.pgm");
+    let reference = rasterise_reference(pdf, page, dpi, &reference_path)?;
+    let ours = fit_to(
+        &gray_from_pixmap(&pixmap),
+        reference.width,
+        reference.height,
+    );
+    let metrics = compare(&ours, &reference, diff)?;
+    println!(
+        "{}",
+        serde_json::json!({
+            "width": reference.width,
+            "height": reference.height,
+            "screenshot": [pixmap.width(), pixmap.height()],
+            "mean_abs": metrics.mean_abs,
+            "ink": metrics.ink,
+            "strict": metrics.strict,
+            "tolerant": metrics.tolerant,
+            "strict_pct": percent(metrics.strict, metrics.ink),
+            "tolerant_pct": percent(metrics.tolerant, metrics.ink),
+        })
+    );
+    Ok(())
+}
+
 fn run_twice(engine: &Engine, output: Output) -> Result<PathBuf> {
     engine.run(output)?;
     let run = engine.run(output)?;
