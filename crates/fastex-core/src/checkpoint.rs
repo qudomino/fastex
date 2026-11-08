@@ -217,6 +217,7 @@ struct Shipping {
 struct Pdf {
     glyph_unicode: GlyphUnicodeMap,
     last_match: LastMatch,
+    backend: Box<crate::pdfmode::PdfState>,
 }
 
 struct Random {
@@ -375,6 +376,7 @@ impl Engine {
             math,
             glyph_unicode,
             last_match,
+            pdf,
             interrupt: _,
             steps,
             pause_at_step: _,
@@ -521,7 +523,7 @@ impl Engine {
                 display: display.as_deref_mut().map(|d| d.mark()),
             },
             random: Random { seed: *random_seed, randoms: randoms.clone() },
-            pdf: Pdf { glyph_unicode: glyph_unicode.clone(), last_match: last_match.clone() },
+            pdf: Pdf { glyph_unicode: glyph_unicode.clone(), last_match: last_match.clone(), backend: pdf.clone() },
             steps: *steps,
             start_time: *start_time,
             math: math.clone(),
@@ -666,6 +668,8 @@ impl Engine {
         self.randoms = cp.random.randoms.clone();
         self.glyph_unicode = cp.pdf.glyph_unicode.clone();
         self.last_match = cp.pdf.last_match.clone();
+        let font_count = self.fonts.len();
+        self.pdf.restore_from(&cp.pdf.backend, font_count);
         self.steps = cp.steps;
         self.start_time = cp.start_time;
         self.math = cp.math.clone();
@@ -1244,6 +1248,7 @@ impl Engine {
     fn pdf_hash(&self) -> H128 {
         let mut s = Sink::new("pdf");
         s.h(self.glyph_unicode.hash());
+        s.h(self.pdf.hash());
         let m = &self.last_match;
         s.i32(m.sub_match_count);
         s.usize(m.spans.len());

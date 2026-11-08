@@ -316,6 +316,7 @@ dependencies = [
  "fastex-dvi",
  "fastex-font",
  "fastex-kpse",
+ "flate2",
  "libc",
  "md-5",
  "rustc-hash",

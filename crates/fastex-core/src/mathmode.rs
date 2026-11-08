@@ -211,6 +211,10 @@ impl Engine {
             Node::Kern { width, .. } => WidthItem::Kern(*width),
             Node::Math { width, subtype } => WidthItem::Math { width: *width, subtype: *subtype },
             Node::Glue(g) => WidthItem::Glue { spec: g.spec, leaders: g.subtype >= A_LEADERS },
+            n @ Node::Whatsit(_) => match crate::pdfwhatsit::whatsit_size(n) {
+                Some((w, _, _)) => WidthItem::Kern(w),
+                None => WidthItem::Other,
+            },
             _ => WidthItem::Other,
         }
     }

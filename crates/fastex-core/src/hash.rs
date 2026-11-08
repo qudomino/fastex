@@ -31,6 +31,7 @@ pub enum Domain {
     Box,
     Node,
     ParShape,
+    Pdf,
 }
 
 pub fn variant_key<T>(v: &T) -> u64 {

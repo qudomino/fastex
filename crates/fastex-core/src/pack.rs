@@ -116,6 +116,13 @@ impl Engine {
                 }
             }
             Node::Kern { width, .. } | Node::Math { width, .. } => x += width,
+            n @ Node::Whatsit(_) => {
+                if let Some((ww, wh, wd)) = crate::pdfwhatsit::whatsit_size(n) {
+                    x += ww;
+                    h = h.max(wh);
+                    d = d.max(wd);
+                }
+            }
             _ => {}
         };
         let list = if collecting {
@@ -316,6 +323,13 @@ impl Engine {
                 Node::Kern { width, .. } => {
                     x += d + width;
                     d = 0;
+                }
+                n @ Node::Whatsit(_) => {
+                    if let Some((ww, wh, wd)) = crate::pdfwhatsit::whatsit_size(n) {
+                        x += d + wh;
+                        d = wd;
+                        w = w.max(ww);
+                    }
                 }
                 _ => {}
             }

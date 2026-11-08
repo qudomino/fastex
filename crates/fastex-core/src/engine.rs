@@ -162,6 +162,7 @@ pub struct Engine {
     pub pause_at_step: u64,
     pub paused: bool,
     pub lineage: crate::checkpoint::Lineage,
+    pub pdf: Box<crate::pdfmode::PdfState>,
 }
 
 #[derive(Clone)]
@@ -283,6 +284,7 @@ impl Engine {
             pause_at_step: u64::MAX,
             paused: false,
             lineage: crate::checkpoint::Lineage::default(),
+            pdf: Box::default(),
         };
         e.par_loc = e.cs.multi("par");
         e.write_loc = e.cs.multi("write");

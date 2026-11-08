@@ -497,6 +497,11 @@ impl Engine {
                     b.l_hyf = lhm;
                     b.r_hyf = rhm;
                 }
+                if let Whatsit::Pdf(p) = &**w
+                    && let Some((ww, _, _)) = p.size()
+                {
+                    b.active_width[0] += ww;
+                }
             }
             Node::Glue(g) => {
                 let spec = g.spec;

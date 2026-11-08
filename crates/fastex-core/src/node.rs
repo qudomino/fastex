@@ -215,6 +215,7 @@ pub enum Whatsit {
     Special { toks: TokList },
     LateSpecial { toks: TokList },
     Language { lang: i32, lhm: i32, rhm: i32 },
+    Pdf(crate::pdfwhatsit::PdfNode),
 }
 
 impl std::fmt::Debug for MarkNode {
@@ -232,6 +233,7 @@ impl std::fmt::Debug for Whatsit {
             Whatsit::Special { toks } => write!(f, "Special({} tokens)", toks.toks.len()),
             Whatsit::LateSpecial { toks } => write!(f, "LateSpecial({} tokens)", toks.toks.len()),
             Whatsit::Language { lang, lhm, rhm } => write!(f, "Language({lang}, {lhm}, {rhm})"),
+            Whatsit::Pdf(p) => write!(f, "{p:?}"),
         }
     }
 }
@@ -375,6 +377,7 @@ fn node_hash(n: &Node, s: &mut Stream) {
                 s.push(5 << 32 | *lang as u32 as u64);
                 s.push(((*lhm as u32 as u64) << 32) | *rhm as u32 as u64);
             }
+            Whatsit::Pdf(p) => p.hash_into(s),
         },
         Node::Math { width, subtype } => s.push(((*subtype as u64) << 32) | *width as u32 as u64),
         Node::Glue(g) => {

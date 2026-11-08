@@ -47,16 +47,7 @@ impl GlueRounding {
 }
 
 impl Engine {
-    pub fn ship_out(&mut self, p: Rc<BoxNode>) -> R<()> {
-        if self.int_par(codes::PDF_OUTPUT_CODE) > 0 {
-            self.print_err("fastex does not write PDF yet, so this page is discarded");
-            self.help(&["Set \\pdfoutput=0 to write DVI; fastex's PDF backend belongs to a later slice."]);
-            return self.error();
-        }
-        self.dvi_ship_out(p)
-    }
-
-    fn dvi_ship_out(&mut self, p: Rc<BoxNode>) -> R<()> {
+    pub(crate) fn dvi_ship_out(&mut self, p: Rc<BoxNode>) -> R<()> {
         let tracing = self.int_par(codes::TRACING_OUTPUT_CODE) > 0;
         if tracing {
             self.print_nl("");
@@ -137,6 +128,10 @@ impl Engine {
         d.dvi_v = 0;
         d.cur_h = h_offset;
         d.dvi_f = crate::lists::NULL_FONT;
+        self.pdf.dvi_page_height = match self.st.eqtb.dimen(codes::PDF_PAGE_HEIGHT_CODE) {
+            0 => p.height + p.depth + 2 * v_offset + 2 * 4736286,
+            h => h,
+        };
         self.ensure_dvi_open();
         if self.dvi.total_pages == 0 {
             self.dvi.out(PRE);
@@ -562,6 +557,11 @@ impl Engine {
             Whatsit::Special { toks } => self.special_out(toks, false)?,
             Whatsit::LateSpecial { toks } => self.special_out(toks, true)?,
             Whatsit::Language { .. } => {}
+            Whatsit::Pdf(crate::pdfwhatsit::PdfNode::SavePos) => {
+                let (h, v, ph) = (self.dvi.cur_h, self.dvi.cur_v, self.pdf.dvi_page_height);
+                self.dvi_save_pos(h, v, ph);
+            }
+            Whatsit::Pdf(_) => return Err(self.pdf_error("ext4", "pdf node ended up in DVI mode")),
         }
         Ok(())
     }

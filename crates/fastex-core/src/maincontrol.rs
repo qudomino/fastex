@@ -1121,6 +1121,8 @@ impl Engine {
                 self.get_x_token()?;
                 if self.cur_cmd == Cmd::EXTENSION && self.cur_chr <= codes::CLOSE_NODE {
                     self.immediate_extension()
+                } else if self.cur_cmd == Cmd::EXTENSION && self.immediate_pdftex()? {
+                    Ok(())
                 } else {
                     self.back_input()
                 }
@@ -1255,9 +1257,7 @@ impl Engine {
             }
             _ => {}
         }
-        self.print_err("This pdfTeX extension is not supported yet");
-        self.help(&["fastex has no PDF backend yet."]);
-        self.error()
+        self.pdftex_extension()
     }
 
     fn disable_new_line_char(&mut self) {
@@ -1325,11 +1325,14 @@ impl Engine {
     }
 
     pub fn close_files_and_terminate(&mut self) {
+        if self.pdf.aborted {
+            return;
+        }
         for j in 0..16 {
             self.close_write(j);
         }
         self.disable_new_line_char();
-        self.finish_dvi_file();
+        self.finish_output();
         if self.log_opened {
             self.out.log.push(b'\n');
             self.log_opened = false;

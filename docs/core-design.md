@@ -96,7 +96,7 @@ Every field of `Engine` is classified in the exhaustive destructuring at the top
 | page | `page` (current page, insertion records, best break, class marks, `output_can_end`), `cur_mark`, `dead_cycles`, `insert_penalties`, `page_so_far`, `output_active`, `last_badness`, `last_penalty`, `last_kern`, `last_glue`, `last_node_type` |
 | dvi | every `DviWriter` field except the bytes: positions, movement stacks, `font_used`, page ranges, maxima, `last_bop`, `cur_s`, LR state |
 | random | `random_seed`, `randoms` |
-| pdf | `glyph_unicode`, the `\pdfglyphtounicode` map: global and overridable, so it is shared by `Rc`, copied on the first insert after a checkpoint, and hashed incrementally; `last_match`, what `\pdflastmatch` reports |
+| pdf | `glyph_unicode`, the `\pdfglyphtounicode` map: global and overridable, so it is shared by `Rc`, copied on the first insert after a checkpoint, and hashed incrementally; `last_match`, what `\pdflastmatch` reports; `pdf`, the PDF backend's `PdfState` (object table, `\pdflast...` values, colour stacks, `\pdfsave` and matrix stacks, font use and map state, link and thread state, page marks), cloned with its object table and page marks shared by `Rc` until they change, and hashed in full; its caches of display fonts and virtual-font expansions are kept across a restore, minus fonts the restore unloads |
 | other | `steps` and `start_time`, restored but not hashed |
 
 **(c) Append-only, restored by truncating to a length.** These never reuse an index, so a mark is a length:
@@ -110,7 +110,7 @@ Every field of `Engine` is classified in the exhaustive destructuring at the top
 - the interner, never truncated: ids are never reused, so a re-run gets the same ids for the same names;
 - `FileSystem` edits, never undone: they are input.
 
-**(d) Not part of the state.** Constant after `Engine::new`: `prim_names`, `prim_lookup`, `date`, `start_date` (hashed as constants). Rebuilt before every read: `def_buf`, `arg_buf` and `hold_buf` are cleared at the start of each definition, macro call and preamble; `node_prefix` is balanced inside `show_box`; `lists.breaker` is `line_break`'s workspace. Caches: font glue, `FileSystem` lookups, read files and content hashes, kpathsea, the display converter and font store. Bookkeeping: `pause_at_step`, `paused`, `lineage`, the stats counters. Host control: `interrupt`, the cancellation flag.
+**(d) Not part of the state.** Constant after `Engine::new`: `prim_names`, `prim_lookup`, `date`, `start_date` (hashed as constants). Rebuilt before every read: `def_buf`, `arg_buf` and `hold_buf` are cleared at the start of each definition, macro call and preamble; `node_prefix` is balanced inside `show_box`; `lists.breaker` is `line_break`'s workspace. Caches: the PDF backend's display fonts, virtual-font expansions and map lookups, font glue, `FileSystem` lookups, read files and content hashes, kpathsea, the display converter and font store. Bookkeeping: `pause_at_step`, `paused`, `lineage`, the stats counters. Host control: `interrupt`, the cancellation flag.
 
 ### What the hash covers
 

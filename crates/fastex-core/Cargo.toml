@@ -17,6 +17,7 @@ rustc-hash = "2"
 md5 = { package = "md-5", version = "0.10" }
 xxhash-rust.workspace = true
 libc.workspace = true
+flate2.workspace = true
 
 [dev-dependencies]
 libc.workspace = true

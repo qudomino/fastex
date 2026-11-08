@@ -256,7 +256,16 @@ impl Engine {
                     self.page_so_far[7] = d;
                     Step::Contribute
                 }
-                Node::Whatsit(_) | Node::Mark(_) => Step::Contribute,
+                Node::Whatsit(w) => {
+                    if let Whatsit::Pdf(p) = &**w
+                        && let Some((_, h, d)) = p.size()
+                    {
+                        self.page_so_far[1] += self.page_so_far[7] + h;
+                        self.page_so_far[7] = d;
+                    }
+                    Step::Contribute
+                }
+                Node::Mark(_) => Step::Contribute,
                 Node::Glue(_) => {
                     if self.page.contents < BOX_THERE {
                         Step::Discard
@@ -551,7 +560,16 @@ impl Engine {
                         prev_dp = dp;
                         Next::NotFound
                     }
-                    Node::Whatsit(_) | Node::Mark(_) | Node::Ins(_) => Next::NotFound,
+                    Node::Whatsit(w) => {
+                        if let Whatsit::Pdf(p) = &**w
+                            && let Some((_, h, d)) = p.size()
+                        {
+                            active[1] += prev_dp + h;
+                            prev_dp = d;
+                        }
+                        Next::NotFound
+                    }
+                    Node::Mark(_) | Node::Ins(_) => Next::NotFound,
                     Node::Glue(_) => {
                         if precedes_break(list.get(prev).filter(|_| prev != idx)) {
                             Next::Legal(0)

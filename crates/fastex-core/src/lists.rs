@@ -117,13 +117,13 @@ impl Engine {
         self.print(c);
     }
 
-    fn print_mark(&mut self, t: &TokList) {
+    pub(crate) fn print_mark(&mut self, t: &TokList) {
         self.print_char(b'{' as u32);
         self.show_token_list(&t.toks, None, MAX_PRINT_LINE - 10);
         self.print_char(b'}' as u32);
     }
 
-    fn print_rule_dimen(&mut self, d: i32) {
+    pub(crate) fn print_rule_dimen(&mut self, d: i32) {
         if d == NULL_FLAG {
             self.print_char(b'*' as u32);
         } else {
@@ -488,6 +488,7 @@ impl Engine {
                 self.print_int(*rhm);
                 self.print_char(b')' as u32);
             }
+            Whatsit::Pdf(p) => self.display_pdf_whatsit(p),
         }
     }
 

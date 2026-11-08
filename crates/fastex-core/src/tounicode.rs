@@ -63,15 +63,6 @@ impl GlyphUnicodeMap {
 }
 
 impl Engine {
-    pub fn pdftex_warn(&mut self, message: &str) {
-        self.print_ln();
-        self.print_ln();
-        let program = self.fs.kpse.as_ref().map_or("pdftex", |k| k.progname()).to_string();
-        self.print_raw(&format!("pdfTeX warning: {program}: "));
-        self.print_raw(message);
-        self.print_ln();
-    }
-
     pub fn glyph_to_unicode(&mut self) -> R<()> {
         let glyph = latin1(&self.scan_pdf_ext_string()?);
         let unistr = latin1(&self.scan_pdf_ext_string()?);

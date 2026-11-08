@@ -984,7 +984,7 @@ impl Engine {
                 let g = self.cur_glue;
                 if m == codes::GLUE_STRETCH_ORDER_CODE { g.stretch_order as i32 } else { g.shrink_order as i32 }
             }
-            _ => 0,
+            _ => self.pdf_last_item(m).unwrap_or(0),
         };
         Ok(())
     }
@@ -1501,6 +1501,9 @@ impl Engine {
 
     pub fn conv_toks(&mut self) -> R<()> {
         let c = self.cur_chr;
+        if let Some(text) = self.pdf_convert(c)? {
+            return self.ins_list(Self::str_toks(&text));
+        }
         match c {
             codes::NUMBER_CODE | codes::ROMAN_NUMERAL_CODE | codes::UNIFORM_DEVIATE_CODE => self.scan_int()?,
             codes::STRING_CODE | codes::MEANING_CODE => {
