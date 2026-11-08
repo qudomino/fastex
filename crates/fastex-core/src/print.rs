@@ -327,6 +327,9 @@ impl Engine {
     }
 
     fn cs_chars(&self, cs: CsId) -> Vec<u32> {
+        if let Some(t) = self.font_id_text_of_cs(cs) {
+            return t.chars().map(|c| c as u32).collect();
+        }
         match self.cs.name(cs) {
             CsName::Multi(s) => s.chars().map(|c| c as u32).collect(),
             CsName::Frozen(_, s) => s.chars().map(|c| c as u32).collect(),
@@ -336,6 +339,11 @@ impl Engine {
     }
 
     pub fn print_cs(&mut self, cs: CsId) {
+        if let Some(t) = self.font_id_text_of_cs(cs) {
+            self.print_esc(&t);
+            self.print_char(b' ' as u32);
+            return;
+        }
         match self.cs.name(cs).clone() {
             CsName::Active(c) => self.print(c),
             CsName::Single(c) => {
@@ -365,6 +373,10 @@ impl Engine {
     }
 
     pub fn sprint_cs(&mut self, cs: CsId) {
+        if let Some(t) = self.font_id_text_of_cs(cs) {
+            self.print_esc(&t);
+            return;
+        }
         match self.cs.name(cs).clone() {
             CsName::Active(c) => self.print(c),
             CsName::Single(c) => self.print_esc_char(c),

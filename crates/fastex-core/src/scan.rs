@@ -623,7 +623,7 @@ impl Engine {
     }
 
     pub fn font_param(&self, f: usize, n: u32) -> i32 {
-        self.fonts[f].params.get(n as usize).copied().unwrap_or(0)
+        self.font_dimen(f, n as usize)
     }
 
     pub fn scan_font_ident(&mut self) -> R<()> {
@@ -644,39 +644,6 @@ impl Engine {
         };
         self.cur_val = f;
         Ok(())
-    }
-
-    pub fn find_font_dimen(&mut self, writing: bool) -> R<Option<(usize, usize)>> {
-        self.scan_int()?;
-        let n = self.cur_val;
-        self.scan_font_ident()?;
-        let f = self.cur_val as usize;
-        let mut slot = None;
-        if n > 0 {
-            let n = n as usize;
-            if writing && (codes::SPACE_CODE as usize..=codes::SPACE_SHRINK_CODE as usize).contains(&n) {
-                self.fonts[f].glue = None;
-            }
-            let params = self.fonts[f].params.len() - 1;
-            if n > params {
-                if f + 1 == self.fonts.len() && f != 0 {
-                    self.fonts[f].params.resize(n + 1, 0);
-                    slot = Some((f, n));
-                }
-            } else {
-                slot = Some((f, n));
-            }
-        }
-        if slot.is_none() {
-            self.print_err("Font ");
-            self.print_font_id(f as u32);
-            self.print_raw(" has only ");
-            self.print_int((self.fonts[f].params.len() - 1) as i32);
-            self.print_raw(" fontdimen parameters");
-            self.help(&["To increase the number of font parameters, you must", "use \\fontdimen immediately after the \\font is loaded."]);
-            self.error()?;
-        }
-        Ok(slot)
     }
 
     pub fn scan_something_internal(&mut self, level: u32, negative: bool) -> R<()> {
@@ -824,15 +791,15 @@ impl Engine {
                 }
                 Cmd::ASSIGN_FONT_DIMEN => {
                     let slot = self.find_font_dimen(false)?;
-                    self.cur_val = slot.map_or(0, |(f, n)| self.fonts[f].params[n]);
+                    self.cur_val = slot.map_or(0, |(f, n)| self.font_dimen(f, n));
                     self.cur_val_level = DIMEN_VAL;
                 }
                 Cmd::ASSIGN_FONT_INT => {
                     self.scan_font_ident()?;
                     let f = self.cur_val as usize;
                     self.cur_val = match m {
-                        0 => self.fonts[f].hyphen_char,
-                        1 => self.fonts[f].skew_char,
+                        0 => self.hyphen_char(f),
+                        1 => self.skew_char(f),
                         _ => {
                             if m != codes::NO_LIG_CODE {
                                 self.scan_char_num()?;

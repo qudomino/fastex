@@ -183,6 +183,18 @@ impl Val for Option<ParShape> {
     }
 }
 
+impl Val for Rc<str> {
+    fn hash64(&self) -> u64 {
+        self.chars().fold(0x6a09_e667_f3bc_c908, |h, c| crate::hash::h2(h, c as u64).0)
+    }
+    fn same(&self, o: &Self) -> bool {
+        self == o
+    }
+    fn wrap(self) -> Value {
+        Value::Str(self)
+    }
+}
+
 #[derive(Clone)]
 pub enum Value {
     Int(i32),
@@ -191,6 +203,7 @@ pub enum Value {
     Toks(Option<TokList>),
     Box(BoxRef),
     Shape(Option<ParShape>),
+    Str(Rc<str>),
 }
 
 impl Value {
@@ -202,6 +215,7 @@ impl Value {
             Value::Toks(v) => v.hash64(),
             Value::Box(v) => v.hash64(),
             Value::Shape(v) => v.hash64(),
+            Value::Str(v) => v.hash64(),
         }
     }
 }
@@ -284,6 +298,11 @@ pub enum Loc {
     MathFont(u16),
     ParShape,
     EtexPen(u16),
+    FontDimen(u16, u32),
+    FontParams(u16),
+    HyphenChar(u16),
+    SkewChar(u16),
+    FontIdText(u16),
 }
 
 impl Loc {
@@ -319,6 +338,63 @@ pub struct Eqtb {
     pub math_fonts: Vec<Cell<i32>>,
     pub par_shape: Cell<Option<ParShape>>,
     pub etex_pens: Vec<Cell<Option<ParShape>>>,
+    pub fonts: Vec<FontCells>,
+}
+
+pub struct FontCells {
+    pub params: Vec<Cell<i32>>,
+    pub param_count: Cell<i32>,
+    pub hyphen_char: Cell<i32>,
+    pub skew_char: Cell<i32>,
+    pub id_text: Cell<Rc<str>>,
+    loaded: FontDefaults,
+}
+
+#[derive(Clone)]
+pub struct FontDefaults {
+    pub params: Rc<[i32]>,
+    pub hyphen_char: i32,
+    pub skew_char: i32,
+    pub id_text: Rc<str>,
+}
+
+impl FontCells {
+    pub fn new(loaded: FontDefaults) -> FontCells {
+        FontCells {
+            params: loaded.params.iter().map(|&v| Cell::new(v, LEVEL_ONE)).collect(),
+            param_count: Cell::new(loaded.params.len() as i32 - 1, LEVEL_ONE),
+            hyphen_char: Cell::new(loaded.hyphen_char, LEVEL_ONE),
+            skew_char: Cell::new(loaded.skew_char, LEVEL_ONE),
+            id_text: Cell::new(loaded.id_text.clone(), LEVEL_ONE),
+            loaded,
+        }
+    }
+
+    pub fn param(&self, n: usize) -> i32 {
+        if n as i32 <= self.param_count.v { self.params.get(n).map_or(0, |c| c.v) } else { 0 }
+    }
+
+    fn param_cell(&mut self, n: usize) -> &mut Cell<i32> {
+        if self.params.len() <= n {
+            self.params.resize_with(n + 1, || Cell::new(0, LEVEL_ONE));
+        }
+        &mut self.params[n]
+    }
+
+    fn default_param(&self, n: usize) -> i32 {
+        self.loaded.params.get(n).copied().unwrap_or(0)
+    }
+}
+
+pub const NULL_FONT_PARAMS: usize = 7;
+
+pub fn null_font_defaults() -> FontDefaults {
+    FontDefaults {
+        params: vec![0; NULL_FONT_PARAMS + 1].into(),
+        hyphen_char: b'-' as i32,
+        skew_char: -1,
+        id_text: "nullfont".into(),
+    }
 }
 
 fn ascii(c: u32) -> Option<u8> {
@@ -411,6 +487,7 @@ impl Eqtb {
             math_fonts: cells(MATH_FONTS, 0),
             par_shape: Cell::new(None, LEVEL_ONE),
             etex_pens: (0..ETEX_PENS).map(|_| Cell::new(None, LEVEL_ONE)).collect(),
+            fonts: vec![FontCells::new(null_font_defaults())],
         }
     }
 
@@ -477,6 +554,10 @@ impl Slot<i32> for Slots {
             Loc::Del(c) => e.del.cell_mut(c),
             Loc::CurFont => &mut e.cur_font,
             Loc::MathFont(i) => &mut e.math_fonts[i as usize],
+            Loc::FontDimen(f, n) => e.fonts[f as usize].param_cell(n as usize),
+            Loc::FontParams(f) => &mut e.fonts[f as usize].param_count,
+            Loc::HyphenChar(f) => &mut e.fonts[f as usize].hyphen_char,
+            Loc::SkewChar(f) => &mut e.fonts[f as usize].skew_char,
             _ => unreachable!("{loc:?} does not hold an integer"),
         }
     }
@@ -489,6 +570,10 @@ impl Slot<i32> for Slots {
             Loc::Sf(c) => e.sf.default_for(c),
             Loc::Math(c) => e.math.default_for(c),
             Loc::Del(c) => e.del.default_for(c),
+            Loc::FontDimen(f, n) => e.fonts[f as usize].default_param(n as usize),
+            Loc::FontParams(f) => e.fonts[f as usize].loaded.params.len() as i32 - 1,
+            Loc::HyphenChar(f) => e.fonts[f as usize].loaded.hyphen_char,
+            Loc::SkewChar(f) => e.fonts[f as usize].loaded.skew_char,
             _ => 0,
         };
         (v, LEVEL_ONE)
@@ -562,6 +647,32 @@ impl Slot<Option<ParShape>> for Slots {
     }
 }
 
+impl Slot<Rc<str>> for Slots {
+    fn cell(e: &mut Eqtb, loc: Loc) -> &mut Cell<Rc<str>> {
+        match loc {
+            Loc::FontIdText(f) => &mut e.fonts[f as usize].id_text,
+            _ => unreachable!("{loc:?} does not hold a string"),
+        }
+    }
+    fn default_of(e: &Eqtb, loc: Loc) -> (Rc<str>, Level) {
+        match loc {
+            Loc::FontIdText(f) => (e.fonts[f as usize].loaded.id_text.clone(), LEVEL_ONE),
+            _ => unreachable!("{loc:?} does not hold a string"),
+        }
+    }
+}
+
+impl Loc {
+    fn font(self) -> Option<usize> {
+        match self {
+            Loc::FontDimen(f, _) | Loc::FontParams(f) | Loc::HyphenChar(f) | Loc::SkewChar(f) | Loc::FontIdText(f) => {
+                Some(f as usize)
+            }
+            _ => None,
+        }
+    }
+}
+
 struct JournalEntry {
     loc: Loc,
     old: Value,
@@ -570,6 +681,7 @@ struct JournalEntry {
 
 pub struct Checkpoint {
     journal_len: usize,
+    fonts: usize,
     hash: H128,
 }
 
@@ -590,6 +702,12 @@ impl Default for State {
 #[inline]
 fn term(loc: Loc, vh: u64, level: Level) -> H128 {
     h3(loc.key(), vh, level as u64)
+}
+
+const FONT_LOAD_KEY: u64 = 0x666f_6e74_6c6f_6164;
+
+fn font_load_term(f: usize, content: H128) -> H128 {
+    h3(FONT_LOAD_KEY ^ content.0, f as u64, content.1)
 }
 
 impl State {
@@ -637,16 +755,32 @@ impl State {
 
     pub fn checkpoint(&mut self) -> Checkpoint {
         self.epoch += 1;
-        Checkpoint { journal_len: self.journal.len(), hash: self.hash }
+        Checkpoint { journal_len: self.journal.len(), fonts: self.eqtb.fonts.len(), hash: self.hash }
     }
 
     pub fn restore(&mut self, cp: &Checkpoint) {
         while self.journal.len() > cp.journal_len {
             let JournalEntry { loc, old, level } = self.journal.pop().unwrap();
-            self.put(loc, old, level);
+            if loc.font().is_none_or(|f| f < cp.fonts) {
+                self.put(loc, old, level);
+            }
         }
+        self.eqtb.fonts.truncate(cp.fonts);
         self.epoch += 1;
         self.hash = cp.hash;
+    }
+
+    pub fn font_count(&self) -> usize {
+        self.eqtb.fonts.len()
+    }
+
+    pub fn load_font(&mut self, loaded: FontDefaults, content: H128) -> usize {
+        let f = self.eqtb.fonts.len();
+        self.eqtb.fonts.push(FontCells::new(loaded));
+        if self.journaling {
+            self.hash ^= font_load_term(f, content);
+        }
+        f
     }
 
     pub fn journal_len(&self) -> usize {
@@ -665,6 +799,7 @@ impl State {
             Value::Toks(x) => set(<Slots as Slot<Option<TokList>>>::cell(&mut self.eqtb, loc), x, level),
             Value::Box(x) => set(<Slots as Slot<BoxRef>>::cell(&mut self.eqtb, loc), x, level),
             Value::Shape(x) => set(<Slots as Slot<Option<ParShape>>>::cell(&mut self.eqtb, loc), x, level),
+            Value::Str(x) => set(<Slots as Slot<Rc<str>>>::cell(&mut self.eqtb, loc), x, level),
         }
     }
 
@@ -676,6 +811,7 @@ impl State {
             Value::Toks(x) => self.write(loc, x, level),
             Value::Box(x) => self.write(loc, x, level),
             Value::Shape(x) => self.write(loc, x, level),
+            Value::Str(x) => self.write(loc, x, level),
         }
     }
 
@@ -699,6 +835,10 @@ impl State {
             Loc::ParShape | Loc::EtexPen(_) => {
                 let c = <Slots as Slot<Option<ParShape>>>::cell(&mut self.eqtb, loc);
                 (Value::Shape(c.v.clone()), c.level)
+            }
+            Loc::FontIdText(_) => {
+                let c = <Slots as Slot<Rc<str>>>::cell(&mut self.eqtb, loc);
+                (Value::Str(c.v.clone()), c.level)
             }
             _ => {
                 let c = <Slots as Slot<i32>>::cell(&mut self.eqtb, loc);
@@ -741,5 +881,57 @@ mod tests {
         b.write(Loc::Count(1), 0, LEVEL_ONE);
         a.write(Loc::Count(1), 0, LEVEL_ONE);
         assert_eq!(a.hash(), b.hash());
+    }
+
+    fn cmr_like() -> FontDefaults {
+        FontDefaults { params: vec![0, 0, 20, 10, 5, 30, 60, 5].into(), hyphen_char: 45, skew_char: -1, id_text: "".into() }
+    }
+
+    #[test]
+    fn restore_unloads_fonts_and_undoes_font_cells() {
+        let mut s = State::new();
+        let h0 = s.hash();
+        let before_load = s.checkpoint();
+        let f = s.load_font(cmr_like(), H128(1, 2));
+        assert_eq!(f, 1);
+        let loaded = s.hash();
+        assert_ne!(loaded, h0);
+        s.write(Loc::FontDimen(1, 2), 99, LEVEL_ONE);
+        s.write(Loc::FontParams(1), 9, LEVEL_ONE);
+        s.write(Loc::FontDimen(1, 8), 0, LEVEL_ONE);
+        s.write(Loc::FontDimen(1, 9), 5, LEVEL_ONE);
+        s.write(Loc::HyphenChar(0), 7, LEVEL_ONE);
+        s.write(Loc::FontIdText(1), Rc::from("x"), LEVEL_ONE);
+        let after_writes = s.checkpoint();
+        let written = s.hash();
+        s.write(Loc::FontDimen(1, 2), 100, LEVEL_ONE);
+        s.load_font(cmr_like(), H128(3, 4));
+        s.write(Loc::SkewChar(2), 3, LEVEL_ONE);
+        s.restore(&after_writes);
+        assert_eq!(s.font_count(), 2);
+        assert_eq!(s.hash(), written);
+        assert_eq!(s.eqtb.fonts[1].param(2), 99);
+        assert_eq!(s.eqtb.fonts[1].param(9), 5);
+        s.restore(&before_load);
+        assert_eq!(s.font_count(), 1);
+        assert_eq!(s.hash(), h0);
+        assert_eq!(s.eqtb.fonts[0].hyphen_char.v, 45);
+        s.load_font(cmr_like(), H128(1, 2));
+        assert_eq!(s.hash(), loaded);
+        assert_eq!(s.eqtb.fonts[1].param(9), 0);
+        assert_eq!(s.eqtb.fonts[1].param(2), 20);
+    }
+
+    #[test]
+    fn font_cells_returned_to_their_loaded_values_hash_as_loaded() {
+        let mut s = State::new();
+        s.load_font(cmr_like(), H128(5, 6));
+        let loaded = s.hash();
+        s.write(Loc::FontDimen(1, 6), 1, LEVEL_ONE);
+        s.write(Loc::FontIdText(1), Rc::from("y"), LEVEL_ONE);
+        assert_ne!(s.hash(), loaded);
+        s.write(Loc::FontDimen(1, 6), 60, LEVEL_ONE);
+        s.write(Loc::FontIdText(1), Rc::from(""), LEVEL_ONE);
+        assert_eq!(s.hash(), loaded);
     }
 }

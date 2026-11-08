@@ -611,7 +611,7 @@ impl Engine {
                 self.scan_optional_equals()?;
                 self.scan_normal_dimen()?;
                 if let Some((f, n)) = slot {
-                    self.fonts[f].params[n] = self.cur_val;
+                    self.set_font_dimen(f, n, self.cur_val);
                 }
             }
             Cmd::ASSIGN_FONT_INT => {
@@ -623,9 +623,9 @@ impl Engine {
                     self.scan_optional_equals()?;
                     self.scan_int()?;
                     if n == 0 {
-                        self.fonts[f].hyphen_char = self.cur_val;
+                        self.set_hyphen_char(f, self.cur_val);
                     } else {
-                        self.fonts[f].skew_char = self.cur_val;
+                        self.set_skew_char(f, self.cur_val);
                     }
                 } else {
                     self.scan_char_num()?;

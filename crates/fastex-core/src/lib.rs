@@ -18,4 +18,5 @@ pub mod primitives;
 pub mod print;
 pub mod scan;
 pub mod state;
+pub mod tfm;
 pub mod token;

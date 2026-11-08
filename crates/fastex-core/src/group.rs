@@ -365,6 +365,7 @@ impl Engine {
                 self.print_scaled(self.st.eqtb.dimens[i as usize].v);
                 self.print_raw("pt");
             }
+            Loc::FontDimen(..) | Loc::FontParams(_) | Loc::HyphenChar(_) | Loc::SkewChar(_) | Loc::FontIdText(_) => {}
             Loc::ParShape | Loc::EtexPen(_) => {
                 let (chr, shape) = match loc {
                     Loc::ParShape => (codes::PAR_SHAPE_LOC, self.st.eqtb.par_shape.v.clone()),
@@ -390,10 +391,7 @@ impl Engine {
     }
 
     pub fn print_font_id(&mut self, f: u32) {
-        let cs = self.fonts[f as usize].id_cs;
-        match cs {
-            Some(cs) => self.print_esc(&self.cs_text(cs)),
-            None => self.print_esc("nullfont"),
-        }
+        let id = self.font_id_text(f as usize);
+        self.print_esc(&id);
     }
 }

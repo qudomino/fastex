@@ -187,6 +187,41 @@ impl FileSystem {
         if s.is_empty() { None } else { Some(s) }
     }
 
+    pub fn find_tfm(&self, name: &str) -> Option<String> {
+        let key = format!("tfm:{name}");
+        if let Some(r) = self.found.borrow().get(&key) {
+            return r.clone();
+        }
+        let r = self.find_tfm_uncached(name);
+        self.found.borrow_mut().insert(key, r.clone());
+        r
+    }
+
+    fn find_tfm_uncached(&self, name: &str) -> Option<String> {
+        let with_tfm = if name.ends_with(".tfm") { None } else { Some(format!("{name}.tfm")) };
+        for cand in with_tfm.iter().map(String::as_str).chain(std::iter::once(name)) {
+            if self.overlay.contains_key(cand) {
+                return Some(cand.to_string());
+            }
+            let local = if Path::new(cand).is_absolute() { PathBuf::from(cand) } else { self.cwd.join(cand) };
+            if local.is_file() {
+                return Some(local.to_string_lossy().into_owned());
+            }
+        }
+        if !self.use_kpathsea || Path::new(name).is_absolute() {
+            return None;
+        }
+        let out = std::process::Command::new("kpsewhich")
+            .arg("-progname=pdftex")
+            .arg("-format=tfm")
+            .arg(name)
+            .current_dir(&self.cwd)
+            .output()
+            .ok()?;
+        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if s.is_empty() { None } else { Some(s) }
+    }
+
     pub fn read(&self, found: &str) -> Option<Rc<[u8]>> {
         if let Some(d) = self.overlay.get(found) {
             return Some(d.clone());
