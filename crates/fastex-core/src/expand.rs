@@ -871,15 +871,21 @@ impl Engine {
     }
 
     pub fn scan_file_name(&mut self) -> R<String> {
-        self.name_in_progress = true;
         let save_warning_index = self.warning_index;
         self.warning_index = self.cur_cs;
-        self.get_nonblank_noncall()?;
+        self.get_nonblank_nonrelax_noncall()?;
         self.back_input()?;
         let mut name: Vec<u32> = Vec::new();
         let mut quoted = false;
         if self.cur_cmd == Cmd::LEFT_BRACE {
+            let save_scanner_status = self.scanner_status;
+            let save_def_buf = std::mem::take(&mut self.def_buf);
+            let save_cur_cs = self.cur_cs;
+            self.cur_cs = self.warning_index;
             let (toks, _) = self.scan_toks(false, true)?;
+            self.def_buf = save_def_buf;
+            self.cur_cs = save_cur_cs;
+            self.scanner_status = save_scanner_status;
             let ns = self.begin_new_string();
             self.token_show(&toks);
             let s = self.end_new_string(ns);
@@ -887,6 +893,7 @@ impl Engine {
                 self.more_name(c, &mut name, &mut quoted, false);
             }
         } else {
+            self.name_in_progress = true;
             self.get_nonblank_noncall()?;
             loop {
                 if self.cur_cmd > Cmd::OTHER_CHAR || self.cur_chr > 255 {
@@ -916,7 +923,7 @@ impl Engine {
                     break (f, data);
                 }
             }
-            return Err(self.prompt_file_name_fatal(&name, ""));
+            return Err(self.prompt_file_name("input file name", &name, ""));
         };
         let (full, data) = found;
         self.begin_file_reading(FileName::File(full.as_str().into()), Source::Text { data, pos: 0 })?;
@@ -926,7 +933,7 @@ impl Engine {
                 Some(i) if i > 0 => &base[..i],
                 _ => base,
             };
-            self.job_name = Some(job.to_string());
+            self.job_name = Some(if job.contains(' ') { format!("\"{job}\"") } else { job.to_string() });
             self.open_log_file();
         }
         let len = full.chars().count();
@@ -972,9 +979,13 @@ impl Engine {
         Ok(())
     }
 
-    pub fn prompt_file_name_fatal(&mut self, name: &str, ext: &str) -> crate::engine::Stop {
-        self.print_err("I can't find file `");
-        self.slow_print(name);
+    pub fn prompt_file_name(&mut self, what: &str, name: &str, ext: &str) -> crate::engine::Stop {
+        if what == "input file name" {
+            self.print_err("I can't find file `");
+        } else {
+            self.print_err("I can't write on file `");
+        }
+        self.print_file_name(name, "");
         self.print_raw("'.");
         if ext.is_empty() || ext == ".tex" {
             self.show_context();
@@ -989,8 +1000,11 @@ impl Engine {
         self.print_raw(")");
         self.print_ln();
         self.print_nl("Please type another ");
-        self.print_raw("input file name");
-        self.fatal_error("*** (job aborted, file error in nonstop mode)")
+        self.print_raw(what);
+        if self.interaction < crate::engine::Interaction::Scroll {
+            return self.fatal_error("*** (job aborted, file error in nonstop mode)");
+        }
+        self.prompt_input(": ")
     }
 
     pub fn pseudo_start(&mut self) -> R<()> {

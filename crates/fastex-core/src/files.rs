@@ -71,7 +71,7 @@ impl Engine {
         if self.job_name.is_none() {
             self.job_name = Some("texput".into());
         }
-        let log_name = format!("{}.log", self.job_name.as_deref().unwrap());
+        let log_name = format!("{}.log", self.job_name.as_deref().unwrap().replace('"', ""));
         self.log_name = Some(log_name);
         self.out.selector = Selector::LOG_ONLY;
         self.log_opened = true;
