@@ -507,7 +507,7 @@ impl Engine {
             }
             let mut m;
             loop {
-                m = modes[p];
+                m = modes.get(p).copied().unwrap_or(codes::VMODE as i32);
                 if p > 0 {
                     p -= 1;
                 } else {
@@ -597,7 +597,7 @@ impl Engine {
                     if m == codes::MMODE as i32 {
                         self.print_char(b'$' as u32);
                         self.print_char(b'$' as u32);
-                    } else if modes[p] == codes::MMODE as i32 {
+                    } else if modes.get(p).copied().unwrap_or(codes::VMODE as i32) == codes::MMODE as i32 {
                         let c = saved(self, 1) as u32;
                         self.print_cmd_chr(Cmd::EQ_NO, c);
                     } else {
@@ -615,7 +615,7 @@ impl Engine {
                 let i = saved(self, 3);
                 if i != 0 {
                     if i < codes::BOX_FLAG as i32 {
-                        let j = if modes[p].unsigned_abs() == codes::VMODE { Cmd::HMOVE } else { Cmd::VMOVE };
+                        let j = if modes.get(p).copied().unwrap_or(codes::VMODE as i32).unsigned_abs() == codes::VMODE { Cmd::HMOVE } else { Cmd::VMOVE };
                         self.print_cmd_chr(j, if i > 0 { 0 } else { 1 });
                         self.print_scaled(i.abs());
                         self.print_raw("pt");
