@@ -414,6 +414,13 @@ impl Page {
         out
     }
 
+    /// What one item of the page draws, with groups expanded.
+    pub fn drawn_item<'p>(&'p self, item: &'p Item) -> Vec<Drawn<'p>> {
+        let mut out = Vec::new();
+        self.draw_items(std::slice::from_ref(item), &Affine::IDENTITY, &[], &mut out, 0);
+        out
+    }
+
     fn clip_chain<'p>(&'p self, outer: &Affine, mut clip: ClipIndex, into: &mut Vec<DrawnClip<'p>>) {
         let start = into.len();
         while let Some(c) = self.clip(clip) {

@@ -29,11 +29,13 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use axum::Router;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Query, State};
+use axum::extract::{Path as UrlPath, Query, State};
 use axum::response::{Html, IntoResponse, Json};
 use axum::routing::get;
+use fastex_display::graphics::{Affine, Drawn, DrawnKind, FillRule, ImageFormat, ImageRef, TransformIndex};
 use fastex_display::runs::{Run, runs};
-use fastex_display::{Color, FaceId, FontId, FontInstance, GlyphId, GlyphSource, ItemKind, Page};
+use fastex_display::shading::GradientKind;
+use fastex_display::{ClipIndex, Color, FaceId, FontId, FontInstance, GlyphId, GlyphSource, Item, ItemKind, Page};
 use fastex_dvi::Converter;
 use fastex_font::FontStore;
 use notify::{RecursiveMode, Watcher};
@@ -54,6 +56,7 @@ struct PageEntry {
     runs: Vec<u64>,
     fonts: Vec<FontId>,
     glyphs: Vec<(FaceId, GlyphId)>,
+    images: Vec<(String, ImageRef)>,
 }
 
 #[derive(Default)]
@@ -69,6 +72,7 @@ pub struct Snapshot {
     fonts: HashMap<FontId, FontInstance>,
     glyph_paths: HashMap<(FaceId, GlyphId), Arc<str>>,
     run_bodies: HashMap<u64, Arc<str>>,
+    images: HashMap<String, ImageRef>,
     tex_ms: f64,
     convert_ms: f64,
     source_map: Arc<SourceMap>,
@@ -100,6 +104,7 @@ impl Snapshot {
         self.fonts = previous.fonts.clone();
         self.glyph_paths = previous.glyph_paths.clone();
         self.run_bodies = previous.run_bodies.clone();
+        self.images = previous.images.clone();
     }
 }
 
@@ -116,6 +121,68 @@ fn css(color: Color) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }
 
+/// The URL path segment naming an image file.
+fn image_id(image: &ImageRef) -> String {
+    let mut h = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(image, &mut h);
+    hex(std::hash::Hasher::finish(&h))
+}
+
+fn is_plain(item: &Item) -> bool {
+    item.transform == TransformIndex::IDENTITY
+        && item.clip == ClipIndex::NONE
+        && matches!(item.kind, ItemKind::Glyph { .. } | ItemKind::Rule { .. } | ItemKind::Placeholder { .. })
+}
+
+/// A drawn item for the client: `m` maps its local coordinates (sp, or big points
+/// y up for paths) to sp from the run's origin.
+fn vector(drawn: &Drawn, origin: (i32, i32)) -> serde_json::Value {
+    let shift = Affine::translate(-origin.0 as f64, -origin.1 as f64);
+    let matrix = |m: &Affine| shift.then(m).0.map(|v| (v * 1e4).round() / 1e4);
+    let clips: Vec<serde_json::Value> = drawn
+        .clips
+        .iter()
+        .map(|c| json!({"d": c.shape.to_svg_path(), "m": matrix(&c.matrix), "eo": c.rule == FillRule::EvenOdd}))
+        .collect();
+    let mut v = json!({"m": matrix(&drawn.matrix), "f": css(drawn.color), "clips": clips});
+    let o = v.as_object_mut().unwrap();
+    match drawn.kind {
+        DrawnKind::Glyph { font, glyph } => {
+            o.insert("glyph".into(), json!([font.0, glyph.0]));
+        }
+        DrawnKind::Rule { width, height } => {
+            o.insert("rect".into(), json!([width, height]));
+        }
+        DrawnKind::Placeholder { width, height } => {
+            o.insert("outline".into(), json!([width, height]));
+        }
+        DrawnKind::Image { image, width, height } => {
+            o.insert("image".into(), json!([image_id(image), width, height]));
+        }
+        DrawnKind::Shape(shape) => {
+            o.insert("d".into(), json!(shape.to_svg_path()));
+            o.insert("fill".into(), json!(shape.fill.map(|r| r == FillRule::EvenOdd)));
+            if let Some(st) = &shape.stroke {
+                o.insert(
+                    "stroke".into(),
+                    json!({"c": css(st.color), "w": st.width, "cap": st.cap, "join": st.join,
+                           "ml": st.miter_limit, "dash": st.dash, "off": st.dash_phase}),
+                );
+            }
+            if let Some(g) = &shape.gradient {
+                let stops: Vec<serde_json::Value> = g.focal_stops().iter().map(|(t, c)| json!([t, css(*c)])).collect();
+                let (x0, y0) = g.start();
+                let (x1, y1) = g.end();
+                o.insert(
+                    "grad".into(),
+                    json!({"radial": g.kind == GradientKind::Radial, "p": [x0, y0, x1, y1], "r": g.coords[5], "stops": stops}),
+                );
+            }
+        }
+    }
+    v
+}
+
 fn run_body(page: &Page, run: &Run) -> String {
     let (ox, oy) = run.origin;
     let mut palette: Vec<Color> = Vec::new();
@@ -127,11 +194,17 @@ fn run_body(page: &Page, run: &Run) -> String {
         }
     };
     let mut items = String::with_capacity(run.items.len() * 20);
+    let mut vectors: Vec<serde_json::Value> = Vec::new();
     for item in &page.items[run.items.clone()] {
         if !items.is_empty() {
             items.push(',');
         }
         let c = colour(page.color(item.color));
+        if !is_plain(item) {
+            let _ = write!(items, "3,{},0,0,0,{c}", vectors.len());
+            vectors.push(serde_json::Value::Array(page.drawn_item(item).iter().map(|d| vector(d, (ox, oy))).collect()));
+            continue;
+        }
         let _ = match item.kind {
             ItemKind::Glyph { font, glyph, x, y } => {
                 write!(items, "0,{},{},{},{},{c}", font.0, glyph.0, x - ox, y - oy)
@@ -148,7 +221,9 @@ fn run_body(page: &Page, run: &Run) -> String {
                 width,
                 height,
             } => write!(items, "2,{},{},{width},{height},{c}", x - ox, y - oy),
-            ItemKind::Path { .. } | ItemKind::Image { .. } | ItemKind::Group { .. } => Ok(()),
+            ItemKind::Path { .. } | ItemKind::Image { .. } | ItemKind::Group { .. } => {
+                unreachable!("paths, images and groups are sent as vectors")
+            }
         };
     }
     let colors: Vec<String> = palette.into_iter().map(css).collect();
@@ -158,9 +233,10 @@ fn run_body(page: &Page, run: &Run) -> String {
         .map(|span| json!([span.dx, span.dy, span.size, span.text, span.width]))
         .collect();
     format!(
-        r#"{{"items":[{items}],"colors":{},"text":{}}}"#,
+        r#"{{"items":[{items}],"colors":{},"text":{},"vectors":{}}}"#,
         serde_json::to_string(&colors).unwrap(),
         serde_json::Value::Array(text),
+        serde_json::Value::Array(vectors),
     )
 }
 
@@ -353,12 +429,19 @@ impl Pages {
                 None => {
                     let mut fonts = HashSet::new();
                     let mut glyphs = HashSet::new();
-                    for item in &page.items {
-                        if let ItemKind::Glyph { font, glyph, .. } = item.kind {
-                            fonts.insert(font);
-                            if let Some(instance) = self.store.font(font) {
-                                glyphs.insert((instance.face, glyph));
+                    let mut images = HashMap::new();
+                    for drawn in page.drawn() {
+                        match drawn.kind {
+                            DrawnKind::Glyph { font, glyph } => {
+                                fonts.insert(font);
+                                if let Some(instance) = self.store.font(font) {
+                                    glyphs.insert((instance.face, glyph));
+                                }
                             }
+                            DrawnKind::Image { image, .. } => {
+                                images.insert(image_id(image), image.clone());
+                            }
+                            _ => {}
                         }
                     }
                     let page_runs = runs(page, &self.store);
@@ -373,6 +456,7 @@ impl Pages {
                         runs: page_runs.iter().map(|r| r.hash).collect(),
                         fonts: fonts.into_iter().collect(),
                         glyphs: glyphs.into_iter().collect(),
+                        images: images.into_iter().collect(),
                     })
                 }
             };
@@ -399,6 +483,9 @@ impl Pages {
                     })
                     .clone();
                 snapshot.glyph_paths.insert(key, path);
+            }
+            for (id, image) in &entry.images {
+                snapshot.images.insert(id.clone(), image.clone());
             }
             page_cache.insert(hash, entry.clone());
             snapshot.pages.push(entry);
@@ -566,6 +653,35 @@ async fn forward(
     let column = query.get("column").and_then(|c| c.parse().ok());
     let s = snapshots.borrow().clone();
     Ok(Json(forward_reply(&s, Path::new(file), line, column)))
+}
+
+/// An image file the current pages draw, by the id their runs give it; PDF pages
+/// are rasterised to PNG at 192 dpi.
+async fn image(
+    State(snapshots): State<watch::Receiver<Arc<Snapshot>>>,
+    UrlPath(id): UrlPath<String>,
+) -> axum::response::Response {
+    let image = snapshots.borrow().images.get(&id).cloned();
+    let Some(image) = image else {
+        return (axum::http::StatusCode::NOT_FOUND, "no such image in the current pages").into_response();
+    };
+    let body = tokio::task::spawn_blocking(move || match image.format {
+        ImageFormat::Png => std::fs::read(&image.path).ok().map(|b| ("image/png", b)),
+        ImageFormat::Jpeg => std::fs::read(&image.path).ok().map(|b| ("image/jpeg", b)),
+        ImageFormat::Pdf => {
+            let px = |sp: u32| ((sp as f64 / fastex_display::SP_PER_INCH * 192.0).round() as u32).clamp(1, 4096);
+            let pixmap = fastex_render::rasterise_pdf(&image, px(image.pixel_width), px(image.pixel_height))?;
+            pixmap.encode_png().ok().map(|b| ("image/png", b))
+        }
+        ImageFormat::Jbig2 => None,
+    })
+    .await
+    .ok()
+    .flatten();
+    match body {
+        Some((kind, bytes)) => ([(axum::http::header::CONTENT_TYPE, kind)], bytes).into_response(),
+        None => (axum::http::StatusCode::UNPROCESSABLE_ENTITY, "the image cannot be shown").into_response(),
+    }
 }
 
 async fn log(State(snapshots): State<watch::Receiver<Arc<Snapshot>>>) -> impl IntoResponse {
@@ -771,7 +887,33 @@ pub async fn serve(
         .route("/log", get(log))
         .route("/inverse", get(inverse))
         .route("/forward", get(forward))
+        .route("/image/{id}", get(image))
         .with_state(snapshots);
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastex_display::graphics::{Canvas, user_to_device};
+
+    #[test]
+    fn graphics_go_to_the_client_as_vectors() {
+        let mut page = Page::new(6_000_000, 6_000_000);
+        let mut canvas = Canvas::new(page.height, user_to_device());
+        canvas.translate_sp(1_000_000, 1_000_000);
+        canvas.rule(&mut page, 0, 0, 200_000, 100_000, false);
+        canvas.run(&mut page, b"q 0 0 20 20 re W n 1 0 0 RG 2 w 0 0 m 30 30 l S Q 0 0 1 rg 5 5 10 10 re f");
+        let store = FontStore::new();
+        let bodies: Vec<serde_json::Value> =
+            runs(&page, &store).iter().map(|run| serde_json::from_str(&run_body(&page, run)).unwrap()).collect();
+        let vectors: Vec<&serde_json::Value> =
+            bodies.iter().flat_map(|r| r["vectors"].as_array().unwrap()).collect();
+        assert_eq!(vectors.len(), 2);
+        let stroke = &vectors[0][0];
+        assert_eq!(stroke["stroke"]["c"], "#ff0000");
+        assert_eq!(stroke["clips"].as_array().unwrap().len(), 1);
+        assert_eq!(vectors[1][0]["fill"], false);
+    }
 }

@@ -276,7 +276,65 @@ function svgInk() {
     2(items, i, fill, pending, color) {
       return `<rect x="${u(items[i + 1])}" y="${u(items[i + 2])}" width="${u(items[i + 3])}" height="${u(items[i + 4])}" fill="none" stroke="${color}" stroke-width="${u(13107)}"/>`;
     },
+    3(items, i, fill, pending, color, vectors) {
+      return vectorMarkup(vectors[items[i + 1]], pending);
+    },
   };
+
+  let paintServers = 0;
+  const num = v => +v.toFixed(4);
+
+  // m maps an item's local coordinates to sp from the run origin; glyphs, rules and
+  // images are already in UNIT space, paths are in big points.
+  function unitMatrix(m, local) {
+    const k = local ? 1 : 1 / UNIT;
+    return `matrix(${num(m[0] * k)} ${num(m[1] * k)} ${num(m[2] * k)} ${num(m[3] * k)} ${num(m[4] / UNIT)} ${num(m[5] / UNIT)})`;
+  }
+
+  function shapeMarkup(v, pending) {
+    let fill = "none";
+    if (v.fill !== null) {
+      fill = v.f;
+      if (v.grad) {
+        const id = "vg" + paintServers++;
+        const g = v.grad, [x0, y0, x1, y1] = g.p;
+        const stops = g.stops.map(([t, c]) => `<stop offset="${t}" stop-color="${c}"/>`).join("");
+        pending.push(g.radial
+          ? `<radialGradient id="${id}" gradientUnits="userSpaceOnUse" cx="${x1}" cy="${y1}" r="${g.r}" fx="${x0}" fy="${y0}">${stops}</radialGradient>`
+          : `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}">${stops}</linearGradient>`);
+        fill = `url(#${id})`;
+      }
+    }
+    let a = ` fill="${fill}"` + (v.fill ? ` fill-rule="evenodd"` : "");
+    if (v.stroke) {
+      const st = v.stroke;
+      a += ` stroke="${st.c}" stroke-width="${st.w}" stroke-linecap="${["butt", "round", "square"][st.cap] || "butt"}"` +
+        ` stroke-linejoin="${["miter", "round", "bevel"][st.join] || "miter"}" stroke-miterlimit="${Math.max(1, st.ml)}"`;
+      if (st.dash.length) a += ` stroke-dasharray="${st.dash.join(" ")}" stroke-dashoffset="${st.off}"`;
+    }
+    return `<path d="${v.d}"${a} transform="${unitMatrix(v.m, false)}"/>`;
+  }
+
+  function vectorMarkup(list, pending) {
+    let s = "";
+    for (const v of list) {
+      const at = ` transform="${unitMatrix(v.m, true)}"`;
+      let body;
+      if (v.glyph) body = `<use href="#${glyphRef(v.glyph[0], v.glyph[1], pending)}" fill="${v.f}"${at}/>`;
+      else if (v.rect) body = `<rect width="${v.rect[0] / UNIT}" height="${v.rect[1] / UNIT}" fill="${v.f}"${at}/>`;
+      else if (v.outline) body = `<rect width="${v.outline[0] / UNIT}" height="${v.outline[1] / UNIT}" fill="none" stroke="${v.f}" stroke-width="${u(13107)}"${at}/>`;
+      else if (v.image) body = `<image href="image/${v.image[0]}" width="${v.image[1] / UNIT}" height="${v.image[2] / UNIT}" preserveAspectRatio="none"${at}/>`;
+      else body = shapeMarkup(v, pending);
+      for (let k = v.clips.length - 1; k >= 0; k--) {
+        const c = v.clips[k], id = "vc" + paintServers++;
+        pending.push(`<clipPath id="${id}" clipPathUnits="userSpaceOnUse"><path d="${c.d}" transform="${unitMatrix(c.m, false)}"` +
+          (c.eo ? ` clip-rule="evenodd"` : "") + "/></clipPath>");
+        body = `<g clip-path="url(#${id})">${body}</g>`;
+      }
+      s += body;
+    }
+    return s;
+  }
 
   const layer = {
     namespace: SVG_NS,
@@ -290,12 +348,12 @@ function svgInk() {
       const pending = [];
       let s = "";
       for (const { key, x, y } of entries) {
-        const { items, colors } = model.runs.get(key);
+        const { items, colors, vectors } = model.runs.get(key);
         s += `<g transform="${translate(x, y)}"` + (colors[0] !== "#000000" ? ` fill="${colors[0]}"` : "") + ">";
         for (let i = 0; i < items.length; i += 6) {
           const c = items[i + 5];
           const draw = itemMarkup[items[i]];
-          if (draw) s += draw(items, i, c ? ` fill="${colors[c]}"` : "", pending, colors[c]);
+          if (draw) s += draw(items, i, c ? ` fill="${colors[c]}"` : "", pending, colors[c], vectors);
         }
         s += "</g>";
       }

@@ -14,6 +14,95 @@ window.canvasInk = function canvasInk(model, cssPerSp) {
     return p;
   }
 
+  let shapes = new Map();
+  let images = new Map();
+
+  function shape(d) {
+    let p = shapes.get(d);
+    if (p === undefined) {
+      p = new Path2D(d);
+      shapes.set(d, p);
+    }
+    return p;
+  }
+
+  function image(id, slot) {
+    let img = images.get(id);
+    if (img === undefined) {
+      img = new Image();
+      img.waiting = new Set();
+      img.onload = () => {
+        for (const waiting of img.waiting) {
+          waiting.drawn = false;
+          if (waiting.near) draw(waiting);
+        }
+        img.waiting.clear();
+      };
+      img.src = "image/" + id;
+      images.set(id, img);
+    }
+    if (!img.complete) img.waiting.add(slot);
+    return img.complete && img.naturalWidth ? img : null;
+  }
+
+  function paint(ctx, v) {
+    if (!v.grad) return v.f;
+    const g = v.grad, [x0, y0, x1, y1] = g.p;
+    const gradient = g.radial ? ctx.createRadialGradient(x0, y0, 0, x1, y1, g.r) : ctx.createLinearGradient(x0, y0, x1, y1);
+    for (const [t, c] of g.stops) gradient.addColorStop(t, c);
+    return gradient;
+  }
+
+  function drawVectors(ctx, slot, s, ox, oy, list) {
+    for (const v of list) {
+      const place = m => ctx.setTransform(s * m[0], s * m[1], s * m[2], s * m[3], s * (ox + m[4]), s * (oy + m[5]));
+      ctx.save();
+      for (const c of v.clips) {
+        place(c.m);
+        ctx.clip(shape(c.d), c.eo ? "evenodd" : "nonzero");
+      }
+      place(v.m);
+      if (v.glyph) {
+        const font = model.fonts.get(v.glyph[0]);
+        const p = font && path(font.face, v.glyph[1]);
+        if (p) {
+          const m = font.m;
+          ctx.transform(m[0], m[1], m[2], m[3], 0, 0);
+          ctx.fillStyle = v.f;
+          ctx.fill(p);
+        }
+      } else if (v.rect) {
+        ctx.fillStyle = v.f;
+        ctx.fillRect(0, 0, v.rect[0], v.rect[1]);
+      } else if (v.outline) {
+        ctx.strokeStyle = v.f;
+        ctx.lineWidth = 13107;
+        ctx.strokeRect(0, 0, v.outline[0], v.outline[1]);
+      } else if (v.image) {
+        const img = image(v.image[0], slot);
+        if (img) ctx.drawImage(img, 0, 0, v.image[1], v.image[2]);
+      } else {
+        const p = shape(v.d);
+        if (v.fill !== null) {
+          ctx.fillStyle = paint(ctx, v);
+          ctx.fill(p, v.fill ? "evenodd" : "nonzero");
+        }
+        if (v.stroke) {
+          const st = v.stroke;
+          ctx.strokeStyle = st.c;
+          ctx.lineWidth = st.w;
+          ctx.lineCap = ["butt", "round", "square"][st.cap] || "butt";
+          ctx.lineJoin = ["miter", "round", "bevel"][st.join] || "miter";
+          ctx.miterLimit = Math.max(1, st.ml);
+          ctx.setLineDash(st.dash);
+          ctx.lineDashOffset = st.off;
+          ctx.stroke(p);
+        }
+      }
+      ctx.restore();
+    }
+  }
+
   function draw(slot) {
     const page = model.pages.get(slot.hash);
     if (!page) return;
@@ -26,10 +115,14 @@ window.canvasInk = function canvasInk(model, cssPerSp) {
     ctx.fillStyle = page.bg || "#ffffff";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     for (const [key, ox, oy] of page.runs) {
-      const { items, colors } = model.runs.get(key);
+      const { items, colors, vectors } = model.runs.get(key);
       for (let i = 0; i < items.length; i += 6) {
         const kind = items[i];
         const color = colors[items[i + 5]];
+        if (kind === 3) {
+          drawVectors(ctx, slot, s, ox, oy, vectors[items[i + 1]]);
+          continue;
+        }
         if (kind === 0) {
           const font = model.fonts.get(items[i + 1]);
           const p = font && path(font.face, items[i + 2]);
@@ -62,6 +155,8 @@ window.canvasInk = function canvasInk(model, cssPerSp) {
     name: "canvas",
     reset() {
       paths = new Map();
+      shapes = new Map();
+      images = new Map();
     },
     mount(slot) {
       slot.canvas = document.createElement("canvas");

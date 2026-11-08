@@ -453,8 +453,9 @@ pub fn decode_jpeg(data: &[u8]) -> Option<Pixmap> {
     pixmap_from_rgba(w as u32, h as u32, &pixels)
 }
 
-/// PDF pages are rasterised by poppler's `pdftoppm` when it is installed.
-fn rasterise_pdf(image: &ImageRef, width: u32, height: u32) -> Option<Pixmap> {
+/// A page of a PDF image at `width` × `height` pixels, rasterised by poppler's
+/// `pdftoppm` when it is installed.
+pub fn rasterise_pdf(image: &ImageRef, width: u32, height: u32) -> Option<Pixmap> {
     let dir = std::env::temp_dir().join(format!("fastex-pdf-images-{}", std::process::id()));
     std::fs::create_dir_all(&dir).ok()?;
     let stem = dir.join(format!("{}-{}x{}", image.page, width, height));
