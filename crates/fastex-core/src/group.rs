@@ -32,27 +32,19 @@ impl SaveEntry {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct SaveStack {
     entries: Vec<SaveEntry>,
-    hash: H128,
 }
 
 impl SaveStack {
     pub fn push(&mut self, e: SaveEntry) {
         crate::stats::bump(crate::stats::Counter::SavePush);
-        if !cfg!(feature = "no-journal") {
-            self.hash ^= e.hash(self.entries.len());
-        }
         self.entries.push(e);
     }
 
     pub fn pop(&mut self) -> Option<SaveEntry> {
-        let e = self.entries.pop()?;
-        if !cfg!(feature = "no-journal") {
-            self.hash ^= e.hash(self.entries.len());
-        }
-        Some(e)
+        self.entries.pop()
     }
 
     pub fn len(&self) -> usize {
@@ -68,7 +60,10 @@ impl SaveStack {
     }
 
     pub fn hash(&self) -> H128 {
-        self.hash
+        if cfg!(feature = "no-journal") {
+            return H128::default();
+        }
+        self.entries.iter().enumerate().fold(H128::default(), |h, (depth, e)| h ^ e.hash(depth))
     }
 }
 
