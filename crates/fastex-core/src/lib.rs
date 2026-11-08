@@ -17,6 +17,7 @@ pub mod input;
 pub mod linebreak;
 pub mod lists;
 pub mod maincontrol;
+pub mod math;
 pub mod metrics;
 pub mod nest;
 pub mod node;

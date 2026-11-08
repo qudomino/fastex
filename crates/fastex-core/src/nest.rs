@@ -14,6 +14,7 @@ pub struct ListState {
     pub prev_depth: i32,
     pub space_factor: i32,
     pub clang: i32,
+    pub math: crate::math::MathAux,
 }
 
 impl ListState {
@@ -24,6 +25,7 @@ impl ListState {
         let h = list_hash(&self.list);
         s.push(h.0);
         s.push(h.1);
+        self.math.hash_into(s);
     }
 }
 
@@ -45,6 +47,7 @@ pub struct Lists {
     pub just_box: Option<std::rc::Rc<crate::node::BoxNode>>,
     pub lr_save: Vec<u8>,
     pub breaker: Box<crate::linebreak::Breaker>,
+    pub math: crate::math::MathAux,
 }
 
 #[derive(Clone, Debug)]
@@ -74,6 +77,7 @@ impl Engine {
             prev_depth: self.prev_depth,
             space_factor: self.space_factor,
             clang: self.lists.clang,
+            math: self.lists.math.clone(),
         }
     }
 
@@ -85,6 +89,7 @@ impl Engine {
         self.prev_depth = l.prev_depth;
         self.space_factor = l.space_factor;
         self.lists.clang = l.clang;
+        self.lists.math = l.math;
     }
 
     pub fn nest_ptr(&self) -> usize {
@@ -103,6 +108,7 @@ impl Engine {
             prev_depth: self.prev_depth,
             space_factor: self.space_factor,
             clang: self.lists.clang,
+            math: std::mem::take(&mut self.lists.math),
         };
         self.lists.nest.push(saved);
         self.prev_graf = 0;
@@ -207,7 +213,12 @@ impl Engine {
                         self.print_int(l.clang);
                     }
                 }
-                _ => {}
+                _ => {
+                    if let Some(f) = &l.math.incompleat_noad {
+                        self.print_raw("this will begin denominator of:");
+                        self.show_list(&[Node::Fraction(f.clone())]);
+                    }
+                }
             }
         }
     }

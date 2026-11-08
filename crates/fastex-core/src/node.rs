@@ -61,6 +61,10 @@ pub enum Node {
     Kern { width: i32, subtype: u8 },
     Penalty(i32),
     Unset(Rc<UnsetNode>),
+    Style(u8),
+    Choice(Rc<crate::math::ChoiceNode>),
+    Noad(Rc<crate::math::Noad>),
+    Fraction(Rc<crate::math::FractionNoad>),
 }
 
 #[derive(Clone, Debug)]
@@ -99,10 +103,13 @@ pub struct BoxNode {
     pub glue_set: f64,
     pub glue_sign: u8,
     pub glue_order: u8,
+    pub lr_mode: u8,
     pub list: Vec<Node>,
     list_hash: H128,
     pub hash: H128,
 }
+
+pub const DLIST: u8 = 2;
 
 impl BoxNode {
     pub fn new(kind: BoxKind, width: i32, height: i32, depth: i32, list: Vec<Node>) -> BoxNode {
@@ -116,6 +123,7 @@ impl BoxNode {
             glue_set: 0.0,
             glue_sign: NORMAL,
             glue_order: NORMAL,
+            lr_mode: 0,
             list,
             list_hash,
             hash: H128::default(),
@@ -138,7 +146,7 @@ impl BoxNode {
             s.push(x as u32 as u64);
         }
         s.push(self.glue_set.to_bits());
-        s.push(((self.glue_sign as u64) << 8) | self.glue_order as u64);
+        s.push(((self.lr_mode as u64) << 16) | ((self.glue_sign as u64) << 8) | self.glue_order as u64);
         s.push(self.list_hash.0);
         s.push(self.list_hash.1);
         self.hash = s.finish();
@@ -259,6 +267,10 @@ impl Node {
             Node::Kern { .. } => KERN_NODE,
             Node::Penalty(_) => PENALTY_NODE,
             Node::Unset(_) => UNSET_NODE,
+            Node::Style(_) => crate::codes::STYLE_NODE as i32,
+            Node::Choice(_) => crate::codes::CHOICE_NODE as i32,
+            Node::Noad(n) => n.kind as i32,
+            Node::Fraction(_) => crate::codes::FRACTION_NOAD as i32,
         }
     }
 
@@ -295,7 +307,7 @@ fn push_toks(s: &mut Stream, t: &TokList) {
     s.push(t.hash.1);
 }
 
-fn push_list(s: &mut Stream, list: &[Node]) {
+pub(crate) fn push_list(s: &mut Stream, list: &[Node]) {
     let h = list_hash(list);
     s.push(h.0);
     s.push(h.1);
@@ -382,6 +394,10 @@ fn node_hash(n: &Node, s: &mut Stream) {
             s.push(((u.span_count as u64) << 16) | ((u.glue_order as u64) << 8) | u.glue_sign as u64);
             push_list(s, &u.list);
         }
+        Node::Style(st) => s.push(*st as u64),
+        Node::Choice(c) => c.hash_into(s),
+        Node::Noad(n) => n.hash_into(s),
+        Node::Fraction(f) => f.hash_into(s),
     }
 }
 

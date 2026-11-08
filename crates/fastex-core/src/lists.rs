@@ -190,7 +190,12 @@ impl Engine {
                     self.short_display(&d.post);
                     i += d.replace_count as usize;
                 }
-                Node::Kern { .. } | Node::Penalty(_) => {}
+                Node::Kern { .. }
+                | Node::Penalty(_)
+                | Node::Style(_)
+                | Node::Choice(_)
+                | Node::Noad(_)
+                | Node::Fraction(_) => {}
             }
             i += 1;
         }
@@ -244,6 +249,9 @@ impl Engine {
                 if b.shift != 0 {
                     self.print_raw(", shifted ");
                     self.print_scaled(b.shift);
+                }
+                if b.kind == BoxKind::H && b.lr_mode == DLIST {
+                    self.print_raw(", display");
                 }
                 self.node_list_display(&b.list, dt, bm);
             }
@@ -372,6 +380,7 @@ impl Engine {
                 }
                 self.node_list_display(&a.list, dt, bm);
             }
+            Node::Style(_) | Node::Choice(_) | Node::Noad(_) | Node::Fraction(_) => self.display_math_node(node, dt, bm),
         }
     }
 
@@ -485,6 +494,8 @@ impl Engine {
     pub fn show_save_groups(&mut self) {
         let mut modes: Vec<i32> = self.lists.nest.iter().map(|l| l.mode).collect();
         modes.push(self.mode);
+        let mut left_delims: Vec<bool> = self.lists.nest.iter().map(|l| l.math.delim_ptr.is_none_or(|d| d.is_left)).collect();
+        left_delims.push(self.lists.math.delim_ptr.is_none_or(|d| d.is_left));
         let mut p = modes.len() - 1;
         let (saved_level, saved_group, saved_boundary) = (self.cur_level, self.cur_group, self.cur_boundary);
         self.cur_level -= 1;
@@ -598,7 +609,7 @@ impl Engine {
                     Next::Close
                 }
                 _ => {
-                    self.print_esc("left");
+                    self.print_esc(if left_delims.get(p + 1).copied().unwrap_or(true) { "left" } else { "middle" });
                     Next::Close
                 }
             };
