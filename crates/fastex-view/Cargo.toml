@@ -22,6 +22,8 @@ axum.workspace = true
 notify.workspace = true
 clap.workspace = true
 fastex-lsp.workspace = true
+fastex-core.workspace = true
+crossbeam-channel.workspace = true
 tempfile.workspace = true
 
 [dev-dependencies]

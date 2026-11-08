@@ -1,5 +1,6 @@
 mod compare;
 mod engine;
+mod engine_builder;
 mod lsp_preview;
 mod server;
 
@@ -12,6 +13,7 @@ use fastex_font::FontStore;
 use fastex_render::{GlyphPlacement, RasterOptions, Rasterizer};
 
 use crate::engine::{Engine, Format, Output};
+use crate::lsp_preview::EngineChoice;
 
 #[derive(Parser)]
 #[command(
@@ -43,6 +45,9 @@ enum Command {
         main: Option<PathBuf>,
         #[arg(long, value_enum)]
         format: Option<Format>,
+        /// The engine that builds the preview; `auto` uses fastex for plain TeX and TeX Live for LaTeX.
+        #[arg(long, value_enum, default_value_t = EngineChoice::Auto)]
+        engine: EngineChoice,
         /// Port for the preview; 0 picks a free one.
         #[arg(long, default_value_t = 0)]
         port: u16,
@@ -196,12 +201,14 @@ fn main() -> Result<()> {
         Command::Lsp {
             main,
             format,
+            engine,
             port,
             debounce_ms,
             stdio: _,
         } => lsp_preview::run(
             main,
             format,
+            engine,
             port,
             std::time::Duration::from_millis(debounce_ms),
         ),

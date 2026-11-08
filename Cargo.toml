@@ -26,6 +26,7 @@ axum = { version = "0.8", features = ["ws"] }
 notify = "8"
 clap = { version = "4", features = ["derive"] }
 fastex-lsp = { path = "crates/fastex-lsp" }
+fastex-core = { path = "crates/fastex-core" }
 lsp-server = "0.10"
 lsp-types = "0.95"
 crossbeam-channel = "0.5"

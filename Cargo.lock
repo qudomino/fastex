@@ -388,6 +388,8 @@ dependencies = [
  "anyhow",
  "axum",
  "clap",
+ "crossbeam-channel",
+ "fastex-core",
  "fastex-display",
  "fastex-dvi",
  "fastex-font",
