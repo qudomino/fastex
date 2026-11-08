@@ -458,6 +458,15 @@ fn default_int_par(code: u32) -> i32 {
     }
 }
 
+fn default_dimen_par(code: u32) -> i32 {
+    use crate::codes::*;
+    match code {
+        PDF_FIRST_LINE_HEIGHT_CODE | PDF_LAST_LINE_DEPTH_CODE | PDF_EACH_LINE_HEIGHT_CODE | PDF_EACH_LINE_DEPTH_CODE
+        | PDF_IGNORED_DIMEN_CODE => IGNORE_DEPTH,
+        _ => 0,
+    }
+}
+
 fn default_del(c: u32) -> i32 {
     if c == b'.' as u32 { 0 } else { -1 }
 }
@@ -468,7 +477,7 @@ impl Eqtb {
         Eqtb {
             meanings: Vec::new(),
             int_pars: (0..INT_PARS).map(|i| Cell::new(default_int_par(i), LEVEL_ONE)).collect(),
-            dimen_pars: cells(DIMEN_PARS as usize, 0),
+            dimen_pars: (0..DIMEN_PARS).map(|i| Cell::new(default_dimen_par(i), LEVEL_ONE)).collect(),
             glue_pars: (0..GLUE_PARS).map(|_| Cell::new(Glue::ZERO, LEVEL_ONE)).collect(),
             toks_pars: (0..TOKS_PARS).map(|_| Cell::new(None, LEVEL_ZERO)).collect(),
             counts: cells(REGISTERS, 0),
@@ -564,6 +573,7 @@ impl Slot<i32> for Slots {
     fn default_of(e: &Eqtb, loc: Loc) -> (i32, Level) {
         let v = match loc {
             Loc::IntPar(i) => default_int_par(i as u32),
+            Loc::DimenPar(i) => default_dimen_par(i as u32),
             Loc::Cat(c) => e.cat.default_for(c),
             Loc::Lc(c) => e.lc.default_for(c),
             Loc::Uc(c) => e.uc.default_for(c),
