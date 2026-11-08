@@ -25,3 +25,4 @@ pub mod scan;
 pub mod state;
 pub mod tfm;
 pub mod token;
+pub mod trie;

@@ -9,6 +9,7 @@ use crate::expand::CondEntry;
 use crate::group::SaveStack;
 use crate::state::{Glue, LEVEL_ONE, Level, Loc, Meaning, State};
 use crate::token::{CsId, TokList, Token};
+use crate::trie::Hyphenation;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
@@ -148,12 +149,6 @@ pub struct Engine {
 pub struct ReadFile {
     pub data: Rc<[u8]>,
     pub pos: usize,
-}
-
-#[derive(Default)]
-pub struct Hyphenation {
-    pub patterns: Vec<(i32, Vec<Token>)>,
-    pub exceptions: Vec<(i32, Vec<Token>)>,
 }
 
 pub const MAX_IN_OPEN: usize = 15;
