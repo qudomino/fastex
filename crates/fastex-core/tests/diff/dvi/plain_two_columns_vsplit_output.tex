@@ -1,0 +1,28 @@
+\input plain
+\tracingpages=1 \raggedbottom
+\newdimen\fullhsize \fullhsize=6.5in \hsize=3.1in
+\def\fullline{\hbox to\fullhsize}
+\let\lr=L \newbox\leftcolumn
+\output={\if L\lr
+    \global\setbox\leftcolumn=\columnbox \global\let\lr=R
+  \else \doubleformat \global\let\lr=L\fi
+  \ifnum\outputpenalty>-20000 \else\dosupereject\fi}
+\def\doubleformat{\shipout\vbox{\makeheadline
+    \fullline{\box\leftcolumn\hfil\columnbox}
+    \makefootline}
+  \advancepageno}
+\def\columnbox{\leftline{\pagebody}}
+\def\t{Two column text set with the TeXbook's output routine, which keeps the left
+column in a box until the right column is ready. }
+\def\p{\t\t\t\t\par}
+\immediate\openout1=\jobname.aux
+\write1{page \folio}
+\p\p\item{a)} An item \t\par\p\p\p
+{\narrower\p}\p\obeylines First
+Second
+Third\par
+\p\p\vglue 10pt \p\p\p\p\p\p\p\p\p\p\p\p\p\p\p\p\p\p\p
+\topinsert\hbox{float}\endinsert
+\p\p\p\p\p\p\p\p\write1{end \folio}
+\closeout1
+\bye

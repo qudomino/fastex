@@ -1,0 +1,10 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\font\rm=cmr10 \rm \tracingonline=1
+\TeXXeTstate=1
+\shipout\hbox{a\beginL b\endL c}
+\shipout\hbox{a\beginL b c}
+\setbox1\hbox{x}
+\shipout\hbox{a\endL b\unhcopy1}
+\TeXXeTstate=0
+\shipout\hbox{a\unhcopy1 b}
+\end
