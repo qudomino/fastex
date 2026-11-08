@@ -1,0 +1,13 @@
+[package]
+name = "fastex-dvi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+fastex-display.workspace = true
+fastex-font.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
