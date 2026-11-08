@@ -137,6 +137,14 @@ impl FontStore {
         self.map.as_ref().unwrap().as_ref()?.lookup(tfm_name)
     }
 
+    /// The entries whose PostScript name is `ps_name`, in map order.
+    pub fn map_entries_for_ps_name(&mut self, ps_name: &str) -> Vec<MapEntry> {
+        if self.map.is_none() {
+            self.map_entry("");
+        }
+        self.map.as_ref().and_then(|m| m.as_ref()).map_or_else(Vec::new, |m| m.lookup_ps_name(ps_name))
+    }
+
     fn load_type1(&mut self, path: &Path) -> Option<Arc<Type1Font>> {
         if let Some(cached) = self.type1.get(path) {
             return cached.clone();

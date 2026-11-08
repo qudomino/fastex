@@ -12,6 +12,8 @@ pub struct MapEntry {
     pub extend: f64,
     pub encoding_file: Option<String>,
     pub font_file: Option<String>,
+    /// Whether the font file is embedded whole (`<<`) rather than subset (`<`).
+    pub font_file_full: bool,
 }
 
 pub struct MapFile {
@@ -47,6 +49,25 @@ impl MapFile {
             }
         }
         None
+    }
+}
+
+impl MapFile {
+    /// Every entry whose PostScript name is `ps_name`, in file order.
+    pub fn lookup_ps_name(&self, ps_name: &str) -> Vec<MapEntry> {
+        let mut out = Vec::new();
+        for at in memmem::find_iter(&self.data, ps_name.as_bytes()) {
+            let start = self.data[..at].iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+            let end = memchr::memchr(b'\n', &self.data[at..]).map_or(self.data.len(), |i| at + i);
+            let line = String::from_utf8_lossy(&self.data[start..end]);
+            if let Some(entry) = parse_map_line(&line)
+                && entry.ps_name.as_deref() == Some(ps_name)
+                && !out.contains(&entry)
+            {
+                out.push(entry);
+            }
+        }
+        out
     }
 }
 
@@ -94,6 +115,7 @@ pub fn parse_map_line(line: &str) -> Option<MapEntry> {
         ..MapEntry::default()
     };
     let mut pending_file = false;
+    let mut full = false;
     for token in tokens {
         if let Some(special) = token.strip_prefix('"') {
             let words: Vec<&str> = special.split_whitespace().collect();
@@ -112,6 +134,7 @@ pub fn parse_map_line(line: &str) -> Option<MapEntry> {
             pending_file = false;
             Some(token.as_str())
         } else if let Some(rest) = token.strip_prefix('<') {
+            full = rest.starts_with('<');
             let rest = rest.trim_start_matches(['<', '[']);
             if rest.is_empty() {
                 pending_file = true;
@@ -127,6 +150,7 @@ pub fn parse_map_line(line: &str) -> Option<MapEntry> {
                 entry.encoding_file = Some(file.to_string());
             } else {
                 entry.font_file = Some(file.to_string());
+                entry.font_file_full = full;
             }
         } else if entry.flags.is_none() && entry.ps_name.is_some() && token.parse::<u32>().is_ok() {
             entry.flags = token.parse().ok();
