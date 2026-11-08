@@ -487,7 +487,13 @@ impl Engine {
                 self.print_scaled(self.st.eqtb.dimens[i as usize].v);
                 self.print_raw("pt");
             }
-            Loc::FontDimen(..) | Loc::FontParams(_) | Loc::HyphenChar(_) | Loc::SkewChar(_) | Loc::FontIdText(_) => {}
+            Loc::FontDimen(..)
+            | Loc::FontParams(_)
+            | Loc::HyphenChar(_)
+            | Loc::SkewChar(_)
+            | Loc::FontIdText(_)
+            | Loc::FontExpansion(..)
+            | Loc::FontCharCode(..) => {}
             Loc::ParShape | Loc::EtexPen(_) => {
                 let (chr, shape) = match loc {
                     Loc::ParShape => (codes::PAR_SHAPE_LOC, self.st.eqtb.par_shape.v.clone()),

@@ -80,7 +80,7 @@ A checkpoint is taken at each paragraph end in vertical mode, with a minimum int
 
 Every field of `Engine` is classified in the exhaustive destructuring at the top of `Engine::checkpoint`, so a new field does not compile until it is classified there. A new subsystem's state is one more component: snapshot it in `EngineCheckpoint`, put it back in `restore`, and hash it in a `StateHashes` field, as the page builder, alignments and math do.
 
-**(a) Journalled in `State`.** All of eqtb: meanings; integer, dimension, glue and token parameters; the count, dimen, skip, muskip, toks and box registers; the catcode, lccode, uccode, sfcode, mathcode and delcode tables; the current font and math fonts; `\parshape` and the e-TeX penalty arrays; per-font cells (font dimens, parameter count, `\hyphenchar`, `\skewchar`, identifier text); and font loads (count and content hash).
+**(a) Journalled in `State`.** All of eqtb: meanings; integer, dimension, glue and token parameters; the count, dimen, skip, muskip, toks and box registers; the catcode, lccode, uccode, sfcode, mathcode and delcode tables; the current font and math fonts; `\parshape` and the e-TeX penalty arrays; per-font cells (font dimens, parameter count, `\hyphenchar`, `\skewchar`, identifier text, pdfTeX's expansion links and ratios, and the `\efcode` family of character codes); and font loads (count and content hash).
 
 **(b) Snapshot by clone.** Small at checkpoints, with lists, token lists and boxes shared through `Rc`:
 

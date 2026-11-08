@@ -317,6 +317,42 @@ pub enum Loc {
     HyphenChar(u16),
     SkewChar(u16),
     FontIdText(u16),
+    FontExpansion(u16, FontExpansionField),
+    FontCharCode(u16, FontCharCodeKind, u8),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum FontExpansionField {
+    Step,
+    Stretch,
+    Shrink,
+    ExpandRatio,
+    AutoExpand,
+    BaseFont,
+    NextExpanded,
+    CodesOf,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum FontCharCodeKind {
+    Lp,
+    Rp,
+    Ef,
+    KnBs,
+    StBs,
+    ShBs,
+    KnBc,
+    KnAc,
+    TagRemoved,
+}
+
+const FONT_EXPANSION_FIELDS: usize = 8;
+const FONT_CHAR_CODE_KINDS: usize = 9;
+
+impl FontCharCodeKind {
+    pub fn default_value(self) -> i32 {
+        if self == FontCharCodeKind::Ef { 1000 } else { 0 }
+    }
 }
 
 impl Loc {
@@ -369,6 +405,8 @@ pub struct FontCells {
     pub hyphen_char: Cell<i32>,
     pub skew_char: Cell<i32>,
     pub id_text: Cell<Rc<str>>,
+    expansion: [Cell<i32>; FONT_EXPANSION_FIELDS],
+    char_codes: Vec<Cell<i32>>,
     loaded: FontDefaults,
 }
 
@@ -388,8 +426,31 @@ impl FontCells {
             hyphen_char: Cell::new(loaded.hyphen_char, LEVEL_ONE),
             skew_char: Cell::new(loaded.skew_char, LEVEL_ONE),
             id_text: Cell::new(loaded.id_text.clone(), LEVEL_ONE),
+            expansion: std::array::from_fn(|_| Cell::new(0, LEVEL_ONE)),
+            char_codes: Vec::new(),
             loaded,
         }
+    }
+
+    pub fn expansion(&self, field: FontExpansionField) -> i32 {
+        self.expansion[field as usize].v
+    }
+
+    pub fn char_code(&self, kind: FontCharCodeKind, c: u8) -> i32 {
+        self.char_codes.get(kind as usize * 256 + c as usize).map_or(kind.default_value(), |cell| cell.v)
+    }
+
+    pub fn has_char_codes(&self) -> bool {
+        !self.char_codes.is_empty()
+    }
+
+    fn char_code_cell(&mut self, kind: FontCharCodeKind, c: u8) -> &mut Cell<i32> {
+        if self.char_codes.is_empty() {
+            self.char_codes = (0..FONT_CHAR_CODE_KINDS * 256)
+                .map(|i| Cell::new(FONT_CHAR_CODE_KIND_ORDER[i / 256].default_value(), LEVEL_ONE))
+                .collect();
+        }
+        &mut self.char_codes[kind as usize * 256 + c as usize]
     }
 
     pub fn param(&self, n: usize) -> i32 {
@@ -407,6 +468,29 @@ impl FontCells {
         self.loaded.params.get(n).copied().unwrap_or(0)
     }
 }
+
+const FONT_EXPANSION_FIELD_ORDER: [FontExpansionField; FONT_EXPANSION_FIELDS] = [
+    FontExpansionField::Step,
+    FontExpansionField::Stretch,
+    FontExpansionField::Shrink,
+    FontExpansionField::ExpandRatio,
+    FontExpansionField::AutoExpand,
+    FontExpansionField::BaseFont,
+    FontExpansionField::NextExpanded,
+    FontExpansionField::CodesOf,
+];
+
+const FONT_CHAR_CODE_KIND_ORDER: [FontCharCodeKind; FONT_CHAR_CODE_KINDS] = [
+    FontCharCodeKind::Lp,
+    FontCharCodeKind::Rp,
+    FontCharCodeKind::Ef,
+    FontCharCodeKind::KnBs,
+    FontCharCodeKind::StBs,
+    FontCharCodeKind::ShBs,
+    FontCharCodeKind::KnBc,
+    FontCharCodeKind::KnAc,
+    FontCharCodeKind::TagRemoved,
+];
 
 pub const NULL_FONT_PARAMS: usize = 7;
 
@@ -604,6 +688,8 @@ impl Slot<i32> for Slots {
             Loc::FontParams(f) => &mut e.fonts[f as usize].param_count,
             Loc::HyphenChar(f) => &mut e.fonts[f as usize].hyphen_char,
             Loc::SkewChar(f) => &mut e.fonts[f as usize].skew_char,
+            Loc::FontExpansion(f, field) => &mut e.fonts[f as usize].expansion[field as usize],
+            Loc::FontCharCode(f, kind, c) => e.fonts[f as usize].char_code_cell(kind, c),
             _ => unreachable!("{loc:?} does not hold an integer"),
         }
     }
@@ -625,6 +711,8 @@ impl Slot<i32> for Slots {
             Loc::FontParams(f) => Some(&e.fonts[f as usize].param_count),
             Loc::HyphenChar(f) => Some(&e.fonts[f as usize].hyphen_char),
             Loc::SkewChar(f) => Some(&e.fonts[f as usize].skew_char),
+            Loc::FontExpansion(f, field) => Some(&e.fonts[f as usize].expansion[field as usize]),
+            Loc::FontCharCode(f, kind, c) => e.fonts[f as usize].char_codes.get(kind as usize * 256 + c as usize),
             _ => unreachable!("{loc:?} does not hold an integer"),
         }
     }
@@ -642,6 +730,8 @@ impl Slot<i32> for Slots {
             Loc::FontParams(f) => e.fonts[f as usize].loaded.params.len() as i32 - 1,
             Loc::HyphenChar(f) => e.fonts[f as usize].loaded.hyphen_char,
             Loc::SkewChar(f) => e.fonts[f as usize].loaded.skew_char,
+            Loc::FontExpansion(f, FontExpansionField::CodesOf) => f as i32,
+            Loc::FontCharCode(_, kind, _) => kind.default_value(),
             _ => 0,
         };
         (v, LEVEL_ONE)
@@ -773,9 +863,13 @@ impl Slot<Rc<str>> for Slots {
 impl Loc {
     fn font(self) -> Option<usize> {
         match self {
-            Loc::FontDimen(f, _) | Loc::FontParams(f) | Loc::HyphenChar(f) | Loc::SkewChar(f) | Loc::FontIdText(f) => {
-                Some(f as usize)
-            }
+            Loc::FontDimen(f, _)
+            | Loc::FontParams(f)
+            | Loc::HyphenChar(f)
+            | Loc::SkewChar(f)
+            | Loc::FontIdText(f)
+            | Loc::FontExpansion(f, _)
+            | Loc::FontCharCode(f, _, _) => Some(f as usize),
             _ => None,
         }
     }
@@ -890,6 +984,10 @@ impl Eqtb {
             (0..cells.params.len() as u32)
                 .map(move |n| Loc::FontDimen(f, n))
                 .chain([Loc::FontParams(f), Loc::HyphenChar(f), Loc::SkewChar(f), Loc::FontIdText(f)])
+                .chain(FONT_EXPANSION_FIELD_ORDER.iter().map(move |&field| Loc::FontExpansion(f, field)))
+                .chain((0..cells.char_codes.len()).map(move |i| {
+                    Loc::FontCharCode(f, FONT_CHAR_CODE_KIND_ORDER[i / 256], (i % 256) as u8)
+                }))
         });
         (0..self.meanings.len() as u32)
             .map(|i| Loc::Meaning(CsId(i)))
@@ -1016,7 +1114,9 @@ impl State {
 
     pub fn load_font(&mut self, loaded: FontDefaults, content: H128) -> usize {
         let f = self.eqtb.fonts.len();
-        self.eqtb.fonts.push(FontCells::new(loaded));
+        let mut cells = FontCells::new(loaded);
+        cells.expansion[FontExpansionField::CodesOf as usize].v = f as i32;
+        self.eqtb.fonts.push(cells);
         self.font_contents.push(content);
         f
     }

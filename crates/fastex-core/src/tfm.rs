@@ -82,6 +82,8 @@ pub struct Metrics {
     pub bchar: u32,
     pub false_bchar: u32,
     pub words: usize,
+    pub width_count: usize,
+    pub italic_count: usize,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -408,6 +410,8 @@ fn parse(data: &[u8], req: &Request, ar: &mut Arith, scaled_overflow: &mut bool)
         bchar,
         false_bchar,
         words: words as usize,
+        width_count: nw as usize,
+        italic_count: ni as usize,
     })
 }
 
