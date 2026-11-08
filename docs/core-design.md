@@ -65,6 +65,8 @@ A checkpoint is taken at each paragraph end in vertical mode, with a minimum int
 - `Engine::checkpoint() -> EngineCheckpoint` and `Engine::restore(&EngineCheckpoint) -> Result<(), RestoreError>`. A checkpoint is valid where the Rust stack holds no engine state: at the top of `command_loop`, which is where `pause_at_step` stops the engine, or anywhere the caller guarantees that nothing remains of the current command. `start_run` and `resume` drive a run that pauses at `pause_at_step` and report `RunState::Paused` or `Finished`.
 - Restoring a checkpoint discards its future. Checkpoints taken after it are refused afterwards (`RestoreError::Abandoned`); keeping them reusable needs the redo log of M5.
 - `Engine::state_hash()` folds the component hashes of `Engine::state_hashes()`. `StateHashes::differing` names the components in which two states differ.
+- `Engine::restart_with(&EngineCheckpoint, FileSystem)` restores a checkpoint that has no input file open, no `\openin` stream and no file written (`RestoreError::FilesOpen` otherwise), then installs a new file system. A host keeps one engine per format with a checkpoint taken before its first job, and starts each later job by restarting from it instead of copying the format into a fresh engine (`fastex-view`'s `engine_builder`). The result is the same as a fresh engine from the format; restarting costs what the previous job changed, about 0.1 ms after a LaTeX build against 3–7 ms for `from_format`.
+- The journal starts at the first checkpoint: the engine runs in epoch 0, which writes no journal entries, and the first checkpoint hashes eqtb by a full scan. A format load therefore journals nothing.
 
 ### Edit anchors
 
@@ -76,7 +78,7 @@ A checkpoint is taken at each paragraph end in vertical mode, with a minimum int
 
 ### Checkpoint contents
 
-Every field of `Engine` is classified in the exhaustive destructuring at the top of `Engine::checkpoint`, so a new field does not compile until it is classified there. Page-builder, alignment and math state is one more component: snapshot it in `EngineCheckpoint`, put it back in `restore`, and hash it in a `StateHashes` field.
+Every field of `Engine` is classified in the exhaustive destructuring at the top of `Engine::checkpoint`, so a new field does not compile until it is classified there. A new subsystem's state is one more component: snapshot it in `EngineCheckpoint`, put it back in `restore`, and hash it in a `StateHashes` field, as the page builder, alignments and math do.
 
 **(a) Journalled in `State`.** All of eqtb: meanings; integer, dimension, glue and token parameters; the count, dimen, skip, muskip, toks and box registers; the catcode, lccode, uccode, sfcode, mathcode and delcode tables; the current font and math fonts; `\parshape` and the e-TeX penalty arrays; per-font cells (font dimens, parameter count, `\hyphenchar`, `\skewchar`, identifier text); and font loads (count and content hash).
 
@@ -87,19 +89,20 @@ Every field of `Engine` is classified in the exhaustive destructuring at the top
 | grouping | `save` (the entries), `cur_level`, `cur_group`, `cur_boundary`, `grp_stack` |
 | conditions | `cond_stack`, `cur_if`, `if_limit`, `if_line`, `skip_line`, `if_stack` |
 | input | `cur` and `input_stack` (token levels share their lists; file levels copy their line buffer and keep `Source::Text` as text plus offset, or the `\scantokens` lines), `param_stack`, `in_open`, `open_parens`, `line`, `force_eof`, `align_state`, `scanner_status`, `warning_index` |
-| scanner | `cur_cmd`, `cur_chr`, `cur_cs`, `cur_tok`, `cur_val`, `cur_val_level`, `cur_glue`, `cur_glue_shared`, `cur_toks`, `radix`, `cur_order`, `ar`, `mag_set`, `expand_depth`, `long_state`, `is_in_csname`, `name_in_progress`, `after_token`, `par_loc` (the `\partokenname` target), `write_loc`, `scanned_internal_glue`, `shown_mode` |
+| scanner | `cur_cmd`, `cur_chr`, `cur_cs`, `cur_tok`, `cur_val`, `cur_val_level`, `cur_glue`, `cur_glue_shared`, `cur_toks`, `radix`, `cur_order`, `ar`, `mag_set`, `expand_depth`, `long_state`, `is_in_csname`, `name_in_progress`, `after_token`, `par_loc` (the `\partokenname` target), `write_loc`, `scanned_internal_glue`, `shown_mode`; `math` (`cur_style`, `cur_size`, `cur_mu`, `cur_f`, `cur_c`, `cur_i`) |
 | diagnostics | `interaction`, `history`, `error_count`, `help_lines`, `use_err_help`, `deletions_allowed`, `diag_old_selector`, `long_help_seen` |
 | files | `log_opened`, `job_name`, `log_name`, `first_line`, `read_files` (text plus offset), `write_names`, `write_generations` |
-| nest | `lists.nest` and the current level (`mode`, `cur_list`, `prev_depth`, `space_factor`, `prev_graf`, `lists.mode_line`, `lists.clang`) through `nest_snapshot`; the rest of `Lists`: `cancel_boundary`, `adjust`, `pre_adjust`, `pack_begin_line`, `font_in_short_display`, `reswitch`, `page_discards`, `split_discards`, `main_loop_flags`, `set_box_forbidden`, `just_box`, `lr_save` |
+| nest | `lists.nest` and the current level (`mode`, `cur_list`, `prev_depth`, `space_factor`, `prev_graf`, `lists.mode_line`, `lists.clang`) through `nest_snapshot`; the rest of `Lists`: `cancel_boundary`, `adjust`, `pre_adjust`, `pack_begin_line`, `font_in_short_display`, `reswitch`, `page_discards`, `split_discards`, `main_loop_flags`, `set_box_forbidden`, `just_box`, `lr_save`; `lists.align` (the alignment stack: each level's preamble with its templates and column widths, `cur_align`, `cur_span`, `cur_loop`, saved `align_state` and adjustment lists, and the `\omit` template) |
 | page | `page` (current page, insertion records, best break, class marks, `output_can_end`), `cur_mark`, `dead_cycles`, `insert_penalties`, `page_so_far`, `output_active`, `last_badness`, `last_penalty`, `last_kern`, `last_glue`, `last_node_type` |
 | dvi | every `DviWriter` field except the bytes: positions, movement stacks, `font_used`, page ranges, maxima, `last_bop`, `cur_s`, LR state |
 | random | `random_seed`, `randoms` |
+| pdf | `glyph_unicode`, the `\pdfglyphtounicode` map: global and overridable, so it is shared by `Rc`, copied on the first insert after a checkpoint, and hashed incrementally |
 | other | `steps` and `start_time`, restored but not hashed |
 
 **(c) Append-only, restored by truncating to a length.** These never reuse an index, so a mark is a length:
 - `out.term` and `out.log`, with the printer's position (`selector`, `term_offset`, `file_offset`, `tally`, the pseudo-printing buffer and `out.string`) restored alongside;
 - open `\openout` buffers, as (generation, length); a stream closed after the checkpoint is recovered from `written`;
-- `written` and `written_streams`, and the overlay entries `\closeout` added (`FileSystem` journals them);
+- `written` and `written_streams`, and the overlay entries `\closeout` added (`FileSystem::add_written` journals them; the host's `add_overlay` is input and is not journalled);
 - `dvi.bytes`, recovered from `dvi_file` once `\bye` has moved them there; `dvi_file`;
 - display pages and their errors; the DVI converter's `PageStream` is snapshot, shared while no page is converted;
 - `Engine::fonts` (`sync_fonts_with_state` truncates it to eqtb's font count and drops the cached interword glue);
@@ -107,11 +110,11 @@ Every field of `Engine` is classified in the exhaustive destructuring at the top
 - the interner, never truncated: ids are never reused, so a re-run gets the same ids for the same names;
 - `FileSystem` edits, never undone: they are input.
 
-**(d) Not part of the state.** Constant after `Engine::new`: `prim_names`, `prim_lookup`, `date`, `start_date` (hashed as constants). Rebuilt before every read: `def_buf`, `arg_buf` and `hold_buf` are cleared at the start of each definition, macro call and preamble; `node_prefix` is balanced inside `show_box`; `lists.breaker` is `line_break`'s workspace. Caches: font glue, `FileSystem` lookups, read files and content hashes, kpathsea, the display converter and font store. Bookkeeping: `pause_at_step`, `paused`, `lineage`, the stats counters.
+**(d) Not part of the state.** Constant after `Engine::new`: `prim_names`, `prim_lookup`, `date`, `start_date` (hashed as constants). Rebuilt before every read: `def_buf`, `arg_buf` and `hold_buf` are cleared at the start of each definition, macro call and preamble; `node_prefix` is balanced inside `show_box`; `lists.breaker` is `line_break`'s workspace. Caches: font glue, `FileSystem` lookups, read files and content hashes, kpathsea, the display converter and font store. Bookkeeping: `pause_at_step`, `paused`, `lineage`, the stats counters. Host control: `interrupt`, the cancellation flag.
 
 ### What the hash covers
 
-`state_hashes()` has one hash per component above, plus `display` (the converter's colour stack and paper size) and `constants`. Deliberate exclusions:
+`state_hashes()` has one hash per component above, plus `display` (the converter's colour stack and paper size) and `constants`. The alignment stack is hashed in `nest` and the math state in `scanner`. Deliberate exclusions:
 
 - Output already produced: terminal, log, written-file and DVI contents. The printer's line positions are included, since they decide future line breaks.
 - Values provably dead at the top of the command loop: `cur_cmd`, `cur_chr`, `cur_cs` and `cur_tok` unless `reswitch` is set, and `skip_line` unless skipping a conditional.
@@ -119,6 +122,21 @@ Every field of `Engine` is classified in the exhaustive destructuring at the top
 - `steps`, `start_time`, write-stream generations and the journal itself.
 
 Known cases where equal hashes do not imply an equal future: `\pdfelapsedtime` reads the clock; `\tracingassigns` prints "reassigning" by pointer identity of macros, boxes and token lists, which the content hash does not see. Hashes depend on control-sequence ids, so they compare only within one interner (one daemon). The hyphenation hash depends on the order patterns were added, which only misses equalities.
+
+### Convergence after an edit
+
+`benches/cutoff.rs` runs a generated 240-paragraph, 30-page plain document, checkpointing at every paragraph end in vertical mode with no group or conditional open. It then edits a paragraph in the middle, restores the checkpoint before it, re-runs, and compares each later paragraph end's hash with the old run's checkpoint at the shifted position. A checkpoint costs 8–10 µs and its `state_hashes` 10–14 µs.
+
+| edit | converges after | blocked by, before converging |
+|---|---|---|
+| retype a word, same length | 8 paragraph ends (10 with footnotes), at a page boundary, 7–8% of the remaining steps, 1–2 ms | `page`, once `nest` |
+| change one word | the same | the same |
+| add words to a source line | 16 paragraph ends (10 with footnotes) | `eqtb`, `page`, `scanner`, `printer`, `dvi` |
+| add a source line | never | `input` at every one, since every later line number is one higher, and `page` until the next page boundary. Ignoring line numbers it would converge after 8 (10) |
+| add a paragraph | never | `input`; ignoring line numbers, after 17 (5 with footnotes) |
+| add a section | never | `\count26`, the section counter, and with it `printer`, `page` and `input` |
+
+Edits that keep the line count converge at a page boundary. What blocks the rest is the input line number, which is live because `\inputlineno`, error contexts (`l.123`) and overfull and underfull box warnings (`at lines 12--15`) print it. Using it without hashing it needs either a liveness argument (no future read of `line` before the next checkpoint that also reads it relative to an anchor) or storing line numbers as anchor-relative offsets. `dvi_layout` (left out of the comparison) differs after most edits, as expected: converged DVI pages must be relocated.
 
 ## Slices
 

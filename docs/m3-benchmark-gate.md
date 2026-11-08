@@ -375,6 +375,24 @@ These are cheap and local. They should be made while M4 is young, because box ha
 
 Taken together, these should bring the full caching overhead to about 1–2% on every micro-program measured here. That is an estimate from the profiles, not a measurement.
 
+### Measured after the changes (M5)
+
+All four were made in M5. `tools/bench-m3.sh interp`, 7 runs, minimum CPU time, on `origin/main` (`7987879`) and on the M5 branch, at a load average of 12–25:
+
+| program | journal on vs `no-journal`, before | after |
+|---|---:|---:|
+| assign-global | +11.5% | +2.7% |
+| assign-group | +12.3% | +3.0% |
+| assign-local | +11.7% | +3.1% |
+| edef | +20.3% | +2.4% |
+| groups | +20.5% | +5.2% |
+| toks | +11.7% | +2.9% |
+| geometric mean | +7.4% | +1.6% |
+
+A 15-run recheck of five programs gave `assign-global` −0.2%, `edef` +7.9%, `groups` +1.1%, `registers` +6.5% and `toks` −3.0%, geometric mean +2.4%: single cells move by up to 8 points under this load, the geometric mean by about one. Head to head, with journalling on in both, 9 runs, `origin/main` was slower than the branch by a geometric mean of 3.7%: assignments 8.5–9.5%, `edef` 11.8%, `groups` 13.1%.
+
+`State::checkpoint` costs more, since it now derives the hash from the segment: 0.7–1.9 µs per checkpoint against 0.4–0.8 µs, 4.2 µs on `csname` (113 entries per segment). The first checkpoint scans eqtb in full, which costs milliseconds after a large format load. Restore costs are unchanged.
+
 ## Hot-path problems for M10
 
 These are ordinary interpreter overhead, ranked by expected gain on realistic code:
