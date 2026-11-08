@@ -1,0 +1,16 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\$=3
+\tracingonline1 \showboxdepth100 \showboxbreadth100 \tracingoutput1
+\font\rm=cmr10 \rm \TeXXeTstate=1
+\setbox1\hbox to 60pt{\beginR a\hskip 2pt minus 3pt b\hskip 3pt minus 1fil c\endR}
+\setbox2\hbox to 30pt{\beginR abc def ghi\endR}
+\setbox3\hbox{\beginR x\leaders\hbox to 6pt{\beginR ab\endR}\hskip 30pt y\cleaders\vbox{\hrule width 3pt\hbox{q}}\hskip 20pt z\endR}
+\setbox4\hbox{\beginR a\beginL b\beginR c\endR d\endL e\endR}
+\setbox5\hbox{\beginR a\endL b}
+\setbox6\hbox{a\endR b\beginL c}
+\setbox7\hbox{\beginR \vrule height 2pt\hskip 5pt\vrule\endR}
+\setbox8\hbox{\beginR ab\kern0pt c\kern2pt\penalty5\special{x}d\endR}
+\shipout\hbox{\copy1 \copy2 \copy3 \copy4 \copy5 \copy6 \copy7 \copy8}
+\shipout\hbox{\beginR\copy1\copy3\vbox{\copy4\hrule\moveleft 2pt\copy8}\endR}
+\shipout\vbox{\hsize 100pt \parfillskip 0pt plus 1fil \beginR $$a\eqno(2)$$ text after \endR\par
+\noindent\beginR word $$b\leqno(3)$$\endR}
+\end

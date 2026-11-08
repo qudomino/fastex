@@ -1,0 +1,19 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\$=3
+\tracingonline1 \showboxdepth100 \showboxbreadth100
+\font\rm=cmr10 \rm \TeXXeTstate=1
+\hsize=200pt \parfillskip=0pt plus 1fil \baselineskip=12pt \parindent=10pt
+\setbox1\hbox{\beginR abc\endR}
+\setbox2\hbox to 100pt{x\beginR ab\hfil cd\beginL ef\hskip 3pt plus 1fil gh\endL ij\endR yz}
+\setbox3\hbox{\beginR a\hbox{bc}d\vrule width 2pt\kern3pt e\endR}
+\setbox4\hbox to 80pt{\beginR a\leaders\hbox to 7pt{\hss.}\hfil b\leaders\hrule\hfil c\endR}
+\setbox5\hbox{\beginR a\vbox{\hbox{xy}\hrule width 5pt\moveright 3pt\hbox{z}}b\endR}
+\setbox6\hbox{\beginR ab\beginR cd\endR ef\endR}
+\setbox7\hbox{\endR ab\beginR cd}
+\setbox8\hbox{\beginR ab\hbox{\beginL cd\endL}\endR}
+\shipout\vbox{\copy1 \copy2 \copy3 \copy4 \copy5 \copy6 \box7 \copy8
+\beginR Right to left paragraph text, long enough to break across lines a few times, ending here.\par
+\beginL left \beginR right \endR left\endL\par
+\noindent$$x\eqno(1)$$}
+\TeXXeTstate=0
+\shipout\hbox{\beginR ab\endR}
+\end
