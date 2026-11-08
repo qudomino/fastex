@@ -1167,10 +1167,29 @@ impl Engine {
             }
             self.print_nl("");
         }
+        let string_base = self.out.string.len();
         self.token_show(&expanded);
         self.print_ln();
         if j == 18 {
-            self.out.string.clear();
+            let command = self.out.string.split_off(string_base);
+            self.out.selector =
+                if self.int_par(codes::TRACING_ONLINE_CODE) <= 0 { Selector::LOG_ONLY } else { Selector::TERM_AND_LOG };
+            if !self.log_opened {
+                self.out.selector = Selector::TERM_ONLY;
+            }
+            self.print_nl("runsystem(");
+            for &c in &command {
+                self.print(c);
+            }
+            self.print_raw(")...");
+            if command[..command.len().saturating_sub(1)].contains(&0) {
+                self.print_raw("clobbered");
+            } else {
+                self.print_raw("disabled (restricted)");
+            }
+            self.print_char(b'.' as u32);
+            self.print_nl("");
+            self.print_ln();
         }
         self.out.selector = old;
         Ok(())

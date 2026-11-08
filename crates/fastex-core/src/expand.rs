@@ -663,8 +663,15 @@ impl Engine {
                     self.scanner_status = s;
                 }
                 codes::IF_EOF_CODE => {
-                    self.scan_four_bit_int()?;
-                    b = self.read_files[self.cur_val as usize].is_none();
+                    self.scan_int()?;
+                    if self.cur_val < 0 || (self.cur_val > 15 && self.cur_val != 18) {
+                        self.print_err("Bad number");
+                        self.help(&["Since I expected to read a number between 0 and 15,", "I changed this one to zero."]);
+                        let v = self.cur_val;
+                        self.int_error(v)?;
+                        self.cur_val = 0;
+                    }
+                    b = self.cur_val != 18 && self.read_files[self.cur_val as usize].is_none();
                 }
                 codes::IF_TRUE_CODE => b = true,
                 codes::IF_FALSE_CODE => b = false,

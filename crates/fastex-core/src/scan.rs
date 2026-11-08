@@ -948,7 +948,7 @@ impl Engine {
             codes::PDFTEX_VERSION_CODE => 140,
             codes::ELAPSED_TIME_CODE => self.elapsed_time(),
             codes::RANDOM_SEED_CODE => self.random_seed,
-            codes::PDF_SHELL_ESCAPE_CODE => 0,
+            codes::PDF_SHELL_ESCAPE_CODE => 2,
             codes::ETEX_VERSION_CODE => 2,
             codes::CURRENT_GROUP_LEVEL_CODE => self.cur_level as i32 - 1,
             codes::CURRENT_GROUP_TYPE_CODE => self.cur_group as i32,
