@@ -278,6 +278,11 @@ impl FileSystem {
     }
 
     pub fn add_overlay(&mut self, name: String, data: Rc<[u8]>) {
+        self.overlay.insert(name, data);
+        self.found.borrow_mut().clear();
+    }
+
+    pub fn add_written(&mut self, name: String, data: Rc<[u8]>) {
         let previous = self.overlay.insert(name.clone(), data);
         self.written_overlays.push((name, previous));
         self.found.borrow_mut().clear();
