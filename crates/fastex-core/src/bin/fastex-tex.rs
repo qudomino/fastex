@@ -5,9 +5,10 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let mut interaction = Interaction::ErrorStop;
-    let mut first_line = None;
+    let mut words: Vec<String> = Vec::new();
     for arg in std::env::args().skip(1) {
-        match arg.as_str() {
+        let option = if arg.starts_with("--") { &arg[1..] } else { arg.as_str() };
+        match option {
             "-ini" | "-etex" => {}
             "-interaction=batchmode" => interaction = Interaction::Batch,
             "-interaction=nonstopmode" => interaction = Interaction::Nonstop,
@@ -17,13 +18,14 @@ fn main() -> ExitCode {
                 eprintln!("fastex-tex: unknown option {a}");
                 return ExitCode::from(2);
             }
-            a => first_line = Some(a.to_string()),
+            _ => words.push(arg),
         }
     }
-    let Some(first_line) = first_line else {
+    if words.is_empty() {
         eprintln!("usage: fastex-tex [-ini] [-interaction=MODE] FILE-OR-FIRST-LINE");
         return ExitCode::from(2);
-    };
+    }
+    let first_line = words.join(" ");
     let cwd = std::env::current_dir().expect("the current directory is readable");
     let mut engine = Engine::new(FileSystem::new(&cwd));
     engine.interaction = interaction;

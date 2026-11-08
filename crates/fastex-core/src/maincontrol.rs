@@ -1318,6 +1318,7 @@ impl Engine {
 
     pub fn run(&mut self, first_line: &str) -> R<()> {
         use crate::input::InputLevel;
+        let first_line = first_line.trim_end_matches([' ', '\t']);
         if let InputLevel::File(f) = &mut self.cur {
             f.buf = first_line.chars().map(|c| c as u32).collect();
             f.state = crate::input::LineState::NewLine;
