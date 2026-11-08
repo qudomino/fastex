@@ -936,6 +936,11 @@ impl Engine {
                     }
                 };
             }
+            codes::GLUE_STRETCH_CODE | codes::GLUE_SHRINK_CODE => {
+                self.scan_normal_glue()?;
+                let g = self.cur_glue;
+                self.cur_val = if m == codes::GLUE_STRETCH_CODE { g.stretch } else { g.shrink };
+            }
             _ => self.cur_val = 0,
         }
         Ok(())
@@ -975,14 +980,6 @@ impl Engine {
                 self.scan_normal_glue()?;
                 let g = self.cur_glue;
                 if m == codes::GLUE_STRETCH_ORDER_CODE { g.stretch_order as i32 } else { g.shrink_order as i32 }
-            }
-            codes::GLUE_STRETCH_CODE | codes::GLUE_SHRINK_CODE => {
-                self.scan_normal_glue()?;
-                let g = self.cur_glue;
-                self.cur_val_level = DIMEN_VAL;
-                let v = if m == codes::GLUE_STRETCH_CODE { g.stretch } else { g.shrink };
-                self.cur_val = v;
-                return Ok(());
             }
             _ => 0,
         };
