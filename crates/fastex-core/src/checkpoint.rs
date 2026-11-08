@@ -14,7 +14,7 @@ use crate::nest::NestSnapshot;
 use crate::node::{BoxNode, Node, list_hash};
 use crate::page::PageBuilder;
 use crate::pdfstr::LastMatch;
-use crate::print::{ERROR_LINE, Selector};
+use crate::print::{MAX_ERROR_LINE, Selector};
 use crate::state::{Checkpoint, Glue, Level};
 use crate::token::{CsId, TokList, Token, token_bytes};
 use crate::tounicode::GlyphUnicodeMap;
@@ -149,7 +149,7 @@ struct Printer {
     term_offset: usize,
     file_offset: usize,
     tally: usize,
-    trick_buf: [u32; ERROR_LINE],
+    trick_buf: [u32; MAX_ERROR_LINE],
     trick_count: usize,
     first_count: usize,
     string: Vec<u32>,

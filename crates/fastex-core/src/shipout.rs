@@ -5,7 +5,6 @@ use crate::engine::{Engine, R};
 use crate::lists::tex_round;
 use crate::node::*;
 use crate::pack::end_lr_type;
-use crate::print::MAX_PRINT_LINE;
 use crate::token::TokList;
 use std::rc::Rc;
 
@@ -79,7 +78,7 @@ impl Engine {
             self.print_ln();
             self.print_raw("Completed box being shipped out");
         }
-        if self.out.term_offset > MAX_PRINT_LINE - 9 {
+        if self.out.term_offset > self.out.max_print_line - 9 {
             self.print_ln();
         } else if self.out.term_offset > 0 || self.out.file_offset > 0 {
             self.print_char(b' ' as u32);

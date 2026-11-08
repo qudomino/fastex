@@ -2,7 +2,6 @@ use crate::cmd::Cmd;
 use crate::codes;
 use crate::engine::Engine;
 use crate::node::*;
-use crate::print::MAX_PRINT_LINE;
 use crate::state::Glue;
 use crate::token::TokList;
 use std::rc::Rc;
@@ -131,7 +130,7 @@ impl Engine {
 
     pub(crate) fn print_mark(&mut self, t: &TokList) {
         self.print_char(b'{' as u32);
-        self.show_token_list(&t.toks, None, MAX_PRINT_LINE - 10);
+        self.show_token_list(&t.toks, None, self.out.max_print_line - 10);
         self.print_char(b'}' as u32);
     }
 

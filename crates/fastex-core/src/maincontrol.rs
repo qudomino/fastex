@@ -910,7 +910,7 @@ impl Engine {
             .filter_map(char::from_u32)
             .collect();
         if c == 0 {
-            if self.out.term_offset + s.chars().count() > crate::print::MAX_PRINT_LINE - 2 {
+            if self.out.term_offset + s.chars().count() > self.out.max_print_line - 2 {
                 self.print_ln();
             } else if self.out.term_offset > 0 || self.out.file_offset > 0 {
                 self.print_char(b' ' as u32);

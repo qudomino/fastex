@@ -942,7 +942,7 @@ impl Engine {
             self.open_log_file();
         }
         let len = full.chars().count();
-        if self.out.term_offset + len > crate::print::MAX_PRINT_LINE - 2 {
+        if self.out.term_offset + len > self.out.max_print_line - 2 {
             self.print_ln();
         } else if self.out.term_offset > 0 || self.out.file_offset > 0 {
             self.print_char(b' ' as u32);
@@ -1047,7 +1047,7 @@ impl Engine {
             f.buf = vec![0];
         }
         if traced {
-            if self.out.term_offset > crate::print::MAX_PRINT_LINE - 3 {
+            if self.out.term_offset > self.out.max_print_line - 3 {
                 self.print_ln();
             } else if self.out.term_offset > 0 || self.out.file_offset > 0 {
                 self.print_char(b' ' as u32);

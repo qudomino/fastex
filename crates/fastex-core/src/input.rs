@@ -1086,7 +1086,7 @@ impl Engine {
         };
         self.print_char(b'?' as u32);
         self.print_ln();
-        self.show_token_list(&toks, None, crate::print::ERROR_LINE - 10);
+        self.show_token_list(&toks, None, self.out.error_line - 10);
     }
 
 
@@ -1238,33 +1238,33 @@ impl Engine {
     }
 
     fn print_two_context_lines(&mut self, l: usize) {
-        use crate::print::{ERROR_LINE, HALF_ERROR_LINE};
+        let (error_line, half_error_line) = (self.out.error_line, self.out.half_error_line);
         if self.out.trick_count == 1_000_000 {
             self.set_trick_count();
         }
         let tally = self.out.tally;
         let first = self.out.first_count;
         let m = if tally < self.out.trick_count { tally - first } else { self.out.trick_count - first };
-        let (p, n) = if l + first <= HALF_ERROR_LINE {
+        let (p, n) = if l + first <= half_error_line {
             (0, l + first)
         } else {
             self.print_raw("...");
-            (l + first - HALF_ERROR_LINE + 3, HALF_ERROR_LINE)
+            (l + first - half_error_line + 3, half_error_line)
         };
         for q in p..first {
-            let c = self.out.trick_buf[q % ERROR_LINE];
+            let c = self.out.trick_buf[q % error_line];
             self.print_char(c);
         }
         self.print_ln();
         for _ in 0..n {
             self.print_char(b' ' as u32);
         }
-        let p = if m + n <= ERROR_LINE { first + m } else { first + (ERROR_LINE - n - 3) };
+        let p = if m + n <= error_line { first + m } else { first + (error_line - n - 3) };
         for q in first..p {
-            let c = self.out.trick_buf[q % ERROR_LINE];
+            let c = self.out.trick_buf[q % error_line];
             self.print_char(c);
         }
-        if m + n > ERROR_LINE {
+        if m + n > error_line {
             self.print_raw("...");
         }
     }

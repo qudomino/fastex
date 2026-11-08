@@ -5,9 +5,7 @@ use crate::engine::{Engine, History, Interaction, R, Stop};
 use crate::state::{Glue, Meaning};
 use crate::token::{CsId, Token};
 
-pub const ERROR_LINE: usize = 79;
-pub const HALF_ERROR_LINE: usize = 50;
-pub const MAX_PRINT_LINE: usize = 79;
+pub const MAX_ERROR_LINE: usize = 255;
 const UNITY: i32 = 0x10000;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -41,12 +39,16 @@ pub struct Out {
     pub term_offset: usize,
     pub file_offset: usize,
     pub tally: usize,
-    pub trick_buf: [u32; ERROR_LINE],
+    pub trick_buf: [u32; MAX_ERROR_LINE],
     pub trick_count: usize,
     pub first_count: usize,
     pub string: Vec<u32>,
     pub writes: Vec<Option<Vec<u8>>>,
     pub printable: [bool; 256],
+    pub error_line: usize,
+    pub half_error_line: usize,
+    pub max_print_line: usize,
+    pub log_openout: bool,
 }
 
 impl Default for Out {
@@ -58,12 +60,16 @@ impl Default for Out {
             term_offset: 0,
             file_offset: 0,
             tally: 0,
-            trick_buf: [0; ERROR_LINE],
+            trick_buf: [0; MAX_ERROR_LINE],
             trick_count: 0,
             first_count: 0,
             string: Vec::new(),
             writes: (0..16).map(|_| None).collect(),
             printable: std::array::from_fn(|c| (32..=126).contains(&c)),
+            error_line: 79,
+            half_error_line: 50,
+            max_print_line: 79,
+            log_openout: true,
         }
     }
 }
@@ -89,11 +95,11 @@ impl Out {
                 push_char(&mut self.log, c);
                 self.term_offset += 1;
                 self.file_offset += 1;
-                if self.term_offset == MAX_PRINT_LINE {
+                if self.term_offset == self.max_print_line {
                     self.term.push(b'\n');
                     self.term_offset = 0;
                 }
-                if self.file_offset == MAX_PRINT_LINE {
+                if self.file_offset == self.max_print_line {
                     self.log.push(b'\n');
                     self.file_offset = 0;
                 }
@@ -101,21 +107,21 @@ impl Out {
             Selector::LOG_ONLY => {
                 push_char(&mut self.log, c);
                 self.file_offset += 1;
-                if self.file_offset == MAX_PRINT_LINE {
+                if self.file_offset == self.max_print_line {
                     self.ln();
                 }
             }
             Selector::TERM_ONLY => {
                 push_char(&mut self.term, c);
                 self.term_offset += 1;
-                if self.term_offset == MAX_PRINT_LINE {
+                if self.term_offset == self.max_print_line {
                     self.ln();
                 }
             }
             Selector::NO_PRINT => {}
             Selector::PSEUDO => {
                 if self.tally < self.trick_count {
-                    self.trick_buf[self.tally % ERROR_LINE] = c;
+                    self.trick_buf[self.tally % self.error_line] = c;
                 }
             }
             Selector::NEW_STRING => self.string.push(c),
@@ -465,7 +471,7 @@ impl Engine {
     pub fn set_trick_count(&mut self) {
         let o = &mut self.out;
         o.first_count = o.tally;
-        o.trick_count = (o.tally + 1 + ERROR_LINE - HALF_ERROR_LINE).max(ERROR_LINE);
+        o.trick_count = (o.tally + 1 + o.error_line - o.half_error_line).max(o.error_line);
     }
 
     fn chr_cmd(&mut self, s: &str, chr: u32) {

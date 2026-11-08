@@ -119,7 +119,7 @@ impl Engine {
         self.out.writes[j] = Some(Vec::new());
         self.write_names[j] = Some(file.clone());
         self.write_generations[j] += 1;
-        if self.log_opened {
+        if self.log_opened && self.out.log_openout {
             let old = self.out.selector;
             self.out.selector = if self.int_par(codes::TRACING_ONLINE_CODE) <= 0 { Selector::LOG_ONLY } else { Selector::TERM_AND_LOG };
             self.print_nl("\\openout");
