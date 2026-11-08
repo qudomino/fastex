@@ -39,4 +39,5 @@ pub mod state;
 pub mod stats;
 pub mod tfm;
 pub mod token;
+pub mod tounicode;
 pub mod trie;

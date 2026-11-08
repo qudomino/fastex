@@ -1233,6 +1233,7 @@ impl Engine {
 
     fn pdf_extension(&mut self) -> R<()> {
         match self.cur_chr {
+            codes::PDF_GLYPH_TO_UNICODE_CODE => return self.glyph_to_unicode(),
             codes::SET_RANDOM_SEED_CODE => {
                 self.scan_int()?;
                 let seed = self.cur_val.wrapping_abs();
