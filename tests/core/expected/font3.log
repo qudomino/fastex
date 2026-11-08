@@ -1,0 +1,220 @@
+(./font3.tex
+> 0.0pt.
+l.5 co-op well-known A\-B AV\showthe\lastkern
+                                             \unkern\showthe\lastnodetype \s...
+
+
+> 0.
+l.5 ...howthe\lastkern\unkern\showthe\lastnodetype
+                                                   \showlists\par}
+
+
+### horizontal mode entered at line 5 (language0:hyphenmin1,1)
+\hbox(0.0+0.0)x5.0
+\tenrm c
+\tenrm o
+\tenrm -
+\discretionary
+\tenrm o
+\tenrm p
+\glue 3.33333 plus 1.66666 minus 1.11111
+\tenrm w
+\kern-0.27779
+\tenrm e
+\tenrm l
+\tenrm l
+\tenrm -
+\discretionary
+\tenrm k
+\tenrm n
+\tenrm o
+\kern-0.27779
+\tenrm w
+\tenrm n
+\glue 3.33333 plus 1.66666 minus 1.11111
+\tenrm A
+\discretionary
+.\tenrm -
+\tenrm B
+\glue 3.33333 plus 1.66498 minus 1.11221
+\tenrm A
+\kern-1.11113
+\tenrm V
+spacefactor 999
+### internal vertical mode entered at line 4
+prevdepth ignored
+### vertical mode entered at line 0
+prevdepth ignored
+
+! OK.
+l.5 ...kern\unkern\showthe\lastnodetype \showlists
+                                                  \par}
+
+> \box0=
+\vbox(8.88889+0.0)x300.0
+.\hbox(6.94444+1.94444)x300.0, glue set 184.58318fil
+..\hbox(0.0+0.0)x5.0
+..\tenrm c
+..\tenrm o
+..\tenrm -
+..\discretionary
+..\tenrm o
+..\tenrm p
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm w
+..\kern-0.27779
+..\tenrm e
+..\tenrm l
+..\tenrm l
+..\tenrm -
+..\discretionary
+..\tenrm k
+..\tenrm n
+..\tenrm o
+..\kern-0.27779
+..\tenrm w
+..\tenrm n
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm A
+..\discretionary
+...\tenrm -
+..\tenrm B
+..\glue 3.33333 plus 1.66498 minus 1.11221
+..\tenrm A
+..\kern-1.11113
+..\tenrm V
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+
+! OK.
+l.6 \showbox0
+             
+
+! Improper \setbox.
+<to be read again> 
+                   \hbox 
+l.7 \setbox0\hbox{\accent 18\setbox3\hbox
+                                         {}\tenit e \accent 18 \char`a \acce...
+Sorry, \setbox is not allowed after \halign in a display,
+or between \accent and an accented character.
+
+> \box0=
+\hbox(6.94444+0.0)x29.51097
+.\tenrm ^^R
+.\hbox(0.0+0.0)x0.0
+.\tenit e
+.\glue 3.57774 plus 1.53333 minus 1.0222
+.\kern 0.0 (for accent)
+.\tenit ^^R
+.\kern -5.11108 (for accent)
+.\tenit a
+.\tenit ^^R
+.\kern 1.0
+.\tenit ^^R
+.\hbox(0.0+0.0)x0.0
+
+! OK.
+l.8 \showbox0
+             
+
+> \box0=
+\hbox(9.47221+0.0)x18.54442
+.\kern 2.36111 (for accent)
+.\hbox(6.67859+0.0)x2.77779, shifted -2.52777
+..\tenrm _
+.\kern -5.1389 (for accent)
+.\tenrm A
+.\kern 4.03609 (for accent)
+.\hbox(6.67859+0.0)x2.77779, shifted -2.52777
+..\tenrm _
+.\kern -6.81387 (for accent)
+.\tenit A
+.\kern -0.80415 (for accent)
+.\hbox(6.94444+0.0)x3.06665, shifted -2.52777
+..\tenit '
+.\kern -2.2625 (for accent)
+.\tenrm I
+
+! OK.
+l.10 \showbox0
+              
+
+> \box0=
+\hbox(6.94444+1.94444)x15.075
+.\tenrm ^^L (ligature fi)
+.\kern 0.0
+.\kern 1.0
+.\hbox(0.0+0.0)x0.0
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenit f
+.\kern 2.11945
+
+! OK.
+l.12 \showbox0
+              
+
+> \box0=
+\hbox(6.94444+0.0)x27.7778
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm a
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm b
+.\tenrm .
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm c
+
+! OK.
+l.14 \showbox0
+              
+
+> \box0=
+\hbox(4.30554+1.94444)x40.00006
+.\tenrm x
+.\glue 5.0 plus 1.66666 minus 1.11111
+.\tenrm y
+.\glue 5.0 plus 1.66666 minus 1.11111
+.\tenrm z
+.\tenrm .
+.\glue 5.0 plus 1.66666 minus 1.11111
+.\tenrm w
+
+! OK.
+l.16 \showbox0
+              
+
+! Undefined control sequence.
+l.17 ...tbox9\hbox{inner}Text\box9 more\hfil\break
+                                                  \par}
+The control sequence at the end of the top line
+of your error message was never \def'ed. If you have
+misspelled it (e.g., `\hobx'), type `I' and the correct
+spelling (e.g., `I\hbox'). Otherwise just continue,
+and I'll forget about whatever was undefined.
+
+
+Overfull \hbox (63.94456pt too wide) in paragraph at lines 17--17
+\tenrm Text[]more
+
+\hbox(6.83331+0.0)x0.0
+.\tenrm T
+.\kern-0.83334
+.\tenrm e
+.\tenrm x
+.\tenrm t
+.\hbox(6.67859+0.0)x22.25005
+..\tenrm i
+..\tenrm n
+..\tenrm n
+..\tenrm e
+..\tenrm r
+.\tenrm m
+.\tenrm o
+.\tenrm r
+.\tenrm e
+.\penalty 10000
+.\glue(\parfillskip) 0.0
+.\glue(\rightskip) 0.0
+
+ )
+No pages of output.
