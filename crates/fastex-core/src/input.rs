@@ -9,7 +9,10 @@ use rustc_hash::FxHashMap;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use fastex_kpse::{Format, Kpse};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
+use crate::hash::H128;
+use xxhash_rust::xxh3::xxh3_128;
 use std::sync::{Mutex, OnceLock};
 use std::rc::Rc;
 
@@ -57,12 +60,14 @@ impl FileName {
     }
 }
 
+#[derive(Clone)]
 pub enum Source {
     None,
     Text { data: Rc<[u8]>, pos: usize },
     Pseudo(VecDeque<Vec<u32>>),
 }
 
+#[derive(Clone)]
 pub struct FileLevel {
     pub buf: Vec<u32>,
     pub loc: usize,
@@ -83,6 +88,7 @@ impl FileLevel {
     }
 }
 
+#[derive(Clone)]
 pub struct TokLevel {
     pub toks: Rc<[Token]>,
     pub loc: usize,
@@ -91,6 +97,7 @@ pub struct TokLevel {
     pub param_start: usize,
 }
 
+#[derive(Clone)]
 pub enum InputLevel {
     Tokens(TokLevel),
     Backed { tok: Token, read: bool },
@@ -136,6 +143,57 @@ pub struct FileSystem {
     found: RefCell<FxHashMap<String, Option<String>>>,
     contents: RefCell<FxHashMap<String, Rc<[u8]>>>,
     pub kpse: Option<Kpse>,
+    edits: Vec<TextEdit>,
+    written_overlays: Vec<(String, Option<Rc<[u8]>>)>,
+    content_hashes: RefCell<FxHashMap<usize, (Rc<[u8]>, H128)>>,
+}
+
+pub struct TextEdit {
+    pub file: String,
+    pub from: Rc<[u8]>,
+    pub to: Rc<[u8]>,
+    pub range: Range<usize>,
+    pub new_len: usize,
+}
+
+impl TextEdit {
+    pub fn shift(&self, pos: usize) -> Option<usize> {
+        (pos >= self.range.end).then(|| pos - self.range.len() + self.new_len)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum AnchorError {
+    EditBeforePosition { file: String, edit_start: usize, position: usize },
+}
+
+impl std::fmt::Display for AnchorError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AnchorError::EditBeforePosition { file, edit_start, position } => write!(
+                f,
+                "{file} was edited at byte {edit_start}, before the checkpoint's read position {position}; \
+                 restore from an earlier checkpoint"
+            ),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum EditError {
+    NoSuchFile(String),
+    RangeOutOfBounds { file: String, range: Range<usize>, len: usize },
+}
+
+impl std::fmt::Display for EditError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            EditError::NoSuchFile(name) => write!(f, "cannot edit {name}: it is neither in the overlay nor readable"),
+            EditError::RangeOutOfBounds { file, range, len } => {
+                write!(f, "cannot edit bytes {range:?} of {file}, which has only {len} bytes")
+            }
+        }
+    }
 }
 
 const KPATHSEA_TEX_SUFFIXES: &[&str] = &[".tex", ".sty", ".cls", ".fd", ".aux", ".bbl", ".def", ".clo", ".ldf"];
@@ -154,16 +212,23 @@ impl FileSystem {
     pub fn with_progname(cwd: impl Into<PathBuf>, progname: &str) -> FileSystem {
         let cwd = cwd.into();
         let kpse = shared_kpse(progname).with_current_dir(&cwd);
-        FileSystem { cwd, overlay: FxHashMap::default(), found: RefCell::default(), contents: RefCell::default(), kpse: Some(kpse) }
+        FileSystem::with_kpse(cwd, Some(kpse))
     }
 
     pub fn without_search_paths(cwd: impl Into<PathBuf>) -> FileSystem {
+        FileSystem::with_kpse(cwd.into(), None)
+    }
+
+    fn with_kpse(cwd: PathBuf, kpse: Option<Kpse>) -> FileSystem {
         FileSystem {
-            cwd: cwd.into(),
+            cwd,
             overlay: FxHashMap::default(),
             found: RefCell::default(),
             contents: RefCell::default(),
-            kpse: None,
+            kpse,
+            edits: Vec::new(),
+            written_overlays: Vec::new(),
+            content_hashes: RefCell::default(),
         }
     }
 
@@ -207,8 +272,85 @@ impl FileSystem {
     }
 
     pub fn add_overlay(&mut self, name: String, data: Rc<[u8]>) {
-        self.overlay.insert(name, data);
+        let previous = self.overlay.insert(name.clone(), data);
+        self.written_overlays.push((name, previous));
         self.found.borrow_mut().clear();
+    }
+
+    pub fn written_overlay_mark(&self) -> usize {
+        self.written_overlays.len()
+    }
+
+    pub fn undo_written_overlays(&mut self, mark: usize) {
+        while self.written_overlays.len() > mark {
+            let (name, previous) = self.written_overlays.pop().unwrap();
+            match previous {
+                Some(data) => self.overlay.insert(name, data),
+                None => self.overlay.remove(&name),
+            };
+        }
+        self.found.borrow_mut().clear();
+    }
+
+    pub fn written_overlays_since(&self, mark: usize) -> impl Iterator<Item = &str> {
+        self.written_overlays[mark..].iter().map(|(name, _)| name.as_str())
+    }
+
+    pub fn apply_edit(&mut self, file: &str, range: Range<usize>, new_text: &[u8]) -> Result<(), EditError> {
+        let from = match self.overlay.get(file) {
+            Some(d) => d.clone(),
+            None => self.read(file).ok_or_else(|| EditError::NoSuchFile(file.to_string()))?,
+        };
+        if range.start > range.end || range.end > from.len() {
+            return Err(EditError::RangeOutOfBounds { file: file.to_string(), range, len: from.len() });
+        }
+        let mut text = Vec::with_capacity(from.len() - range.len() + new_text.len());
+        text.extend_from_slice(&from[..range.start]);
+        text.extend_from_slice(new_text);
+        text.extend_from_slice(&from[range.end..]);
+        let to: Rc<[u8]> = text.into();
+        self.overlay.insert(file.to_string(), to.clone());
+        self.found.borrow_mut().clear();
+        self.edits.push(TextEdit { file: file.to_string(), from, to, range, new_len: new_text.len() });
+        Ok(())
+    }
+
+    pub fn edits(&self) -> &[TextEdit] {
+        &self.edits
+    }
+
+    pub fn current_version(&self, data: &Rc<[u8]>, pos: usize) -> Result<(Rc<[u8]>, usize), AnchorError> {
+        let mut data = data.clone();
+        while let Some(e) = self.edits.iter().find(|e| Rc::ptr_eq(&e.from, &data)) {
+            if e.range.start < pos {
+                return Err(AnchorError::EditBeforePosition { file: e.file.clone(), edit_start: e.range.start, position: pos });
+            }
+            data = e.to.clone();
+        }
+        Ok((data, pos))
+    }
+
+    pub fn suffix_identity(&self, data: &Rc<[u8]>, pos: usize) -> (H128, usize) {
+        let (mut data, mut pos) = (data.clone(), pos);
+        while let Some(e) = self.edits.iter().find(|e| Rc::ptr_eq(&e.to, &data)) {
+            if pos < e.range.start + e.new_len {
+                break;
+            }
+            pos = pos - e.new_len + e.range.len();
+            data = e.from.clone();
+        }
+        (self.content_hash(&data), data.len().saturating_sub(pos))
+    }
+
+    pub fn content_hash(&self, data: &Rc<[u8]>) -> H128 {
+        let key = Rc::as_ptr(data) as *const u8 as usize;
+        if let Some((_, h)) = self.content_hashes.borrow().get(&key) {
+            return *h;
+        }
+        let h = xxh3_128(data);
+        let h = H128(h as u64, (h >> 64) as u64);
+        self.content_hashes.borrow_mut().insert(key, (data.clone(), h));
+        h
     }
 
     pub fn read(&self, found: &str) -> Option<Rc<[u8]>> {
