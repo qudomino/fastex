@@ -33,7 +33,7 @@ crossbeam-channel = "0.5"
 libc = "0.2"
 png = "0.17"
 zune-jpeg = "0.5"
-flate2 = "1"
+hayro-syntax = { version = "0.9", default-features = false, features = ["std"] }
 
 [profile.release]
 debug = "line-tables-only"

@@ -461,7 +461,7 @@ impl PdfObjects {
                     for b in [i.has_group, i.has_alpha, i.palette, i.png_copyable, i.png_gamma_chunk, i.png_trns] {
                         s.int(b as i64);
                     }
-                    s.bytes(i.fonts.join("\n").as_bytes());
+                    s.bytes(format!("{:?}", i.pdf_write).as_bytes());
                     for v in [x.dims.width, x.dims.height, x.dims.depth] {
                         s.int(v as i64);
                     }

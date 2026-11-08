@@ -17,6 +17,7 @@ pub mod hash;
 pub mod hmode;
 pub mod hyph;
 pub mod image;
+mod pdfimage;
 pub mod input;
 pub mod interrupt;
 pub mod linebreak;

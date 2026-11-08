@@ -2124,6 +2124,7 @@ impl Engine {
         if self.pdf.fixed_draftmode != 0 {
             return Ok(());
         }
+        self.pdf.cur_file_name = Some(img.name.clone());
         self.print_raw(" <");
         self.print_raw(&img.name);
         use fastex_display::graphics::ImageFormat;
@@ -2145,12 +2146,34 @@ impl Engine {
             } else if (img.has_alpha || img.png_trns) && v14 {
                 self.pdf.objs.create(ObjType::Others, ObjKey::Num(0));
             }
-        } else if img.format == ImageFormat::Pdf && self.int_par(codes::PDF_INCLUSION_COPY_FONT_CODE) <= 0 {
-            for base in img.fonts.clone() {
-                self.replace_included_font(&base);
+        } else if img.format == ImageFormat::Pdf {
+            use crate::image::PdfWrite;
+            for step in &img.pdf_write {
+                match step {
+                    PdfWrite::Print(m) => self.print_raw(m),
+                    PdfWrite::Warn(m) => self.pdftex_warn(m),
+                    PdfWrite::Fail(m) => return Err(self.pdftex_fail(m)),
+                    PdfWrite::PageGroup { is_dict } => {
+                        if self.pdf.page_group_val == 0 {
+                            if self.int_par(codes::PDF_SUPPRESS_WARNING_PAGE_GROUP_CODE) == 0 {
+                                self.pdftex_warn(
+                                    "PDF inclusion: multiple pdfs with page group included in a single page",
+                                );
+                            }
+                        } else if !is_dict {
+                            return Err(self.pdftex_fail("PDF inclusion: /Group dict missing"));
+                        }
+                    }
+                    PdfWrite::ReplaceFont(base) => {
+                        if self.int_par(codes::PDF_INCLUSION_COPY_FONT_CODE) <= 0 {
+                            self.replace_included_font(base);
+                        }
+                    }
+                }
             }
         }
         self.print_raw(">");
+        self.pdf.cur_file_name = None;
         Ok(())
     }
 
@@ -2216,6 +2239,10 @@ impl Engine {
                 *i
             }
             Err(crate::image::ImageError::Fail(m)) => return Err(self.pdftex_fail(&m)),
+            Err(crate::image::ImageError::WarnThenFail(w, m)) => {
+                self.pdftex_warn(&w);
+                return Err(self.pdftex_fail(&m));
+            }
         };
         if info.format == fastex_display::graphics::ImageFormat::Png
             && info.has_alpha
