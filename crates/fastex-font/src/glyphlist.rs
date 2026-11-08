@@ -12,7 +12,7 @@ use fastex_display::runs::GlyphText;
 use fastex_display::{FaceId, GlyphId};
 
 use crate::FontStore;
-use crate::kpse::Kpse;
+use crate::kpse::Format;
 
 const LIST_FILES: [&str; 2] = ["texglyphlist.txt", "glyphlist.txt"];
 
@@ -95,11 +95,10 @@ impl GlyphList {
     pub fn tex_live() -> &'static GlyphList {
         static LIST: OnceLock<GlyphList> = OnceLock::new();
         LIST.get_or_init(|| {
-            let mut kpse = Kpse::new();
-            kpse.prefetch(&LIST_FILES);
+            let kpse = crate::kpse::pdftex();
             let mut list = GlyphList::default();
             for file in LIST_FILES {
-                match kpse.find(file).map(std::fs::read_to_string) {
+                match kpse.find(file, Format::Map).map(std::fs::read_to_string) {
                     Some(Ok(text)) => list.add(&text),
                     Some(Err(error)) => {
                         eprintln!(
@@ -107,7 +106,7 @@ impl GlyphList {
                         )
                     }
                     None => eprintln!(
-                        "fastex: kpsewhich cannot find {file}; glyphs it names have no text"
+                        "fastex: kpathsea cannot find {file} on the font map path; glyphs it names have no text"
                     ),
                 }
             }
