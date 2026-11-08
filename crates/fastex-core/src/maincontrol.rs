@@ -30,7 +30,9 @@ pub const WRITE_STREAM_LOG_AND_TERM: i32 = 17;
 
 impl Engine {
     pub fn main_control(&mut self) -> R<()> {
-        let every_job = self.st.eqtb.toks_pars[codes::EVERY_JOB_LOC as usize].v.clone();
+        let every_job = self.st.eqtb.toks_pars[codes::EVERY_JOB_LOC as usize]
+            .v
+            .clone();
         if let Some(t) = every_job {
             self.begin_toks_param(&t, crate::input::TokenType(codes::EVERY_JOB_TEXT as u8))?;
         }
@@ -157,10 +159,15 @@ impl Engine {
             codes::SIMPLE_GROUP => self.unsave(),
             codes::BOTTOM_LEVEL => {
                 self.print_err("Too many }'s");
-                self.help(&["You've closed more groups than you opened.", "Such booboos are generally harmless, so keep going."]);
+                self.help(&[
+                    "You've closed more groups than you opened.",
+                    "Such booboos are generally harmless, so keep going.",
+                ]);
                 self.error()
             }
-            codes::SEMI_SIMPLE_GROUP | codes::MATH_SHIFT_GROUP | codes::MATH_LEFT_GROUP => self.extra_right_brace(),
+            codes::SEMI_SIMPLE_GROUP | codes::MATH_SHIFT_GROUP | codes::MATH_LEFT_GROUP => {
+                self.extra_right_brace()
+            }
             _ => self.box_end_group(),
         }
     }
@@ -231,7 +238,9 @@ impl Engine {
                 }
             }
             match self.cur_cs {
-                Some(cs) if !self.cs.is_frozen(cs) => return Ok(()),
+                Some(cs) if cs == self.frozen(Frozen::Protection) || !self.cs.is_frozen(cs) => {
+                    return Ok(());
+                }
                 _ => {
                     self.print_err("Missing control sequence inserted");
                     self.help(&[
@@ -262,7 +271,9 @@ impl Engine {
                 self.print_err("You can't use a prefix with `");
                 self.print_cmd_chr(self.cur_cmd, self.cur_chr);
                 self.print_char(b'\'' as u32);
-                self.help(&["I'll pretend you didn't say \\long or \\outer or \\global or \\protected."]);
+                self.help(&[
+                    "I'll pretend you didn't say \\long or \\outer or \\global or \\protected.",
+                ]);
                 return self.back_error();
             }
             if self.int_par(codes::TRACING_COMMANDS_CODE) > 2 {
@@ -314,7 +325,8 @@ impl Engine {
                 self.define(Loc::CurFont, f, global(a));
             }
             Cmd::DEF => {
-                if self.cur_chr % 2 == 1 && !global(a) && self.int_par(codes::GLOBAL_DEFS_CODE) >= 0 {
+                if self.cur_chr % 2 == 1 && !global(a) && self.int_par(codes::GLOBAL_DEFS_CODE) >= 0
+                {
                     a += PREFIX_GLOBAL;
                 }
                 let e = self.cur_chr >= 2;
@@ -366,7 +378,11 @@ impl Engine {
                 let n = self.cur_chr;
                 self.get_r_token()?;
                 let p = self.cur_cs.unwrap();
-                self.define(Loc::Meaning(p), Meaning::Simple(Cmd::RELAX, RELAX_CHR), global(a));
+                self.define(
+                    Loc::Meaning(p),
+                    Meaning::Simple(Cmd::RELAX, RELAX_CHR),
+                    global(a),
+                );
                 self.scan_optional_equals()?;
                 let m = match n {
                     CHAR_DEF_CODE => {
@@ -398,7 +414,10 @@ impl Engine {
                 let n = self.cur_val;
                 if !self.scan_keyword("to")? {
                     self.print_err("Missing `to' inserted");
-                    self.help(&["You should have said `\\read<number> to \\cs'.", "I'm going to look for the \\cs now."]);
+                    self.help(&[
+                        "You should have said `\\read<number> to \\cs'.",
+                        "I'm going to look for the \\cs now.",
+                    ]);
                     self.error()?;
                 }
                 self.get_r_token()?;
@@ -425,7 +444,9 @@ impl Engine {
                             self.scan_register_num()?;
                             self.st.eqtb.toks[self.cur_val as usize].v.clone()
                         } else if self.cur_chr & REGISTER_FLAG != 0 {
-                            self.st.eqtb.toks[(self.cur_chr & !REGISTER_FLAG) as usize].v.clone()
+                            self.st.eqtb.toks[(self.cur_chr & !REGISTER_FLAG) as usize]
+                                .v
+                                .clone()
                         } else {
                             self.st.eqtb.toks_pars[self.cur_chr as usize].v.clone()
                         };
@@ -450,14 +471,22 @@ impl Engine {
                 let p = self.cur_chr;
                 self.scan_optional_equals()?;
                 self.scan_int()?;
-                let loc = if p & REGISTER_FLAG != 0 { Loc::Count((p & !REGISTER_FLAG) as u16) } else { Loc::IntPar(p as u16) };
+                let loc = if p & REGISTER_FLAG != 0 {
+                    Loc::Count((p & !REGISTER_FLAG) as u16)
+                } else {
+                    Loc::IntPar(p as u16)
+                };
                 self.define(loc, self.cur_val, global(a));
             }
             Cmd::ASSIGN_DIMEN => {
                 let p = self.cur_chr;
                 self.scan_optional_equals()?;
                 self.scan_normal_dimen()?;
-                let loc = if p & REGISTER_FLAG != 0 { Loc::Dimen((p & !REGISTER_FLAG) as u16) } else { Loc::DimenPar(p as u16) };
+                let loc = if p & REGISTER_FLAG != 0 {
+                    Loc::Dimen((p & !REGISTER_FLAG) as u16)
+                } else {
+                    Loc::DimenPar(p as u16)
+                };
                 self.define(loc, self.cur_val, global(a));
             }
             Cmd::ASSIGN_GLUE | Cmd::ASSIGN_MU_GLUE => {
@@ -490,7 +519,11 @@ impl Engine {
                 if (self.cur_val < 0 && !is_del) || self.cur_val > n {
                     self.print_err("Invalid code (");
                     self.print_int(self.cur_val);
-                    self.print_raw(if !is_del { "), should be in the range 0.." } else { "), should be at most " });
+                    self.print_raw(if !is_del {
+                        "), should be in the range 0.."
+                    } else {
+                        "), should be at most "
+                    });
                     self.print_int(n);
                     self.help(&["I'm going to use 0 instead of that illegal code value."]);
                     self.error()?;
@@ -514,7 +547,9 @@ impl Engine {
                 self.scan_font_ident()?;
                 self.define(Loc::MathFont(p as u16), self.cur_val, global(a));
             }
-            Cmd::REGISTER | Cmd::ADVANCE | Cmd::MULTIPLY | Cmd::DIVIDE => self.do_register_command(a)?,
+            Cmd::REGISTER | Cmd::ADVANCE | Cmd::MULTIPLY | Cmd::DIVIDE => {
+                self.do_register_command(a)?
+            }
             Cmd::SET_BOX => self.set_box(global(a))?,
             Cmd::SET_AUX => self.alter_aux()?,
             Cmd::SET_PREV_GRAF => {
@@ -543,7 +578,10 @@ impl Engine {
                     self.scan_int()?;
                     if !(0..=3).contains(&self.cur_val) {
                         self.print_err("Bad interaction mode");
-                        self.help(&["Modes are 0=batch, 1=nonstop, 2=scroll, and", "3=errorstop. Proceed, and I'll ignore this case."]);
+                        self.help(&[
+                            "Modes are 0=batch, 1=nonstop, 2=scroll, and",
+                            "3=errorstop. Proceed, and I'll ignore this case.",
+                        ]);
                         let v = self.cur_val;
                         self.int_error(v)?;
                     } else {
@@ -740,7 +778,11 @@ impl Engine {
             let k = self.cur_val;
             if p < GLUE_VAL {
                 self.cur_val = if q == Cmd::MULTIPLY {
-                    if p == INT_VAL { self.ar.mult_integers(w, k) } else { self.ar.nx_plus_y(w, k, 0) }
+                    if p == INT_VAL {
+                        self.ar.mult_integers(w, k)
+                    } else {
+                        self.ar.nx_plus_y(w, k, 0)
+                    }
                 } else {
                     self.ar.x_over_n(w, k)
                 };
@@ -760,7 +802,10 @@ impl Engine {
         }
         if self.ar.error {
             self.print_err("Arithmetic overflow");
-            self.help(&["I can't carry out that multiplication or division,", "since the result is out of range."]);
+            self.help(&[
+                "I can't carry out that multiplication or division,",
+                "since the result is out of range.",
+            ]);
             return self.error();
         }
         if p < GLUE_VAL {
@@ -820,7 +865,11 @@ impl Engine {
             2 => Interaction::Scroll,
             _ => Interaction::ErrorStop,
         };
-        self.out.selector = if self.interaction == Interaction::Batch { Selector::NO_PRINT } else { Selector::TERM_ONLY };
+        self.out.selector = if self.interaction == Interaction::Batch {
+            Selector::NO_PRINT
+        } else {
+            Selector::TERM_ONLY
+        };
         if self.log_opened {
             self.out.selector = Selector(self.out.selector.0 + 2);
         }
@@ -848,7 +897,11 @@ impl Engine {
         let (toks, _) = self.scan_toks(false, true)?;
         let ns = self.begin_new_string();
         self.token_show(&toks);
-        let s: String = self.end_new_string(ns).into_iter().filter_map(char::from_u32).collect();
+        let s: String = self
+            .end_new_string(ns)
+            .into_iter()
+            .filter_map(char::from_u32)
+            .collect();
         if c == 0 {
             if self.out.term_offset + s.chars().count() > crate::print::MAX_PRINT_LINE - 2 {
                 self.print_ln();
@@ -859,7 +912,10 @@ impl Engine {
         } else {
             self.print_err("");
             self.slow_print(&s);
-            if self.st.eqtb.toks_pars[codes::ERR_HELP_LOC as usize].v.is_some() {
+            if self.st.eqtb.toks_pars[codes::ERR_HELP_LOC as usize]
+                .v
+                .is_some()
+            {
                 self.use_err_help = true;
             } else if self.long_help_seen {
                 self.help(&["(That was another \\errmessage.)"]);
@@ -887,11 +943,27 @@ impl Engine {
         for t in toks {
             let mapped = if !t.is_cs() {
                 let c = t.chr();
-                let to = if upper { self.st.eqtb.uc.get(c) } else { self.st.eqtb.lc.get(c) };
-                if to != 0 { Token::char(t.cmd(), to as u32) } else { t }
+                let to = if upper {
+                    self.st.eqtb.uc.get(c)
+                } else {
+                    self.st.eqtb.lc.get(c)
+                };
+                if to != 0 {
+                    Token::char(t.cmd(), to as u32)
+                } else {
+                    t
+                }
             } else if let CsName::Active(c) = self.cs.name(t.cs_id()).clone() {
-                let to = if upper { self.st.eqtb.uc.get(c) } else { self.st.eqtb.lc.get(c) };
-                if to != 0 { Token::cs(self.cs.active(to as u32)) } else { t }
+                let to = if upper {
+                    self.st.eqtb.uc.get(c)
+                } else {
+                    self.st.eqtb.lc.get(c)
+                };
+                if to != 0 {
+                    Token::cs(self.cs.active(to as u32))
+                } else {
+                    t
+                }
             } else {
                 t
             };
@@ -982,7 +1054,9 @@ impl Engine {
         if long {
             self.end_diagnostic(true);
             self.print_err("OK");
-            if self.out.selector == Selector::TERM_AND_LOG && self.int_par(codes::TRACING_ONLINE_CODE) <= 0 {
+            if self.out.selector == Selector::TERM_AND_LOG
+                && self.int_par(codes::TRACING_ONLINE_CODE) <= 0
+            {
                 self.out.selector = Selector::TERM_ONLY;
                 self.print_raw(" (see the transcript file)");
                 self.out.selector = Selector::TERM_AND_LOG;
@@ -1019,7 +1093,9 @@ impl Engine {
                     self.back_input()
                 }
             }
-            codes::OPEN_NODE | codes::WRITE_NODE | codes::CLOSE_NODE | codes::SPECIAL_NODE => self.deferred_extension(),
+            codes::OPEN_NODE | codes::WRITE_NODE | codes::CLOSE_NODE | codes::SPECIAL_NODE => {
+                self.deferred_extension()
+            }
             _ => self.pdf_extension(),
         }
     }
@@ -1062,7 +1138,10 @@ impl Engine {
 
     pub fn write_out(&mut self, j: i32, toks: Vec<Token>) -> R<()> {
         let end_write = self.frozen(Frozen::EndWrite);
-        self.ins_list(vec![Token::char(Cmd::RIGHT_BRACE, b'}' as u32), Token::cs(end_write)])?;
+        self.ins_list(vec![
+            Token::char(Cmd::RIGHT_BRACE, b'}' as u32),
+            Token::cs(end_write),
+        ])?;
         self.begin_token_list(toks.into(), crate::input::TokenType::WRITE)?;
         self.ins_list(vec![Token::char(Cmd::LEFT_BRACE, b'{' as u32)])?;
         let old_mode = self.mode;
@@ -1072,7 +1151,10 @@ impl Engine {
         self.get_token()?;
         if self.cur_tok != Token::cs(end_write) {
             self.print_err("Unbalanced write command");
-            self.help(&["On this page there's a \\write with fewer real {'s than }'s.", "I can't handle that very well; good luck."]);
+            self.help(&[
+                "On this page there's a \\write with fewer real {'s than }'s.",
+                "I can't handle that very well; good luck.",
+            ]);
             self.error()?;
             loop {
                 self.get_token()?;
@@ -1104,7 +1186,9 @@ impl Engine {
     }
 
     fn deferred_extension(&mut self) -> R<()> {
-        self.print_err("Deferred \\openout, \\write, \\closeout and \\special are not supported yet");
+        self.print_err(
+            "Deferred \\openout, \\write, \\closeout and \\special are not supported yet",
+        );
         self.help(&["fastex only supports \\immediate file operations before typesetting exists."]);
         self.error()
     }
@@ -1206,8 +1290,15 @@ impl Engine {
             Self::firm_up_line(f, elc, !(0..=255).contains(&elc));
         }
         self.first_line = first_line.to_string();
-        self.out.selector = if self.interaction == Interaction::Batch { Selector::NO_PRINT } else { Selector::TERM_ONLY };
-        let starts_with_escape = first_line.chars().next().is_some_and(|c| self.st.eqtb.cat(c as u32) == Cmd::ESCAPE.0 as i32);
+        self.out.selector = if self.interaction == Interaction::Batch {
+            Selector::NO_PRINT
+        } else {
+            Selector::TERM_ONLY
+        };
+        let starts_with_escape = first_line
+            .chars()
+            .next()
+            .is_some_and(|c| self.st.eqtb.cat(c as u32) == Cmd::ESCAPE.0 as i32);
         let r = (|| -> R<()> {
             if !first_line.is_empty() && !starts_with_escape {
                 self.start_input()?;
@@ -1225,5 +1316,9 @@ impl Engine {
 }
 
 fn trap_zero_glue(g: Glue) -> Glue {
-    if g.width == 0 && g.stretch == 0 && g.shrink == 0 { Glue::ZERO } else { g }
+    if g.width == 0 && g.stretch == 0 && g.shrink == 0 {
+        Glue::ZERO
+    } else {
+        g
+    }
 }
