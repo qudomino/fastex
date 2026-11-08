@@ -211,3 +211,33 @@ impl Engine {
 
     fn show_page_status(&mut self) {}
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::engine::Engine;
+    use crate::input::FileSystem;
+    use crate::node::Node;
+
+    #[test]
+    fn restoring_a_nest_snapshot_restores_lists_modes_and_hash() {
+        let mut e = Engine::new(FileSystem::new(std::env::temp_dir()));
+        e.cur_list.push(Node::Penalty(1));
+        e.push_nest().unwrap();
+        e.mode = -(crate::codes::HMODE as i32);
+        e.space_factor = 1000;
+        e.cur_list.push(Node::kern(5, crate::node::EXPLICIT));
+        let snap = e.nest_snapshot();
+        let h = e.nest_hash();
+        e.cur_list.push(Node::Penalty(2));
+        e.space_factor = 999;
+        assert_ne!(e.nest_hash(), h);
+        let inner = e.pop_nest();
+        assert_eq!(inner.len(), 2);
+        e.restore_nest(snap);
+        assert_eq!(e.nest_hash(), h);
+        assert_eq!(e.nest_ptr(), 1);
+        assert_eq!(e.cur_list.len(), 1);
+        e.pop_nest();
+        assert!(matches!(e.cur_list[..], [Node::Penalty(1)]));
+    }
+}
