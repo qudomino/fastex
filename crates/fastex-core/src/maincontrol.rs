@@ -502,7 +502,8 @@ impl Engine {
                 } else {
                     Loc::GluePar(p as u16)
                 };
-                self.define(loc, trap_zero_glue(self.cur_glue), global(a));
+                let shared = self.cur_glue_shared;
+                self.define_glue(loc, self.cur_glue, global(a), shared);
             }
             Cmd::DEF_CODE => {
                 let which = self.cur_chr;
@@ -813,7 +814,8 @@ impl Engine {
         if p < GLUE_VAL {
             self.define(loc, self.cur_val, global);
         } else {
-            self.define(loc, trap_zero_glue(self.cur_glue), global);
+            let shared = q == Cmd::REGISTER && self.cur_glue_shared;
+            self.define_glue(loc, self.cur_glue, global, shared);
         }
         Ok(())
     }
@@ -1351,10 +1353,16 @@ impl Engine {
     }
 }
 
-fn trap_zero_glue(g: Glue) -> Glue {
-    if g.width == 0 && g.stretch == 0 && g.shrink == 0 {
-        Glue::ZERO
-    } else {
-        g
+fn trap_zero_glue(g: Glue) -> Option<Glue> {
+    if g.width == 0 && g.stretch == 0 && g.shrink == 0 { None } else { Some(g) }
+}
+
+impl Engine {
+    fn define_glue(&mut self, loc: Loc, g: Glue, global: bool, shared: bool) {
+        match trap_zero_glue(g) {
+            None => self.define(loc, Glue::ZERO, global),
+            Some(g) if shared => self.define(loc, g, global),
+            Some(g) => self.define_fresh(loc, g, global),
+        }
     }
 }

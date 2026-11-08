@@ -587,13 +587,16 @@ impl Engine {
         let mu = level == MU_VAL;
         let negative = self.scan_sign()?;
         self.scanned_internal_glue = false;
+        self.cur_glue_shared = false;
         if self.cur_cmd >= Cmd::MIN_INTERNAL && self.cur_cmd <= Cmd::MAX_INTERNAL {
+            let register = matches!(self.cur_cmd, Cmd::ASSIGN_GLUE | Cmd::ASSIGN_MU_GLUE | Cmd::REGISTER);
             self.scan_something_internal(level, negative)?;
             if self.cur_val_level >= GLUE_VAL {
                 if self.cur_val_level != level {
                     self.mu_error()?;
                 }
                 self.scanned_internal_glue = !negative;
+                self.cur_glue_shared = register && !negative;
                 return Ok(());
             }
             if self.cur_val_level == INT_VAL {
