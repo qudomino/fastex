@@ -1,0 +1,9 @@
+[package]
+name = "fastex-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+fastex-display.workspace = true
+tiny-skia.workspace = true
