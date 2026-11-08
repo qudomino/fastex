@@ -704,16 +704,26 @@ impl Loc {
     }
 }
 
-struct JournalEntry {
-    loc: Loc,
-    old: Value,
-    level: Level,
+pub struct JournalEntry {
+    pub loc: Loc,
+    pub old: Value,
+    pub level: Level,
 }
 
 pub struct Checkpoint {
     journal_len: usize,
     fonts: usize,
     hash: H128,
+}
+
+impl Checkpoint {
+    pub fn journal_len(&self) -> usize {
+        self.journal_len
+    }
+
+    pub fn hash(&self) -> H128 {
+        self.hash
+    }
 }
 
 pub struct State {
@@ -822,6 +832,14 @@ impl State {
 
     pub fn journal_len(&self) -> usize {
         self.journal.len()
+    }
+
+    pub fn journal(&self) -> &[JournalEntry] {
+        &self.journal
+    }
+
+    pub fn journal_capacity_bytes(&self) -> usize {
+        self.journal.capacity() * std::mem::size_of::<JournalEntry>()
     }
 
     pub fn put(&mut self, loc: Loc, v: Value, level: Level) {
