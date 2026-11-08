@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { realpathSync } from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import {
@@ -10,12 +11,16 @@ import {
 
 const VIEW_TYPE = "fastex.preview";
 const LOG_SCHEME = "fastex-log";
+const FORWARD_DELAY_MS = 150;
+const OWN_JUMP_MS = 600;
 
 let client: LanguageClient | undefined;
 let serverReady: Promise<void> = Promise.resolve();
 let panel: vscode.WebviewPanel | undefined;
 let previewUrl: string | undefined;
 let lastEditorColumn: vscode.ViewColumn | undefined;
+let lastJump = 0;
+let forwardTimer: NodeJS.Timeout | undefined;
 
 const logChanged = new vscode.EventEmitter<vscode.Uri>();
 const logUri = vscode.Uri.from({ scheme: LOG_SCHEME, path: "/fastex build.log" });
@@ -25,7 +30,17 @@ interface ClientBundle {
   scripts: string[];
 }
 
-type WebviewMessage = { type: "openLog" } | { type: "copy"; text: string };
+interface SourceMessage {
+  type: "revealSource";
+  file: string;
+  line: number;
+  column: number | null;
+}
+
+type WebviewMessage =
+  | { type: "openLog" }
+  | { type: "copy"; text: string }
+  | SourceMessage;
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   context.subscriptions.push(
@@ -50,6 +65,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.window.onDidChangeActiveTextEditor(editor => {
       if (editor && editor.viewColumn !== undefined) lastEditorColumn = editor.viewColumn;
     }),
+    vscode.window.onDidChangeTextEditorSelection(scheduleForwardSearch),
   );
   lastEditorColumn = vscode.window.activeTextEditor?.viewColumn;
   serverReady = startServer();
@@ -221,6 +237,9 @@ async function handleMessage(message: WebviewMessage): Promise<void> {
       logChanged.fire(logUri);
       await vscode.window.showTextDocument(logUri, { preview: true, viewColumn: editorColumn() });
       break;
+    case "revealSource":
+      await revealSource(message);
+      break;
   }
 }
 
@@ -237,4 +256,54 @@ async function fetchLog(): Promise<string> {
 
 function editorColumn(): vscode.ViewColumn {
   return lastEditorColumn ?? vscode.ViewColumn.One;
+}
+
+function samePath(a: string, b: string): boolean {
+  if (a === b) return true;
+  try {
+    return realpathSync(a) === realpathSync(b);
+  } catch {
+    return false;
+  }
+}
+
+function utf8Prefix(text: string, bytes: number): number {
+  const encoded = Buffer.from(text, "utf8");
+  return encoded.subarray(0, Math.min(bytes, encoded.length)).toString("utf8").length;
+}
+
+async function revealSource(source: SourceMessage): Promise<void> {
+  const open = vscode.workspace.textDocuments.find(d => d.uri.scheme === "file" && samePath(d.uri.fsPath, source.file));
+  const document = open ?? (await vscode.workspace.openTextDocument(vscode.Uri.file(source.file)));
+  const line = Math.min(Math.max(source.line - 1, 0), document.lineCount - 1);
+  const text = document.lineAt(line).text;
+  const character =
+    source.column === null ? document.lineAt(line).firstNonWhitespaceCharacterIndex : utf8Prefix(text, source.column);
+  const position = new vscode.Position(line, character);
+  const visible = vscode.window.visibleTextEditors.find(e => e.document === document && e.viewColumn !== panel?.viewColumn);
+  lastJump = Date.now();
+  const editor = await vscode.window.showTextDocument(document, {
+    viewColumn: visible?.viewColumn ?? editorColumn(),
+    selection: new vscode.Range(position, position),
+    preserveFocus: false,
+  });
+  editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+}
+
+function scheduleForwardSearch(event: vscode.TextEditorSelectionChangeEvent): void {
+  const document = event.textEditor.document;
+  if (!panel || !panel.visible || document.uri.scheme !== "file") return;
+  if (document.languageId !== "latex" && document.languageId !== "tex") return;
+  if (Date.now() - lastJump < OWN_JUMP_MS) return;
+  if (forwardTimer) clearTimeout(forwardTimer);
+  forwardTimer = setTimeout(() => {
+    const active = event.textEditor.selection.active;
+    const prefix = document.lineAt(active.line).text.slice(0, active.character);
+    void panel?.webview.postMessage({
+      type: "forward",
+      file: document.uri.fsPath,
+      line: active.line + 1,
+      column: Buffer.byteLength(prefix, "utf8"),
+    });
+  }, FORWARD_DELAY_MS);
 }
