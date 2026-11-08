@@ -137,6 +137,36 @@ fn store_applies_slant() {
 }
 
 #[test]
+fn glyph_names_of_tex_fonts_have_text() {
+    use fastex_font::glyphlist::GlyphList;
+    let list = GlyphList::tex_live();
+    for (name, text) in [
+        ("ff", "ff"),
+        ("ffi", "ffi"),
+        ("dotlessi", "ı"),
+        ("dotlessj", "ȷ"),
+        ("quotedblleft", "“"),
+        ("endash", "–"),
+        ("emdash", "—"),
+        ("germandbls", "ß"),
+        ("Gamma", "Γ"),
+        ("Delta", "Δ"),
+        ("Omega", "Ω"),
+        ("minus", "−"),
+        ("integraltext", "∫"),
+    ] {
+        assert_eq!(list.text(name).as_deref(), Some(text), "{name}");
+    }
+    let cmr10 = load("cmr10.pfb");
+    let unnamed: Vec<&String> = cmr10
+        .glyph_names
+        .iter()
+        .filter(|n| *n != ".notdef" && list.text(n).is_none())
+        .collect();
+    assert!(unnamed.is_empty(), "cmr10 glyphs without text: {unnamed:?}");
+}
+
+#[test]
 fn outlines_carry_the_declared_advance() {
     let cmr10 = load("cmr10.pfb");
     let a = cmr10.glyph_by_name("a").unwrap();

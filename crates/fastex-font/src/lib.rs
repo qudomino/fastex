@@ -3,6 +3,7 @@
 
 pub mod charstring;
 pub mod enc;
+pub mod glyphlist;
 pub mod kpse;
 pub mod map;
 pub mod standard_encoding;
