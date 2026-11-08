@@ -7,3 +7,4 @@ license.workspace = true
 
 [dependencies]
 rustc-hash = "2"
+md5 = { package = "md-5", version = "0.10" }

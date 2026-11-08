@@ -8,6 +8,7 @@ pub enum CsName {
     Single(u32),
     Multi(Box<str>),
     Frozen(Frozen, &'static str),
+    FontId(u32, Box<str>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -53,6 +54,7 @@ pub struct Interner {
     single_low: Vec<CsId>,
     active_high: FxHashMap<u32, CsId>,
     single_high: FxHashMap<u32, CsId>,
+    font_ids: FxHashMap<u32, CsId>,
     frozen_base: u32,
     null_cs: CsId,
 }
@@ -75,6 +77,7 @@ impl Interner {
             single_low: Vec::new(),
             active_high: FxHashMap::default(),
             single_high: FxHashMap::default(),
+            font_ids: FxHashMap::default(),
             frozen_base: 0,
             null_cs: CsId(0),
         };
@@ -164,6 +167,16 @@ impl Interner {
         }
     }
 
+    pub fn font_id(&mut self, font: u32, text: &str) -> CsId {
+        if let Some(&id) = self.font_ids.get(&font) {
+            self.names[id.0 as usize] = CsName::FontId(font, text.into());
+            return id;
+        }
+        let id = self.push(CsName::FontId(font, text.into()));
+        self.font_ids.insert(font, id);
+        id
+    }
+
     pub fn null_cs(&self) -> CsId {
         self.null_cs
     }
@@ -174,7 +187,8 @@ impl Interner {
     }
 
     pub fn is_frozen(&self, id: CsId) -> bool {
-        id.0 >= self.frozen_base && id.0 < self.frozen_base + FROZEN.len() as u32
+        (id.0 >= self.frozen_base && id.0 < self.frozen_base + FROZEN.len() as u32)
+            || matches!(self.names[id.0 as usize], CsName::FontId(..))
     }
 
     pub fn name(&self, id: CsId) -> &CsName {
@@ -201,6 +215,7 @@ fn name_hash(name: &CsName) -> u64 {
         CsName::Active(c) | CsName::Single(c) => s.push(*c as u64),
         CsName::Multi(n) => n.chars().for_each(|c| s.push(c as u64)),
         CsName::Frozen(f, _) => s.push(*f as u64),
+        CsName::FontId(f, _) => s.push(*f as u64),
     }
     let H128(a, _) = s.finish();
     a

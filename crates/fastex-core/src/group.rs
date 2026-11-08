@@ -1,0 +1,399 @@
+use crate::cmd::Cmd;
+use crate::codes;
+use crate::engine::{Engine, R};
+use crate::hash::{H128, h3};
+use crate::input::{InputLevel, TokLevel, TokenType};
+use crate::print::REGISTER_FLAG;
+use crate::state::{LEVEL_ONE, Level, Loc, Meaning, Slot, Slots, Val, Value};
+use crate::token::Token;
+
+pub const SAVE_SIZE: usize = 200_000;
+pub const MAX_LEVEL: Level = 255;
+
+#[derive(Clone)]
+pub enum SaveEntry {
+    Boundary { group: u8, boundary: usize, line: i32 },
+    Restore { loc: Loc, old: Value, level: Level },
+    InsertToken(Token),
+    Int(i32),
+}
+
+impl SaveEntry {
+    fn hash(&self, depth: usize) -> H128 {
+        let (a, b) = match self {
+            SaveEntry::Boundary { group, boundary, line } => {
+                (1, ((*group as u64) << 56) ^ ((*boundary as u64) << 24) ^ *line as u32 as u64)
+            }
+            SaveEntry::Restore { loc, old, level } => (loc.key(), old.hash64() ^ ((*level as u64) << 48)),
+            SaveEntry::InsertToken(t) => (2, t.0 as u64),
+            SaveEntry::Int(v) => (3, *v as u32 as u64),
+        };
+        h3(depth as u64, a, b)
+    }
+}
+
+#[derive(Default)]
+pub struct SaveStack {
+    entries: Vec<SaveEntry>,
+    hash: H128,
+}
+
+impl SaveStack {
+    pub fn push(&mut self, e: SaveEntry) {
+        self.hash ^= e.hash(self.entries.len());
+        self.entries.push(e);
+    }
+
+    pub fn pop(&mut self) -> Option<SaveEntry> {
+        let e = self.entries.pop()?;
+        self.hash ^= e.hash(self.entries.len());
+        Some(e)
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn get(&self, i: usize) -> &SaveEntry {
+        &self.entries[i]
+    }
+
+    pub fn hash(&self) -> H128 {
+        self.hash
+    }
+}
+
+impl Engine {
+    pub fn new_save_level(&mut self, group: u32) -> R<()> {
+        if self.save.len() + 7 > SAVE_SIZE {
+            return Err(self.overflow("save size", SAVE_SIZE));
+        }
+        if self.cur_level == MAX_LEVEL {
+            return Err(self.overflow("grouping levels", MAX_LEVEL as usize));
+        }
+        self.save.push(SaveEntry::Boundary { group: self.cur_group as u8, boundary: self.cur_boundary, line: self.line });
+        self.cur_boundary = self.save.len() - 1;
+        self.cur_group = group;
+        if self.int_par(codes::TRACING_GROUPS_CODE) > 0 {
+            self.group_trace(false);
+        }
+        self.cur_level += 1;
+        Ok(())
+    }
+
+    fn group_line(&self) -> i32 {
+        match self.save.entries.get(self.cur_boundary) {
+            Some(SaveEntry::Boundary { line, .. }) => *line,
+            _ => 0,
+        }
+    }
+
+    pub fn print_group(&mut self, entered: bool) {
+        let g = self.cur_group;
+        let name = match g {
+            codes::BOTTOM_LEVEL => {
+                self.print_raw("bottom level");
+                return;
+            }
+            codes::SIMPLE_GROUP => "simple",
+            codes::SEMI_SIMPLE_GROUP => "semi simple",
+            codes::HBOX_GROUP => "hbox",
+            codes::ADJUSTED_HBOX_GROUP => "adjusted hbox",
+            codes::VBOX_GROUP => "vbox",
+            codes::VTOP_GROUP => "vtop",
+            codes::ALIGN_GROUP => "align",
+            codes::NO_ALIGN_GROUP => "no align",
+            codes::OUTPUT_GROUP => "output",
+            codes::DISC_GROUP => "disc",
+            codes::INSERT_GROUP => "insert",
+            codes::VCENTER_GROUP => "vcenter",
+            codes::MATH_CHOICE_GROUP => "math choice",
+            codes::MATH_SHIFT_GROUP => "math shift",
+            codes::MATH_LEFT_GROUP => "math left",
+            _ => "math",
+        };
+        self.print_raw(name);
+        self.print_raw(" group (level ");
+        self.print_int(self.cur_level as i32);
+        self.print_char(b')' as u32);
+        let line = self.group_line();
+        if line != 0 {
+            self.print_raw(if entered { " entered at line " } else { " at line " });
+            self.print_int(line);
+        }
+    }
+
+    fn group_trace(&mut self, leaving: bool) {
+        self.begin_diagnostic();
+        self.print_char(b'{' as u32);
+        self.print_raw(if leaving { "leaving " } else { "entering " });
+        self.print_group(leaving);
+        self.print_char(b'}' as u32);
+        self.end_diagnostic(false);
+    }
+
+    fn assign_trace(&mut self, loc: Loc, what: &str) {
+        if self.int_par(codes::TRACING_ASSIGNS_CODE) > 0 {
+            self.restore_trace(loc, what);
+        }
+    }
+
+    fn restore_trace(&mut self, loc: Loc, what: &str) {
+        self.begin_diagnostic();
+        self.print_char(b'{' as u32);
+        self.print_raw(what);
+        self.print_char(b' ' as u32);
+        self.show_eqtb(loc);
+        self.print_char(b'}' as u32);
+        self.end_diagnostic(false);
+    }
+
+    pub fn define<T: Val>(&mut self, loc: Loc, v: T, global: bool)
+    where
+        Slots: Slot<T>,
+    {
+        if global {
+            self.assign_trace(loc, "globally changing");
+            self.st.write(loc, v, LEVEL_ONE);
+            self.assign_trace(loc, "into");
+            return;
+        }
+        let (same, level) = {
+            let c = <Slots as Slot<T>>::cell(&mut self.st.eqtb, loc);
+            (c.v.same(&v), c.level)
+        };
+        if same {
+            self.assign_trace(loc, "reassigning");
+            return;
+        }
+        self.assign_trace(loc, "changing");
+        if level != self.cur_level && self.cur_level > LEVEL_ONE {
+            let (old, old_level) = self.st.read_value(loc);
+            self.save.push(SaveEntry::Restore { loc, old, level: old_level });
+        }
+        let cur_level = self.cur_level;
+        self.st.write(loc, v, cur_level);
+        self.assign_trace(loc, "into");
+    }
+
+    pub fn save_for_after(&mut self, t: Token) {
+        if self.cur_level > LEVEL_ONE {
+            self.save.push(SaveEntry::InsertToken(t));
+        }
+    }
+
+    pub fn unsave(&mut self) -> R<()> {
+        if self.cur_level <= LEVEL_ONE {
+            return Err(self.confusion("curlevel"));
+        }
+        self.cur_level -= 1;
+        let mut after: Vec<Token> = Vec::new();
+        loop {
+            let e = self.save.pop().expect("save stack holds a boundary for every open group");
+            match e {
+                SaveEntry::Boundary { group, boundary, .. } => {
+                    self.save.push(e);
+                    if self.int_par(codes::TRACING_GROUPS_CODE) > 0 {
+                        self.group_trace(true);
+                    }
+                    self.save.pop();
+                    if !after.is_empty() {
+                        after.reverse();
+                        self.back_input_list(after)?;
+                    }
+                    self.cur_group = group as u32;
+                    self.cur_boundary = boundary;
+                    return Ok(());
+                }
+                SaveEntry::InsertToken(t) => after.push(t),
+                SaveEntry::Int(_) => {}
+                SaveEntry::Restore { loc, old, level } => {
+                    let tracing = self.int_par(codes::TRACING_RESTORES_CODE) > 0;
+                    let (_, cur_level) = self.st.read_value(loc);
+                    if cur_level == LEVEL_ONE {
+                        if tracing {
+                            self.restore_trace(loc, "retaining");
+                        }
+                    } else {
+                        self.st.write_value(loc, old, level);
+                        if tracing {
+                            self.restore_trace(loc, "restoring");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn back_input_list(&mut self, toks: Vec<Token>) -> R<()> {
+        while matches!(&self.cur, InputLevel::Tokens(t) if t.loc >= t.toks.len() && t.kind != TokenType::V_TEMPLATE)
+            || matches!(&self.cur, InputLevel::Backed { read: true, .. })
+        {
+            self.end_token_list()?;
+        }
+        for t in &toks {
+            if !t.is_cs() {
+                match t.cmd() {
+                    Cmd::LEFT_BRACE => self.align_state -= 1,
+                    Cmd::RIGHT_BRACE => self.align_state += 1,
+                    _ => {}
+                }
+            }
+        }
+        if toks.len() == 1 {
+            return self.push_input(InputLevel::Backed { tok: toks[0], read: false });
+        }
+        let param_start = self.param_stack.len();
+        self.push_input(InputLevel::Tokens(TokLevel {
+            toks: toks.into(),
+            loc: 0,
+            kind: TokenType::BACKED_UP,
+            name: None,
+            param_start,
+        }))
+    }
+
+    pub fn show_eqtb(&mut self, loc: Loc) {
+        match loc {
+            Loc::Meaning(cs) => {
+                self.sprint_cs(cs);
+                self.print_char(b'=' as u32);
+                let m = self.st.eqtb.meaning(cs).clone();
+                match &m {
+                    Meaning::Macro(mac) => {
+                        self.print_macro_prefix(mac);
+                        self.print_raw("macro");
+                        self.print_char(b':' as u32);
+                        let body = mac.toks.clone();
+                        self.show_token_list(&body, None, 32);
+                    }
+                    Meaning::Simple(c, v) => self.print_cmd_chr(*c, *v),
+                }
+            }
+            Loc::GluePar(i) => {
+                self.print_cmd_chr(Cmd::ASSIGN_GLUE, i as u32);
+                self.print_char(b'=' as u32);
+                let g = self.st.eqtb.glue_pars[i as usize].v;
+                self.print_spec(&g, if (i as u32) < codes::THIN_MU_SKIP_CODE { "pt" } else { "mu" });
+            }
+            Loc::Skip(i) | Loc::MuSkip(i) => {
+                let mu = matches!(loc, Loc::MuSkip(_));
+                self.print_esc(if mu { "muskip" } else { "skip" });
+                self.print_int(i as i32);
+                self.print_char(b'=' as u32);
+                let g = if mu { self.st.eqtb.muskips[i as usize].v } else { self.st.eqtb.skips[i as usize].v };
+                self.print_spec(&g, if mu { "mu" } else { "pt" });
+            }
+            Loc::ToksPar(i) | Loc::Toks(i) => {
+                if let Loc::ToksPar(_) = loc {
+                    self.print_cmd_chr(Cmd::ASSIGN_TOKS, i as u32);
+                } else {
+                    self.print_esc("toks");
+                    self.print_int(i as i32);
+                }
+                self.print_char(b'=' as u32);
+                let t = match loc {
+                    Loc::ToksPar(i) => self.st.eqtb.toks_pars[i as usize].v.clone(),
+                    _ => self.st.eqtb.toks[i as usize].v.clone(),
+                };
+                if let Some(t) = t {
+                    self.show_token_list(&t.toks, None, 32);
+                }
+            }
+            Loc::Box(i) => {
+                self.print_esc("box");
+                self.print_int(i as i32);
+                self.print_char(b'=' as u32);
+                if self.st.eqtb.boxes[i as usize].v.is_none() {
+                    self.print_raw("void");
+                } else {
+                    let b = self.st.eqtb.boxes[i as usize].v.clone().unwrap();
+                    self.show_box(&b, 0, 1);
+                }
+            }
+            Loc::CurFont => {
+                self.print_raw("current font");
+                self.print_char(b'=' as u32);
+                let f = self.st.eqtb.cur_font.v;
+                self.print_font_id(f as u32);
+            }
+            Loc::MathFont(i) => {
+                let size = (i as u32 / 16) * 16;
+                self.print_size(size);
+                self.print_int((i % 16) as i32);
+                self.print_char(b'=' as u32);
+                let f = self.st.eqtb.math_fonts[i as usize].v;
+                self.print_font_id(f as u32);
+            }
+            Loc::Cat(c) | Loc::Lc(c) | Loc::Uc(c) | Loc::Sf(c) | Loc::Math(c) | Loc::Del(c) => {
+                let (name, v) = match loc {
+                    Loc::Cat(_) => ("catcode", self.st.eqtb.cat.get(c)),
+                    Loc::Lc(_) => ("lccode", self.st.eqtb.lc.get(c)),
+                    Loc::Uc(_) => ("uccode", self.st.eqtb.uc.get(c)),
+                    Loc::Sf(_) => ("sfcode", self.st.eqtb.sf.get(c)),
+                    Loc::Math(_) => ("mathcode", self.st.eqtb.math.get(c)),
+                    _ => ("delcode", self.st.eqtb.del.get(c)),
+                };
+                self.print_esc(name);
+                self.print_int(c as i32);
+                self.print_char(b'=' as u32);
+                self.print_int(v);
+            }
+            Loc::IntPar(i) => {
+                self.print_cmd_chr(Cmd::ASSIGN_INT, i as u32);
+                self.print_char(b'=' as u32);
+                self.print_int(self.st.eqtb.int_pars[i as usize].v);
+            }
+            Loc::Count(i) => {
+                self.print_cmd_chr(Cmd::ASSIGN_INT, REGISTER_FLAG | i as u32);
+                self.print_char(b'=' as u32);
+                self.print_int(self.st.eqtb.counts[i as usize].v);
+            }
+            Loc::DimenPar(i) => {
+                self.print_cmd_chr(Cmd::ASSIGN_DIMEN, i as u32);
+                self.print_char(b'=' as u32);
+                self.print_scaled(self.st.eqtb.dimen_pars[i as usize].v);
+                self.print_raw("pt");
+            }
+            Loc::Dimen(i) => {
+                self.print_cmd_chr(Cmd::ASSIGN_DIMEN, REGISTER_FLAG | i as u32);
+                self.print_char(b'=' as u32);
+                self.print_scaled(self.st.eqtb.dimens[i as usize].v);
+                self.print_raw("pt");
+            }
+            Loc::ParShape | Loc::EtexPen(_) => {
+                let (chr, shape) = match loc {
+                    Loc::ParShape => (codes::PAR_SHAPE_LOC, self.st.eqtb.par_shape.v.clone()),
+                    Loc::EtexPen(i) => (codes::INTER_LINE_PENALTIES_LOC + i as u32, self.st.eqtb.etex_pens[i as usize].v.clone()),
+                    _ => unreachable!(),
+                };
+                self.print_cmd_chr(Cmd::SET_SHAPE, chr);
+                self.print_char(b'=' as u32);
+                match shape {
+                    None => self.print_char(b'0' as u32),
+                    Some(s) if matches!(loc, Loc::ParShape) => self.print_int((s.0.len() / 2) as i32),
+                    Some(s) => {
+                        self.print_int(s.0[0]);
+                        self.print_char(b' ' as u32);
+                        self.print_int(s.0.get(1).copied().unwrap_or(0));
+                        if s.0[0] > 1 {
+                            self.print_esc("ETC.");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn print_font_id(&mut self, f: u32) {
+        let cs = self.fonts[f as usize].id_cs;
+        match cs {
+            Some(cs) => self.print_esc(&self.cs_text(cs)),
+            None => self.print_esc("nullfont"),
+        }
+    }
+}

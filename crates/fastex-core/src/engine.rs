@@ -1,0 +1,318 @@
+use crate::cmd::Cmd;
+use crate::cs::{Frozen, Interner};
+use crate::font::Font;
+use crate::input::{FileSystem, InputLevel};
+use crate::primitives::PRIMITIVES;
+use crate::print::{Out, Selector};
+use crate::arith::Arith;
+use crate::expand::CondEntry;
+use crate::group::SaveStack;
+use crate::state::{Glue, LEVEL_ONE, Level, Loc, Meaning, State};
+use crate::token::{CsId, TokList, Token};
+use rustc_hash::FxHashMap;
+use std::rc::Rc;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Interaction {
+    Batch = 0,
+    Nonstop = 1,
+    Scroll = 2,
+    ErrorStop = 3,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum History {
+    Spotless,
+    WarningIssued,
+    ErrorMessageIssued,
+    FatalErrorStop,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Stop {
+    Fatal,
+    End,
+}
+
+pub type R<T> = Result<T, Stop>;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum ScannerStatus {
+    Normal,
+    Skipping,
+    Defining,
+    Matching,
+    Aligning,
+    Absorbing,
+}
+
+pub struct Engine {
+    pub cs: Interner,
+    pub st: State,
+    pub out: Out,
+    pub prim_names: FxHashMap<(Cmd, u32), &'static str>,
+    pub prim_lookup: FxHashMap<&'static str, (Cmd, u32)>,
+
+    pub cur_cmd: Cmd,
+    pub cur_chr: u32,
+    pub cur_cs: Option<CsId>,
+    pub cur_tok: Token,
+
+    pub cur: InputLevel,
+    pub input_stack: Vec<InputLevel>,
+    pub param_stack: Vec<Rc<[Token]>>,
+    pub in_open: usize,
+    pub open_parens: usize,
+    pub line: i32,
+    pub force_eof: bool,
+    pub align_state: i32,
+    pub scanner_status: ScannerStatus,
+    pub warning_index: Option<CsId>,
+    pub def_buf: Vec<Token>,
+    pub arg_buf: Vec<Token>,
+    pub fs: FileSystem,
+
+    pub interaction: Interaction,
+    pub history: History,
+    pub error_count: u32,
+    pub help_lines: Vec<&'static str>,
+    pub use_err_help: bool,
+    pub deletions_allowed: bool,
+    pub diag_old_selector: Selector,
+    pub log_opened: bool,
+    pub job_name: Option<String>,
+    pub log_name: Option<String>,
+
+    pub fonts: Vec<Font>,
+    pub cur_mark: [Option<TokList>; 5],
+
+    pub save: SaveStack,
+    pub cur_level: Level,
+    pub cur_group: u32,
+    pub cur_boundary: usize,
+
+    pub cond_stack: Vec<CondEntry>,
+    pub cur_if: u8,
+    pub if_limit: u8,
+    pub if_line: i32,
+    pub skip_line: i32,
+
+    pub cur_val: i32,
+    pub cur_val_level: u32,
+    pub cur_glue: Glue,
+    pub cur_toks: Option<TokList>,
+    pub radix: i32,
+    pub cur_order: u8,
+    pub ar: Arith,
+    pub mag_set: i32,
+    pub expand_depth: usize,
+    pub long_state: Cmd,
+    pub is_in_csname: bool,
+    pub name_in_progress: bool,
+    pub after_token: Option<Token>,
+    pub long_help_seen: bool,
+    pub hold_buf: Vec<Token>,
+
+    pub par_loc: CsId,
+    pub write_loc: CsId,
+    pub read_files: Vec<Option<ReadFile>>,
+    pub first_line: String,
+    pub start_time: std::time::Instant,
+    pub random_seed: i32,
+
+    pub mode: i32,
+    pub shown_mode: i32,
+    pub prev_depth: i32,
+    pub space_factor: i32,
+    pub prev_graf: i32,
+    pub dead_cycles: i32,
+    pub insert_penalties: i32,
+    pub page_so_far: [i32; 8],
+    pub output_active: bool,
+    pub last_badness: i32,
+    pub last_penalty: i32,
+    pub last_kern: i32,
+    pub last_glue: Option<Glue>,
+    pub last_node_type: i32,
+    pub hyphenation: Hyphenation,
+    pub date: crate::files::DateTime,
+    pub write_names: Vec<Option<String>>,
+    pub written: Vec<(String, Rc<[u8]>)>,
+    pub rng_state: u64,
+    pub cur_list: Vec<crate::node::Node>,
+    pub node_prefix: String,
+}
+
+pub struct ReadFile {
+    pub data: Rc<[u8]>,
+    pub pos: usize,
+}
+
+#[derive(Default)]
+pub struct Hyphenation {
+    pub patterns: Vec<(i32, Vec<Token>)>,
+    pub exceptions: Vec<(i32, Vec<Token>)>,
+}
+
+pub const MAX_IN_OPEN: usize = 15;
+pub const STACK_SIZE: usize = 10000;
+pub const PARAM_SIZE: usize = 20000;
+pub const EXPAND_DEPTH: usize = 10000;
+
+impl Engine {
+    pub fn new(fs: FileSystem) -> Engine {
+        let mut e = Engine {
+            cs: Interner::new(),
+            st: State::new(),
+            out: Out::default(),
+            prim_names: FxHashMap::default(),
+            prim_lookup: FxHashMap::default(),
+            cur_cmd: Cmd::RELAX,
+            cur_chr: 0,
+            cur_cs: None,
+            cur_tok: Token(0),
+            cur: InputLevel::terminal(),
+            input_stack: Vec::new(),
+            param_stack: Vec::new(),
+            in_open: 0,
+            open_parens: 0,
+            line: 0,
+            force_eof: false,
+            align_state: 1_000_000,
+            scanner_status: ScannerStatus::Normal,
+            warning_index: None,
+            def_buf: Vec::new(),
+            arg_buf: Vec::new(),
+            fs,
+            interaction: Interaction::ErrorStop,
+            history: History::Spotless,
+            error_count: 0,
+            help_lines: Vec::new(),
+            use_err_help: false,
+            deletions_allowed: true,
+            diag_old_selector: Selector::TERM_ONLY,
+            log_opened: false,
+            job_name: None,
+            log_name: None,
+            fonts: vec![Font::null_font()],
+            cur_mark: Default::default(),
+            save: SaveStack::default(),
+            cur_level: LEVEL_ONE,
+            cur_group: crate::codes::BOTTOM_LEVEL,
+            cur_boundary: 0,
+            cond_stack: Vec::new(),
+            cur_if: 0,
+            if_limit: 0,
+            if_line: 0,
+            skip_line: 0,
+            cur_val: 0,
+            cur_val_level: crate::codes::INT_VAL,
+            cur_glue: Glue::ZERO,
+            cur_toks: None,
+            radix: 0,
+            cur_order: 0,
+            ar: Arith::default(),
+            mag_set: 0,
+            expand_depth: 0,
+            long_state: Cmd::CALL,
+            is_in_csname: false,
+            name_in_progress: false,
+            after_token: None,
+            long_help_seen: false,
+            hold_buf: Vec::new(),
+            par_loc: CsId(0),
+            write_loc: CsId(0),
+            read_files: (0..17).map(|_| None).collect(),
+            first_line: String::new(),
+            start_time: std::time::Instant::now(),
+            random_seed: 0,
+            mode: crate::codes::VMODE as i32,
+            shown_mode: 0,
+            prev_depth: crate::codes::IGNORE_DEPTH,
+            space_factor: 1000,
+            prev_graf: 0,
+            dead_cycles: 0,
+            insert_penalties: 0,
+            page_so_far: [0; 8],
+            output_active: false,
+            last_badness: 0,
+            last_penalty: 0,
+            last_kern: 0,
+            last_glue: None,
+            last_node_type: -1,
+            hyphenation: Hyphenation::default(),
+            date: crate::files::DateTime::now(),
+            write_names: (0..16).map(|_| None).collect(),
+            written: Vec::new(),
+            rng_state: 0x9e37_79b9_7f4a_7c15,
+            cur_list: Vec::new(),
+            node_prefix: String::new(),
+        };
+        e.par_loc = e.cs.multi("par");
+        e.write_loc = e.cs.multi("write");
+        e.install_primitives();
+        e.fix_date_and_time();
+        e
+    }
+
+    fn install_primitives(&mut self) {
+        let journaling = self.st.journaling;
+        self.st.journaling = false;
+        for p in PRIMITIVES {
+            let cs = self.cs.from_chars(&p.name.chars().map(|c| c as u32).collect::<Vec<_>>());
+            self.st.write(Loc::Meaning(cs), Meaning::Simple(p.cmd, p.chr), LEVEL_ONE);
+            self.prim_names.entry((p.cmd, p.chr)).or_insert(p.name);
+            self.prim_lookup.insert(p.name, (p.cmd, p.chr));
+        }
+        let frozen = [
+            (Frozen::Protection, Meaning::Simple(Cmd::UNDEFINED_CS, 0)),
+            (Frozen::Cr, Meaning::Simple(Cmd::CAR_RET, crate::codes::CR_CODE)),
+            (Frozen::EndGroup, Meaning::Simple(Cmd::END_GROUP, 0)),
+            (Frozen::Right, Meaning::Simple(Cmd::LEFT_RIGHT, crate::codes::RIGHT_NOAD)),
+            (Frozen::Fi, Meaning::Simple(Cmd::FI_OR_ELSE, crate::codes::FI_CODE)),
+            (Frozen::EndTemplate, Meaning::Simple(Cmd::END_TEMPLATE, 0)),
+            (Frozen::EndV, Meaning::Simple(Cmd::ENDV, 0)),
+            (Frozen::Relax, Meaning::Simple(Cmd::RELAX, RELAX_CHR)),
+            (
+                Frozen::EndWrite,
+                Meaning::Macro(Rc::new(crate::token::Macro::new(
+                    vec![Token::char(Cmd::END_MATCH, 0)],
+                    1,
+                    crate::token::MacroFlags(crate::token::MacroFlags::OUTER),
+                ))),
+            ),
+            (Frozen::DontExpand, Meaning::Simple(Cmd::DONT_EXPAND, 0)),
+            (Frozen::Primitive, Meaning::Simple(Cmd::IGNORE_SPACES, 1)),
+            (Frozen::Special, Meaning::Simple(Cmd::EXTENSION, crate::codes::SPECIAL_NODE)),
+            (Frozen::NullFont, Meaning::Simple(Cmd::SET_FONT, 0)),
+            (Frozen::Undefined, Meaning::Simple(Cmd::UNDEFINED_CS, 0)),
+        ];
+        for (f, m) in frozen {
+            let cs = self.cs.frozen(f);
+            self.st.write(Loc::Meaning(cs), m, LEVEL_ONE);
+        }
+        let nullfont = self.cs.multi("nullfont");
+        self.st.write(Loc::Meaning(nullfont), Meaning::Simple(Cmd::SET_FONT, 0), LEVEL_ONE);
+        self.st.journaling = journaling;
+    }
+
+    pub fn frozen(&self, f: Frozen) -> CsId {
+        self.cs.frozen(f)
+    }
+
+    #[inline]
+    pub fn meaning(&self, cs: CsId) -> &Meaning {
+        self.st.eqtb.meaning(cs)
+    }
+
+    #[inline]
+    pub fn int_par(&self, code: u32) -> i32 {
+        self.st.eqtb.int(code)
+    }
+
+    pub fn primitive_cs(&mut self, name: &str) -> CsId {
+        self.cs.multi(name)
+    }
+}
+
+pub const RELAX_CHR: u32 = 256;

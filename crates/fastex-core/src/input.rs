@@ -1,0 +1,1068 @@
+use crate::cmd::Cmd;
+use crate::codes;
+use crate::cs::Frozen;
+use crate::engine::{Engine, R, STACK_SIZE, ScannerStatus};
+use crate::print::Selector;
+use crate::state::Meaning;
+use crate::token::{CsId, TokList, Token};
+use rustc_hash::FxHashMap;
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct TokenType(pub u8);
+
+impl TokenType {
+    pub const PARAMETER: TokenType = TokenType(codes::PARAMETER as u8);
+    pub const U_TEMPLATE: TokenType = TokenType(codes::U_TEMPLATE as u8);
+    pub const V_TEMPLATE: TokenType = TokenType(codes::V_TEMPLATE as u8);
+    pub const BACKED_UP: TokenType = TokenType(codes::BACKED_UP as u8);
+    pub const INSERTED: TokenType = TokenType(codes::INSERTED as u8);
+    pub const MACRO: TokenType = TokenType(codes::MACRO as u8);
+    pub const OUTPUT: TokenType = TokenType(codes::OUTPUT_TEXT as u8);
+    pub const EVERY_PAR: TokenType = TokenType(codes::EVERY_PAR_TEXT as u8);
+    pub const MARK: TokenType = TokenType(codes::MARK_TEXT as u8);
+    pub const EVERY_EOF: TokenType = TokenType(codes::EVERY_EOF_TEXT as u8);
+    pub const WRITE: TokenType = TokenType(codes::WRITE_TEXT as u8);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LineState {
+    MidLine,
+    SkipBlanks,
+    NewLine,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum FileName {
+    Terminal,
+    Read(u8),
+    Pseudo { traced: bool },
+    File(Rc<str>),
+}
+
+impl FileName {
+    fn code(&self) -> u32 {
+        match self {
+            FileName::Terminal => 0,
+            FileName::Read(n) => *n as u32,
+            FileName::Pseudo { traced: false } => 18,
+            FileName::Pseudo { traced: true } => 19,
+            FileName::File(_) => 20,
+        }
+    }
+}
+
+pub enum Source {
+    None,
+    Text { data: Rc<[u8]>, pos: usize },
+    Pseudo(VecDeque<Vec<u32>>),
+}
+
+pub struct FileLevel {
+    pub buf: Vec<u32>,
+    pub loc: usize,
+    pub limit: isize,
+    pub state: LineState,
+    pub name: FileName,
+    pub index: usize,
+    pub line: i32,
+    pub saved_line: i32,
+    pub eof_seen: bool,
+    pub source: Source,
+    pub grp_boundary: usize,
+    pub if_depth: usize,
+}
+
+impl FileLevel {
+    #[inline]
+    fn has_more(&self) -> bool {
+        (self.loc as isize) <= self.limit
+    }
+}
+
+pub struct TokLevel {
+    pub toks: Rc<[Token]>,
+    pub loc: usize,
+    pub kind: TokenType,
+    pub name: Option<CsId>,
+    pub param_start: usize,
+}
+
+pub enum InputLevel {
+    Tokens(TokLevel),
+    Backed { tok: Token, read: bool },
+    File(Box<FileLevel>),
+}
+
+impl InputLevel {
+    pub fn terminal() -> InputLevel {
+        InputLevel::File(Box::new(FileLevel {
+            buf: Vec::new(),
+            loc: 0,
+            limit: -1,
+            state: LineState::NewLine,
+            name: FileName::Terminal,
+            index: 0,
+            line: 0,
+            saved_line: 0,
+            eof_seen: false,
+            source: Source::None,
+            grp_boundary: 0,
+            if_depth: 0,
+        }))
+    }
+
+    #[inline]
+    pub fn is_token_list(&self) -> bool {
+        !matches!(self, InputLevel::File(_))
+    }
+
+    #[inline]
+    fn exhausted_token_list(&self) -> bool {
+        match self {
+            InputLevel::Tokens(t) => t.loc >= t.toks.len() && t.kind != TokenType::V_TEMPLATE,
+            InputLevel::Backed { read, .. } => *read,
+            InputLevel::File(_) => false,
+        }
+    }
+}
+
+pub struct FileSystem {
+    pub cwd: PathBuf,
+    pub overlay: FxHashMap<String, Rc<[u8]>>,
+    found: RefCell<FxHashMap<String, Option<String>>>,
+    contents: RefCell<FxHashMap<String, Rc<[u8]>>>,
+    pub use_kpathsea: bool,
+}
+
+impl FileSystem {
+    pub fn new(cwd: impl Into<PathBuf>) -> FileSystem {
+        FileSystem {
+            cwd: cwd.into(),
+            overlay: FxHashMap::default(),
+            found: RefCell::default(),
+            contents: RefCell::default(),
+            use_kpathsea: true,
+        }
+    }
+
+    pub fn find(&self, name: &str) -> Option<String> {
+        if let Some(r) = self.found.borrow().get(name) {
+            return r.clone();
+        }
+        let r = self.find_uncached(name);
+        self.found.borrow_mut().insert(name.to_string(), r.clone());
+        r
+    }
+
+    fn find_uncached(&self, name: &str) -> Option<String> {
+        let with_tex = if Path::new(name).extension().is_some() { None } else { Some(format!("{name}.tex")) };
+        for cand in with_tex.iter().map(String::as_str).chain(std::iter::once(name)) {
+            if self.overlay.contains_key(cand) {
+                return Some(cand.to_string());
+            }
+            let local = if Path::new(cand).is_absolute() { PathBuf::from(cand) } else { self.cwd.join(cand) };
+            if local.is_file() {
+                return Some(if Path::new(cand).is_absolute() || cand.starts_with("./") || cand.starts_with("../") {
+                    cand.to_string()
+                } else {
+                    format!("./{cand}")
+                });
+            }
+        }
+        if !self.use_kpathsea || Path::new(name).is_absolute() {
+            return None;
+        }
+        let out = std::process::Command::new("kpsewhich")
+            .arg("-progname=pdftex")
+            .arg("-format=tex")
+            .arg(name)
+            .current_dir(&self.cwd)
+            .output()
+            .ok()?;
+        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if s.is_empty() { None } else { Some(s) }
+    }
+
+    pub fn read(&self, found: &str) -> Option<Rc<[u8]>> {
+        if let Some(d) = self.overlay.get(found) {
+            return Some(d.clone());
+        }
+        if let Some(d) = self.contents.borrow().get(found) {
+            return Some(d.clone());
+        }
+        let path = if Path::new(found).is_absolute() { PathBuf::from(found) } else { self.cwd.join(found) };
+        let data: Rc<[u8]> = std::fs::read(path).ok()?.into();
+        self.contents.borrow_mut().insert(found.to_string(), data.clone());
+        Some(data)
+    }
+}
+
+pub fn next_text_line(data: &[u8], pos: &mut usize, out: &mut Vec<u32>) -> bool {
+    if *pos >= data.len() {
+        return false;
+    }
+    let start = *pos;
+    let mut i = start;
+    while i < data.len() && data[i] != b'\n' && data[i] != b'\r' {
+        i += 1;
+    }
+    let mut end = i;
+    if i < data.len() {
+        if data[i] == b'\r' && i + 1 < data.len() && data[i + 1] == b'\n' {
+            i += 1;
+        }
+        i += 1;
+    }
+    *pos = i;
+    while end > start && data[end - 1] == b' ' {
+        end -= 1;
+    }
+    out.clear();
+    out.extend(data[start..end].iter().map(|&b| b as u32));
+    true
+}
+
+fn is_hex(c: u32) -> bool {
+    (b'0' as u32..=b'9' as u32).contains(&c) || (b'a' as u32..=b'f' as u32).contains(&c)
+}
+
+fn hex_val(c: u32) -> u32 {
+    if c <= b'9' as u32 { c - b'0' as u32 } else { c - b'a' as u32 + 10 }
+}
+
+const CAT_ESCAPE: i32 = Cmd::ESCAPE.0 as i32;
+const CAT_LEFT_BRACE: i32 = Cmd::LEFT_BRACE.0 as i32;
+const CAT_RIGHT_BRACE: i32 = Cmd::RIGHT_BRACE.0 as i32;
+const CAT_CAR_RET: i32 = Cmd::CAR_RET.0 as i32;
+const CAT_IGNORE: i32 = Cmd::IGNORE.0 as i32;
+const CAT_SPACER: i32 = Cmd::SPACER.0 as i32;
+const CAT_LETTER: i32 = Cmd::LETTER.0 as i32;
+const CAT_ACTIVE: i32 = Cmd::ACTIVE_CHAR.0 as i32;
+const CAT_COMMENT: i32 = Cmd::COMMENT.0 as i32;
+const CAT_INVALID: i32 = Cmd::INVALID_CHAR.0 as i32;
+const CAT_SUP_MARK: i32 = Cmd::SUP_MARK.0 as i32;
+
+enum FileStep {
+    Token,
+    Restart,
+    ReadLineEnded,
+}
+
+impl Engine {
+    fn end_line_char_inactive(&self) -> bool {
+        let c = self.int_par(codes::END_LINE_CHAR_CODE);
+        !(0..=255).contains(&c)
+    }
+
+    pub fn push_input(&mut self, level: InputLevel) -> R<()> {
+        if self.input_stack.len() >= STACK_SIZE {
+            return Err(self.overflow("input stack size", STACK_SIZE));
+        }
+        let old = std::mem::replace(&mut self.cur, level);
+        self.input_stack.push(old);
+        Ok(())
+    }
+
+    pub fn pop_input(&mut self) {
+        if let Some(prev) = self.input_stack.pop() {
+            self.cur = prev;
+        }
+    }
+
+    pub fn begin_token_list(&mut self, toks: Rc<[Token]>, kind: TokenType) -> R<()> {
+        let param_start = self.param_stack.len();
+        self.push_input(InputLevel::Tokens(TokLevel { toks, loc: 0, kind, name: None, param_start }))
+    }
+
+    pub fn begin_macro_list(&mut self, toks: Rc<[Token]>, body_start: usize, name: CsId, param_start: usize) -> R<()> {
+        self.push_input(InputLevel::Tokens(TokLevel {
+            toks,
+            loc: body_start,
+            kind: TokenType::MACRO,
+            name: Some(name),
+            param_start,
+        }))
+    }
+
+    pub fn begin_toks_param(&mut self, t: &TokList, kind: TokenType) -> R<()> {
+        if self.int_par(codes::TRACING_MACROS_CODE) > 1 {
+            self.begin_diagnostic();
+            self.print_nl("");
+            match kind {
+                TokenType::MARK => self.print_esc("mark"),
+                TokenType::WRITE => self.print_esc("write"),
+                _ => {
+                    let loc = kind.0 as u32 - codes::OUTPUT_TEXT + codes::OUTPUT_ROUTINE_LOC;
+                    self.print_cmd_chr(Cmd::ASSIGN_TOKS, loc)
+                }
+            }
+            self.print_raw("->");
+            self.token_show(&t.toks);
+            self.end_diagnostic(false);
+        }
+        self.begin_token_list(t.toks.clone(), kind)
+    }
+
+    pub fn end_token_list(&mut self) -> R<()> {
+        if let InputLevel::Tokens(t) = &self.cur {
+            if t.kind == TokenType::MACRO {
+                let ps = t.param_start;
+                self.param_stack.truncate(ps);
+            } else if t.kind == TokenType::U_TEMPLATE {
+                if self.align_state > 500_000 {
+                    self.align_state = 0;
+                } else {
+                    return Err(self.fatal_error("(interwoven alignment preambles are not allowed)"));
+                }
+            }
+        }
+        self.pop_input();
+        Ok(())
+    }
+
+    pub fn back_input(&mut self) -> R<()> {
+        while self.cur.exhausted_token_list() {
+            self.end_token_list()?;
+        }
+        let t = self.cur_tok;
+        if !t.is_cs() {
+            match t.cmd() {
+                Cmd::LEFT_BRACE => self.align_state -= 1,
+                Cmd::RIGHT_BRACE => self.align_state += 1,
+                _ => {}
+            }
+        }
+        self.push_input(InputLevel::Backed { tok: t, read: false })
+    }
+
+    pub fn back_error(&mut self) -> R<()> {
+        self.back_input()?;
+        self.error()
+    }
+
+    pub fn ins_error(&mut self) -> R<()> {
+        self.back_input()?;
+        if let InputLevel::Backed { tok, .. } = self.cur {
+            self.cur = InputLevel::Tokens(TokLevel {
+                toks: Rc::from([tok]),
+                loc: 0,
+                kind: TokenType::INSERTED,
+                name: None,
+                param_start: self.param_stack.len(),
+            });
+        }
+        self.error()
+    }
+
+    pub fn ins_list(&mut self, toks: Vec<Token>) -> R<()> {
+        self.begin_token_list(toks.into(), TokenType::INSERTED)
+    }
+
+    pub fn back_list(&mut self, toks: Vec<Token>) -> R<()> {
+        self.begin_token_list(toks.into(), TokenType::BACKED_UP)
+    }
+
+    pub fn begin_file_reading(&mut self, name: FileName, source: Source) -> R<()> {
+        if self.in_open == crate::engine::MAX_IN_OPEN {
+            return Err(self.overflow("text input levels", crate::engine::MAX_IN_OPEN));
+        }
+        self.in_open += 1;
+        let level = FileLevel {
+            buf: Vec::new(),
+            loc: 0,
+            limit: -1,
+            state: LineState::MidLine,
+            name,
+            index: self.in_open,
+            line: 0,
+            saved_line: self.line,
+            eof_seen: false,
+            source,
+            grp_boundary: self.cur_boundary,
+            if_depth: self.cond_stack.len(),
+        };
+        self.push_input(InputLevel::File(Box::new(level)))
+    }
+
+    pub fn end_file_reading(&mut self) {
+        if let InputLevel::File(f) = &self.cur {
+            self.line = f.saved_line;
+        }
+        self.pop_input();
+        self.in_open -= 1;
+    }
+
+    pub fn firm_up_line(f: &mut FileLevel, end_line_char: i32, inactive: bool) {
+        f.limit = f.buf.len() as isize;
+        if inactive {
+            f.limit -= 1;
+        } else {
+            f.buf.push(end_line_char as u32);
+        }
+        f.loc = 0;
+    }
+
+    pub fn get_next(&mut self) -> R<()> {
+        'restart: loop {
+            self.cur_cs = None;
+            match &mut self.cur {
+                InputLevel::Backed { tok, read } => {
+                    if *read {
+                        self.end_token_list()?;
+                        continue 'restart;
+                    }
+                    *read = true;
+                    let t = *tok;
+                    if self.token_from_list(t, false)? {
+                        continue 'restart;
+                    }
+                }
+                InputLevel::Tokens(tl) => {
+                    if tl.loc >= tl.toks.len() {
+                        self.end_token_list()?;
+                        continue 'restart;
+                    }
+                    let t = tl.toks[tl.loc];
+                    tl.loc += 1;
+                    if self.token_from_list(t, true)? {
+                        continue 'restart;
+                    }
+                }
+                InputLevel::File(_) => match self.next_from_file()? {
+                    FileStep::Token => {}
+                    FileStep::Restart => continue 'restart,
+                    FileStep::ReadLineEnded => return Ok(()),
+                },
+            }
+            if self.cur_cmd <= Cmd::CAR_RET && self.cur_cmd >= Cmd::TAB_MARK && self.align_state == 0 {
+                self.insert_v_template()?;
+                continue 'restart;
+            }
+            return Ok(());
+        }
+    }
+
+    #[inline]
+    fn token_from_list(&mut self, t: Token, in_list: bool) -> R<bool> {
+        if t.is_cs() {
+            let cs = t.cs_id();
+            self.cur_cs = Some(cs);
+            let m = self.st.eqtb.meaning(cs);
+            self.cur_cmd = m.cmd();
+            self.cur_chr = m.chr();
+            if self.cur_cmd >= Cmd::OUTER_CALL {
+                if self.cur_cmd == Cmd::DONT_EXPAND {
+                    self.next_unexpanded(in_list);
+                } else {
+                    self.check_outer_validity()?;
+                }
+            }
+            Ok(false)
+        } else {
+            self.cur_cmd = t.cmd();
+            self.cur_chr = t.chr();
+            match self.cur_cmd {
+                Cmd::LEFT_BRACE => self.align_state += 1,
+                Cmd::RIGHT_BRACE => self.align_state -= 1,
+                Cmd::OUT_PARAM => {
+                    let ps = match &self.cur {
+                        InputLevel::Tokens(tl) => tl.param_start,
+                        _ => 0,
+                    };
+                    let arg = self.param_stack[ps + self.cur_chr as usize - 1].clone();
+                    self.begin_token_list(arg, TokenType::PARAMETER)?;
+                    return Ok(true);
+                }
+                _ => {}
+            }
+            Ok(false)
+        }
+    }
+
+    fn next_unexpanded(&mut self, in_list: bool) {
+        let next = match &mut self.cur {
+            InputLevel::Tokens(tl) if in_list => {
+                let t = tl.toks.get(tl.loc).copied();
+                tl.loc = tl.toks.len();
+                t
+            }
+            _ => None,
+        };
+        if let Some(t) = next.filter(|t| t.is_cs()) {
+            let cs = t.cs_id();
+            self.cur_cs = Some(cs);
+            let m = self.st.eqtb.meaning(cs);
+            self.cur_cmd = m.cmd();
+            self.cur_chr = m.chr();
+            if self.cur_cmd > Cmd::MAX_COMMAND {
+                self.cur_cmd = Cmd::RELAX;
+                self.cur_chr = codes::NO_EXPAND_FLAG;
+            }
+        }
+    }
+
+    fn next_from_file(&mut self) -> R<FileStep> {
+        loop {
+            let InputLevel::File(f) = &mut self.cur else { unreachable!() };
+            if !f.has_more() {
+                f.state = LineState::NewLine;
+                match self.next_line()? {
+                    FileStep::Token => continue,
+                    other => return Ok(other),
+                }
+            }
+            let mut chr = f.buf[f.loc];
+            f.loc += 1;
+            loop {
+                let InputLevel::File(f) = &mut self.cur else { unreachable!() };
+                let cat = self.st.eqtb.cat(chr);
+                self.cur_chr = chr;
+                self.cur_cmd = Cmd(cat as u8);
+                match cat {
+                    CAT_IGNORE => break,
+                    CAT_SPACER if f.state != LineState::MidLine => break,
+                    CAT_ESCAPE => {
+                        self.scan_control_sequence()?;
+                        return Ok(FileStep::Token);
+                    }
+                    CAT_ACTIVE => {
+                        let cs = self.cs.active(chr);
+                        self.cur_cs = Some(cs);
+                        let m = self.st.eqtb.meaning(cs);
+                        self.cur_cmd = m.cmd();
+                        self.cur_chr = m.chr();
+                        if let InputLevel::File(f) = &mut self.cur {
+                            f.state = LineState::MidLine;
+                        }
+                        if self.cur_cmd >= Cmd::OUTER_CALL {
+                            self.check_outer_validity()?;
+                        }
+                        return Ok(FileStep::Token);
+                    }
+                    CAT_SUP_MARK => {
+                        if (f.loc as isize) < f.limit && f.buf[f.loc] == chr {
+                            let c = f.buf[f.loc + 1];
+                            if c < 0o200 {
+                                f.loc += 2;
+                                if is_hex(c) && (f.loc as isize) <= f.limit {
+                                    let cc = f.buf[f.loc];
+                                    if is_hex(cc) {
+                                        f.loc += 1;
+                                        chr = 16 * hex_val(c) + hex_val(cc);
+                                        continue;
+                                    }
+                                }
+                                chr = if c < 0o100 { c + 0o100 } else { c - 0o100 };
+                                continue;
+                            }
+                        }
+                        f.state = LineState::MidLine;
+                        return Ok(FileStep::Token);
+                    }
+                    CAT_INVALID => {
+                        self.print_err("Text line contains an invalid character");
+                        self.help(&[
+                            "A funny symbol that I can't read has just been input.",
+                            "Continue, and I'll forget that it ever happened.",
+                        ]);
+                        self.deletions_allowed = false;
+                        self.error()?;
+                        self.deletions_allowed = true;
+                        return Ok(FileStep::Restart);
+                    }
+                    CAT_SPACER => {
+                        f.state = LineState::SkipBlanks;
+                        self.cur_chr = b' ' as u32;
+                        return Ok(FileStep::Token);
+                    }
+                    CAT_CAR_RET => {
+                        f.loc = (f.limit + 1) as usize;
+                        match f.state {
+                            LineState::MidLine => {
+                                self.cur_cmd = Cmd::SPACER;
+                                self.cur_chr = b' ' as u32;
+                                return Ok(FileStep::Token);
+                            }
+                            LineState::SkipBlanks => break,
+                            LineState::NewLine => {
+                                let par = self.par_loc;
+                                self.cur_cs = Some(par);
+                                let m = self.st.eqtb.meaning(par);
+                                self.cur_cmd = m.cmd();
+                                self.cur_chr = m.chr();
+                                if self.cur_cmd >= Cmd::OUTER_CALL {
+                                    self.check_outer_validity()?;
+                                }
+                                return Ok(FileStep::Token);
+                            }
+                        }
+                    }
+                    CAT_COMMENT => {
+                        f.loc = (f.limit + 1) as usize;
+                        break;
+                    }
+                    CAT_LEFT_BRACE => {
+                        f.state = LineState::MidLine;
+                        self.align_state += 1;
+                        return Ok(FileStep::Token);
+                    }
+                    CAT_RIGHT_BRACE => {
+                        f.state = LineState::MidLine;
+                        self.align_state -= 1;
+                        return Ok(FileStep::Token);
+                    }
+                    _ => {
+                        f.state = LineState::MidLine;
+                        return Ok(FileStep::Token);
+                    }
+                }
+            }
+        }
+    }
+
+    fn scan_control_sequence(&mut self) -> R<()> {
+        let InputLevel::File(f) = &mut self.cur else { unreachable!() };
+        let cs;
+        if !f.has_more() {
+            cs = self.cs.null_cs();
+        } else {
+            'start_cs: loop {
+                let InputLevel::File(f) = &mut self.cur else { unreachable!() };
+                let mut k = f.loc;
+                let mut chr = f.buf[k];
+                let mut cat = self.st.eqtb.cat(chr);
+                k += 1;
+                f.state = if cat == CAT_LETTER || cat == CAT_SPACER { LineState::SkipBlanks } else { LineState::MidLine };
+                if cat == CAT_LETTER && (k as isize) <= f.limit {
+                    loop {
+                        chr = f.buf[k];
+                        cat = self.st.eqtb.cat(chr);
+                        k += 1;
+                        if !(cat == CAT_LETTER && (k as isize) <= f.limit) {
+                            break;
+                        }
+                    }
+                    if Self::reduce_expanded(f, k, chr, cat) {
+                        continue 'start_cs;
+                    }
+                    if cat != CAT_LETTER {
+                        k -= 1;
+                    }
+                    if k > f.loc + 1 {
+                        let id = self.cs.from_chars(&f.buf[f.loc..k]);
+                        f.loc = k;
+                        cs = id;
+                        break 'start_cs;
+                    }
+                } else if Self::reduce_expanded(f, k, chr, cat) {
+                    continue 'start_cs;
+                }
+                let c = f.buf[f.loc];
+                f.loc += 1;
+                cs = self.cs.single(c);
+                break 'start_cs;
+            }
+        }
+        self.cur_cs = Some(cs);
+        let m = self.st.eqtb.meaning(cs);
+        self.cur_cmd = m.cmd();
+        self.cur_chr = m.chr();
+        if self.cur_cmd >= Cmd::OUTER_CALL {
+            self.check_outer_validity()?;
+        }
+        Ok(())
+    }
+
+    fn reduce_expanded(f: &mut FileLevel, k: usize, chr: u32, cat: i32) -> bool {
+        if (k as isize) > f.limit || f.buf[k] != chr || cat != CAT_SUP_MARK || (k as isize) >= f.limit {
+            return false;
+        }
+        let c = f.buf[k + 1];
+        if c >= 0o200 {
+            return false;
+        }
+        let mut d = 2;
+        if is_hex(c) && (k + 2) as isize <= f.limit && is_hex(f.buf[k + 2]) {
+            d = 3;
+        }
+        f.buf[k - 1] = if d > 2 {
+            16 * hex_val(c) + hex_val(f.buf[k + 2])
+        } else if c < 0o100 {
+            c + 0o100
+        } else {
+            c - 0o100
+        };
+        f.buf.drain(k..k + d);
+        f.limit -= d as isize;
+        true
+    }
+
+    fn next_line(&mut self) -> R<FileStep> {
+        let elc = self.int_par(codes::END_LINE_CHAR_CODE);
+        let inactive = self.end_line_char_inactive();
+        let InputLevel::File(f) = &mut self.cur else { unreachable!() };
+        if f.name.code() > 17 {
+            f.line += 1;
+            self.line = f.line;
+            if !self.force_eof {
+                let got = match &mut f.source {
+                    Source::Text { data, pos } => {
+                        let data = data.clone();
+                        next_text_line(&data, pos, &mut f.buf)
+                    }
+                    Source::Pseudo(lines) => match lines.pop_front() {
+                        Some(l) => {
+                            f.buf = l;
+                            true
+                        }
+                        None => false,
+                    },
+                    Source::None => false,
+                };
+                if got {
+                    Self::firm_up_line(f, elc, inactive);
+                    return Ok(FileStep::Token);
+                }
+                let every_eof = self.st.eqtb.toks_pars[codes::EVERY_EOF_LOC as usize].v.clone();
+                if let Some(t) = every_eof.filter(|_| !f.eof_seen) {
+                    f.limit = -1;
+                    f.buf.clear();
+                    f.eof_seen = true;
+                    self.begin_toks_param(&t, TokenType::EVERY_EOF)?;
+                    return Ok(FileStep::Restart);
+                }
+                self.force_eof = true;
+            }
+            let InputLevel::File(f) = &self.cur else { unreachable!() };
+            let unbalanced = f.grp_boundary != self.cur_boundary || f.if_depth != self.cond_stack.len();
+            let traced = f.name.code() >= 19;
+            if self.int_par(codes::TRACING_NESTING_CODE) > 0 && unbalanced {
+                self.file_warning();
+            }
+            if traced {
+                self.print_char(b')' as u32);
+                self.open_parens -= 1;
+            }
+            self.force_eof = false;
+            self.end_file_reading();
+            self.check_outer_validity()?;
+            return Ok(FileStep::Restart);
+        }
+        if f.name != FileName::Terminal {
+            self.cur_cmd = Cmd(0);
+            self.cur_chr = 0;
+            return Ok(FileStep::ReadLineEnded);
+        }
+        if !self.input_stack.is_empty() {
+            self.end_file_reading();
+            return Ok(FileStep::Restart);
+        }
+        if self.out.selector < Selector::LOG_ONLY {
+            self.open_log_file();
+        }
+        Err(self.fatal_error("*** (job aborted, no legal \\end found)"))
+    }
+
+    pub fn check_outer_validity(&mut self) -> R<()> {
+        if self.scanner_status == ScannerStatus::Normal {
+            return Ok(());
+        }
+        self.deletions_allowed = false;
+        if let Some(cs) = self.cur_cs {
+            let reread = match &self.cur {
+                InputLevel::File(f) => !matches!(f.name, FileName::Read(_)),
+                _ => true,
+            };
+            if reread {
+                self.back_list(vec![Token::cs(cs)])?;
+            }
+            self.cur_cmd = Cmd::SPACER;
+            self.cur_chr = b' ' as u32;
+        }
+        if self.scanner_status > ScannerStatus::Skipping {
+            self.runaway();
+            if self.cur_cs.is_none() {
+                self.print_err("File ended");
+            } else {
+                self.cur_cs = None;
+                self.print_err("Forbidden control sequence found");
+            }
+            self.print_raw(" while scanning ");
+            let ins = match self.scanner_status {
+                ScannerStatus::Defining => {
+                    self.print_raw("definition");
+                    vec![Token::char(Cmd::RIGHT_BRACE, b'}' as u32)]
+                }
+                ScannerStatus::Matching => {
+                    self.print_raw("use");
+                    self.long_state = Cmd::OUTER_CALL;
+                    vec![Token::cs(self.par_loc)]
+                }
+                ScannerStatus::Aligning => {
+                    self.print_raw("preamble");
+                    self.align_state = -1_000_000;
+                    vec![Token::cs(self.frozen(Frozen::Cr)), Token::char(Cmd::RIGHT_BRACE, b'}' as u32)]
+                }
+                _ => {
+                    self.print_raw("text");
+                    vec![Token::char(Cmd::RIGHT_BRACE, b'}' as u32)]
+                }
+            };
+            self.ins_list(ins)?;
+            self.print_raw(" of ");
+            if let Some(w) = self.warning_index {
+                self.sprint_cs(w);
+            }
+            self.help(&[
+                "I suspect you have forgotten a `}', causing me",
+                "to read past where you wanted me to stop.",
+                "I'll try to recover; but if the error is serious,",
+                "you'd better type `E' or `X' now and fix your file.",
+            ]);
+            self.error()?;
+        } else {
+            self.print_err("Incomplete ");
+            self.print_cmd_chr(Cmd::IF_TEST, self.cur_if as u32);
+            self.print_raw("; all text was ignored after line ");
+            self.print_int(self.skip_line);
+            self.help(&[
+                "A forbidden control sequence occurred in skipped text.",
+                "This kind of error happens when you say `\\if...' and forget",
+                "the matching `\\fi'. I've inserted a `\\fi'; this might work.",
+            ]);
+            if self.cur_cs.is_some() {
+                self.cur_cs = None;
+            } else {
+                self.help_lines[0] = "The file ended while I was skipping conditional text.";
+            }
+            self.cur_tok = Token::cs(self.frozen(Frozen::Fi));
+            self.ins_error()?;
+        }
+        self.deletions_allowed = true;
+        Ok(())
+    }
+
+    pub fn runaway(&mut self) {
+        if self.scanner_status <= ScannerStatus::Skipping {
+            return;
+        }
+        self.print_nl("Runaway ");
+        let toks = match self.scanner_status {
+            ScannerStatus::Defining => {
+                self.print_raw("definition");
+                self.def_buf.clone()
+            }
+            ScannerStatus::Matching => {
+                self.print_raw("argument");
+                self.arg_buf.clone()
+            }
+            ScannerStatus::Aligning => {
+                self.print_raw("preamble");
+                self.hold_buf.clone()
+            }
+            _ => {
+                self.print_raw("text");
+                self.def_buf.clone()
+            }
+        };
+        self.print_char(b'?' as u32);
+        self.print_ln();
+        self.show_token_list(&toks, None, crate::print::ERROR_LINE - 10);
+    }
+
+    pub fn file_warning(&mut self) {}
+
+    pub fn insert_v_template(&mut self) -> R<()> {
+        Err(self.confusion("alignments are not implemented yet"))
+    }
+
+    pub fn show_context(&mut self) {
+        let depth = self.input_stack.len();
+        let mut nn: i32 = -1;
+        let mut bottom_line = false;
+        let error_context_lines = self.int_par(codes::ERROR_CONTEXT_LINES_CODE);
+        let mut base = depth;
+        loop {
+            let level: &InputLevel = if base == depth { &self.cur } else { &self.input_stack[base] };
+            if let InputLevel::File(f) = level {
+                if f.name.code() > 19 || base == 0 {
+                    bottom_line = true;
+                }
+            }
+            if base == depth || bottom_line || nn < error_context_lines {
+                let skip = match level {
+                    InputLevel::Backed { read, .. } => *read && base != depth,
+                    InputLevel::Tokens(t) => {
+                        t.kind == TokenType::BACKED_UP && t.loc >= t.toks.len() && base != depth
+                    }
+                    InputLevel::File(_) => false,
+                };
+                if !skip {
+                    self.display_context(base, depth);
+                    nn += 1;
+                }
+            } else if nn == error_context_lines {
+                self.print_nl("...");
+                nn += 1;
+            }
+            if bottom_line || base == 0 {
+                break;
+            }
+            base -= 1;
+        }
+    }
+
+    fn display_context(&mut self, base: usize, depth: usize) {
+        enum Ctx {
+            File { name: FileName, line: i32, buf: Vec<u32>, loc: usize, limit: isize },
+            Toks { kind: TokenType, name: Option<CsId>, toks: Rc<[Token]>, loc: usize },
+        }
+        let level = if base == depth { &self.cur } else { &self.input_stack[base] };
+        let ctx = match level {
+            InputLevel::File(f) => Ctx::File {
+                name: f.name.clone(),
+                line: f.line,
+                buf: f.buf.clone(),
+                loc: f.loc,
+                limit: f.limit,
+            },
+            InputLevel::Tokens(t) => Ctx::Toks { kind: t.kind, name: t.name, toks: t.toks.clone(), loc: t.loc },
+            InputLevel::Backed { tok, read } => Ctx::Toks {
+                kind: TokenType::BACKED_UP,
+                name: None,
+                toks: Rc::from([*tok]),
+                loc: *read as usize,
+            },
+        };
+        self.out.tally = 0;
+        let old = self.out.selector;
+        let l = match ctx {
+            Ctx::File { name, line, buf, loc, limit } => {
+                match name {
+                    FileName::Terminal if base == 0 => self.print_nl("<*>"),
+                    FileName::Terminal => self.print_nl("<insert> "),
+                    FileName::Read(n) => {
+                        self.print_nl("<read ");
+                        if n == 17 {
+                            self.print_char(b'*' as u32)
+                        } else {
+                            self.print_int(n as i32 - 1)
+                        }
+                        self.print_char(b'>' as u32);
+                    }
+                    _ => {
+                        self.print_nl("l.");
+                        self.print_int(line);
+                    }
+                }
+                self.print_char(b' ' as u32);
+                let l = self.begin_pseudoprint();
+                let elc = self.int_par(codes::END_LINE_CHAR_CODE);
+                let j = if limit >= 0 && buf.get(limit as usize).copied() == Some(elc as u32) {
+                    limit as usize
+                } else {
+                    (limit + 1) as usize
+                };
+                for (i, &c) in buf.iter().enumerate().take(j) {
+                    if i == loc {
+                        self.set_trick_count();
+                    }
+                    self.print(c);
+                }
+                l
+            }
+            Ctx::Toks { kind, name, toks, loc } => {
+                self.print_token_type(kind, loc >= toks.len(), name);
+                let l = self.begin_pseudoprint();
+                self.show_token_list(&toks, Some(loc), 100_000);
+                l
+            }
+        };
+        self.out.selector = old;
+        self.print_two_context_lines(l);
+    }
+
+    fn print_token_type(&mut self, kind: TokenType, exhausted: bool, name: Option<CsId>) {
+        match kind {
+            TokenType::PARAMETER => self.print_nl("<argument> "),
+            TokenType::U_TEMPLATE | TokenType::V_TEMPLATE => self.print_nl("<template> "),
+            TokenType::BACKED_UP => {
+                if exhausted {
+                    self.print_nl("<recently read> ")
+                } else {
+                    self.print_nl("<to be read again> ")
+                }
+            }
+            TokenType::INSERTED => self.print_nl("<inserted text> "),
+            TokenType::MACRO => {
+                self.print_ln();
+                if let Some(n) = name {
+                    self.print_cs(n);
+                }
+            }
+            TokenType::OUTPUT => self.print_nl("<output> "),
+            TokenType::EVERY_PAR => self.print_nl("<everypar> "),
+            TokenType(k) if k == codes::EVERY_MATH_TEXT as u8 => self.print_nl("<everymath> "),
+            TokenType(k) if k == codes::EVERY_DISPLAY_TEXT as u8 => self.print_nl("<everydisplay> "),
+            TokenType(k) if k == codes::EVERY_HBOX_TEXT as u8 => self.print_nl("<everyhbox> "),
+            TokenType(k) if k == codes::EVERY_VBOX_TEXT as u8 => self.print_nl("<everyvbox> "),
+            TokenType(k) if k == codes::EVERY_JOB_TEXT as u8 => self.print_nl("<everyjob> "),
+            TokenType(k) if k == codes::EVERY_CR_TEXT as u8 => self.print_nl("<everycr> "),
+            TokenType::MARK => self.print_nl("<mark> "),
+            TokenType::EVERY_EOF => self.print_nl("<everyeof> "),
+            TokenType::WRITE => self.print_nl("<write> "),
+            _ => self.print_nl("?"),
+        }
+    }
+
+    fn begin_pseudoprint(&mut self) -> usize {
+        let l = self.out.tally;
+        self.out.tally = 0;
+        self.out.selector = Selector::PSEUDO;
+        self.out.trick_count = 1_000_000;
+        l
+    }
+
+    fn print_two_context_lines(&mut self, l: usize) {
+        use crate::print::{ERROR_LINE, HALF_ERROR_LINE};
+        if self.out.trick_count == 1_000_000 {
+            self.set_trick_count();
+        }
+        let tally = self.out.tally;
+        let first = self.out.first_count;
+        let m = if tally < self.out.trick_count { tally - first } else { self.out.trick_count - first };
+        let (p, n) = if l + first <= HALF_ERROR_LINE {
+            (0, l + first)
+        } else {
+            self.print_raw("...");
+            (l + first - HALF_ERROR_LINE + 3, HALF_ERROR_LINE)
+        };
+        for q in p..first {
+            let c = self.out.trick_buf[q % ERROR_LINE];
+            self.print_char(c);
+        }
+        self.print_ln();
+        for _ in 0..n {
+            self.print_char(b' ' as u32);
+        }
+        let p = if m + n <= ERROR_LINE { first + m } else { first + (ERROR_LINE - n - 3) };
+        for q in first..p {
+            let c = self.out.trick_buf[q % ERROR_LINE];
+            self.print_char(c);
+        }
+        if m + n > ERROR_LINE {
+            self.print_raw("...");
+        }
+    }
+
+    pub fn meaning_of_cur(&self) -> Meaning {
+        match self.cur_cs {
+            Some(cs) if self.cur_cmd >= Cmd::CALL && self.cur_cmd <= Cmd::LONG_OUTER_CALL => self.st.eqtb.meaning(cs).clone(),
+            _ => Meaning::Simple(self.cur_cmd, self.cur_chr),
+        }
+    }
+}
