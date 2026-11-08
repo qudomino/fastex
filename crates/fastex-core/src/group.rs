@@ -378,7 +378,8 @@ impl Engine {
                 }
             }
             Loc::GluePar(i) => {
-                self.print_cmd_chr(Cmd::ASSIGN_GLUE, i as u32);
+                let cmd = if (i as u32) < codes::THIN_MU_SKIP_CODE { Cmd::ASSIGN_GLUE } else { Cmd::ASSIGN_MU_GLUE };
+                self.print_cmd_chr(cmd, i as u32);
                 self.print_char(b'=' as u32);
                 let g = self.st.eqtb.glue_pars[i as usize].v;
                 self.print_spec(&g, if (i as u32) < codes::THIN_MU_SKIP_CODE { "pt" } else { "mu" });
