@@ -1,0 +1,1213 @@
+use crate::arith::{Arith, Randoms};
+use crate::cmd::Cmd;
+use crate::display::DisplayMark;
+use crate::dvi::DviWriter;
+use crate::engine::{Engine, History, Interaction, MAX_IN_OPEN, ReadFile, ScannerStatus};
+use crate::expand::CondEntry;
+use crate::files::DateTime;
+use crate::group::SaveStack;
+use crate::hash::H128;
+use crate::input::{AnchorError, FileName, InputLevel, Source};
+use crate::nest::NestSnapshot;
+use crate::node::{BoxNode, Node, list_hash};
+use crate::page::PageBuilder;
+use crate::print::{ERROR_LINE, Selector};
+use crate::state::{Checkpoint, Glue, Level};
+use crate::token::{CsId, TokList, Token, token_bytes};
+use crate::trie::HyphCheckpoint;
+use std::ops::Range;
+use std::rc::Rc;
+use xxhash_rust::xxh3::Xxh3;
+
+#[derive(Default)]
+pub struct Lineage {
+    next: u64,
+    abandoned: Vec<Range<u64>>,
+}
+
+impl Lineage {
+    fn issue(&mut self) -> u64 {
+        self.next += 1;
+        self.next
+    }
+
+    fn is_abandoned(&self, serial: u64) -> bool {
+        self.abandoned.iter().any(|r| r.contains(&serial))
+    }
+
+    fn abandon_after(&mut self, serial: u64) {
+        if serial < self.next {
+            self.abandoned.push(serial + 1..self.next + 1);
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum RestoreError {
+    Abandoned,
+    Anchor(AnchorError),
+}
+
+impl std::fmt::Display for RestoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RestoreError::Abandoned => {
+                write!(
+                    f,
+                    "this checkpoint was taken after one that has since been restored, so its future was discarded"
+                )
+            }
+            RestoreError::Anchor(e) => e.fmt(f),
+        }
+    }
+}
+
+impl From<AnchorError> for RestoreError {
+    fn from(e: AnchorError) -> Self {
+        RestoreError::Anchor(e)
+    }
+}
+
+struct Grouping {
+    save: SaveStack,
+    cur_level: Level,
+    cur_group: u32,
+    cur_boundary: usize,
+    grp_stack: [usize; MAX_IN_OPEN + 1],
+    if_stack: [usize; MAX_IN_OPEN + 1],
+}
+
+struct Conditions {
+    cond_stack: Vec<CondEntry>,
+    cur_if: u8,
+    if_limit: u8,
+    if_line: i32,
+    skip_line: i32,
+}
+
+struct Input {
+    cur: InputLevel,
+    input_stack: Vec<InputLevel>,
+    param_stack: Vec<Rc<[Token]>>,
+    in_open: usize,
+    open_parens: usize,
+    line: i32,
+    force_eof: bool,
+    align_state: i32,
+    scanner_status: ScannerStatus,
+    warning_index: Option<CsId>,
+}
+
+struct Scanner {
+    cur_cmd: Cmd,
+    cur_chr: u32,
+    cur_cs: Option<CsId>,
+    cur_tok: Token,
+    cur_val: i32,
+    cur_val_level: u32,
+    cur_glue: Glue,
+    cur_glue_shared: bool,
+    cur_toks: Option<TokList>,
+    radix: i32,
+    cur_order: u8,
+    ar: (bool, i32),
+    mag_set: i32,
+    expand_depth: usize,
+    long_state: Cmd,
+    is_in_csname: bool,
+    name_in_progress: bool,
+    after_token: Option<Token>,
+    par_loc: CsId,
+    write_loc: CsId,
+    scanned_internal_glue: bool,
+    shown_mode: i32,
+}
+
+struct Diagnostics {
+    interaction: Interaction,
+    history: History,
+    error_count: i32,
+    help_lines: Vec<&'static str>,
+    use_err_help: bool,
+    deletions_allowed: bool,
+    diag_old_selector: Selector,
+    long_help_seen: bool,
+}
+
+struct Printer {
+    selector: Selector,
+    term_len: usize,
+    log_len: usize,
+    term_offset: usize,
+    file_offset: usize,
+    tally: usize,
+    trick_buf: [u32; ERROR_LINE],
+    trick_count: usize,
+    first_count: usize,
+    string: Vec<u32>,
+    printable_8bit: bool,
+}
+
+struct OpenWrite {
+    name: String,
+    generation: u64,
+    len: usize,
+}
+
+struct Files {
+    log_opened: bool,
+    job_name: Option<String>,
+    log_name: Option<String>,
+    first_line: String,
+    read_files: Vec<Option<ReadFile>>,
+    writes: Vec<Option<OpenWrite>>,
+    write_generations: [u64; 16],
+    written: usize,
+    written_overlays: usize,
+}
+
+struct ListsSnapshot {
+    nest: NestSnapshot,
+    cancel_boundary: bool,
+    adjust: Option<Vec<Node>>,
+    pre_adjust: Option<Vec<Node>>,
+    pack_begin_line: i32,
+    font_in_short_display: u32,
+    reswitch: bool,
+    page_discards: Vec<Node>,
+    split_discards: Vec<Node>,
+    main_loop_flags: [bool; 4],
+    set_box_forbidden: bool,
+    just_box: Option<Rc<BoxNode>>,
+    lr_save: Vec<u8>,
+}
+
+struct Page {
+    builder: PageBuilder,
+    cur_mark: [Option<TokList>; 5],
+    dead_cycles: i32,
+    insert_penalties: i32,
+    page_so_far: [i32; 8],
+    output_active: bool,
+    last_badness: i32,
+    last_penalty: i32,
+    last_kern: i32,
+    last_glue: Option<Glue>,
+    last_node_type: i32,
+}
+
+struct Shipping {
+    dvi: DviWriter,
+    dvi_len: usize,
+    dvi_file: Option<Rc<[u8]>>,
+    display: Option<DisplayMark>,
+}
+
+struct Random {
+    seed: i32,
+    randoms: Randoms,
+}
+
+pub struct EngineCheckpoint {
+    serial: u64,
+    st: Checkpoint,
+    hyphenation: HyphCheckpoint,
+    grouping: Grouping,
+    conditions: Conditions,
+    input: Input,
+    scanner: Scanner,
+    diagnostics: Diagnostics,
+    printer: Printer,
+    files: Files,
+    lists: ListsSnapshot,
+    page: Page,
+    shipping: Shipping,
+    random: Random,
+    steps: u64,
+    start_time: std::time::Instant,
+}
+
+impl EngineCheckpoint {
+    pub fn journal_len(&self) -> usize {
+        self.st.journal_len()
+    }
+
+    pub fn eqtb_hash(&self) -> H128 {
+        self.st.hash()
+    }
+
+    pub fn steps(&self) -> u64 {
+        self.steps
+    }
+
+    pub fn input_levels(&self) -> impl Iterator<Item = &InputLevel> {
+        self.input.input_stack.iter().chain(std::iter::once(&self.input.cur))
+    }
+
+    pub fn term_len(&self) -> usize {
+        self.printer.term_len
+    }
+
+    pub fn log_len(&self) -> usize {
+        self.printer.log_len
+    }
+}
+
+impl Engine {
+    pub fn checkpoint(&mut self) -> EngineCheckpoint {
+        let nest = self.nest_snapshot();
+        let Engine {
+            cs: _,
+            st,
+            out,
+            prim_names: _,
+            prim_lookup: _,
+            cur_cmd,
+            cur_chr,
+            cur_cs,
+            cur_tok,
+            cur,
+            input_stack,
+            param_stack,
+            in_open,
+            open_parens,
+            line,
+            force_eof,
+            align_state,
+            scanner_status,
+            warning_index,
+            def_buf: _,
+            arg_buf: _,
+            fs,
+            interaction,
+            history,
+            error_count,
+            help_lines,
+            use_err_help,
+            deletions_allowed,
+            diag_old_selector,
+            log_opened,
+            job_name,
+            log_name,
+            fonts: _,
+            cur_mark,
+            save,
+            cur_level,
+            cur_group,
+            cur_boundary,
+            grp_stack,
+            if_stack,
+            cond_stack,
+            cur_if,
+            if_limit,
+            if_line,
+            skip_line,
+            cur_val,
+            cur_val_level,
+            cur_glue,
+            cur_glue_shared,
+            cur_toks,
+            radix,
+            cur_order,
+            ar,
+            mag_set,
+            expand_depth,
+            long_state,
+            is_in_csname,
+            name_in_progress,
+            after_token,
+            long_help_seen,
+            hold_buf: _,
+            par_loc,
+            write_loc,
+            read_files,
+            first_line,
+            start_time,
+            random_seed,
+            mode: _,
+            shown_mode,
+            prev_depth: _,
+            space_factor: _,
+            prev_graf: _,
+            dead_cycles,
+            insert_penalties,
+            page_so_far,
+            output_active,
+            last_badness,
+            last_penalty,
+            last_kern,
+            last_glue,
+            last_node_type,
+            hyphenation,
+            date: _,
+            start_date: _,
+            write_names,
+            written,
+            write_generations,
+            written_streams: _,
+            randoms,
+            cur_list: _,
+            node_prefix: _,
+            lists,
+            scanned_internal_glue,
+            page,
+            dvi,
+            dvi_file,
+            display,
+            steps,
+            pause_at_step: _,
+            paused: _,
+            lineage,
+            math: _,
+            glyph_unicode: _,
+            interrupt: _,
+        } = self;
+        let writes = out
+            .writes
+            .iter()
+            .zip(write_names.iter())
+            .enumerate()
+            .map(|(j, (w, name))| match (w, name) {
+                (Some(buf), Some(name)) => {
+                    Some(OpenWrite { name: name.clone(), generation: write_generations[j], len: buf.len() })
+                }
+                _ => None,
+            })
+            .collect();
+        let bytes = std::mem::take(&mut dvi.bytes);
+        let dvi_snapshot = dvi.clone();
+        dvi.bytes = bytes;
+        EngineCheckpoint {
+            serial: lineage.issue(),
+            st: st.checkpoint(),
+            hyphenation: hyphenation.checkpoint(),
+            grouping: Grouping {
+                save: save.clone(),
+                cur_level: *cur_level,
+                cur_group: *cur_group,
+                cur_boundary: *cur_boundary,
+                grp_stack: *grp_stack,
+                if_stack: *if_stack,
+            },
+            conditions: Conditions {
+                cond_stack: cond_stack.clone(),
+                cur_if: *cur_if,
+                if_limit: *if_limit,
+                if_line: *if_line,
+                skip_line: *skip_line,
+            },
+            input: Input {
+                cur: cur.clone(),
+                input_stack: input_stack.clone(),
+                param_stack: param_stack.clone(),
+                in_open: *in_open,
+                open_parens: *open_parens,
+                line: *line,
+                force_eof: *force_eof,
+                align_state: *align_state,
+                scanner_status: *scanner_status,
+                warning_index: *warning_index,
+            },
+            scanner: Scanner {
+                cur_cmd: *cur_cmd,
+                cur_chr: *cur_chr,
+                cur_cs: *cur_cs,
+                cur_tok: *cur_tok,
+                cur_val: *cur_val,
+                cur_val_level: *cur_val_level,
+                cur_glue: *cur_glue,
+                cur_glue_shared: *cur_glue_shared,
+                cur_toks: cur_toks.clone(),
+                radix: *radix,
+                cur_order: *cur_order,
+                ar: (ar.error, ar.remainder),
+                mag_set: *mag_set,
+                expand_depth: *expand_depth,
+                long_state: *long_state,
+                is_in_csname: *is_in_csname,
+                name_in_progress: *name_in_progress,
+                after_token: *after_token,
+                par_loc: *par_loc,
+                write_loc: *write_loc,
+                scanned_internal_glue: *scanned_internal_glue,
+                shown_mode: *shown_mode,
+            },
+            diagnostics: Diagnostics {
+                interaction: *interaction,
+                history: *history,
+                error_count: *error_count,
+                help_lines: help_lines.clone(),
+                use_err_help: *use_err_help,
+                deletions_allowed: *deletions_allowed,
+                diag_old_selector: *diag_old_selector,
+                long_help_seen: *long_help_seen,
+            },
+            printer: Printer {
+                selector: out.selector,
+                term_len: out.term.len(),
+                log_len: out.log.len(),
+                term_offset: out.term_offset,
+                file_offset: out.file_offset,
+                tally: out.tally,
+                trick_buf: out.trick_buf,
+                trick_count: out.trick_count,
+                first_count: out.first_count,
+                string: out.string.clone(),
+                printable_8bit: out.printable_8bit,
+            },
+            files: Files {
+                log_opened: *log_opened,
+                job_name: job_name.clone(),
+                log_name: log_name.clone(),
+                first_line: first_line.clone(),
+                read_files: read_files.clone(),
+                writes,
+                write_generations: *write_generations,
+                written: written.len(),
+                written_overlays: fs.written_overlay_mark(),
+            },
+            lists: ListsSnapshot {
+                nest,
+                cancel_boundary: lists.cancel_boundary,
+                adjust: lists.adjust.clone(),
+                pre_adjust: lists.pre_adjust.clone(),
+                pack_begin_line: lists.pack_begin_line,
+                font_in_short_display: lists.font_in_short_display,
+                reswitch: lists.reswitch,
+                page_discards: lists.page_discards.clone(),
+                split_discards: lists.split_discards.clone(),
+                main_loop_flags: lists.main_loop_flags,
+                set_box_forbidden: lists.set_box_forbidden,
+                just_box: lists.just_box.clone(),
+                lr_save: lists.lr_save.clone(),
+            },
+            page: Page {
+                builder: page.clone(),
+                cur_mark: cur_mark.clone(),
+                dead_cycles: *dead_cycles,
+                insert_penalties: *insert_penalties,
+                page_so_far: *page_so_far,
+                output_active: *output_active,
+                last_badness: *last_badness,
+                last_penalty: *last_penalty,
+                last_kern: *last_kern,
+                last_glue: *last_glue,
+                last_node_type: *last_node_type,
+            },
+            shipping: Shipping {
+                dvi_len: dvi.bytes.len(),
+                dvi: dvi_snapshot,
+                dvi_file: dvi_file.clone(),
+                display: display.as_deref_mut().map(|d| d.mark()),
+            },
+            random: Random { seed: *random_seed, randoms: randoms.clone() },
+            steps: *steps,
+            start_time: *start_time,
+        }
+    }
+
+    pub fn restore(&mut self, cp: &EngineCheckpoint) -> Result<(), RestoreError> {
+        if self.lineage.is_abandoned(cp.serial) {
+            return Err(RestoreError::Abandoned);
+        }
+        let mut cur = cp.input.cur.clone();
+        let mut input_stack = cp.input.input_stack.clone();
+        for level in input_stack.iter_mut().chain(std::iter::once(&mut cur)) {
+            if let InputLevel::File(f) = level
+                && let Source::Text { data, pos } = &mut f.source
+            {
+                (*data, *pos) = self.fs.current_version(data, *pos)?;
+            }
+        }
+        let mut read_files = cp.files.read_files.clone();
+        for r in read_files.iter_mut().flatten() {
+            (r.data, r.pos) = self.fs.current_version(&r.data, r.pos)?;
+        }
+        self.lineage.abandon_after(cp.serial);
+
+        self.st.restore(&cp.st);
+        self.sync_fonts_with_state();
+        self.hyphenation.restore(&cp.hyphenation);
+
+        let g = &cp.grouping;
+        self.save = g.save.clone();
+        self.cur_level = g.cur_level;
+        self.cur_group = g.cur_group;
+        self.cur_boundary = g.cur_boundary;
+        self.grp_stack = g.grp_stack;
+        self.if_stack = g.if_stack;
+
+        let c = &cp.conditions;
+        self.cond_stack = c.cond_stack.clone();
+        self.cur_if = c.cur_if;
+        self.if_limit = c.if_limit;
+        self.if_line = c.if_line;
+        self.skip_line = c.skip_line;
+
+        let i = &cp.input;
+        self.cur = cur;
+        self.input_stack = input_stack;
+        self.param_stack = i.param_stack.clone();
+        self.in_open = i.in_open;
+        self.open_parens = i.open_parens;
+        self.line = i.line;
+        self.force_eof = i.force_eof;
+        self.align_state = i.align_state;
+        self.scanner_status = i.scanner_status;
+        self.warning_index = i.warning_index;
+
+        let s = &cp.scanner;
+        self.cur_cmd = s.cur_cmd;
+        self.cur_chr = s.cur_chr;
+        self.cur_cs = s.cur_cs;
+        self.cur_tok = s.cur_tok;
+        self.cur_val = s.cur_val;
+        self.cur_val_level = s.cur_val_level;
+        self.cur_glue = s.cur_glue;
+        self.cur_glue_shared = s.cur_glue_shared;
+        self.cur_toks = s.cur_toks.clone();
+        self.radix = s.radix;
+        self.cur_order = s.cur_order;
+        self.ar = Arith { error: s.ar.0, remainder: s.ar.1 };
+        self.mag_set = s.mag_set;
+        self.expand_depth = s.expand_depth;
+        self.long_state = s.long_state;
+        self.is_in_csname = s.is_in_csname;
+        self.name_in_progress = s.name_in_progress;
+        self.after_token = s.after_token;
+        self.par_loc = s.par_loc;
+        self.write_loc = s.write_loc;
+        self.scanned_internal_glue = s.scanned_internal_glue;
+        self.shown_mode = s.shown_mode;
+
+        let d = &cp.diagnostics;
+        self.interaction = d.interaction;
+        self.history = d.history;
+        self.error_count = d.error_count;
+        self.help_lines = d.help_lines.clone();
+        self.use_err_help = d.use_err_help;
+        self.deletions_allowed = d.deletions_allowed;
+        self.diag_old_selector = d.diag_old_selector;
+        self.long_help_seen = d.long_help_seen;
+
+        let p = &cp.printer;
+        self.out.selector = p.selector;
+        self.out.term.truncate(p.term_len);
+        self.out.log.truncate(p.log_len);
+        self.out.term_offset = p.term_offset;
+        self.out.file_offset = p.file_offset;
+        self.out.tally = p.tally;
+        self.out.trick_buf = p.trick_buf;
+        self.out.trick_count = p.trick_count;
+        self.out.first_count = p.first_count;
+        self.out.string = p.string.clone();
+        self.out.printable_8bit = p.printable_8bit;
+
+        self.restore_files(&cp.files, read_files);
+        self.restore_lists(&cp.lists);
+
+        let pg = &cp.page;
+        self.page = pg.builder.clone();
+        self.cur_mark = pg.cur_mark.clone();
+        self.dead_cycles = pg.dead_cycles;
+        self.insert_penalties = pg.insert_penalties;
+        self.page_so_far = pg.page_so_far;
+        self.output_active = pg.output_active;
+        self.last_badness = pg.last_badness;
+        self.last_penalty = pg.last_penalty;
+        self.last_kern = pg.last_kern;
+        self.last_glue = pg.last_glue;
+        self.last_node_type = pg.last_node_type;
+
+        let sh = &cp.shipping;
+        let mut bytes = std::mem::take(&mut self.dvi.bytes);
+        if bytes.len() < sh.dvi_len {
+            let finished =
+                self.dvi_file.as_ref().expect("DVI bytes written before the checkpoint went into the finished file");
+            bytes = finished[..sh.dvi_len].to_vec();
+        }
+        bytes.truncate(sh.dvi_len);
+        self.dvi = sh.dvi.clone();
+        self.dvi.bytes = bytes;
+        self.dvi_file = sh.dvi_file.clone();
+        if let (Some(d), Some(m)) = (self.display.as_deref_mut(), &sh.display) {
+            d.rollback(m);
+        }
+
+        self.random_seed = cp.random.seed;
+        self.randoms = cp.random.randoms.clone();
+        self.steps = cp.steps;
+        self.start_time = cp.start_time;
+        self.paused = false;
+        Ok(())
+    }
+
+    fn restore_files(&mut self, f: &Files, read_files: Vec<Option<ReadFile>>) {
+        self.log_opened = f.log_opened;
+        self.job_name = f.job_name.clone();
+        self.log_name = f.log_name.clone();
+        self.first_line = f.first_line.clone();
+        self.read_files = read_files;
+        for (j, w) in f.writes.iter().enumerate() {
+            let Some(w) = w else {
+                self.out.writes[j] = None;
+                self.write_names[j] = None;
+                continue;
+            };
+            let same_stream_still_open = self.write_generations[j] == w.generation && self.out.writes[j].is_some();
+            let buf = if same_stream_still_open {
+                let mut buf = self.out.writes[j].take().unwrap();
+                buf.truncate(w.len);
+                buf
+            } else {
+                let closed = self
+                    .written_streams
+                    .iter()
+                    .rev()
+                    .find(|&&(_, s, g)| s == j && g == w.generation)
+                    .map(|&(k, ..)| k)
+                    .expect("a stream open at the checkpoint and not open now was closed after it, into `written`");
+                self.written[closed].1[..w.len].to_vec()
+            };
+            self.out.writes[j] = Some(buf);
+            self.write_names[j] = Some(w.name.clone());
+        }
+        self.write_generations = f.write_generations;
+        self.written.truncate(f.written);
+        self.written_streams.retain(|&(k, ..)| k < f.written);
+        self.fs.undo_written_overlays(f.written_overlays);
+    }
+
+    fn restore_lists(&mut self, l: &ListsSnapshot) {
+        self.restore_nest(l.nest.clone());
+        self.lists.cancel_boundary = l.cancel_boundary;
+        self.lists.adjust = l.adjust.clone();
+        self.lists.pre_adjust = l.pre_adjust.clone();
+        self.lists.pack_begin_line = l.pack_begin_line;
+        self.lists.font_in_short_display = l.font_in_short_display;
+        self.lists.reswitch = l.reswitch;
+        self.lists.page_discards = l.page_discards.clone();
+        self.lists.split_discards = l.split_discards.clone();
+        self.lists.main_loop_flags = l.main_loop_flags;
+        self.lists.set_box_forbidden = l.set_box_forbidden;
+        self.lists.just_box = l.just_box.clone();
+        self.lists.lr_save = l.lr_save.clone();
+    }
+}
+
+struct Sink(Xxh3);
+
+impl Sink {
+    fn new(component: &str) -> Sink {
+        let mut s = Sink(Xxh3::new());
+        s.str(component);
+        s
+    }
+
+    fn u64(&mut self, x: u64) {
+        self.0.update(&x.to_le_bytes());
+    }
+
+    fn usize(&mut self, x: usize) {
+        self.u64(x as u64);
+    }
+
+    fn i32(&mut self, x: i32) {
+        self.0.update(&x.to_le_bytes());
+    }
+
+    fn u32(&mut self, x: u32) {
+        self.0.update(&x.to_le_bytes());
+    }
+
+    fn bool(&mut self, x: bool) {
+        self.0.update(&[x as u8]);
+    }
+
+    fn h(&mut self, h: H128) {
+        self.u64(h.0);
+        self.u64(h.1);
+    }
+
+    fn bytes(&mut self, b: &[u8]) {
+        self.usize(b.len());
+        self.0.update(b);
+    }
+
+    fn str(&mut self, s: &str) {
+        self.bytes(s.as_bytes());
+    }
+
+    fn opt_str(&mut self, s: &Option<String>) {
+        self.bool(s.is_some());
+        if let Some(s) = s {
+            self.str(s);
+        }
+    }
+
+    fn chars(&mut self, c: &[u32]) {
+        self.usize(c.len());
+        for &x in c {
+            self.u32(x);
+        }
+    }
+
+    fn tokens(&mut self, t: &[Token]) {
+        self.bytes(token_bytes(t));
+    }
+
+    fn cs(&mut self, cs: Option<CsId>) {
+        self.u64(cs.map_or(u64::MAX, |c| c.0 as u64));
+    }
+
+    fn glue(&mut self, g: &Glue) {
+        self.u64(g.hash64());
+    }
+
+    fn opt_toks(&mut self, t: &Option<TokList>) {
+        match t {
+            None => self.u64(0),
+            Some(t) => {
+                self.u64(1);
+                self.h(t.hash);
+            }
+        }
+    }
+
+    fn list(&mut self, l: &[Node]) {
+        self.usize(l.len());
+        self.h(list_hash(l));
+    }
+
+    fn finish(self) -> H128 {
+        let d = self.0.digest128();
+        H128(d as u64, (d >> 64) as u64)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct StateHashes {
+    pub eqtb: H128,
+    pub hyphenation: H128,
+    pub grouping: H128,
+    pub conditions: H128,
+    pub input: H128,
+    pub scanner: H128,
+    pub diagnostics: H128,
+    pub printer: H128,
+    pub files: H128,
+    pub nest: H128,
+    pub page: H128,
+    pub dvi: H128,
+    pub display: H128,
+    pub random: H128,
+    pub constants: H128,
+    pub dvi_layout: H128,
+}
+
+impl StateHashes {
+    pub fn components(&self) -> [(&'static str, H128); 16] {
+        [
+            ("eqtb", self.eqtb),
+            ("hyphenation", self.hyphenation),
+            ("grouping", self.grouping),
+            ("conditions", self.conditions),
+            ("input", self.input),
+            ("scanner", self.scanner),
+            ("diagnostics", self.diagnostics),
+            ("printer", self.printer),
+            ("files", self.files),
+            ("nest", self.nest),
+            ("page", self.page),
+            ("dvi", self.dvi),
+            ("display", self.display),
+            ("random", self.random),
+            ("constants", self.constants),
+            ("dvi_layout", self.dvi_layout),
+        ]
+    }
+
+    pub fn combined(&self) -> H128 {
+        let mut s = Sink::new("state");
+        for (name, h) in self.components() {
+            if name != "dvi_layout" {
+                s.h(h);
+            }
+        }
+        s.finish()
+    }
+
+    pub fn differing(&self, o: &StateHashes) -> Vec<&'static str> {
+        self.components().iter().zip(o.components()).filter(|(a, b)| a.1 != b.1).map(|(a, _)| a.0).collect()
+    }
+}
+
+fn file_name(s: &mut Sink, n: &FileName) {
+    s.u32(n.code());
+    if let FileName::File(name) = n {
+        s.str(name);
+    }
+}
+
+impl Engine {
+    pub fn state_hash(&self) -> H128 {
+        self.state_hashes().combined()
+    }
+
+    pub fn state_hashes(&self) -> StateHashes {
+        StateHashes {
+            eqtb: self.st.hash(),
+            hyphenation: self.hyphenation.hash(),
+            grouping: self.grouping_hash(),
+            conditions: self.conditions_hash(),
+            input: self.input_hash(),
+            scanner: self.scanner_hash(),
+            diagnostics: self.diagnostics_hash(),
+            printer: self.printer_hash(),
+            files: self.files_hash(),
+            nest: self.lists_hash(),
+            page: self.page_hash(),
+            dvi: self.dvi_hash(),
+            display: self.display_hash(),
+            random: self.random_hash(),
+            constants: self.constants_hash(),
+            dvi_layout: self.dvi_layout_hash(),
+        }
+    }
+
+    fn grouping_hash(&self) -> H128 {
+        let mut s = Sink::new("grouping");
+        s.h(self.save.hash());
+        s.usize(self.save.len());
+        s.u32(self.cur_level as u32);
+        s.u32(self.cur_group);
+        s.usize(self.cur_boundary);
+        for &b in &self.grp_stack[..=self.in_open] {
+            s.usize(b);
+        }
+        s.finish()
+    }
+
+    fn conditions_hash(&self) -> H128 {
+        let mut s = Sink::new("conditions");
+        s.usize(self.cond_stack.len());
+        for e in &self.cond_stack {
+            s.u32(e.cur_if as u32 | (e.if_limit as u32) << 8);
+            s.i32(e.if_line);
+        }
+        s.u32(self.cur_if as u32 | (self.if_limit as u32) << 8);
+        s.i32(self.if_line);
+        if self.scanner_status == ScannerStatus::Skipping {
+            s.i32(self.skip_line);
+        }
+        for &b in &self.if_stack[..=self.in_open] {
+            s.usize(b);
+        }
+        s.finish()
+    }
+
+    fn input_level_hash(&self, s: &mut Sink, level: &InputLevel) {
+        match level {
+            InputLevel::Tokens(t) => {
+                s.u32(0);
+                s.tokens(&t.toks);
+                s.usize(t.loc);
+                s.u32(t.kind.0 as u32);
+                s.cs(t.name);
+                s.usize(t.param_start);
+            }
+            InputLevel::Backed { tok, read } => {
+                s.u32(1);
+                s.u32(tok.0);
+                s.bool(*read);
+            }
+            InputLevel::File(f) => {
+                s.u32(2);
+                file_name(s, &f.name);
+                s.chars(&f.buf);
+                s.usize(f.loc);
+                s.u64(f.limit as u64);
+                s.u32(f.state as u32);
+                s.usize(f.index);
+                s.i32(f.line);
+                s.i32(f.saved_line);
+                s.bool(f.eof_seen);
+                match &f.source {
+                    Source::None => s.u32(0),
+                    Source::Text { data, pos } => {
+                        s.u32(1);
+                        let (origin, remaining) = self.fs.suffix_identity(data, *pos);
+                        s.h(origin);
+                        s.usize(remaining);
+                    }
+                    Source::Pseudo(lines) => {
+                        s.u32(2);
+                        s.usize(lines.len());
+                        for l in lines {
+                            s.chars(l);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn input_hash(&self) -> H128 {
+        let mut s = Sink::new("input");
+        s.usize(self.input_stack.len());
+        for level in self.input_stack.iter().chain(std::iter::once(&self.cur)) {
+            self.input_level_hash(&mut s, level);
+        }
+        s.usize(self.param_stack.len());
+        for p in &self.param_stack {
+            s.tokens(p);
+        }
+        s.usize(self.in_open);
+        s.usize(self.open_parens);
+        s.i32(self.line);
+        s.bool(self.force_eof);
+        s.i32(self.align_state);
+        s.u32(self.scanner_status as u32);
+        s.cs(self.warning_index);
+        s.finish()
+    }
+
+    fn scanner_hash(&self) -> H128 {
+        let mut s = Sink::new("scanner");
+        s.bool(self.lists.reswitch);
+        if self.lists.reswitch {
+            s.u32(self.cur_cmd.0 as u32);
+            s.u32(self.cur_chr);
+            s.cs(self.cur_cs);
+            s.u32(self.cur_tok.0);
+        }
+        s.i32(self.cur_val);
+        s.u32(self.cur_val_level);
+        s.glue(&self.cur_glue);
+        s.bool(self.cur_glue_shared);
+        s.opt_toks(&self.cur_toks);
+        s.i32(self.radix);
+        s.u32(self.cur_order as u32);
+        s.bool(self.ar.error);
+        s.i32(self.ar.remainder);
+        s.i32(self.mag_set);
+        s.usize(self.expand_depth);
+        s.u32(self.long_state.0 as u32);
+        s.bool(self.is_in_csname);
+        s.bool(self.name_in_progress);
+        s.u64(self.after_token.map_or(u64::MAX, |t| t.0 as u64));
+        s.cs(Some(self.par_loc));
+        s.cs(Some(self.write_loc));
+        s.bool(self.scanned_internal_glue);
+        s.i32(self.shown_mode);
+        s.finish()
+    }
+
+    fn diagnostics_hash(&self) -> H128 {
+        let mut s = Sink::new("diagnostics");
+        s.u32(self.interaction as u32);
+        s.u32(self.history as u32);
+        s.i32(self.error_count);
+        s.usize(self.help_lines.len());
+        for l in &self.help_lines {
+            s.str(l);
+        }
+        s.bool(self.use_err_help);
+        s.bool(self.deletions_allowed);
+        s.u32(self.diag_old_selector.0 as u32);
+        s.bool(self.long_help_seen);
+        s.finish()
+    }
+
+    fn printer_hash(&self) -> H128 {
+        let mut s = Sink::new("printer");
+        s.u32(self.out.selector.0 as u32);
+        s.usize(self.out.term_offset);
+        s.usize(self.out.file_offset);
+        s.usize(self.out.tally);
+        s.chars(&self.out.string);
+        s.bool(self.out.printable_8bit);
+        s.finish()
+    }
+
+    fn files_hash(&self) -> H128 {
+        let mut s = Sink::new("files");
+        s.bool(self.log_opened);
+        s.opt_str(&self.job_name);
+        s.opt_str(&self.log_name);
+        for r in &self.read_files {
+            match r {
+                None => s.u32(0),
+                Some(r) => {
+                    s.u32(1);
+                    let (origin, remaining) = self.fs.suffix_identity(&r.data, r.pos);
+                    s.h(origin);
+                    s.usize(remaining);
+                }
+            }
+        }
+        for (w, name) in self.out.writes.iter().zip(&self.write_names) {
+            s.bool(w.is_some());
+            s.opt_str(name);
+        }
+        let mut written: Vec<&str> = self.fs.written_overlays_since(0).collect();
+        written.sort_unstable();
+        written.dedup();
+        for name in written {
+            s.str(name);
+            match self.fs.overlay.get(name) {
+                None => s.u32(0),
+                Some(d) => {
+                    s.u32(1);
+                    s.h(self.fs.content_hash(d));
+                }
+            }
+        }
+        s.finish()
+    }
+
+    fn lists_hash(&self) -> H128 {
+        let l = &self.lists;
+        let mut s = Sink::new("nest");
+        s.h(self.nest_hash());
+        s.bool(l.cancel_boundary);
+        for a in [&l.adjust, &l.pre_adjust] {
+            s.bool(a.is_some());
+            if let Some(a) = a {
+                s.list(a);
+            }
+        }
+        s.i32(l.pack_begin_line);
+        s.u32(l.font_in_short_display);
+        s.list(&l.page_discards);
+        s.list(&l.split_discards);
+        for f in l.main_loop_flags {
+            s.bool(f);
+        }
+        s.bool(l.set_box_forbidden);
+        s.h(l.just_box.as_ref().map_or(H128::default(), |b| b.hash));
+        s.bytes(&l.lr_save);
+        s.finish()
+    }
+
+    fn page_hash(&self) -> H128 {
+        let p = &self.page;
+        let mut s = Sink::new("page");
+        s.u32(p.contents as u32);
+        s.list(&p.list);
+        s.usize(p.ins.len());
+        for r in &p.ins {
+            s.u32(r.number as u32);
+            s.bool(r.split_up);
+            s.i32(r.height);
+            s.u64(r.broken_ptr.map_or(u64::MAX, |x| x as u64));
+            s.usize(r.broken_ins);
+            s.usize(r.last_ins_ptr);
+            s.u64(r.best_ins_ptr.map_or(u64::MAX, |x| x as u64));
+        }
+        s.i32(p.max_depth);
+        s.usize(p.best_break);
+        s.i32(p.least_cost);
+        s.i32(p.best_size);
+        s.i32(p.best_height_plus_depth);
+        s.usize(p.class_marks.len());
+        for (class, marks) in &p.class_marks {
+            s.i32(*class);
+            for m in marks {
+                s.opt_toks(m);
+            }
+        }
+        s.bool(p.output_can_end);
+        for m in &self.cur_mark {
+            s.opt_toks(m);
+        }
+        s.i32(self.dead_cycles);
+        s.i32(self.insert_penalties);
+        for x in self.page_so_far {
+            s.i32(x);
+        }
+        s.bool(self.output_active);
+        s.i32(self.last_badness);
+        s.i32(self.last_penalty);
+        s.i32(self.last_kern);
+        s.bool(self.last_glue.is_some());
+        if let Some(g) = &self.last_glue {
+            s.glue(g);
+        }
+        s.i32(self.last_node_type);
+        s.finish()
+    }
+
+    fn dvi_hash(&self) -> H128 {
+        let d = &self.dvi;
+        let mut s = Sink::new("dvi");
+        for x in
+            [d.total_pages, d.max_v, d.max_h, d.max_push, d.cur_s, d.dvi_h, d.dvi_v, d.cur_h, d.cur_v, d.lr_problems]
+        {
+            s.i32(x);
+        }
+        s.bool(d.doing_leaders);
+        s.u32(d.dvi_f);
+        s.usize(d.font_used.len());
+        for &u in &d.font_used {
+            s.bool(u);
+        }
+        s.opt_str(&d.output_file_name);
+        s.usize(d.pages.len());
+        s.bytes(&d.lr);
+        for (w, _, info) in d.movements() {
+            s.i32(w);
+            s.u32(info as u32);
+        }
+        s.bool(self.dvi_file.is_some());
+        s.finish()
+    }
+
+    fn dvi_layout_hash(&self) -> H128 {
+        let d = &self.dvi;
+        let mut s = Sink::new("dvi_layout");
+        for x in d.buffer_phase() {
+            s.usize(x);
+        }
+        s.usize(d.pos());
+        s.i32(d.last_bop);
+        for (_, location, _) in d.movements() {
+            s.usize(location);
+        }
+        s.finish()
+    }
+
+    fn display_hash(&self) -> H128 {
+        let mut s = Sink::new("display");
+        if let Some(d) = self.display.as_deref() {
+            s.str(&d.carried_state());
+        }
+        s.finish()
+    }
+
+    fn random_hash(&self) -> H128 {
+        let mut s = Sink::new("random");
+        s.i32(self.random_seed);
+        let (randoms, j) = self.randoms.state();
+        for &r in randoms {
+            s.i32(r);
+        }
+        s.usize(j);
+        s.finish()
+    }
+
+    fn constants_hash(&self) -> H128 {
+        let mut s = Sink::new("constants");
+        s.str(&self.first_line);
+        for d in [self.date, self.start_date] {
+            date(&mut s, d);
+        }
+        s.finish()
+    }
+}
+
+fn date(s: &mut Sink, d: DateTime) {
+    for x in [d.year, d.month, d.day, d.minutes, d.seconds] {
+        s.i32(x);
+    }
+}

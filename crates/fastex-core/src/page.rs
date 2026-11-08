@@ -37,7 +37,7 @@ pub struct PageIns {
     pub best_ins_ptr: Option<usize>,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct PageBuilder {
     pub contents: u8,
     pub list: Vec<Node>,

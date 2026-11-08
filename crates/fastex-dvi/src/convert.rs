@@ -222,6 +222,7 @@ impl Converter {
 
 /// The state that carries from one page of a DVI stream to the next: defined
 /// fonts, the colour stack and the paper size.
+#[derive(Clone)]
 pub struct PageStream {
     stats: Stats,
     warnings: Vec<String>,
@@ -233,6 +234,10 @@ pub struct PageStream {
 }
 
 impl PageStream {
+    pub fn carried_state(&self) -> String {
+        format!("{:?} {:?} {:?}", self.color_stack, self.page_size, self.unit)
+    }
+
     pub fn stats(&self) -> &Stats {
         &self.stats
     }

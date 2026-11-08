@@ -319,6 +319,10 @@ pub struct Randoms {
 }
 
 impl Randoms {
+    pub fn state(&self) -> (&[i32; 55], usize) {
+        (&self.randoms, self.j)
+    }
+
     pub fn new(seed: i32) -> Randoms {
         let mut r = Randoms { randoms: [0; 55], j: 0 };
         r.init(seed);

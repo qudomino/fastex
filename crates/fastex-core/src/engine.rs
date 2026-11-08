@@ -144,6 +144,8 @@ pub struct Engine {
     pub start_date: crate::files::DateTime,
     pub write_names: Vec<Option<String>>,
     pub written: Vec<(String, Rc<[u8]>)>,
+    pub write_generations: [u64; 16],
+    pub written_streams: Vec<(usize, usize, u64)>,
     pub randoms: crate::arith::Randoms,
     pub cur_list: Vec<crate::node::Node>,
     pub node_prefix: String,
@@ -158,8 +160,10 @@ pub struct Engine {
     pub steps: u64,
     pub pause_at_step: u64,
     pub paused: bool,
+    pub lineage: crate::checkpoint::Lineage,
 }
 
+#[derive(Clone)]
 pub struct ReadFile {
     pub data: Rc<[u8]>,
     pub pos: usize,
@@ -260,6 +264,8 @@ impl Engine {
             start_date: crate::files::DateTime::start_time(),
             write_names: (0..16).map(|_| None).collect(),
             written: Vec::new(),
+            write_generations: [0; 16],
+            written_streams: Vec::new(),
             randoms: crate::arith::Randoms::new(0),
             cur_list: Vec::new(),
             node_prefix: String::new(),
@@ -274,6 +280,7 @@ impl Engine {
             steps: 0,
             pause_at_step: u64::MAX,
             paused: false,
+            lineage: crate::checkpoint::Lineage::default(),
         };
         e.par_loc = e.cs.multi("par");
         e.write_loc = e.cs.multi("write");

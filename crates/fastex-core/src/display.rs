@@ -3,6 +3,7 @@ use fastex_display::Page;
 use fastex_dvi::Converter;
 use fastex_dvi::convert::PageStream;
 use fastex_font::FontStore;
+use std::rc::Rc;
 
 pub struct DisplayOutput {
     pub converter: Converter,
@@ -10,6 +11,41 @@ pub struct DisplayOutput {
     stream: Option<PageStream>,
     pub pages: Vec<Page>,
     pub errors: Vec<String>,
+    stream_snapshot: Option<(usize, Rc<PageStream>)>,
+}
+
+#[derive(Clone)]
+pub struct DisplayMark {
+    pages: usize,
+    errors: usize,
+    stream: Option<Rc<PageStream>>,
+}
+
+impl DisplayOutput {
+    pub fn carried_state(&self) -> String {
+        self.stream.as_ref().map(|s| s.carried_state()).unwrap_or_default()
+    }
+
+    pub fn mark(&mut self) -> DisplayMark {
+        let converted = self.pages.len() + self.errors.len();
+        let stream = match (&self.stream, &self.stream_snapshot) {
+            (None, _) => None,
+            (Some(_), Some((at, s))) if *at == converted => Some(s.clone()),
+            (Some(s), _) => {
+                let s = Rc::new(s.clone());
+                self.stream_snapshot = Some((converted, s.clone()));
+                Some(s)
+            }
+        };
+        DisplayMark { pages: self.pages.len(), errors: self.errors.len(), stream }
+    }
+
+    pub fn rollback(&mut self, m: &DisplayMark) {
+        self.pages.truncate(m.pages);
+        self.errors.truncate(m.errors);
+        self.stream = m.stream.as_deref().cloned();
+        self.stream_snapshot = m.stream.clone().map(|s| (m.pages + m.errors, s));
+    }
 }
 
 fn preamble_u32(bytes: &[u8], at: usize) -> u32 {
@@ -24,6 +60,7 @@ impl Engine {
             stream: None,
             pages: Vec::new(),
             errors: Vec::new(),
+            stream_snapshot: None,
         }));
     }
 

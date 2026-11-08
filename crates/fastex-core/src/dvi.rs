@@ -30,12 +30,14 @@ const NONE_SEEN: u8 = 0;
 const Y_SEEN: u8 = 6;
 const Z_SEEN: u8 = 12;
 
+#[derive(Clone)]
 struct Movement {
     width: i32,
     location: usize,
     info: u8,
 }
 
+#[derive(Clone)]
 pub struct DviWriter {
     pub bytes: Vec<u8>,
     offset: usize,
@@ -93,6 +95,18 @@ impl Default for DviWriter {
 }
 
 impl DviWriter {
+    pub fn buffer_phase(&self) -> [usize; 3] {
+        [self.ptr(), self.limit, self.bytes.len() - self.gone]
+    }
+
+    pub fn movements(&self) -> impl Iterator<Item = (i32, usize, u8)> + '_ {
+        self.down.iter().chain(&self.right).map(|m| (m.width, m.location, m.info))
+    }
+
+    pub fn movement_depths(&self) -> (usize, usize) {
+        (self.down.len(), self.right.len())
+    }
+
     #[inline]
     pub fn pos(&self) -> usize {
         self.bytes.len()

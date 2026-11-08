@@ -118,6 +118,7 @@ impl Engine {
         let file = if std::path::Path::new(name).extension().is_some() { name.to_string() } else { format!("{name}.tex") };
         self.out.writes[j] = Some(Vec::new());
         self.write_names[j] = Some(file.clone());
+        self.write_generations[j] += 1;
         if self.log_opened {
             let old = self.out.selector;
             self.out.selector = if self.int_par(codes::TRACING_ONLINE_CODE) <= 0 { Selector::LOG_ONLY } else { Selector::TERM_AND_LOG };
@@ -139,6 +140,7 @@ impl Engine {
         if let (Some(data), Some(name)) = (self.out.writes[j].take(), self.write_names[j].take()) {
             let data: std::rc::Rc<[u8]> = data.into();
             self.fs.add_overlay(format!("./{name}"), data.clone());
+            self.written_streams.push((self.written.len(), j, self.write_generations[j]));
             self.written.push((name, data));
         }
     }
