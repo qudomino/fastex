@@ -48,7 +48,7 @@ pub enum ScannerStatus {
 }
 
 pub struct Engine {
-    pub glyph_unicode: std::collections::BTreeMap<String, crate::tounicode::GlyphUnicode>,
+    pub glyph_unicode: crate::tounicode::GlyphUnicodeMap,
     pub cs: Interner,
     pub st: State,
     pub out: Out,
@@ -177,7 +177,7 @@ pub const EXPAND_DEPTH: usize = 10000;
 impl Engine {
     pub fn new(fs: FileSystem) -> Engine {
         let mut e = Engine {
-            glyph_unicode: std::collections::BTreeMap::new(),
+            glyph_unicode: crate::tounicode::GlyphUnicodeMap::default(),
             cs: Interner::new(),
             st: State::new(),
             out: Out::default(),

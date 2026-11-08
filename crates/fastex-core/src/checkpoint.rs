@@ -16,6 +16,7 @@ use crate::page::PageBuilder;
 use crate::print::{ERROR_LINE, Selector};
 use crate::state::{Checkpoint, Glue, Level};
 use crate::token::{CsId, TokList, Token, token_bytes};
+use crate::tounicode::GlyphUnicodeMap;
 use crate::trie::HyphCheckpoint;
 use std::ops::Range;
 use std::rc::Rc;
@@ -206,6 +207,10 @@ struct Shipping {
     display: Option<DisplayMark>,
 }
 
+struct Pdf {
+    glyph_unicode: GlyphUnicodeMap,
+}
+
 struct Random {
     seed: i32,
     randoms: Randoms,
@@ -226,6 +231,7 @@ pub struct EngineCheckpoint {
     page: Page,
     shipping: Shipping,
     random: Random,
+    pdf: Pdf,
     steps: u64,
     start_time: std::time::Instant,
     math: MathState,
@@ -359,12 +365,12 @@ impl Engine {
             dvi_file,
             display,
             math,
+            glyph_unicode,
+            interrupt: _,
             steps,
             pause_at_step: _,
             paused: _,
             lineage,
-            glyph_unicode: _,
-            interrupt: _,
         } = self;
         let writes = out
             .writes
@@ -506,6 +512,7 @@ impl Engine {
                 display: display.as_deref_mut().map(|d| d.mark()),
             },
             random: Random { seed: *random_seed, randoms: randoms.clone() },
+            pdf: Pdf { glyph_unicode: glyph_unicode.clone() },
             steps: *steps,
             start_time: *start_time,
             math: math.clone(),
@@ -648,6 +655,7 @@ impl Engine {
 
         self.random_seed = cp.random.seed;
         self.randoms = cp.random.randoms.clone();
+        self.glyph_unicode = cp.pdf.glyph_unicode.clone();
         self.steps = cp.steps;
         self.start_time = cp.start_time;
         self.math = cp.math.clone();
@@ -815,12 +823,13 @@ pub struct StateHashes {
     pub dvi: H128,
     pub display: H128,
     pub random: H128,
+    pub pdf: H128,
     pub constants: H128,
     pub dvi_layout: H128,
 }
 
 impl StateHashes {
-    pub fn components(&self) -> [(&'static str, H128); 16] {
+    pub fn components(&self) -> [(&'static str, H128); 17] {
         [
             ("eqtb", self.eqtb),
             ("hyphenation", self.hyphenation),
@@ -836,6 +845,7 @@ impl StateHashes {
             ("dvi", self.dvi),
             ("display", self.display),
             ("random", self.random),
+            ("pdf", self.pdf),
             ("constants", self.constants),
             ("dvi_layout", self.dvi_layout),
         ]
@@ -884,6 +894,7 @@ impl Engine {
             dvi: self.dvi_hash(),
             display: self.display_hash(),
             random: self.random_hash(),
+            pdf: self.glyph_unicode.hash(),
             constants: self.constants_hash(),
             dvi_layout: self.dvi_layout_hash(),
         }

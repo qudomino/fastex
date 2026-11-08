@@ -366,7 +366,7 @@ fn any_single_differing_component_changes_the_state_hash() {
     let base = base_hashes.combined();
     let cp = e.checkpoint();
     type Change = (&'static str, &'static str, fn(&mut Engine));
-    let changes: [Change; 12] = [
+    let changes: [Change; 13] = [
         ("an eqtb cell", "eqtb", |e| e.st.write(Loc::Count(200), 1, LEVEL_ONE)),
         ("a font dimen", "eqtb", |e| e.st.write(Loc::FontDimen(0, 2), 65536, LEVEL_ONE)),
         ("a save-stack entry", "grouping", |e| e.save.push(SaveEntry::Int(3))),
@@ -391,6 +391,9 @@ fn any_single_differing_component_changes_the_state_hash() {
         }),
         ("the error count", "diagnostics", |e| e.error_count += 1),
         ("the terminal column", "printer", |e| e.out.term_offset += 1),
+        ("a glyph-to-Unicode entry", "pdf", |e| {
+            e.glyph_unicode.insert("ff".into(), fastex_core::tounicode::GlyphUnicode::Code(0xfb00))
+        }),
     ];
     for (what, component, change) in changes {
         change(&mut e);
@@ -516,3 +519,4 @@ fn an_edit_of_a_paginated_plain_document_replays_like_a_fresh_run() {
     check_edit(PLAIN_DOC, 6, 9, "\\para", "\\words\\par");
     check_edit(PLAIN_DOC, 5, 12, "\\para", "\\para\\para\\para");
 }
+

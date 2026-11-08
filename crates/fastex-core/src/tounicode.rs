@@ -1,4 +1,7 @@
 use crate::engine::{Engine, R};
+use crate::hash::{H128, h2};
+use std::collections::BTreeMap;
+use std::rc::Rc;
 
 const NOTDEF: &str = ".notdef";
 
@@ -7,6 +10,56 @@ pub enum GlyphUnicode {
     Code(u32),
     Sequence(String),
     Undefined,
+}
+
+impl GlyphUnicode {
+    fn hash64(&self) -> u64 {
+        match self {
+            GlyphUnicode::Code(c) => 1 << 40 | *c as u64,
+            GlyphUnicode::Sequence(s) => s.bytes().fold(2 << 40, |h, b| h2(h, b as u64).0),
+            GlyphUnicode::Undefined => 3 << 40,
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct GlyphUnicodeMap {
+    map: Rc<BTreeMap<String, GlyphUnicode>>,
+    hash: H128,
+}
+
+fn entry_term(glyph: &str, entry: &GlyphUnicode) -> H128 {
+    let key = glyph.bytes().fold(0x676c_7970_6875_6e69, |h, b| h2(h, b as u64).0);
+    h2(key, entry.hash64())
+}
+
+impl GlyphUnicodeMap {
+    pub fn get(&self, glyph: &str) -> Option<&GlyphUnicode> {
+        self.map.get(glyph)
+    }
+
+    pub fn len(&self) -> usize {
+        self.map.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &GlyphUnicode)> {
+        self.map.iter()
+    }
+
+    pub fn hash(&self) -> H128 {
+        self.hash
+    }
+
+    pub fn insert(&mut self, glyph: String, entry: GlyphUnicode) {
+        self.hash ^= entry_term(&glyph, &entry);
+        if let Some(old) = Rc::make_mut(&mut self.map).insert(glyph.clone(), entry) {
+            self.hash ^= entry_term(&glyph, &old);
+        }
+    }
 }
 
 impl Engine {
