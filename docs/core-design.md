@@ -149,6 +149,15 @@ Edits that keep the line count converge at a page boundary. What blocks the rest
 7. pdfTeX extensions and the PDF backend.
 8. The trip and etrip tests.
 
+## Known differences from pdfTeX
+
+These outputs of pdfTeX depend on its memory layout or on uninitialised memory, so fastex does not reproduce them:
+
+- `\tracingstats>1` prints `Memory usage before: v&d; after: ...; still untouched: n` at each shipout. The numbers count words of `mem` (variable-size nodes, and one-word nodes including every token of every stored list), so matching them would mean simulating pdfTeX's allocator. fastex prints nothing there; the end-of-job statistics are likewise left out of comparisons.
+- The DVI checksum of a font made by `\pdffontexpand ... autoexpand` or `\pdfcopyfont`: pdfTeX never sets `font_check` for these fonts and writes whatever its array held. fastex writes zeros, which is what pdfTeX writes in the differential harness's environment, but not in every environment.
+- A paragraph line whose expansion ratio rounds to zero after `hpack` returned early for `cal_expand_ratio`: pdfTeX keeps the glue fields of a box node fresh from `get_node`, which are not initialised. fastex sets no glue there.
+- `\pdfappendkern` and `\pdfprependkern` insert a kern before a trailing empty discretionary when `link(prev_tail)=tail`; fastex has no `prev_tail` and tests only that the tail is such a discretionary.
+
 ## Native accelerators
 
 Not implemented. This records the design and the rules for when a macro may run as native code instead of being expanded by TeX.
