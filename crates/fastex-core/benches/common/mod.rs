@@ -324,6 +324,9 @@ pub fn engine_with(doc: &str, journaling: bool, search_paths: bool) -> Engine {
     let mut e = Engine::new(fs);
     e.interaction = Interaction::Batch;
     e.st.journaling = journaling;
+    e.date = fastex_core::files::DateTime::from_unix(1_700_000_000);
+    e.start_date = e.date;
+    e.fix_date_and_time();
     e
 }
 
