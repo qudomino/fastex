@@ -421,8 +421,6 @@ impl Engine {
         self.cur_list.push(Node::Box(b));
     }
 
-    pub fn build_page(&mut self) {}
-
     pub fn normal_paragraph(&mut self) {
         if self.int_par(codes::LOOSENESS_CODE) != 0 {
             self.define(Loc::IntPar(codes::LOOSENESS_CODE as u16), 0, false);
@@ -509,7 +507,7 @@ impl Engine {
                     self.cur_list.extend(adj);
                 }
                 if self.mode > 0 {
-                    self.build_page();
+                    self.build_page()?;
                 }
             } else if self.mode.unsigned_abs() == codes::HMODE {
                 self.space_factor = 1000;
@@ -612,16 +610,14 @@ impl Engine {
             }
             codes::VSPLIT_CODE => {
                 self.scan_register_num()?;
+                let n = self.cur_val as usize;
                 if !self.scan_keyword("to")? {
                     self.print_err("Missing `to' inserted");
                     self.help(&["I'm working on `\\vsplit<box number> to <dimen>';", "will look for the <dimen> next."]);
                     self.error()?;
                 }
                 self.scan_normal_dimen()?;
-                self.print_err("\\vsplit is not implemented yet");
-                self.help(&["fastex cannot split vertical boxes before the page builder exists;", "the result of this \\vsplit is void."]);
-                self.error()?;
-                None
+                self.vsplit(n, self.cur_val)?.map(Node::Box)
             }
             _ => {
                 let mut k = self.cur_chr - codes::VTOP_CODE;

@@ -211,8 +211,6 @@ impl Engine {
             }
         }
     }
-
-    fn show_page_status(&mut self) {}
 }
 
 #[cfg(test)]

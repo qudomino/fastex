@@ -336,6 +336,8 @@ impl Engine {
             if t.kind == TokenType::MACRO {
                 let ps = t.param_start;
                 self.param_stack.truncate(ps);
+            } else if t.kind == TokenType::OUTPUT && !self.page.output_can_end {
+                return Err(self.fatal_error("Unbalanced output routine"));
             } else if t.kind == TokenType::U_TEMPLATE {
                 if self.align_state > 500_000 {
                     self.align_state = 0;

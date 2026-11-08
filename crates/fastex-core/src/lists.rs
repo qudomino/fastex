@@ -10,10 +10,6 @@ use std::rc::Rc;
 pub const NULL_FONT: u32 = 0;
 
 impl Engine {
-    pub fn page_contents_empty(&self) -> bool {
-        true
-    }
-
     pub fn effective_tail(&self) -> Option<usize> {
         let n = self.cur_list.len();
         match self.cur_list.last() {
@@ -70,10 +66,6 @@ impl Engine {
         } else {
             Some(self.cur_list.remove(t))
         }
-    }
-
-    pub fn marks_class(&self, _class: usize, _t: usize) -> Option<TokList> {
-        None
     }
 
     pub fn alter_box_dimen(&mut self, b: usize, which: u32, v: i32) {

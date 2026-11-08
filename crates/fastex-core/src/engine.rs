@@ -148,6 +148,7 @@ pub struct Engine {
     pub node_prefix: String,
     pub lists: crate::nest::Lists,
     pub scanned_internal_glue: bool,
+    pub page: crate::page::PageBuilder,
     pub dvi: crate::dvi::DviWriter,
     pub dvi_file: Option<Rc<[u8]>>,
 }
@@ -256,6 +257,7 @@ impl Engine {
             node_prefix: String::new(),
             lists: crate::nest::Lists::default(),
             scanned_internal_glue: false,
+            page: crate::page::PageBuilder::default(),
             dvi: crate::dvi::DviWriter::default(),
             dvi_file: None,
         };

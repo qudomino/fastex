@@ -13,7 +13,7 @@ use std::rc::Rc;
 pub const INF_PENALTY: i32 = 10000;
 
 const FIL_GLUE: Glue = Glue { width: 0, stretch: 0x10000, shrink: 0, stretch_order: 1, shrink_order: 0 };
-const FILL_GLUE: Glue = Glue { width: 0, stretch: 0x10000, shrink: 0, stretch_order: 2, shrink_order: 0 };
+pub const FILL_GLUE: Glue = Glue { width: 0, stretch: 0x10000, shrink: 0, stretch_order: 2, shrink_order: 0 };
 const SS_GLUE: Glue = Glue { width: 0, stretch: 0x10000, shrink: 0x10000, stretch_order: 1, shrink_order: 1 };
 const FIL_NEG_GLUE: Glue = Glue { width: 0, stretch: -0x10000, shrink: 0, stretch_order: 1, shrink_order: 0 };
 
@@ -74,7 +74,7 @@ impl Engine {
             Cmd::PAR_END if v => {
                 self.normal_paragraph();
                 if self.mode > 0 {
-                    self.build_page();
+                    self.build_page()?;
                 }
             }
             Cmd::PAR_END if h => {
@@ -83,7 +83,7 @@ impl Engine {
                 }
                 self.end_graf()?;
                 if self.mode == codes::VMODE as i32 {
-                    self.build_page();
+                    self.build_page()?;
                 }
             }
             Cmd::STOP | Cmd::VSKIP | Cmd::HRULE | Cmd::UN_VBOX | Cmd::HALIGN if h => self.head_for_vmode()?,
@@ -178,30 +178,13 @@ impl Engine {
         Ok(())
     }
 
-    fn privileged(&mut self) -> R<bool> {
+    pub fn privileged(&mut self) -> R<bool> {
         if self.mode > 0 {
             Ok(true)
         } else {
             self.report_illegal_case()?;
             Ok(false)
         }
-    }
-
-    pub fn its_all_over(&mut self) -> R<bool> {
-        if !self.privileged()? {
-            return Ok(false);
-        }
-        if self.page_contents_empty() && self.cur_list.is_empty() && self.dead_cycles == 0 {
-            return Ok(true);
-        }
-        self.print_err("The main vertical list is not empty at the end of the job");
-        self.help(&[
-            "fastex has no page builder yet, so material that pdfTeX would",
-            "ship out as pages has been discarded.",
-        ]);
-        self.error()?;
-        self.cur_list.clear();
-        Ok(true)
     }
 
     pub fn insert_dollar_sign(&mut self) -> R<()> {
@@ -272,7 +255,8 @@ impl Engine {
                 self.help(&["I'm guessing that you meant to end an alignment here."]);
                 self.ins_error()
             }
-            codes::OUTPUT_GROUP | codes::NO_ALIGN_GROUP | codes::VCENTER_GROUP | codes::MATH_CHOICE_GROUP | codes::MATH_GROUP => {
+            codes::OUTPUT_GROUP => self.resume_page_builder(),
+            codes::NO_ALIGN_GROUP | codes::VCENTER_GROUP | codes::MATH_CHOICE_GROUP | codes::MATH_GROUP => {
                 Err(self.confusion("rightbrace"))
             }
             _ => Err(self.confusion("rightbrace")),
@@ -303,7 +287,7 @@ impl Engine {
         }
         self.begin_every(codes::EVERY_PAR_LOC, codes::EVERY_PAR_TEXT)?;
         if self.nest_ptr() == 1 {
-            self.build_page();
+            self.build_page()?;
         }
         Ok(())
     }
@@ -637,7 +621,7 @@ impl Engine {
         };
         self.cur_list.push(node);
         if self.nest_ptr() == 0 {
-            self.build_page();
+            self.build_page()?;
         }
         Ok(())
     }
@@ -658,7 +642,7 @@ impl Engine {
         self.scan_int()?;
         self.cur_list.push(Node::Penalty(self.cur_val));
         if self.mode == codes::VMODE as i32 {
-            self.build_page();
+            self.build_page()?;
         }
         Ok(())
     }
