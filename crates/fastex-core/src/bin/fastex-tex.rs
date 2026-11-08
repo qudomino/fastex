@@ -7,6 +7,7 @@ fn main() -> ExitCode {
     let mut interaction = Interaction::ErrorStop;
     let mut words: Vec<String> = Vec::new();
     let mut journaling = true;
+    let mut translate_file = None;
     for arg in std::env::args().skip(1) {
         let option = if arg.starts_with("--") { &arg[1..] } else { arg.as_str() };
         match option {
@@ -16,6 +17,7 @@ fn main() -> ExitCode {
             "-interaction=nonstopmode" => interaction = Interaction::Nonstop,
             "-interaction=scrollmode" => interaction = Interaction::Scroll,
             "-interaction=errorstopmode" => interaction = Interaction::ErrorStop,
+            a if a.starts_with("-translate-file=") => translate_file = Some(a["-translate-file=".len()..].to_string()),
             a if a.starts_with('-') => {
                 eprintln!("fastex-tex: unknown option {a}");
                 return ExitCode::from(2);
@@ -24,7 +26,9 @@ fn main() -> ExitCode {
         }
     }
     if words.is_empty() {
-        eprintln!("usage: fastex-tex [-ini] [-no-journal] [-interaction=MODE] FILE-OR-FIRST-LINE");
+        eprintln!(
+            "usage: fastex-tex [-ini] [-no-journal] [-interaction=MODE] [-translate-file=TCX] FILE-OR-FIRST-LINE"
+        );
         return ExitCode::from(2);
     }
     let first_line = words.join(" ");
@@ -32,6 +36,12 @@ fn main() -> ExitCode {
     let mut engine = Engine::new(FileSystem::new(&cwd));
     engine.interaction = interaction;
     engine.st.journaling = journaling;
+    if let Some(name) = translate_file {
+        if let Err(e) = engine.read_tcx_file(&name) {
+            eprintln!("fastex-tex: {e}");
+            return ExitCode::from(2);
+        }
+    }
     let result = engine.run(&first_line);
     if fastex_core::stats::enabled() {
         let counts: Vec<String> = fastex_core::stats::snapshot().iter().map(|(name, n)| format!("{name}={n}")).collect();

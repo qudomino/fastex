@@ -100,7 +100,7 @@ Every field of `Engine` is classified in the exhaustive destructuring at the top
 | other | `steps` and `start_time`, restored but not hashed |
 
 **(c) Append-only, restored by truncating to a length.** These never reuse an index, so a mark is a length:
-- `out.term` and `out.log`, with the printer's position (`selector`, `term_offset`, `file_offset`, `tally`, the pseudo-printing buffer and `out.string`) restored alongside;
+- `out.term` and `out.log`, with the printer's position (`selector`, `term_offset`, `file_offset`, `tally`, the pseudo-printing buffer, `out.string` and the `out.printable` table a `.tcx` file sets) restored alongside;
 - open `\openout` buffers, as (generation, length); a stream closed after the checkpoint is recovered from `written`;
 - `written` and `written_streams`, and the overlay entries `\closeout` added (`FileSystem::add_written` journals them; the host's `add_overlay` is input and is not journalled);
 - `dvi.bytes`, recovered from `dvi_file` once `\bye` has moved them there; `dvi_file`;

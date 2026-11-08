@@ -46,7 +46,7 @@ pub struct Out {
     pub first_count: usize,
     pub string: Vec<u32>,
     pub writes: Vec<Option<Vec<u8>>>,
-    pub printable_8bit: bool,
+    pub printable: [bool; 256],
 }
 
 impl Default for Out {
@@ -63,7 +63,7 @@ impl Default for Out {
             first_count: 0,
             string: Vec::new(),
             writes: (0..16).map(|_| None).collect(),
-            printable_8bit: false,
+            printable: std::array::from_fn(|c| (32..=126).contains(&c)),
         }
     }
 }
@@ -79,7 +79,7 @@ fn push_char(buf: &mut Vec<u8>, c: u32) {
 
 impl Out {
     pub fn is_printable(&self, c: u32) -> bool {
-        (32..=126).contains(&c) || (self.printable_8bit && c >= 128)
+        self.printable.get(c as usize).copied().unwrap_or(false)
     }
 
     fn put(&mut self, c: u32) {
@@ -725,3 +725,71 @@ impl Engine {
 }
 
 pub const REGISTER_FLAG: u32 = 1 << 20;
+
+fn strtol(s: &[u8]) -> Option<(i64, &[u8])> {
+    let mut i = s.iter().take_while(|b| b.is_ascii_whitespace()).count();
+    let negative = match s.get(i) {
+        Some(b'-') => {
+            i += 1;
+            true
+        }
+        Some(b'+') => {
+            i += 1;
+            false
+        }
+        _ => false,
+    };
+    let hex_follows = s.get(i + 2).is_some_and(|b| b.is_ascii_hexdigit());
+    let (radix, start) = match (s.get(i), s.get(i + 1)) {
+        (Some(b'0'), Some(b'x' | b'X')) if hex_follows => (16, i + 2),
+        (Some(b'0'), _) => (8, i),
+        _ => (10, i),
+    };
+    let len = s[start..].iter().take_while(|b| (**b as char).is_digit(radix)).count();
+    if len == 0 {
+        return None;
+    }
+    let text = std::str::from_utf8(&s[start..start + len]).ok()?;
+    let value = i64::from_str_radix(text, radix).unwrap_or(i64::MAX);
+    Some((if negative { -value } else { value }, &s[start + len..]))
+}
+
+fn tcx_number(s: &[u8], upper_bound: i64) -> Option<(i64, &[u8])> {
+    strtol(s).filter(|&(n, _)| (0..=upper_bound).contains(&n))
+}
+
+impl Engine {
+    /// What `-translate-file=name` does: web2c's `readtcxfile`, which sets the
+    /// characters printed as themselves rather than in `^^` notation. Only identity
+    /// translations are supported, since fastex reads and writes bytes unchanged.
+    pub fn read_tcx_file(&mut self, name: &str) -> Result<(), String> {
+        let has_suffix = name.rsplit('/').next().is_some_and(|n| n.contains('.'));
+        let name = if has_suffix { name.to_string() } else { format!("{name}.tcx") };
+        let path = self
+            .fs
+            .kpse
+            .as_ref()
+            .and_then(|k| k.find_must_exist(&name, fastex_kpse::Format::Web2c))
+            .ok_or_else(|| format!("Could not open char translation file `{name}'"))?;
+        let data = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        for line in data.split(|&b| b == b'\n') {
+            let line = line.split(|&b| b == b'%').next().unwrap_or_default();
+            let Some((first, rest)) = tcx_number(line, 255) else { continue };
+            let (second, printable) = match tcx_number(rest, 255) {
+                Some((second, rest)) => {
+                    let printable = tcx_number(rest, 1).is_none_or(|(p, _)| p == 1);
+                    (second, printable || (32..=126).contains(&second))
+                }
+                None => (first, true),
+            };
+            if first != second {
+                return Err(format!(
+                    "{}: fastex supports only identity translations, but character {first} is mapped to {second}",
+                    path.display()
+                ));
+            }
+            self.out.printable[second as usize] = printable;
+        }
+        Ok(())
+    }
+}

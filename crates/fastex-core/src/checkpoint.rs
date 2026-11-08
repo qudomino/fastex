@@ -155,7 +155,7 @@ struct Printer {
     trick_count: usize,
     first_count: usize,
     string: Vec<u32>,
-    printable_8bit: bool,
+    printable: [bool; 256],
 }
 
 struct OpenWrite {
@@ -472,7 +472,7 @@ impl Engine {
                 trick_count: out.trick_count,
                 first_count: out.first_count,
                 string: out.string.clone(),
-                printable_8bit: out.printable_8bit,
+                printable: out.printable,
             },
             files: Files {
                 log_opened: *log_opened,
@@ -629,7 +629,7 @@ impl Engine {
         self.out.trick_count = p.trick_count;
         self.out.first_count = p.first_count;
         self.out.string = p.string.clone();
-        self.out.printable_8bit = p.printable_8bit;
+        self.out.printable = p.printable;
 
         self.restore_files(&cp.files, read_files);
         self.restore_lists(&cp.lists);
@@ -1079,7 +1079,9 @@ impl Engine {
         s.usize(self.out.file_offset);
         s.usize(self.out.tally);
         s.chars(&self.out.string);
-        s.bool(self.out.printable_8bit);
+        for &p in &self.out.printable {
+            s.bool(p);
+        }
         s.finish()
     }
 

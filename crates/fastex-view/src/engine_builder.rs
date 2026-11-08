@@ -32,6 +32,10 @@ pub fn ini_file(format: Format) -> &'static str {
     }
 }
 
+/// The `-translate-file` TeX Live's fmtutil.cnf gives every pdfTeX format, which
+/// makes characters 128-255 print as themselves in logs and `\write` files.
+pub const TRANSLATE_FILE: &str = "cp227.tcx";
+
 /// Log messages by which fastex reports a construct it does not implement yet, or
 /// an internal inconsistency.
 const UNSUPPORTED: &[&str] = &["fastex does not ", "not supported yet", "not implemented yet", "This can't happen"];
@@ -164,6 +168,9 @@ fn dump(format: Format, scratch: &Path) -> Loaded {
     let mut engine = Tex::new(FileSystem::new(scratch));
     engine.interaction = Interaction::Nonstop;
     engine.st.journaling = false;
+    if let Err(e) = engine.read_tcx_file(TRANSLATE_FILE) {
+        return Loaded::Failed(format!("{ini}: {e}"));
+    }
     let dumped = catch_unwind(AssertUnwindSafe(|| engine.dump_format(ini)));
     let log = String::from_utf8_lossy(&engine.out.log).into_owned();
     let log_file = scratch.join(format!("{}.log", ini.trim_end_matches(".ini")));

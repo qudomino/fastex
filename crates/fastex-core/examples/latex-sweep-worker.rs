@@ -26,6 +26,7 @@ fn make_format(scratch: &Path) -> Format {
     let mut engine = Engine::new(FileSystem::new(scratch));
     engine.interaction = Interaction::Nonstop;
     engine.st.journaling = false;
+    engine.read_tcx_file("cp227.tcx").unwrap_or_else(|e| panic!("fmtutil's translation file: {e}"));
     let format = engine.dump_format("pdflatex.ini");
     std::fs::write(scratch.join("pdflatex.log"), &engine.out.log).ok();
     format.unwrap_or_else(|e| panic!("the LaTeX format could not be made: {e}; see {}/pdflatex.log", scratch.display()))

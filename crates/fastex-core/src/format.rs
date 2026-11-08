@@ -19,6 +19,7 @@ pub struct Format {
     fonts: Vec<Font>,
     hyphenation: Hyphenation,
     interaction: Interaction,
+    printable: [bool; 256],
     /// The job name at the time of the dump, which pdfTeX names the format after.
     pub name: String,
 }
@@ -87,6 +88,7 @@ impl Engine {
             fonts: self.fonts.clone(),
             hyphenation: self.hyphenation.clone(),
             interaction: self.interaction,
+            printable: self.out.printable,
             name: self.job_name.clone().unwrap_or_else(|| "texput".to_string()),
         }
     }
@@ -101,6 +103,7 @@ impl Engine {
         e.fonts = format.fonts.clone();
         e.hyphenation = format.hyphenation.clone();
         e.interaction = format.interaction;
+        e.out.printable = format.printable;
         e.fix_date_and_time();
         e
     }

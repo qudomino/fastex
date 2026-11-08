@@ -19,6 +19,7 @@ struct Case {
     files: Vec<(String, Vec<u8>)>,
     interaction: String,
     first_line: Option<String>,
+    translate_file: Option<String>,
     xfail: Option<String>,
 }
 
@@ -59,6 +60,7 @@ fn load_case(category: &str, path: &Path) -> Case {
     let (main, files) = split_case(&text);
     let mut interaction = "nonstopmode".to_string();
     let mut first_line = None;
+    let mut translate_file = None;
     let mut xfail = None;
     for line in String::from_utf8_lossy(&main).lines() {
         let Some(d) = line.strip_prefix("%! ") else { break };
@@ -66,6 +68,8 @@ fn load_case(category: &str, path: &Path) -> Case {
             interaction = v.trim().to_string();
         } else if let Some(v) = d.strip_prefix("firstline ") {
             first_line = Some(v.to_string());
+        } else if let Some(v) = d.strip_prefix("translate-file ") {
+            translate_file = Some(v.trim().to_string());
         } else if let Some(v) = d.strip_prefix("xfail ") {
             xfail = Some(v.trim().to_string());
         } else {
@@ -79,6 +83,7 @@ fn load_case(category: &str, path: &Path) -> Case {
         files,
         interaction,
         first_line,
+        translate_file,
         xfail,
     }
 }
@@ -116,12 +121,10 @@ impl Case {
     }
 
     fn args(&self) -> Vec<String> {
-        vec![
-            "-ini".into(),
-            "-etex".into(),
-            format!("-interaction={}", self.interaction),
-            self.first_line.clone().unwrap_or_else(|| format!("{}.tex", self.name)),
-        ]
+        let mut args = vec!["-ini".into(), "-etex".into(), format!("-interaction={}", self.interaction)];
+        args.extend(self.translate_file.iter().map(|t| format!("-translate-file={t}")));
+        args.push(self.first_line.clone().unwrap_or_else(|| format!("{}.tex", self.name)));
+        args
     }
 
     fn cache_key(&self, pdftex_version: &str) -> String {
@@ -263,7 +266,8 @@ fn strip_term_header(term: &[u8]) -> Vec<u8> {
     loop {
         let line_end = rest.iter().position(|&b| b == b'\n').map_or(rest.len(), |i| i + 1);
         let line = String::from_utf8_lossy(&rest[..line_end]);
-        if line_end > 0 && TERM_HEADER.iter().any(|h| line.starts_with(h)) {
+        let translate_file = line.starts_with(" (") && line.trim_end().ends_with(".tcx)");
+        if line_end > 0 && (translate_file || TERM_HEADER.iter().any(|h| line.starts_with(h))) {
             rest = &rest[line_end..];
         } else {
             return rest.to_vec();

@@ -1,0 +1,10 @@
+%! translate-file cp227.tcx
+\catcode`\{=1 \catcode`\}=2 \catcode`\^=7 \catcode`\^^e9=11
+\message{\string^^e0 \string^^K \string^^I \string^^L \string^^@ \string^^9f \string^^ff \string^^7f \string^^J}
+\immediate\openout1=chars.out
+\immediate\write1{\string^^e0\string^^I\string^^L\string^^0b}
+\immediate\closeout1
+\def\caf^^e9{x^^e0}
+\show\caf^^e9
+\undefined^^e9^^K
+\end
