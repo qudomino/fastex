@@ -129,6 +129,9 @@ impl BoxNode {
     }
 
     pub fn rehash(&mut self) {
+        if cfg!(feature = "no-journal") {
+            return;
+        }
         let mut s = Stream::new(Domain::Box);
         s.push(self.kind as u64);
         for x in [self.width, self.height, self.depth, self.shift] {
@@ -273,6 +276,9 @@ impl Node {
 }
 
 pub fn list_hash(list: &[Node]) -> H128 {
+    if cfg!(feature = "no-journal") {
+        return H128::default();
+    }
     let mut s = Stream::new(Domain::Node);
     for n in list {
         node_hash(n, &mut s);
