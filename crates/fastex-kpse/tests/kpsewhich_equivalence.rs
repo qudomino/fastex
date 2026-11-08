@@ -364,6 +364,7 @@ impl Setup {
             Format::Type1 => "pfb",
             Format::Enc => "enc",
             Format::Map => "map",
+            Format::Web2c => "tcx",
         };
         self.sentinels
             .join(format!("fastex-kpse-sentinel.{ext}"))
@@ -547,7 +548,7 @@ fn lookups_match_kpsewhich() {
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path().canonicalize().unwrap();
     let sentinels = root.join("sentinels");
-    for ext in ["tex", "tfm", "vf", "pfb", "enc", "map"] {
+    for ext in ["tex", "tfm", "vf", "pfb", "enc", "map", "tcx"] {
         write(
             &sentinels.join(format!("fastex-kpse-sentinel.{ext}")),
             "sentinel",
