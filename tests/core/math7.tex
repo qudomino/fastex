@@ -1,0 +1,28 @@
+\input plain
+\tracingonline=1 \showboxdepth=100 \showboxbreadth=1000
+\def\t#1{\setbox1=\hbox{#1}\showbox1}
+\setbox1=\vbox{\hsize=150pt Some $$a+b\over c \showlists$$\par}
+\t{\showboxdepth=1 \showboxbreadth=3 $x^{a^{b^c}}_{\left(y\right)}\sqrt{z} a b c d e \showlists$}
+\t{\showboxdepth=2 $\mathchoice{a}{b}{c}{d} {a\over b}^{c\atop d} \hat{x}^2 \showlists$}
+\t{\showboxdepth=0 $x^2 \showlists$}
+\t{$\fam=-1 x \fam=16 y \fam=0 z \fam=1 1 \fam2 A \showthe\fam$}
+\t{$\scriptstyle a\nonscript\kern3pt b\nonscript\mkern6mu c\nonscript\hskip 2pt d\nonscript\penalty5 e$}
+\t{$a\mskip 1mu plus 1fil minus 2fill b\mskip -3mu c\mkern-2mu d$ $\scriptscriptstyle a\mskip 18mu b$}
+\t{$x\showthe\lastnodetype\hskip 3pt\showthe\lastnodetype\unskip\showthe\lastnodetype \mathchoice{}{}{}{}\showthe\lastnodetype$}
+\t{\binoppenalty=10000 \relpenalty=-5 $a+b=c\penalty7+d==e=\mathrel{}f$}
+\t{\binoppenalty=3 $a+\mathbin{}\mathbin{}=+$}
+\setbox1=\vbox{\hsize=120pt \tolerance=10000 \mathsurround=2pt Text with $a+b+c+d+e+f$ and formulas $x=y=z=w$
+that break across lines $\alpha+\beta=\gamma\delta\epsilon$ maybe \par}
+\showbox1
+\setbox1=\vbox{\hsize=150pt Empty $$ $$ and glue $$\hskip 10pt x\eqno(1)$$ adjust
+$$x\vadjust{\kern1pt}\vadjust pre{\kern2pt}\mark{M}\insert100{\hbox{I}}y$$ end\par}
+\showbox1
+\setbox1=\vbox{\hsize=150pt \displaywidowpenalty=77 \widowpenalty=33 \clubpenalty=11
+One two three four five six seven eight nine ten eleven twelve thirteen fourteen
+$$x$$ fifteen sixteen\par}
+\showbox1
+\setbox1=\vbox{\predisplaypenalty=-3 \postdisplaypenalty=-4 \abovedisplayskip=1pt \belowdisplayskip=2pt
+\abovedisplayshortskip=3pt \belowdisplayshortskip=4pt x $$a$$ \noindent$$\displaywidth=50pt \displayindent=10pt b\eqno c$$\par}
+\showbox1
+\t{\tracingcommands=2 $x^2\over y$}
+\end

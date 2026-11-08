@@ -1,0 +1,453 @@
+(./math5.tex (/usr/local/texlive/2025/texmf-dist/tex/plain/base/plain.tex
+Preloading the plain format: codes, registers, parameters, fonts, more fonts,
+macros, math definitions, output routines, hyphenation
+(/usr/local/texlive/2025/texmf-dist/tex/generic/hyphen/hyphen.tex))
+> 16383.99998pt.
+l.4 ...t to left text $$x=y\showthe\predisplaysize
+                                                  \showthe\predisplaydirecti...
+
+> -1.
+l.4 ...\predisplaysize\showthe\predisplaydirection
+                                                  \eqno(1)$$
+> 100.63907pt.
+l.5 ...t\endR\ then left $$\showthe\predisplaysize
+                                                  \showthe\predisplaydirecti...
+
+> 0.
+l.5 ...\predisplaysize\showthe\predisplaydirection
+                                                   a\leqno(2)$$
+> 112.8613pt.
+l.6 ... right\endR\ back $$\showthe\predisplaysize
+                                                   b$$
+> -164.99994pt.
+l.7 ...a\beginL b\endL c $$\showthe\predisplaysize
+                                                   c$$ d\endR\par}
+> \box1=
+\vbox(181.94444+0.0)x200.0
+.\hbox(6.94444+1.94444)x200.0, glue set 108.58319fil
+..\hbox(0.0+0.0)x20.0
+..\beginR
+..\tenrm r
+..\tenrm i
+..\tenrm g
+..\tenrm h
+..\kern-0.27779
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm t
+..\tenrm o
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm l
+..\tenrm e
+..\tenrm f
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm t
+..\tenrm e
+..\tenrm x
+..\tenrm t
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\endR
+..\glue(\rightskip) 0.0
+.\penalty 10000
+.\glue(\abovedisplayskip) 12.0 plus 3.0 minus 9.0
+.\glue(\baselineskip) 2.55556
+.\hbox(7.5+2.5)x200.0, glue set 108.58319fil
+..\beginM
+..\kern0.0
+..\hbox(7.5+2.5)x12.77782, display
+...\tenrm (
+...\tenrm 1
+...\tenrm )
+..\kern75.06714
+..\hbox(4.30554+1.94444)x24.31009, display
+...\teni x
+...\glue(\thickmuskip) 2.77771 plus 2.77771
+...\tenrm =
+...\glue(\thickmuskip) 2.77771 plus 2.77771
+...\teni y
+...\kern0.35878
+..\kern87.84496
+..\endM
+.\penalty 0
+.\glue(\belowdisplayskip) 12.0 plus 3.0 minus 9.0
+.\glue(\baselineskip) 2.55556
+.\hbox(6.94444+1.94444)x200.0, glue set 119.36096fil
+..\beginR
+..\tenrm s
+..\tenrm t
+..\tenrm i
+..\tenrm l
+..\tenrm l
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm r
+..\tenrm i
+..\tenrm g
+..\tenrm h
+..\kern-0.27779
+..\tenrm t
+..\endR
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm t
+..\tenrm h
+..\tenrm e
+..\tenrm n
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm l
+..\tenrm e
+..\tenrm f
+..\tenrm t
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\penalty 10000
+.\glue(\abovedisplayskip) 12.0 plus 3.0 minus 9.0
+.\glue(\baselineskip) 2.55556
+.\hbox(7.5+2.5)x102.64294
+..\hbox(7.5+2.5)x12.77782, display
+...\tenrm (
+...\tenrm 2
+...\tenrm )
+..\kern84.57924
+..\hbox(4.30554+0.0)x5.28589, display
+...\teni a
+.\penalty 0
+.\glue(\belowdisplayskip) 12.0 plus 3.0 minus 9.0
+.\glue(\baselineskip) 2.55556
+.\hbox(6.94444+1.94444)x200.0, glue set 107.13873fil
+..\beginL
+..\tenrm l
+..\tenrm e
+..\tenrm f
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\beginR
+..\tenrm n
+..\tenrm e
+..\tenrm s
+..\tenrm t
+..\tenrm e
+..\tenrm d
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm r
+..\tenrm i
+..\tenrm g
+..\tenrm h
+..\kern-0.27779
+..\tenrm t
+..\endR
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm b
+..\tenrm a
+..\tenrm c
+..\kern-0.27779
+..\tenrm k
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\endL
+..\glue(\rightskip) 0.0
+.\penalty 10000
+.\glue(\abovedisplayskip) 12.0 plus 3.0 minus 9.0
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+0.0)x200.0, glue set 107.13873fil
+..\beginM
+..\kern97.85417
+..\hbox(6.94444+0.0)x4.29166, display
+...\teni b
+..\kern97.85417
+..\endM
+.\penalty 0
+.\glue(\belowdisplayskip) 12.0 plus 3.0 minus 9.0
+.\glue(\baselineskip) 5.05556
+.\hbox(6.94444+0.0)x200.0, glue set 184.99997fil
+..\beginL
+..\beginR
+..\tenrm a
+..\beginL
+..\tenrm b
+..\endL
+..\tenrm c
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\endR
+..\endL
+..\glue(\rightskip) 0.0
+.\penalty 10000
+.\glue(\abovedisplayshortskip) 0.0 plus 3.0
+.\glue(\baselineskip) 7.69446
+.\hbox(4.30554+0.0)x200.0, glue set 184.99997fil
+..\beginM
+..\kern97.83621
+..\hbox(4.30554+0.0)x4.32756, display
+...\teni c
+..\kern97.83623
+..\endM
+.\penalty 0
+.\glue(\belowdisplayshortskip) 7.0 plus 3.0 minus 4.0
+.\glue(\baselineskip) 5.05556
+.\hbox(6.94444+0.0)x200.0, glue set 194.44443fil
+..\beginL
+..\beginR
+..\tenrm d
+..\endR
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\endL
+..\glue(\rightskip) 0.0
+
+! OK.
+l.8 \showbox1
+             
+> 16383.99998pt.
+l.9 ... words \endL more $$\showthe\predisplaysize
+                                                  \showthe\predisplaydirecti...
+
+> -1.
+l.9 ...\predisplaysize\showthe\predisplaydirection
+                                                  $$ \endR\par}
+> \box1=
+\vbox(54.94444+0.0)x200.0
+.\hbox(6.94444+0.0)x200.0, glue set 50.2776fil
+..\hbox(0.0+0.0)x20.0
+..\beginR
+..\tenrm s
+..\tenrm o
+..\tenrm m
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm w
+..\kern-0.27779
+..\tenrm o
+..\tenrm r
+..\tenrm d
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\beginL
+..\tenrm i
+..\tenrm n
+..\tenrm n
+..\tenrm e
+..\tenrm r
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm w
+..\kern-0.27779
+..\tenrm o
+..\tenrm r
+..\tenrm d
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\endL
+..\tenrm m
+..\tenrm o
+..\tenrm r
+..\tenrm e
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\endR
+..\glue(\rightskip) 0.0
+.\penalty 10000
+.\glue(\abovedisplayskip) 12.0 plus 3.0 minus 9.0
+.\glue(\baselineskip) 12.0
+.\hbox(0.0+0.0)x200.0, glue set 50.2776fil
+..\beginM
+..\kern100.0
+..\hbox(0.0+0.0)x0.0, display
+..\kern100.0
+..\endM
+.\penalty 0
+.\glue(\belowdisplayskip) 12.0 plus 3.0 minus 9.0
+.\glue(\baselineskip) 12.0
+.\hbox(0.0+0.0)x200.0, glue set 200.0fil
+..\beginR
+..\endR
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+
+! OK.
+l.10 \showbox1
+              
+> -150.99992pt.
+l.12 the display arrives $$\showthe\predisplaysize
+                                                  \showthe\predisplaydirecti...
+
+> -1.
+l.12 ...predisplaysize\showthe\predisplaydirection
+                                                   z\eqno(3)$$ \endR\par}
+> \box1=
+\vbox(61.94444+0.0)x200.0
+.\hbox(6.94444+1.94444)x200.0, glue set 0.91666
+..\hbox(0.0+0.0)x20.0
+..\beginR
+..\tenrm a
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm l
+..\tenrm o
+..\tenrm n
+..\tenrm g
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm r
+..\tenrm i
+..\tenrm g
+..\tenrm h
+..\kern-0.27779
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm t
+..\tenrm o
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm l
+..\tenrm e
+..\tenrm f
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm p
+..\tenrm a
+..\tenrm r
+..\tenrm a
+..\tenrm g
+..\tenrm r
+..\tenrm a
+..\tenrm p
+..\tenrm h
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm t
+..\tenrm h
+..\tenrm a
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm i
+..\tenrm s
+..\endR
+..\glue(\rightskip) 0.0 plus 10.0
+.\penalty 150
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x200.0, glue set 0.66805
+..\beginR
+..\tenrm b
+..\tenrm r
+..\tenrm o
+..\tenrm k
+..\kern-0.27779
+..\tenrm e
+..\tenrm n
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm i
+..\tenrm n
+..\kern-0.27779
+..\tenrm t
+..\tenrm o
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm s
+..\tenrm e
+..\tenrm v
+..\kern-0.27779
+..\tenrm e
+..\tenrm r
+..\tenrm a
+..\tenrm l
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm l
+..\tenrm i
+..\tenrm n
+..\tenrm e
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm b
+..\kern0.27779
+..\tenrm e
+..\tenrm f
+..\tenrm o
+..\tenrm r
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm t
+..\tenrm h
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm d
+..\tenrm i
+..\tenrm s
+..\tenrm p
+..\tenrm l
+..\tenrm a
+..\kern-0.27779
+..\tenrm y
+..\endR
+..\glue(\rightskip) 0.0 plus 10.0
+.\penalty 50
+.\glue(\baselineskip) 3.37697
+.\hbox(6.67859+0.0)x200.0, glue set 170.99995fil
+..\beginR
+..\tenrm a
+..\tenrm r
+..\tenrm r
+..\tenrm i
+..\tenrm v
+..\kern-0.27779
+..\tenrm e
+..\tenrm s
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\endR
+..\glue(\rightskip) 0.0 plus 10.0
+.\penalty 10000
+.\glue(\abovedisplayshortskip) 0.0 plus 3.0
+.\glue(\baselineskip) 4.5
+.\hbox(7.5+2.5)x200.0, glue set 170.99995fil
+..\beginM
+..\kern0.0
+..\hbox(7.5+2.5)x12.77782, display
+...\tenrm (
+...\tenrm 3
+...\tenrm )
+..\kern84.67703
+..\hbox(4.30554+0.0)x5.0903, display
+...\teni z
+...\kern0.4398
+..\glue(\rightskip) 97.45485 plus -10.0
+..\endM
+..\glue(\rightskip) 0.0 plus 10.0
+.\penalty 0
+.\glue(\belowdisplayshortskip) 7.0 plus 3.0 minus 4.0
+.\glue(\baselineskip) 9.5
+.\hbox(0.0+0.0)x200.0, glue set 200.0fil
+..\beginR
+..\endR
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0 plus 10.0
+
+! OK.
+l.13 \showbox1
+              
+> 16383.99998pt.
+l.15 ...xt\TeXXeTstate=0 $$\showthe\predisplaysize
+                                                  $$\par}
+> \box1=
+\vbox(42.15079+0.0)x200.0
+.\hbox(6.15079+0.0)x200.0, glue set 162.49995fil
+..\hbox(0.0+0.0)x20.0
+..\beginL
+..\tenrm t
+..\tenrm e
+..\tenrm x
+..\tenrm t
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\penalty 10000
+.\glue(\abovedisplayskip) 12.0 plus 3.0 minus 9.0
+.\glue(\baselineskip) 12.0
+.\hbox(0.0+0.0)x0.0, shifted 100.0, display
+.\penalty 0
+.\glue(\belowdisplayskip) 12.0 plus 3.0 minus 9.0
+
+! OK.
+l.16 \showbox1
+              
+ )
+(see the transcript file for additional information)
+No pages of output.
+Transcript written on math5.log.

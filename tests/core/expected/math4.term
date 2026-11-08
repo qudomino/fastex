@@ -1,0 +1,832 @@
+(./math4.tex (/usr/local/texlive/2025/texmf-dist/tex/plain/base/plain.tex
+Preloading the plain format: codes, registers, parameters, fonts, more fonts,
+macros, math definitions, output routines, hyphenation
+(/usr/local/texlive/2025/texmf-dist/tex/generic/hyphen/hyphen.tex))
+! Missing $ inserted.
+<inserted text> 
+                $
+<to be read again> 
+                   ^
+<argument> x^
+             2 and \mathaccent "7016 x and \vcenter {} and \mathchar "141
+\t #1->\setbox 1=\hbox {#1
+                          }\showbox 1
+l.4 ...nt"7016 x and \vcenter{} and \mathchar"141}
+                                                  
+! Extra }, or forgotten $.
+<recently read> }
+                 
+\t #1->\setbox 1=\hbox {#1}
+                           \showbox 1
+l.4 ...nt"7016 x and \vcenter{} and \mathchar"141}
+                                                  
+> \box1=void
+
+! OK.
+l.4 ...nt"7016 x and \vcenter{} and \mathchar"141}
+                                                  
+! Limit controls must follow a math operator.
+<argument> $x\limits 
+                     \sum \limits \nolimits \displaylimits _1$
+\t #1->\setbox 1=\hbox {#1
+                          }\showbox 1
+l.5 ...mits \sum\limits\nolimits\displaylimits_1$}
+                                                  
+> \box1=
+\hbox(7.50006+3.00005)x22.42361
+.\mathon
+.\teni x
+.\glue(\thinmuskip) 1.66663
+.\hbox(0.0+10.00012)x10.55559, shifted -7.50006
+..\tenex P
+.\hbox(4.51111+0.0)x4.48613, shifted 3.00005
+..\sevenrm 1
+.\mathoff
+
+! OK.
+l.5 ...mits \sum\limits\nolimits\displaylimits_1$}
+                                                  
+! Ambiguous; you need another { and }.
+<argument> $a\over b\over 
+                          c$ $a\over b\atopwithdelims () c$ $a\above 1pt b\a...
+
+\t #1->\setbox 1=\hbox {#1
+                          }\showbox 1
+l.6 ...ithdelims() c$ $a\above 1pt b\above 2pt c$}
+                                                  
+! Ambiguous; you need another { and }.
+<argument> ...\over c$ $a\over b\atopwithdelims ()
+                                                   c$ $a\above 1pt b\above 2...
+
+\t #1->\setbox 1=\hbox {#1
+                          }\showbox 1
+l.6 ...ithdelims() c$ $a\above 1pt b\above 2pt c$}
+                                                  
+! Ambiguous; you need another { and }.
+<argument> ...lims () c$ $a\above 1pt b\above 2pt 
+                                                  c$
+\t #1->\setbox 1=\hbox {#1
+                          }\showbox 1
+l.6 ...ithdelims() c$ $a\above 1pt b\above 2pt c$}
+                                                  
+> \box1=
+\hbox(7.01389+3.8611)x35.13786
+.\mathon
+.\hbox(6.9512+3.44841)x9.4904
+..\hbox(0.0+0.0)x1.2, shifted -2.5
+..\vbox(6.9512+3.44841)x7.09041
+...\hbox(3.01389+0.0)x7.09041, glue set 1.37639fil
+....\glue 0.0 plus 1.0fil minus 1.0fil
+....\seveni a
+....\glue 0.0 plus 1.0fil minus 1.0fil
+...\kern1.23732
+...\rule(0.39998+0.0)x*
+...\kern0.88731
+...\hbox(4.8611+0.0)x7.09041
+....\seveni b
+....\seveni c
+..\hbox(0.0+0.0)x1.2, shifted -2.5
+.\mathoff
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\mathon
+.\hbox(6.9512+3.44841)x9.4904
+..\hbox(0.0+0.0)x1.2, shifted -2.5
+..\vbox(6.9512+3.44841)x7.09041
+...\hbox(3.01389+0.0)x7.09041, glue set 1.37639fil
+....\glue 0.0 plus 1.0fil minus 1.0fil
+....\seveni a
+....\glue 0.0 plus 1.0fil minus 1.0fil
+...\kern1.23732
+...\rule(0.39998+0.0)x*
+...\kern0.88731
+...\hbox(4.8611+0.0)x7.09041
+....\seveni b
+....\seveni c
+..\hbox(0.0+0.0)x1.2, shifted -2.5
+.\mathoff
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\mathon
+.\hbox(7.01389+3.8611)x9.4904
+..\hbox(0.0+0.0)x1.2, shifted -2.5
+..\vbox(7.01389+3.8611)x7.09041
+...\hbox(3.01389+0.0)x7.09041, glue set 1.37639fil
+....\glue 0.0 plus 1.0fil minus 1.0fil
+....\seveni a
+....\glue 0.0 plus 1.0fil minus 1.0fil
+...\kern1.0
+...\rule(1.0+0.0)x*
+...\kern1.0
+...\hbox(4.8611+0.0)x7.09041
+....\seveni b
+....\seveni c
+..\hbox(0.0+0.0)x1.2, shifted -2.5
+.\mathoff
+
+! OK.
+l.6 ...ithdelims() c$ $a\above 1pt b\above 2pt c$}
+                                                  
+! Double superscript.
+<argument> $x^1^
+                2 y_1_2 z^1_2^3$
+\t #1->\setbox 1=\hbox {#1
+                          }\showbox 1
+l.7 \t{$x^1^2 y_1_2 z^1_2^3$}
+                             
+! Double subscript.
+<argument> $x^1^2 y_1_
+                      2 z^1_2^3$
+\t #1->\setbox 1=\hbox {#1
+                          }\showbox 1
+l.7 \t{$x^1^2 y_1_2 z^1_2^3$}
+                             
+! Double superscript.
+<argument> $x^1^2 y_1_2 z^1_2^
+                              3$
+\t #1->\setbox 1=\hbox {#1
+                          }\showbox 1
+l.7 \t{$x^1^2 y_1_2 z^1_2^3$}
+                             
+> \box1=
+\hbox(8.14003+2.4821)x42.62517
+.\mathon
+.\teni x
+.\hbox(4.51111+0.0)x4.48613, shifted -3.62892
+..\sevenrm 1
+.\hbox(4.51111+0.0)x4.48613, shifted -3.62892
+..\sevenrm 2
+.\teni y
+.\hbox(4.51111+0.0)x4.48613, shifted 1.49998
+..\sevenrm 1
+.\hbox(4.51111+0.0)x4.48613, shifted 1.49998
+..\sevenrm 2
+.\teni z
+.\vbox(10.62213+0.0)x4.92593, shifted 2.4821
+..\hbox(4.51111+0.0)x4.48613, shifted 0.4398
+...\sevenrm 1
+..\kern1.59991
+..\hbox(4.51111+0.0)x4.48613
+...\sevenrm 2
+.\hbox(4.51111+0.0)x4.48613, shifted -3.62892
+..\sevenrm 3
+.\mathoff
+
+! OK.
+l.7 \t{$x^1^2 y_1_2 z^1_2^3$}
+                             
+! Missing { inserted.
+<to be read again> 
+                   }
+\t #1->\setbox 1=\hbox {#1}
+                           \showbox 1
+l.8 \t{$x^}
+            y$ $x^$}
+> \box1=
+\hbox(8.14003+2.4821)x42.62517
+.\mathon
+.\teni x
+.\hbox(4.51111+0.0)x4.48613, shifted -3.62892
+..\sevenrm 1
+.\hbox(4.51111+0.0)x4.48613, shifted -3.62892
+..\sevenrm 2
+.\teni y
+.\hbox(4.51111+0.0)x4.48613, shifted 1.49998
+..\sevenrm 1
+.\hbox(4.51111+0.0)x4.48613, shifted 1.49998
+..\sevenrm 2
+.\teni z
+.\vbox(10.62213+0.0)x4.92593, shifted 2.4821
+..\hbox(4.51111+0.0)x4.48613, shifted 0.4398
+...\sevenrm 1
+..\kern1.59991
+..\hbox(4.51111+0.0)x4.48613
+...\sevenrm 2
+.\hbox(4.51111+0.0)x4.48613, shifted -3.62892
+..\sevenrm 3
+.\mathoff
+
+! OK.
+l.8 \t{$x^} 
+            y$ $x^$}
+! Missing { inserted.
+<to be read again> 
+                   $
+l.8 \t{$x^} y$ $x^$
+                   }
+! Missing } inserted.
+<inserted text> 
+                }
+<to be read again> 
+                   $
+l.8 \t{$x^} y$ $x^$
+                   }
+! Extra \right.
+<argument> $x\right )
+                      y\middle |$
+\t #1->\setbox 1=\hbox {#1
+                          }\showbox 1
+l.9 \t{$x\right) y\middle|$}
+                            
+! Extra \middle.
+<argument> $x\right ) y\middle |
+                                $
+\t #1->\setbox 1=\hbox {#1
+                          }\showbox 1
+l.9 \t{$x\right) y\middle|$}
+                            
+> \box1=
+\hbox(4.30554+1.94444)x10.97687
+.\mathon
+.\teni x
+.\teni y
+.\kern0.35878
+.\mathoff
+
+! OK.
+l.9 \t{$x\right) y\middle|$}
+                            
+! Missing \right. inserted.
+<inserted text> 
+                \right .
+<to be read again> 
+                   $
+<argument> $\left ( x$
+                       $\left x\right )$ $\left (x\middle a\right )$
+\t #1->\setbox 1=\hbox {#1
+                          }\showbox 1
+l.10 ...\left x\right)$ $\left(x\middle a\right)$}
+                                                  
+! Missing delimiter (. inserted).
+<to be read again> 
+                   x
+<argument> $\left ( x$ $\left x
+                               \right )$ $\left (x\middle a\right )$
+\t #1->\setbox 1=\hbox {#1
+                          }\showbox 1
+l.10 ...\left x\right)$ $\left(x\middle a\right)$}
+                                                  
+! Missing delimiter (. inserted).
+<to be read again> 
+                   a
+<argument> ...$\left x\right )$ $\left (x\middle a
+                                                  \right )$
+\t #1->\setbox 1=\hbox {#1
+                          }\showbox 1
+l.10 ...\left x\right)$ $\left(x\middle a\right)$}
+                                                  
+> \box1=
+\hbox(7.5+2.5)x48.25395
+.\mathon
+.\hbox(7.5+2.5)x10.80417
+..\hbox(7.5+2.5)x3.8889
+...\tenrm (
+..\teni x
+..\hbox(0.0+0.0)x1.2, shifted -2.5
+.\mathoff
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\mathon
+.\hbox(7.5+2.5)x10.80417
+..\hbox(0.0+0.0)x1.2, shifted -2.5
+..\teni x
+..\hbox(7.5+2.5)x3.8889
+...\tenrm )
+.\mathoff
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\mathon
+.\hbox(7.5+2.5)x19.97896
+..\hbox(7.5+2.5)x3.8889
+...\tenrm (
+..\teni x
+..\hbox(0.0+0.0)x1.2, shifted -2.5
+..\teni a
+..\hbox(7.5+2.5)x3.8889
+...\tenrm )
+.\mathoff
+
+! OK.
+l.10 ...\left x\right)$ $\left(x\middle a\right)$}
+                                                  
+! Please use \mathaccent for accents in math mode.
+<recently read> \accent 
+                        
+<argument> $\accent 
+                    "7F x$
+\t #1->\setbox 1=\hbox {#1
+                          }\showbox 1
+l.11 \t{$\accent"7F x$}
+                       
+> \box1=
+\hbox(6.67859+0.0)x5.71527
+.\mathon
+.\vbox(6.67859+0.0)x5.71527
+..\hbox(6.67859+0.0)x0.0, shifted 0.63542
+...\tenrm ^^?
+..\kern-4.30554
+..\hbox(4.30554+0.0)x5.71527
+...\teni x
+.\mathoff
+
+! OK.
+l.11 \t{$\accent"7F x$}
+                       
+! \textfont 15 is undefined (character ^^?).
+<recently read> $
+                 
+\t #1->\setbox 1=\hbox {#1
+                          }\showbox 1
+l.12 \t{$\fam5 x {\fam3 y}$ $\mathchar"0F7F$}
+                                             
+> \box1=
+\hbox(4.30554+6.00006)x15.96764
+.\mathon
+.\tensl x
+.\kern0.68982
+.\tenex y
+.\mathoff
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\mathon
+.\mathoff
+
+! OK.
+l.12 \t{$\fam5 x {\fam3 y}$ $\mathchar"0F7F$}
+                                             
+! \textfont 15 is undefined (character ^^?).
+<recently read> $
+                 
+l.13 ...ostchars=2 $\mathchar"017F \mathchar"7F7F$
+                                                  \par}
+! Math formula deleted: Insufficient symbol fonts.
+<argument> $x$
+              
+\t #1->\setbox 1=\hbox {#1
+                          }\showbox 1
+l.14 \begingroup \textfont2=\nullfont \t{$x$}
+                                             \endgroup
+> \box1=
+\hbox(0.0+0.0)x0.0
+.\mathon
+.\mathoff
+
+! OK.
+<to be read again> 
+                   \endgroup 
+l.14 ...roup \textfont2=\nullfont \t{$x$}\endgroup
+                                                  
+! Math formula deleted: Insufficient extension fonts.
+<argument> $x$
+              
+\t #1->\setbox 1=\hbox {#1
+                          }\showbox 1
+l.15 \begingroup \scriptscriptfont3=\tenrm \t{$x$}
+                                                  \endgroup
+> \box1=
+\hbox(0.0+0.0)x0.0
+.\mathon
+.\mathoff
+
+! OK.
+<to be read again> 
+                   \endgroup 
+l.15 ...\scriptscriptfont3=\tenrm \t{$x$}\endgroup
+                                                  
+! You can't use `\eqno' in math mode.
+<argument> $a\eqno 
+                   b$
+\t #1->\setbox 1=\hbox {#1
+                          }\showbox 1
+l.16 \t{$a\eqno b$}
+                   
+> \box1=
+\hbox(6.94444+0.0)x9.57755
+.\mathon
+.\teni a
+.\teni b
+.\mathoff
+
+! OK.
+l.16 \t{$a\eqno b$}
+                   
+! Extra }, or forgotten $.
+\t #1->\setbox 1=\hbox {#1}
+                           \showbox 1
+l.17 \t{$x}
+           $}
+> \box1=
+\hbox(6.94444+0.0)x9.57755
+.\mathon
+.\teni a
+.\teni b
+.\mathoff
+
+! OK.
+<to be read again> 
+                   $
+l.17 \t{$x}$
+            }
+! Bad mathchar (32768).
+<argument> $\mathchar "8000 
+                            \delimiter "8000000$
+\t #1->\setbox 1=\hbox {#1
+                          }\showbox 1
+l.18 \t{$\mathchar"8000 \delimiter"8000000$}
+                                            
+! Bad delimiter code (134217728).
+<to be read again> 
+                   $
+\t #1->\setbox 1=\hbox {#1
+                          }\showbox 1
+l.18 \t{$\mathchar"8000 \delimiter"8000000$}
+                                            
+> \box1=
+\hbox(6.83331+0.0)x12.50003
+.\mathon
+.\tenrm ^^@
+.\tenrm ^^@
+.\mathoff
+
+! OK.
+l.18 \t{$\mathchar"8000 \delimiter"8000000$}
+                                            
+> \box1=
+\hbox(9.58887+4.29993)x21.0011
+.\mathon
+.\teni Q
+.\vbox(12.5277+1.3611)x13.09555, shifted 2.93883
+..\hbox(4.78334+1.3611)x6.79778
+...\seveni Q
+..\kern1.59991
+..\hbox(4.78334+1.3611)x13.09555
+...\seveni Q
+...\seveni Q
+.\mathoff
+
+! OK.
+l.20 \t{$Q^Q_{QQ}$}
+                   
+
+### math left group (level 5) entered at line 21 (\middle)
+### math shift group (level 4) entered at line 21 ($)
+### hbox group (level 3) entered at line 21 (\setbox1=\hbox{)
+### math shift group (level 2) entered at line 4 ($)
+### hbox group (level 1) entered at line 4 (\setbox1=\hbox{)
+### bottom level
+
+! OK.
+<argument> $\left (a\middle | b\showgroups 
+                                           \right )$ $x^{\mathchoice {}{\sho...
+
+\t #1->\setbox 1=\hbox {#1
+                          }\showbox 1
+l.21 ...ht)$ $x^{\mathchoice{}{\showgroups}{}{}}$}
+                                                  
+
+### math choice group (level 6) entered at line 21 (\mathchoice{}{)
+### math group (level 5) entered at line 21 ({)
+### math shift group (level 4) entered at line 21 ($)
+### hbox group (level 3) entered at line 21 (\setbox1=\hbox{)
+### math shift group (level 2) entered at line 4 ($)
+### hbox group (level 1) entered at line 4 (\setbox1=\hbox{)
+### bottom level
+
+! OK.
+<argument> ...t )$ $x^{\mathchoice {}{\showgroups 
+                                                  }{}{}}$
+\t #1->\setbox 1=\hbox {#1
+                          }\showbox 1
+l.21 ...ht)$ $x^{\mathchoice{}{\showgroups}{}{}}$}
+                                                  
+> \box1=
+\hbox(7.5+2.5)x29.68173
+.\mathon
+.\hbox(7.5+2.5)x20.13313
+..\hbox(7.5+2.5)x3.8889
+...\tenrm (
+..\teni a
+..\hbox(7.5+2.5)x2.77779
+...\tensy j
+..\teni b
+..\hbox(7.5+2.5)x3.8889
+...\tenrm )
+.\mathoff
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\mathon
+.\teni x
+.\hbox(0.0+0.0)x0.5, shifted -3.62892
+.\mathoff
+
+! OK.
+l.21 ...ht)$ $x^{\mathchoice{}{\showgroups}{}{}}$}
+                                                  
+> \box1=
+\hbox(8.50006+3.50006)x23.56525
+.\mathon
+.\hbox(8.50006+3.50006)x23.56525
+..\hbox(0.39998+11.60013)x4.58336, shifted -8.10007
+...\tenex ^^@
+..\hbox(6.9512+3.44841)x6.73764
+...\hbox(0.0+0.0)x1.2, shifted -2.5
+...\vbox(6.9512+3.44841)x4.33765
+....\hbox(3.01389+0.0)x4.33765
+.....\seveni a
+....\kern1.23732
+....\rule(0.39998+0.0)x*
+....\kern0.88731
+....\hbox(4.8611+0.0)x4.33765, glue set 0.41049fil
+.....\glue 0.0 plus 1.0fil minus 1.0fil
+.....\seveni b
+.....\glue 0.0 plus 1.0fil minus 1.0fil
+...\hbox(0.0+0.0)x1.2, shifted -2.5
+..\vbox(0.0+12.00012)x3.33333, shifted -8.50006
+...\hbox(0.0+6.00006)x3.33333
+....\tenex ^^L
+...\hbox(0.0+6.00006)x3.33333
+....\tenex ^^L
+..\teni c
+..\hbox(0.39998+11.60013)x4.58336, shifted -8.10007
+...\tenex ^^A
+.\mathoff
+
+! OK.
+l.22 \t{$\left(a\over b\middle| c\right)$}
+                                          
+! Display math should end with $$.
+<to be read again> 
+                    
+l.23 \setbox1=\vbox{$$x$ 
+                         y\par}
+> \box1=
+\vbox(31.0+1.94444)x469.75499
+.\hbox(0.0+0.0)x469.75499, glue set 449.75499fil
+..\hbox(0.0+0.0)x20.0
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\penalty 10000
+.\glue(\abovedisplayshortskip) 0.0 plus 3.0
+.\glue(\baselineskip) 7.69446
+.\hbox(4.30554+0.0)x5.71527, shifted 232.01987, display
+..\teni x
+.\penalty 0
+.\glue(\belowdisplayshortskip) 7.0 plus 3.0 minus 4.0
+.\glue(\baselineskip) 7.69446
+.\hbox(4.30554+1.94444)x469.75499, glue set 464.47719fil
+..\tenrm y
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+
+! OK.
+l.24 \showbox1
+              
+! Display math should end with $$.
+<to be read again> 
+                    
+l.25 \setbox1=\vbox{$$x\eqno y$ 
+                                z\par}
+> \box1=
+\vbox(31.0+0.0)x469.75499
+.\hbox(0.0+0.0)x469.75499, glue set 449.75499fil
+..\hbox(0.0+0.0)x20.0
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\penalty 10000
+.\glue(\abovedisplayshortskip) 0.0 plus 3.0
+.\glue(\baselineskip) 7.69446
+.\hbox(4.30554+1.94444)x237.73512, shifted 232.01987
+..\hbox(4.30554+0.0)x5.71527, display
+...\teni x
+..\kern226.75826
+..\hbox(4.30554+1.94444)x5.2616, display
+...\teni y
+...\kern0.35878
+.\penalty 0
+.\glue(\belowdisplayshortskip) 7.0 plus 3.0 minus 4.0
+.\glue(\baselineskip) 5.75002
+.\hbox(4.30554+0.0)x469.75499, glue set 465.31055fil
+..\tenrm z
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+
+! OK.
+l.26 \showbox1
+              
+! Missing $ inserted.
+<inserted text> 
+                $
+<to be read again> 
+                   \par 
+l.27 \setbox1=\vbox{$$x\par
+                            y$$\par}
+! Display math should end with $$.
+<to be read again> 
+                   \par 
+l.27 \setbox1=\vbox{$$x\par
+                            y$$\par}
+! Missing $ inserted.
+<inserted text> 
+                $
+<to be read again> 
+                   \par 
+l.27 \setbox1=\vbox{$$x\par y$$\par
+                                   }
+! Display math should end with $$.
+<to be read again> 
+                   \par 
+l.27 \setbox1=\vbox{$$x\par y$$\par
+                                   }
+> \box1=
+\vbox(50.0+0.0)x469.75499
+.\hbox(0.0+0.0)x469.75499, glue set 449.75499fil
+..\hbox(0.0+0.0)x20.0
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\penalty 10000
+.\glue(\abovedisplayshortskip) 0.0 plus 3.0
+.\glue(\baselineskip) 7.69446
+.\hbox(4.30554+0.0)x5.71527, shifted 232.01987, display
+..\teni x
+.\penalty 0
+.\glue(\belowdisplayshortskip) 7.0 plus 3.0 minus 4.0
+.\glue(\parskip) 0.0 plus 1.0
+.\glue(\baselineskip) 7.69446
+.\hbox(4.30554+1.94444)x469.75499, glue set 444.47719fil
+..\hbox(0.0+0.0)x20.0
+..\tenrm y
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\penalty 10000
+.\glue(\abovedisplayshortskip) 0.0 plus 3.0
+.\glue(\baselineskip) 10.05556
+.\hbox(0.0+0.0)x0.0, shifted 234.8775, display
+.\penalty 0
+.\glue(\belowdisplayshortskip) 7.0 plus 3.0 minus 4.0
+
+! OK.
+l.28 \showbox1
+              
+! Missing $ inserted.
+<inserted text> 
+                $
+<to be read again> 
+                   \vskip 
+<argument> $a\vskip 
+                    1pt b\hrule c\unvbox 1 d$
+\t #1->\setbox 1=\hbox {#1
+                          }\showbox 1
+l.29 ...vbox{\t{$a\vskip 1pt b\hrule c\unvbox1 d$}
+                                                  }\showbox2
+! Missing } inserted.
+<inserted text> 
+                }
+<to be read again> 
+                   \vskip 
+<argument> $a\vskip 
+                    1pt b\hrule c\unvbox 1 d$
+\t #1->\setbox 1=\hbox {#1
+                          }\showbox 1
+l.29 ...vbox{\t{$a\vskip 1pt b\hrule c\unvbox1 d$}
+                                                  }\showbox2
+! Incompatible list can't be unboxed.
+<argument> $a\vskip 1pt b\hrule c\unvbox 1 
+                                           d$
+\t #1->\setbox 1=\hbox {#1
+                          }\showbox 1
+l.29 ...vbox{\t{$a\vskip 1pt b\hrule c\unvbox1 d$}
+                                                  }\showbox2
+! Extra }, or forgotten $.
+<recently read> }
+                 
+\t #1->\setbox 1=\hbox {#1}
+                           \showbox 1
+l.29 ...vbox{\t{$a\vskip 1pt b\hrule c\unvbox1 d$}
+                                                  }\showbox2
+> \box1=
+\hbox(4.30554+0.0)x5.28589
+.\mathon
+.\teni a
+.\mathoff
+
+! OK.
+<to be read again> 
+                   }
+l.29 ...box{\t{$a\vskip 1pt b\hrule c\unvbox1 d$}}
+                                                  \showbox2
+! Extra }, or forgotten $.
+<recently read> }
+                 
+l.29 ...box{\t{$a\vskip 1pt b\hrule c\unvbox1 d$}}
+                                                  \showbox2
+> \box2=void
+
+! OK.
+l.29 ...\vskip 1pt b\hrule c\unvbox1 d$}}\showbox2
+                                                  
+> \box1=
+\hbox(0.0+0.0)x9.0
+.\mathon
+.\rule(*+*)x2.0
+.\glue 3.0
+.\penalty 7
+.\kern 4.0
+.\discretionary
+..\tenrm a
+.|\tenrm b
+.\mark{q}
+.\vadjust
+..\hbox(4.30554+0.0)x469.75499, glue set 444.47719fil
+...\hbox(0.0+0.0)x20.0
+...\tenrm x
+...\penalty 10000
+...\glue(\parfillskip) 0.0 plus 1.0fil
+...\glue(\rightskip) 0.0
+.\insert100, natural size 6.24998; split(10.0,16383.99998); float cost 0
+..\hbox(4.30554+1.94444)x469.75499, glue set 444.47719fil
+...\hbox(0.0+0.0)x20.0
+...\tenrm y
+...\penalty 10000
+...\glue(\parfillskip) 0.0 plus 1.0fil
+...\glue(\rightskip) 0.0
+.\special{s}
+.\mathoff
+
+! OK.
+l.30 ...q} \vadjust{x} \insert100{y} \special{s}$}
+                                                  
+> \box1=
+\hbox(6.30554+3.0)x986.16048
+.\mathon
+.\hbox(4.30554+0.0)x3.91667, shifted -2.0
+..\tenrm r
+.\vbox(4.30554+0.0)x469.75499, shifted 3.0
+..\hbox(4.30554+0.0)x469.75499, glue set 445.81055fil
+...\hbox(0.0+0.0)x20.0
+...\tenrm s
+...\penalty 10000
+...\glue(\parfillskip) 0.0 plus 1.0fil
+...\glue(\rightskip) 0.0
+.\vbox(6.15079+0.0)x469.75499
+..\hbox(6.15079+0.0)x469.75499, glue set 445.86609fil
+...\hbox(0.0+0.0)x20.0
+...\tenrm t
+...\penalty 10000
+...\glue(\parfillskip) 0.0 plus 1.0fil
+...\glue(\rightskip) 0.0
+.\hbox(0.0+0.0)x20.0
+.\teni x
+.\kern0.0
+.\teni y
+.\kern0.35878
+.\discretionary
+..\tenrm -
+.\teni z
+.\kern0.4398
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\mathoff
+
+! OK.
+l.31 ...{s}\vtop{t}\indent \noindent x\/y\-z\ \ $}
+                                                  
+! Incompatible list can't be unboxed.
+<argument> $\unhbox 1 
+                      \lastbox \unskip \unkern \unpenalty $
+\t #1->\setbox 1=\hbox {#1
+                          }\showbox 1
+l.32 ...nhbox1 \lastbox \unskip\unkern\unpenalty$}
+                                                  
+! You can't use `\lastbox' in math mode.
+<argument> $\unhbox 1 \lastbox 
+                               \unskip \unkern \unpenalty $
+\t #1->\setbox 1=\hbox {#1
+                          }\showbox 1
+l.32 ...nhbox1 \lastbox \unskip\unkern\unpenalty$}
+                                                  
+> \box1=
+\hbox(0.0+0.0)x0.0
+.\mathon
+.\mathoff
+
+! OK.
+l.32 ...nhbox1 \lastbox \unskip\unkern\unpenalty$}
+                                                  
+! Missing $ inserted.
+<inserted text> 
+                $
+<to be read again> 
+                   \end 
+l.33 \end
+         
+! You can't use `\end' in internal vertical mode.
+<recently read> \end 
+                     
+l.33 \end
+         
+)
+! Emergency stop.
+<*> math4.tex
+             
+No pages of output.
+Transcript written on math4.log.

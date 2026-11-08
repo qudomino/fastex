@@ -1,0 +1,1811 @@
+(./math3.tex (/usr/local/texlive/2025/texmf-dist/tex/plain/base/plain.tex
+Preloading the plain format: codes, registers,
+\maxdimen=\dimen10
+\hideskip=\skip10
+\centering=\skip11
+\p@=\dimen11
+\z@=\dimen12
+\z@skip=\skip12
+\voidb@x=\box10
+ parameters,
+\smallskipamount=\skip13
+\medskipamount=\skip14
+\bigskipamount=\skip15
+\normalbaselineskip=\skip16
+\normallineskip=\skip17
+\normallineskiplimit=\dimen13
+\jot=\dimen14
+\interdisplaylinepenalty=\count23
+\interfootnotelinepenalty=\count24
+ fonts, more fonts,
+\itfam=\fam4
+\slfam=\fam5
+\bffam=\fam6
+\ttfam=\fam7
+
+macros,
+\strutbox=\box11
+\mscount=\count25
+\tabs=\box12
+\tabsyet=\box13
+\tabsdone=\box14
+ math definitions,
+\rootbox=\box15
+\p@renwd=\dimen15
+ output routines,
+\headline=\toks10
+\footline=\toks11
+\footins=\insert254
+\topins=\insert253
+ hyphenation
+(/usr/local/texlive/2025/texmf-dist/tex/generic/hyphen/hyphen.tex)) [d]
+> 82.0279pt.
+l.5 ...x{A short line $$x=y\showthe\predisplaysize
+                                                   \showthe\displaywidth \sh...
+
+
+> 200.0pt.
+l.5 ...howthe\predisplaysize \showthe\displaywidth
+                                                   \showthe\displayindent$$
+
+> 0.0pt.
+l.5 ...showthe\displaywidth \showthe\displayindent
+                                                  $$
+
+[d] [m] [d] [m]
+> \box1=
+\vbox(145.94444+0.0)x200.0
+.\hbox(6.94444+0.0)x200.0, glue set 137.97214fil
+..\hbox(0.0+0.0)x10.0
+..\tenrm A
+..\glue 3.33333 plus 1.66498 minus 1.11221
+..\tenrm s
+..\tenrm h
+..\tenrm o
+..\tenrm r
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm l
+..\tenrm i
+..\tenrm n
+..\tenrm e
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\penalty 10000
+.\glue(\abovedisplayshortskip) 0.0 plus 3.0
+.\glue(\baselineskip) 7.69446
+.\hbox(4.30554+1.94444)x24.31009, shifted 87.84496, display
+..\teni x
+..\glue(\thickmuskip) 2.77771 plus 2.77771
+..\tenrm =
+..\glue(\thickmuskip) 2.77771 plus 2.77771
+..\teni y
+..\kern0.35878
+.\penalty 0
+.\glue(\belowdisplayshortskip) 7.0 plus 3.0 minus 4.0
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x200.0, glue set - 0.89726
+..\tenrm f
+..\tenrm o
+..\tenrm l
+..\tenrm l
+..\tenrm o
+..\kern-0.27779
+..\tenrm w
+..\kern-0.27779
+..\tenrm e
+..\tenrm d
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm b
+..\kern-0.27779
+..\tenrm y
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm m
+..\kern-0.27779
+..\tenrm u
+..\tenrm c
+..\kern-0.27779
+..\tenrm h
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm l
+..\tenrm o
+..\tenrm n
+..\tenrm g
+..\tenrm e
+..\tenrm r
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm l
+..\tenrm i
+..\tenrm n
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm o
+..\tenrm f
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm t
+..\tenrm e
+..\tenrm x
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm t
+..\tenrm h
+..\tenrm a
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm g
+..\tenrm o
+..\kern0.27779
+..\tenrm e
+..\tenrm s
+..\glue(\rightskip) 0.0
+.\penalty 200
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+0.0)x200.0, glue set 106.36093fil
+..\tenrm o
+..\tenrm n
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\tenrm n
+..\tenrm d
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm o
+..\tenrm n
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm f
+..\tenrm o
+..\tenrm r
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm w
+..\tenrm h
+..\tenrm i
+..\tenrm l
+..\tenrm e
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\penalty 10000
+.\glue(\abovedisplayskip) 12.0 plus 3.0 minus 9.0
+.\glue(\baselineskip) 4.5
+.\hbox(7.5+2.5)x119.73022, shifted 80.26978
+..\hbox(6.94444+0.83333)x39.46046, display
+...\teni a
+...\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+...\tenrm +
+...\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+...\teni b
+...\glue(\thickmuskip) 2.77771 plus 2.77771
+...\tenrm =
+...\glue(\thickmuskip) 2.77771 plus 2.77771
+...\teni c
+..\kern67.49194
+..\hbox(7.5+2.5)x12.77782, display
+...\tenrm (
+...\tenrm 2
+...\tenrm )
+.\penalty 0
+.\glue(\belowdisplayskip) 12.0 plus 3.0 minus 9.0
+.\glue(\baselineskip) 2.55556
+.\hbox(6.94444+0.0)x200.0, glue set 158.86102fil
+..\tenrm a
+..\tenrm n
+..\tenrm d
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm m
+..\tenrm o
+..\tenrm r
+..\tenrm e
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\penalty 10000
+.\glue(\abovedisplayskip) 12.0 plus 3.0 minus 9.0
+.\glue(\baselineskip) 4.5
+.\hbox(7.5+2.5)x169.48065
+..\hbox(7.5+2.5)x138.96132, display
+...\tenrm (
+...\tenrm 3
+...\tenrm )
+...\teni a
+...\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+...\tenrm +
+...\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+...\teni b
+...\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+...\tenrm +
+...\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+...\teni c
+...\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+...\tenrm +
+...\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+...\teni d
+...\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+...\tenrm +
+...\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+...\teni e
+...\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+...\tenrm +
+...\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+...\teni f
+...\kern1.0764
+...\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+...\tenrm +
+...\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+...\teni g
+...\kern0.35878
+...\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+...\tenrm +
+...\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+...\teni h
+..\kern30.51933
+..\hbox(0.0+0.0)x0.0, display
+.\penalty 0
+.\glue(\belowdisplayskip) 12.0 plus 3.0 minus 9.0
+.\glue(\baselineskip) 5.19446
+.\hbox(4.30554+0.0)x200.0, glue set 194.7222fil
+..\tenrm x
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+
+! OK.
+l.9 \showbox1
+             
+
+[d]
+> \box1=
+\vbox(36.19176+0.0)x127.95094
+.\penalty 10000
+.\glue(\abovedisplayshortskip) 0.0 plus 3.0
+.\hbox(16.51393+12.67783)x55.90187, shifted 72.04907, display
+..\vbox(16.51393+12.67783)x15.06837
+...\kern1.0
+...\hbox(3.01389+0.0)x15.06837, glue set 3.54807fil
+....\glue 0.0 plus 1.0fil minus 1.0fil
+....\sevensy 1
+....\glue 0.0 plus 1.0fil minus 1.0fil
+...\kern1.99998
+...\hbox(10.50006+5.50006)x15.06837, glue set 0.31195fil
+....\glue 0.0 plus 1.0fil minus 1.0fil
+....\hbox(1.0+15.00012)x14.44447, shifted -9.50006
+.....\tenex X
+....\glue 0.0 plus 1.0fil minus 1.0fil
+...\kern1.66666
+...\hbox(4.51111+0.0)x15.06837
+....\seveni n
+....\sevenrm =
+....\sevenrm 1
+...\kern1.0
+..\glue(\thinmuskip) 1.66663
+..\hbox(13.20952+6.85951)x12.88847
+...\hbox(13.20952+6.85951)x12.88847
+....\hbox(0.0+0.0)x1.2, shifted -2.5
+....\vbox(13.20952+6.85951)x10.48848
+.....\hbox(6.44444+0.0)x10.48848, glue set 2.74423fil
+......\glue 0.0 plus 1.0fil minus 1.0fil
+......\tenrm 1
+......\glue 0.0 plus 1.0fil minus 1.0fil
+.....\kern4.06508
+.....\rule(0.39998+0.0)x*
+.....\kern1.75952
+.....\hbox(7.4+0.0)x10.48848
+......\teni n
+......\hbox(4.51111+0.0)x4.48613, shifted -2.88889
+.......\sevenrm 2
+....\hbox(0.0+0.0)x1.2, shifted -2.5
+..\glue(\thickmuskip) 2.77771 plus 2.77771
+..\tenrm =
+..\glue(\thickmuskip) 2.77771 plus 2.77771
+..\hbox(14.9051+6.85951)x12.94518
+...\hbox(14.9051+6.85951)x12.94518
+....\hbox(0.0+0.0)x1.2, shifted -2.5
+....\vbox(14.9051+6.85951)x10.54518
+.....\hbox(8.14003+0.0)x10.54518
+......\teni ^^Y
+......\kern0.35878
+......\hbox(4.51111+0.0)x4.48613, shifted -3.62892
+.......\sevenrm 2
+.....\kern4.06508
+.....\rule(0.39998+0.0)x*
+.....\kern2.71507
+.....\hbox(6.44444+0.0)x10.54518, glue set 2.77258fil
+......\glue 0.0 plus 1.0fil minus 1.0fil
+......\tenrm 6
+......\glue 0.0 plus 1.0fil minus 1.0fil
+....\hbox(0.0+0.0)x1.2, shifted -2.5
+.\penalty 0
+.\glue(\belowdisplayshortskip) 7.0 plus 3.0 minus 4.0
+
+! OK.
+l.12 \showbox1
+              
+
+[d] [m]
+Overfull \hbox (205.31378pt too wide) detected at line 14
+\teni a \tenrm + \teni b \tenrm + \teni c \tenrm + \teni d \tenrm + \teni e \te
+nrm + \teni f \tenrm + \teni g \tenrm + \teni h \tenrm + \teni i \tenrm + \teni
+ j \tenrm + \teni k \tenrm + \teni l \tenrm + \teni m \tenrm + \teni n \tenrm +
+ \teni o \tenrm + \teni p \tenrm + \teni q \tenrm + \teni r \tenrm + \teni s \t
+enrm + \teni t \tenrm + \teni u \tenrm + \teni v \tenrm + \teni w \tenrm + \ten
+i x \tenrm + \teni y \tenrm + \teni z \tenrm + \teni a \tenrm + \teni b \tenrm 
++ \teni c \tenrm + \teni d \tenrm + \teni e \tenrm + \teni f|
+
+\hbox(6.94444+1.94444)x200.0, glue set - 1.0
+.\teni a
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni b
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni c
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni d
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni e
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni f
+.\kern1.0764
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni g
+.\kern0.35878
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni h
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni i
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni j
+.\kern0.57243
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni k
+.\kern0.3148
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni l
+.\kern0.19678
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni m
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni n
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni o
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni p
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni q
+.\kern0.35878
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni r
+.\kern0.27779
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni s
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni t
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni u
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni v
+.\kern0.35878
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni w
+.\kern0.26909
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni x
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni y
+.\kern0.35878
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni z
+.\kern0.4398
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni a
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni b
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni c
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni d
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni e
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni f
+.\kern1.0764
+.\rule(*+*)x5.0
+
+[d]
+Overfull \hbox (296.26561pt too wide) detected at line 15
+\teni a \tenrm + \teni b \tenrm + \teni c \tenrm + \teni d \tenrm + \teni e \te
+nrm + \teni f \tenrm + \teni g \tenrm + \teni h \tenrm + \teni i \tenrm + \teni
+ j \tenrm + \teni k \tenrm + \teni l \tenrm + \teni m \tenrm + \teni n \tenrm +
+ \teni o \tenrm + \teni p \tenrm + \teni q \tenrm + \teni r \tenrm + \teni s \t
+enrm + \teni t \tenrm + \teni u \tenrm + \teni v \tenrm + \teni w \tenrm + \ten
+i x \tenrm + \teni y \tenrm + \teni z \tenrm + \teni a \tenrm + \teni b \tenrm 
++ \teni c \tenrm + \teni d \tenrm + \teni e \tenrm + \teni f \tenrm + \teni g \
+tenrm + \teni h \tenrm + \teni i \tenrm + \teni j \tenrm + \teni k \tenrm + \te
+ni l \tenrm + \teni m|
+
+\hbox(6.94444+1.94444)x200.0, glue set - 1.0
+.\teni a
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni b
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni c
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni d
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni e
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni f
+.\kern1.0764
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni g
+.\kern0.35878
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni h
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni i
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni j
+.\kern0.57243
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni k
+.\kern0.3148
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni l
+.\kern0.19678
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni m
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni n
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni o
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni p
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni q
+.\kern0.35878
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni r
+.\kern0.27779
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni s
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni t
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni u
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni v
+.\kern0.35878
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni w
+.\kern0.26909
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni x
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni y
+.\kern0.35878
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni z
+.\kern0.4398
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni a
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni b
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni c
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni d
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni e
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni f
+.\kern1.0764
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni g
+.\kern0.35878
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni h
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni i
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni j
+.\kern0.57243
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni k
+.\kern0.3148
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni l
+.\kern0.19678
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni m
+.\rule(*+*)x5.0
+
+[d] [m]
+Overfull \hbox (103.00098pt too wide) detected at line 16
+ \teni a \tenrm + \teni b \tenrm + \teni c \tenrm + \teni d \tenrm + \teni e \t
+enrm + \teni f \tenrm + \teni g \tenrm + \teni h \tenrm + \teni i \tenrm + \ten
+i j \tenrm + \teni k \tenrm + \teni l \tenrm + \teni m \tenrm + \teni n \tenrm 
++ \teni o \tenrm + \teni p \tenrm + \teni q \tenrm + \teni r \tenrm + \teni s \
+tenrm + \teni t \tenrm + \teni u \tenrm + \teni v \tenrm + \teni w \tenrm + \te
+ni x|
+
+\hbox(6.94444+1.94444)x200.0, glue set - 1.0
+.\glue 0.0 plus 1.0fil
+.\teni a
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni b
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni c
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni d
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni e
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni f
+.\kern1.0764
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni g
+.\kern0.35878
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni h
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni i
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni j
+.\kern0.57243
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni k
+.\kern0.3148
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni l
+.\kern0.19678
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni m
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni n
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni o
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni p
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni q
+.\kern0.35878
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni r
+.\kern0.27779
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni s
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni t
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni u
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni v
+.\kern0.35878
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni w
+.\kern0.26909
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni x
+.\rule(*+*)x5.0
+
+[d] [m] [d] [m] [d] [m]
+Overfull \hbox (128.90848pt too wide) detected at line 19
+\teni a \tenrm + \teni b \tenrm + \teni c \tenrm + \teni d \tenrm + \teni e \te
+nrm + \teni f \tenrm + \teni g \tenrm + \teni h \tenrm + \teni i \tenrm + \teni
+ j \tenrm + \teni k \tenrm + \teni l \tenrm + \teni m \tenrm + \teni n \tenrm +
+ \teni o \tenrm + \teni p \tenrm + \teni q \tenrm + \teni r \tenrm + \teni s \t
+enrm + \teni t \tenrm + \teni u \tenrm + \teni v \tenrm + \teni w \tenrm + \ten
+i x \tenrm + \teni y \tenrm + \teni z|
+
+\hbox(6.94444+1.94444)x200.0, glue set - 1.0
+.\teni a
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni b
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni c
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni d
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni e
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni f
+.\kern1.0764
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni g
+.\kern0.35878
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni h
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni i
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni j
+.\kern0.57243
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni k
+.\kern0.3148
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni l
+.\kern0.19678
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni m
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni n
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni o
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni p
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni q
+.\kern0.35878
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni r
+.\kern0.27779
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni s
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni t
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni u
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni v
+.\kern0.35878
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni w
+.\kern0.26909
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni x
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni y
+.\kern0.35878
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni z
+.\kern0.4398
+.\rule(*+*)x5.0
+
+> \box1=
+\vbox(183.77776+0.0)x200.0
+.\hbox(6.83331+1.94444)x200.0, glue set 124.58318fil
+..\hbox(0.0+0.0)x10.0
+..\tenrm L
+..\tenrm o
+..\tenrm n
+..\tenrm g
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm e
+..\tenrm q
+..\tenrm u
+..\tenrm a
+..\tenrm t
+..\tenrm i
+..\tenrm o
+..\tenrm n
+..\tenrm :
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\penalty 10000
+.\glue(\abovedisplayskip) 12.0 plus 3.0 minus 9.0
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x200.0, glue set - 1.0, display
+..\teni a
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni b
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni c
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni d
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni e
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni f
+..\kern1.0764
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni g
+..\kern0.35878
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni h
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni i
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni j
+..\kern0.57243
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni k
+..\kern0.3148
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni l
+..\kern0.19678
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni m
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni n
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni o
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni p
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni q
+..\kern0.35878
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni r
+..\kern0.27779
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni s
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni t
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni u
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni v
+..\kern0.35878
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni w
+..\kern0.26909
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni x
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni y
+..\kern0.35878
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni z
+..\kern0.4398
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni a
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni b
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni c
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni d
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni e
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni f
+..\kern1.0764
+..\rule(*+*)x5.0
+.\penalty 10000
+.\glue(\baselineskip) 2.55556
+.\hbox(7.5+2.5)x12.77782, shifted 187.22218, display
+..\tenrm (
+..\tenrm 4
+..\tenrm )
+.\penalty 0
+.\penalty 10000
+.\glue(\abovedisplayshortskip) 0.0 plus 3.0
+.\glue(\baselineskip) 2.55556
+.\hbox(6.94444+1.94444)x200.0, glue set - 1.0, display
+..\teni a
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni b
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni c
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni d
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni e
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni f
+..\kern1.0764
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni g
+..\kern0.35878
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni h
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni i
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni j
+..\kern0.57243
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni k
+..\kern0.3148
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni l
+..\kern0.19678
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni m
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni n
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni o
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni p
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni q
+..\kern0.35878
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni r
+..\kern0.27779
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni s
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni t
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni u
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni v
+..\kern0.35878
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni w
+..\kern0.26909
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni x
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni y
+..\kern0.35878
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni z
+..\kern0.4398
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni a
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni b
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni c
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni d
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni e
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni f
+..\kern1.0764
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni g
+..\kern0.35878
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni h
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni i
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni j
+..\kern0.57243
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni k
+..\kern0.3148
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni l
+..\kern0.19678
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni m
+..\rule(*+*)x5.0
+.\penalty 0
+.\glue(\belowdisplayshortskip) 7.0 plus 3.0 minus 4.0
+.\penalty 10000
+.\glue(\abovedisplayshortskip) 0.0 plus 3.0
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x200.0, glue set - 1.0, display
+..\glue 0.0 plus 1.0fil
+..\teni a
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni b
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni c
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni d
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni e
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni f
+..\kern1.0764
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni g
+..\kern0.35878
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni h
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni i
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni j
+..\kern0.57243
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni k
+..\kern0.3148
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni l
+..\kern0.19678
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni m
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni n
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni o
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni p
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni q
+..\kern0.35878
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni r
+..\kern0.27779
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni s
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni t
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni u
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni v
+..\kern0.35878
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni w
+..\kern0.26909
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni x
+..\rule(*+*)x5.0
+.\penalty 10000
+.\glue(\baselineskip) 2.55556
+.\hbox(7.5+2.5)x32.77788, shifted 167.22212, display
+..\tenrm (
+..\tenrm 5
+..\tenrm 5
+..\tenrm 5
+..\tenrm 5
+..\tenrm 5
+..\tenrm )
+.\penalty 0
+.\penalty 10000
+.\glue(\abovedisplayshortskip) 0.0 plus 3.0
+.\glue(\baselineskip) 5.19446
+.\hbox(4.30554+0.0)x5.71527, shifted 97.14236, display
+..\teni x
+.\penalty 10000
+.\glue(\baselineskip) 12.0
+.\hbox(0.0+0.0)x0.0, shifted 200.0, display
+..\hbox(0.0+0.0)x0.0
+.\penalty 0
+.\penalty 10000
+.\glue(\baselineskip) 12.0
+.\hbox(0.0+0.0)x0.0, display
+..\hbox(0.0+0.0)x0.0
+.\penalty 10000
+.\glue(\baselineskip) 7.69446
+.\hbox(4.30554+0.0)x5.71527, shifted 97.14236, display
+..\teni x
+.\penalty 0
+.\glue(\belowdisplayskip) 12.0 plus 3.0 minus 9.0
+.\penalty 10000
+.\glue(\baselineskip) 4.5
+.\hbox(7.5+2.5)x32.77788, display
+..\tenrm (
+..\tenrm 6
+..\tenrm 6
+..\tenrm 6
+..\tenrm 6
+..\tenrm 6
+..\tenrm )
+.\penalty 10000
+.\glue(\baselineskip) 2.55556
+.\hbox(6.94444+1.94444)x200.0, glue set - 1.0, display
+..\teni a
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni b
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni c
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni d
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni e
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni f
+..\kern1.0764
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni g
+..\kern0.35878
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni h
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni i
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni j
+..\kern0.57243
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni k
+..\kern0.3148
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni l
+..\kern0.19678
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni m
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni n
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni o
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni p
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni q
+..\kern0.35878
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni r
+..\kern0.27779
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni s
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni t
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni u
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni v
+..\kern0.35878
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni w
+..\kern0.26909
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni x
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni y
+..\kern0.35878
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\tenrm +
+..\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+..\teni z
+..\kern0.4398
+..\rule(*+*)x5.0
+.\penalty 0
+.\glue(\belowdisplayskip) 12.0 plus 3.0 minus 9.0
+
+! OK.
+l.21 \showbox1
+              
+
+[d] [d]
+> 120.0pt.
+l.25 $$y_1\showthe\displaywidth
+                               \showthe\displayindent$$\par}
+
+> 20.0pt.
+l.25 ...showthe\displaywidth\showthe\displayindent
+                                                  $$\par}
+
+> \box1=
+\vbox(106.88889+0.0)x200.0
+.\hbox(6.94444+1.94444)x170.0, glue set 37.72195fil, shifted 30.0
+..\hbox(0.0+0.0)x10.0
+..\tenrm H
+..\tenrm a
+..\tenrm n
+..\tenrm g
+..\tenrm i
+..\tenrm n
+..\tenrm g
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm t
+..\tenrm e
+..\tenrm x
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm w
+..\tenrm i
+..\tenrm t
+..\tenrm h
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm d
+..\tenrm i
+..\tenrm s
+..\tenrm p
+..\tenrm l
+..\tenrm a
+..\kern-0.27779
+..\tenrm y
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\penalty 10000
+.\glue(\abovedisplayskip) 12.0 plus 3.0 minus 9.0
+.\glue(\baselineskip) 1.41553
+.\hbox(8.64003+0.0)x10.2014, shifted 109.8993, display
+..\teni x
+..\hbox(4.51111+0.0)x4.48613, shifted -4.12892
+...\sevenrm 2
+.\kern 7.0
+.\mark{m}
+.\penalty 0
+.\glue(\belowdisplayskip) 12.0 plus 3.0 minus 9.0
+.\glue(\baselineskip) 5.05556
+.\hbox(6.94444+0.0)x200.0, glue set 179.6944fil
+..\tenrm a
+..\tenrm f
+..\tenrm t
+..\tenrm e
+..\tenrm r
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\glue(\parskip) 0.0 plus 1.0
+.\glue(\baselineskip) 5.05556
+.\hbox(6.94444+1.94444)x100.0, glue set 1.2222, shifted 5.0
+..\hbox(0.0+0.0)x10.0
+..\tenrm S
+..\tenrm h
+..\tenrm a
+..\tenrm p
+..\kern0.27779
+..\tenrm e
+..\tenrm d
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm t
+..\tenrm e
+..\tenrm x
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm w
+..\tenrm i
+..\tenrm t
+..\tenrm h
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\glue(\rightskip) 0.0
+.\penalty 200
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x150.0, glue set 119.38881fil, shifted 10.0
+..\tenrm d
+..\tenrm i
+..\tenrm s
+..\discretionary
+...\tenrm -
+..\tenrm p
+..\tenrm l
+..\tenrm a
+..\kern-0.27779
+..\tenrm y
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\penalty 10000
+.\glue(\abovedisplayshortskip) 0.0 plus 3.0
+.\glue(\baselineskip) 5.75002
+.\hbox(4.30554+1.94444)x9.38895, shifted 75.30553, display
+..\teni y
+..\hbox(4.51111+0.0)x4.48613, shifted 1.49998
+...\sevenrm 1
+.\penalty 0
+.\glue(\belowdisplayshortskip) 7.0 plus 3.0 minus 4.0
+
+! OK.
+l.26 \showbox1
+              
+
+[d] [m] [d] [m] [d]
+> \box1=
+\vbox(92.94444+0.0)x200.0
+.\hbox(6.94444+1.94444)x200.0, glue set 154.88882fil
+..\glue(\leftskip) 7.0
+..\hbox(0.0+0.0)x10.0
+..\tenrm S
+..\tenrm k
+..\tenrm i
+..\tenrm p
+..\tenrm s
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 5.0 plus 3.0
+.\penalty 10000
+.\glue(\abovedisplayshortskip) 0.0 plus 3.0
+.\glue(\baselineskip) 2.55556
+.\hbox(7.5+2.5)x200.0, glue set 154.88882fil
+..\glue(\leftskip) 7.0
+..\beginM
+..\glue(\leftskip) 90.45485
+..\hbox(4.30554+0.0)x5.0903, display
+...\teni z
+...\kern0.4398
+..\kern84.67703
+..\hbox(7.5+2.5)x12.77782, display
+...\tenrm (
+...\tenrm 7
+...\tenrm )
+..\glue(\rightskip) -5.0 plus -3.0
+..\endM
+..\glue(\rightskip) 5.0 plus 3.0
+.\penalty 0
+.\glue(\belowdisplayshortskip) 7.0 plus 3.0 minus 4.0
+.\penalty 10000
+.\glue(\abovedisplayskip) 12.0 plus 3.0 minus 9.0
+.\glue(\baselineskip) 2.0
+.\hbox(7.5+2.5)x200.0
+..\beginM
+..\kern96.28587
+..\hbox(4.30554+0.0)x7.42825, display
+...\teni w
+...\kern0.26909
+..\kern83.50806
+..\hbox(7.5+2.5)x12.77782, display
+...\tenrm (
+...\tenrm 8
+...\tenrm )
+..\kern0.0
+..\endM
+.\penalty 0
+.\glue(\belowdisplayskip) 12.0 plus 3.0 minus 9.0
+.\penalty 10000
+.\glue(\abovedisplayshortskip) 0.0 plus 3.0
+.\glue(\baselineskip) 5.19446
+.\hbox(4.30554+0.0)x200.0
+..\beginM
+..\kern97.39699
+..\hbox(4.30554+0.0)x5.20601, display
+...\teni v
+...\kern0.35878
+..\kern97.397
+..\endM
+.\penalty 0
+.\glue(\belowdisplayshortskip) 7.0 plus 3.0 minus 4.0
+.\glue(\baselineskip) 5.05556
+.\hbox(6.94444+0.0)x200.0, glue set 172.44441fil
+..\glue(\leftskip) 7.0
+..\tenrm e
+..\tenrm n
+..\tenrm d
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 5.0 plus 3.0
+
+! OK.
+l.29 \showbox1
+              
+
+[d]
+> 25.27783pt.
+l.31 $$\showthe\predisplaysize
+                              $$ text \hfill $$\showthe\predisplaysize$$
+
+[d]
+> 37.50008pt.
+l.31 ...ze$$ text \hfill $$\showthe\predisplaysize
+                                                  $$
+
+[d]
+> -16383.99998pt.
+l.32 ...hrule\hskip 20pt $$\showthe\predisplaysize
+                                                  $$\par}
+
+> \box1=
+\vbox(99.94444+0.0)x200.0
+.\hbox(6.94444+1.94444)x200.0, glue set 78.52762fil
+..\hbox(0.0+0.0)x10.0
+..\tenrm S
+..\tenrm t
+..\tenrm r
+..\tenrm e
+..\tenrm t
+..\tenrm c
+..\kern-0.27779
+..\tenrm h
+..\tenrm e
+..\tenrm d
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm l
+..\tenrm i
+..\tenrm n
+..\tenrm e
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm w
+..\tenrm i
+..\tenrm t
+..\tenrm h
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm g
+..\tenrm l
+..\tenrm u
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\glue 0.0 plus 1.0fil
+..\penalty -10000
+..\glue(\rightskip) 0.0
+.\penalty 200
+.\glue(\baselineskip) 5.75002
+.\hbox(4.30554+0.0)x200.0, glue set 194.7222fil
+..\tenrm x
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\penalty 10000
+.\glue(\abovedisplayshortskip) 0.0 plus 3.0
+.\glue(\baselineskip) 12.0
+.\hbox(0.0+0.0)x0.0, shifted 100.0, display
+.\penalty 0
+.\glue(\belowdisplayshortskip) 7.0 plus 3.0 minus 4.0
+.\glue(\baselineskip) 5.84921
+.\hbox(6.15079+0.0)x200.0, glue set 179.16663fil
+..\tenrm t
+..\tenrm e
+..\tenrm x
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\penalty 10000
+.\glue(\abovedisplayshortskip) 0.0 plus 3.0
+.\glue(\baselineskip) 12.0
+.\hbox(0.0+0.0)x0.0, shifted 100.0, display
+.\penalty 0
+.\glue(\belowdisplayshortskip) 7.0 plus 3.0 minus 4.0
+.\glue(\baselineskip) 12.0
+.\hbox(0.0+0.0)x200.0, glue set 200.0fil
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\penalty 10000
+.\glue(\abovedisplayshortskip) 0.0 plus 3.0
+.\glue(\baselineskip) 12.0
+.\hbox(0.0+0.0)x0.0, shifted 100.0, display
+.\penalty 0
+.\glue(\belowdisplayshortskip) 7.0 plus 3.0 minus 4.0
+
+! OK.
+l.33 \showbox1
+              
+
+ )
+No pages of output.

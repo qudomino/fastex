@@ -1,0 +1,23 @@
+\input plain
+\tracingonline=1 \showboxdepth=100 \showboxbreadth=1000
+\def\t#1{\setbox1=\hbox{#1}\showbox1}
+\t{$a\over b$ $a\atop b$ $a\above 2pt b$ $a\overwithdelims() b$ $a\atopwithdelims[] b$ $a\abovewithdelims\{\} 1pt b$}
+\t{$\displaystyle{a+b\over c+d}$ $\scriptstyle{a\over b}$ $\scriptscriptstyle{a\over b}$}
+\t{$x^{y^{z^w}}_{i_{j_k}}$ $\displaystyle x^2_3$ $\scriptstyle x^2_3$ $x'' f'(x)$}
+\t{$\left(\left[\left\{x\over y\right\}\right]\right)$}
+\t{$\left(\vcenter{\hrule height 40pt width 1pt}\right\rangle$ $\left\uparrow\vrule height 30pt\right\Downarrow$}
+\t{$\displaystyle\sum_{i=1}^n\int_0^1\prod\limits_k\sum\nolimits_j\bigcup_{a}^{b}$ $\sum_{i=1}^n\int\limits_0^1$}
+\t{$\hat x\ \tilde A\ \vec v\ \bar{xy}\ \check{\imath}\ \hat{\hat x}\ \dot{\cal L}\ \acute f^2\ \breve{a}_1$}
+\t{$\underline{x+y}\ \overline{x+y}\ \sqrt{x}\ \sqrt{\displaystyle{a\over b}}\ \root 3 \of {x+y}$}
+\t{$\mathchoice{D}{T}{S}{s}\ x^{\mathchoice{D}{T}{S}{s}}\ \displaystyle\mathchoice{D}{T}{S}{s}$}
+\t{$a\mkern3mu b\mskip 4mu plus 2mu minus 1mu c\nonscript\mskip 6mu d\ x^{a\nonscript\mskip 6mu b}$}
+\t{$\mathrm{ff}\ {\rm fi\ ffl}\ \mathop{\rm lim}_{x\to0}\ \mathpunct{,}x\mathinner{\ldots}y$}
+\t{$a+-b=c,d;e\mathrel{:}f\mathbin{*}g\mathopen{(}h\mathclose{)}$ $-a$ $(+b)$ $a+$}
+\t{\mathsurround=3pt $x$ and $y$}
+\setbox1=\vbox{\hsize=100pt \binoppenalty=123 \relpenalty=456 \noindent $a+b=c+d=e+f=g+h=i+j=k+l=m+n=o+p$\par}
+\showbox1
+\t{$x\showlists$}
+\t{$\displaystyle a\over b \showlists$}
+\t{$\left(a\middle| b\over c \showlists \right)$}
+\t{$\mathchar"1350 \mathchar"7161 {\fam1 \mathchar"7161} \delimiter"4162362 \mathchardef\x="0141 \x$}
+\end

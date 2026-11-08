@@ -1,0 +1,33 @@
+\input plain
+\tracingonline=1 \showboxdepth=100 \showboxbreadth=1000
+\def\t#1{\setbox1=\hbox{#1}\showbox1}
+\t{x^2 and \mathaccent"7016 x and \vcenter{} and \mathchar"141}
+\t{$x\limits \sum\limits\nolimits\displaylimits_1$}
+\t{$a\over b\over c$ $a\over b\atopwithdelims() c$ $a\above 1pt b\above 2pt c$}
+\t{$x^1^2 y_1_2 z^1_2^3$}
+\t{$x^} y$ $x^$}
+\t{$x\right) y\middle|$}
+\t{$\left( x$ $\left x\right)$ $\left(x\middle a\right)$}
+\t{$\accent"7F x$}
+\t{$\fam5 x {\fam3 y}$ $\mathchar"0F7F$}
+\setbox1=\vbox{\tracinglostchars=2 $\mathchar"017F \mathchar"7F7F$\par}
+\begingroup \textfont2=\nullfont \t{$x$}\endgroup
+\begingroup \scriptscriptfont3=\tenrm \t{$x$}\endgroup
+\t{$a\eqno b$}
+\t{$x}$}
+\t{$\mathchar"8000 \delimiter"8000000$}
+\mathcode`\Q="8000 {\catcode`\Q=\active \gdef Q{\mathchar"7151}}
+\t{$Q^Q_{QQ}$}
+\t{$\left(a\middle| b\showgroups\right)$ $x^{\mathchoice{}{\showgroups}{}{}}$}
+\t{$\left(a\over b\middle| c\right)$}
+\setbox1=\vbox{$$x$ y\par}
+\showbox1
+\setbox1=\vbox{$$x\eqno y$ z\par}
+\showbox1
+\setbox1=\vbox{$$x\par y$$\par}
+\showbox1
+\setbox2=\vbox{\t{$a\vskip 1pt b\hrule c\unvbox1 d$}}\showbox2
+\t{$\vrule width 2pt \hskip 3pt \penalty 7 \kern 4pt \discretionary{a}{b}{} \mark{q} \vadjust{x} \insert100{y} \special{s}$}
+\t{$\raise2pt\hbox{r}\lower 3pt\vbox{s}\vtop{t}\indent \noindent x\/y\-z\ \ $}
+\t{$\unhbox1 \lastbox \unskip\unkern\unpenalty$}
+\end

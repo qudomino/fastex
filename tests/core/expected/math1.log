@@ -1,0 +1,203 @@
+(./math1.tex (/usr/local/texlive/2025/texmf-dist/tex/plain/base/plain.tex
+Preloading the plain format: codes, registers,
+\maxdimen=\dimen10
+\hideskip=\skip10
+\centering=\skip11
+\p@=\dimen11
+\z@=\dimen12
+\z@skip=\skip12
+\voidb@x=\box10
+ parameters,
+\smallskipamount=\skip13
+\medskipamount=\skip14
+\bigskipamount=\skip15
+\normalbaselineskip=\skip16
+\normallineskip=\skip17
+\normallineskiplimit=\dimen13
+\jot=\dimen14
+\interdisplaylinepenalty=\count23
+\interfootnotelinepenalty=\count24
+ fonts, more fonts,
+\itfam=\fam4
+\slfam=\fam5
+\bffam=\fam6
+\ttfam=\fam7
+
+macros,
+\strutbox=\box11
+\mscount=\count25
+\tabs=\box12
+\tabsyet=\box13
+\tabsdone=\box14
+ math definitions,
+\rootbox=\box15
+\p@renwd=\dimen15
+ output routines,
+\headline=\toks10
+\footline=\toks11
+\footins=\insert254
+\topins=\insert253
+ hyphenation
+(/usr/local/texlive/2025/texmf-dist/tex/generic/hyphen/hyphen.tex))
+> \box1=
+\hbox(8.14003+3.44841)x51.88335
+.\mathon
+.\teni x
+.\hbox(4.51111+0.0)x4.48613, shifted -3.62892
+..\sevenrm 2
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\tenrm +
+.\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+.\teni y
+.\hbox(4.51111+0.0)x4.48613, shifted 1.49998
+..\sevenrm 1
+.\glue(\thickmuskip) 2.77771 plus 2.77771
+.\tenrm =
+.\glue(\thickmuskip) 2.77771 plus 2.77771
+.\hbox(6.9512+3.44841)x6.73764
+..\hbox(6.9512+3.44841)x6.73764
+...\hbox(0.0+0.0)x1.2, shifted -2.5
+...\vbox(6.9512+3.44841)x4.33765
+....\hbox(3.01389+0.0)x4.33765
+.....\seveni a
+....\kern1.23732
+....\rule(0.39998+0.0)x*
+....\kern0.88731
+....\hbox(4.8611+0.0)x4.33765, glue set 0.41049fil
+.....\glue 0.0 plus 1.0fil minus 1.0fil
+.....\seveni b
+.....\glue 0.0 plus 1.0fil minus 1.0fil
+...\hbox(0.0+0.0)x1.2, shifted -2.5
+.\mathoff
+
+! OK.
+l.4 \showbox1
+             
+
+> \box1=
+\hbox(8.6555+3.00005)x75.00693
+.\mathon
+.\hbox(8.6555+1.74446)x31.27078
+..\hbox(0.39998+9.6)x8.33336, shifted -7.85555
+...\tensy p
+..\vbox(8.6555+0.83333)x22.93742
+...\kern0.39998
+...\rule(0.39998+0.0)x*
+...\kern1.4111
+...\hbox(6.44444+0.83333)x22.93742
+....\teni x
+....\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+....\tenrm +
+....\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+....\tenrm 1
+.\glue(\thinmuskip) 1.66663
+.\hbox(8.04175+3.00005)x42.06952
+..\hbox(7.5+2.5)x3.8889
+...\tenrm (
+..\hbox(0.0+10.00012)x10.55559, shifted -7.50006
+...\tenex P
+..\vbox(11.0418+0.0)x13.45433, shifted 3.00005
+...\hbox(3.01389+0.0)x5.44333
+....\seveni n
+...\kern3.39598
+...\hbox(4.63193+0.0)x13.45433
+....\seveni i
+....\sevenrm =
+....\sevenrm 1
+..\glue(\thinmuskip) 1.66663
+..\teni a
+..\hbox(4.63193+0.0)x3.32928, shifted 1.49998
+...\seveni i
+..\hbox(7.5+2.5)x3.8889
+...\tenrm )
+.\mathoff
+
+! OK.
+l.6 \showbox1
+             
+
+> \box1=
+\vbox(62.24823+0.0)x216.81
+.\hbox(6.83331+0.0)x216.81, glue set 176.80997fil
+..\hbox(0.0+0.0)x20.0
+..\tenrm T
+..\kern-0.83334
+..\tenrm e
+..\tenrm x
+..\tenrm t
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\penalty 10000
+.\glue(\abovedisplayskip) 12.0 plus 3.0 minus 9.0
+.\glue(\lineskip) 1.0
+.\hbox(14.15291+9.11122)x157.9547, shifted 58.8553
+..\hbox(14.15291+9.11122)x99.0994, display
+...\hbox(0.0+22.22246)x5.55557, shifted -13.61122
+....\tenex Z
+...\vbox(23.26413+0.0)x12.91669, shifted 9.11122
+....\hbox(3.01389+0.0)x8.47224, shifted 4.44444
+.....\sevensy 1
+....\kern15.73914
+....\hbox(4.51111+0.0)x4.48613
+.....\sevenrm 0
+...\glue(\thinmuskip) 1.66663
+...\teni f
+...\kern1.0764
+...\tenrm (
+...\teni x
+...\tenrm )
+...\glue 1.66663
+...\teni d
+...\teni x
+...\glue(\thickmuskip) 2.77771 plus 2.77771
+...\tenrm =
+...\glue(\thickmuskip) 2.77771 plus 2.77771
+...\vbox(6.94444+0.0)x5.28589
+....\hbox(6.94444+0.0)x0.0, shifted 0.14294
+.....\tenrm ^
+....\kern-4.30554
+....\hbox(4.30554+0.0)x5.28589
+.....\teni a
+...\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+...\tenrm +
+...\glue(\medmuskip) 2.22217 plus 1.11108 minus 2.22217
+...\vbox(7.5+1.94444)x16.06717
+....\hbox(7.5+0.0)x0.0, shifted 0.81136
+.....\tenex d
+....\kern-4.30554
+....\hbox(4.30554+1.94444)x16.06717
+.....\teni x
+.....\teni y
+.....\kern0.35878
+.....\teni z
+.....\kern0.4398
+..\kern46.07748
+..\hbox(7.5+2.5)x12.77782, display
+...\tenrm (
+...\tenrm 1
+...\tenrm )
+.\penalty 0
+.\glue(\belowdisplayskip) 12.0 plus 3.0 minus 9.0
+.\glue(\lineskip) 1.0
+.\hbox(6.15079+0.0)x216.81, glue set 171.50435fil
+..\tenrm m
+..\tenrm o
+..\tenrm r
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm t
+..\tenrm e
+..\tenrm x
+..\tenrm t
+..\tenrm .
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+
+! OK.
+l.8 \showbox1
+             
+
+ )
+No pages of output.

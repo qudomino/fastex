@@ -113,3 +113,38 @@ fn plain_tex_paragraphs_and_show_lists() {
 fn generated_paragraphs_across_fonts_widths_and_tolerances() {
     check("stress1");
 }
+
+#[test]
+fn math_scripts_fractions_radicals_and_left_right_in_boxes() {
+    check("math1");
+}
+
+#[test]
+fn math_generalized_fractions_styles_limits_accents_choices_spacing_and_penalties() {
+    check("math2");
+}
+
+#[test]
+fn displays_in_paragraphs_with_equation_numbers_shapes_and_pre_display_sizes() {
+    check("math3");
+}
+
+#[test]
+fn math_mode_error_recovery() {
+    check("math4");
+}
+
+#[test]
+fn texxet_displays_after_right_to_left_text() {
+    check("math5");
+}
+
+#[test]
+fn extensible_delimiters_big_operators_skewed_accents_and_math_symbols() {
+    check("math6");
+}
+
+#[test]
+fn show_lists_in_math_nonscript_mu_glue_penalties_and_display_parameters() {
+    check("math7");
+}

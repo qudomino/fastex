@@ -1,0 +1,17 @@
+\input plain
+\tracingonline=1 \showboxdepth=100 \showboxbreadth=1000
+\TeXXeTstate=1 \hsize=200pt
+\setbox1=\vbox{\beginR right to left text $$x=y\showthe\predisplaysize\showthe\predisplaydirection\eqno(1)$$
+still right\endR\ then left $$\showthe\predisplaysize\showthe\predisplaydirection a\leqno(2)$$
+\beginL left \beginR nested right\endR\ back $$\showthe\predisplaysize b$$
+\beginR a\beginL b\endL c $$\showthe\predisplaysize c$$ d\endR\par}
+\showbox1
+\setbox1=\vbox{\beginR some words \beginL inner words \endL more $$\showthe\predisplaysize\showthe\predisplaydirection$$ \endR\par}
+\showbox1
+\setbox1=\vbox{\rightskip=0pt plus 10pt \beginR a long right to left paragraph that is broken into several lines before
+the display arrives $$\showthe\predisplaysize\showthe\predisplaydirection z\eqno(3)$$ \endR\par}
+\showbox1
+\TeXXeTstate=0
+\setbox1=\vbox{\TeXXeTstate=1 \beginL text\TeXXeTstate=0 $$\showthe\predisplaysize$$\par}
+\showbox1
+\end
