@@ -309,11 +309,8 @@ impl Engine {
                 self.scan_glue(codes::GLUE_VAL)?;
                 let global = self.int_par(codes::GLOBAL_DEFS_CODE) > 0;
                 let loc = Loc::GluePar(codes::TAB_SKIP_CODE as u16);
-                if self.cur_glue_shared {
-                    self.define(loc, self.cur_glue, global);
-                } else {
-                    self.define_fresh(loc, self.cur_glue, global);
-                }
+                let g = self.st.identify_glue(self.cur_glue);
+                self.define(loc, g, global);
                 continue;
             }
             return Ok(());

@@ -116,7 +116,6 @@ struct Scanner {
     cur_val: i32,
     cur_val_level: u32,
     cur_glue: Glue,
-    cur_glue_shared: bool,
     cur_toks: Option<TokList>,
     radix: i32,
     cur_order: u8,
@@ -129,7 +128,6 @@ struct Scanner {
     after_token: Option<Token>,
     par_loc: CsId,
     write_loc: CsId,
-    scanned_internal_glue: bool,
     shown_mode: i32,
 }
 
@@ -325,7 +323,6 @@ impl Engine {
             cur_val,
             cur_val_level,
             cur_glue,
-            cur_glue_shared,
             cur_toks,
             radix,
             cur_order,
@@ -369,7 +366,6 @@ impl Engine {
             cur_list: _,
             node_prefix: _,
             lists,
-            scanned_internal_glue,
             page,
             dvi,
             dvi_file,
@@ -438,7 +434,6 @@ impl Engine {
                 cur_val: *cur_val,
                 cur_val_level: *cur_val_level,
                 cur_glue: *cur_glue,
-                cur_glue_shared: *cur_glue_shared,
                 cur_toks: cur_toks.clone(),
                 radix: *radix,
                 cur_order: *cur_order,
@@ -451,7 +446,6 @@ impl Engine {
                 after_token: *after_token,
                 par_loc: *par_loc,
                 write_loc: *write_loc,
-                scanned_internal_glue: *scanned_internal_glue,
                 shown_mode: *shown_mode,
             },
             diagnostics: Diagnostics {
@@ -596,7 +590,6 @@ impl Engine {
         self.cur_val = s.cur_val;
         self.cur_val_level = s.cur_val_level;
         self.cur_glue = s.cur_glue;
-        self.cur_glue_shared = s.cur_glue_shared;
         self.cur_toks = s.cur_toks.clone();
         self.radix = s.radix;
         self.cur_order = s.cur_order;
@@ -609,7 +602,6 @@ impl Engine {
         self.after_token = s.after_token;
         self.par_loc = s.par_loc;
         self.write_loc = s.write_loc;
-        self.scanned_internal_glue = s.scanned_internal_glue;
         self.shown_mode = s.shown_mode;
 
         let d = &cp.diagnostics;
@@ -1038,7 +1030,6 @@ impl Engine {
         s.i32(self.cur_val);
         s.u32(self.cur_val_level);
         s.glue(&self.cur_glue);
-        s.bool(self.cur_glue_shared);
         s.opt_toks(&self.cur_toks);
         s.i32(self.radix);
         s.u32(self.cur_order as u32);
@@ -1052,7 +1043,6 @@ impl Engine {
         s.u64(self.after_token.map_or(u64::MAX, |t| t.0 as u64));
         s.cs(Some(self.par_loc));
         s.cs(Some(self.write_loc));
-        s.bool(self.scanned_internal_glue);
         s.i32(self.shown_mode);
         let m = &self.math;
         s.u32(m.cur_style as u32 | (m.cur_c as u32) << 8);

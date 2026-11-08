@@ -83,7 +83,7 @@ impl GlueNode {
     }
 
     pub fn param(spec: Glue, code: u32) -> GlueNode {
-        GlueNode { spec, subtype: code as u8 + 1, leader: None, is_zero_glue: is_zero_glue_value(&spec) }
+        GlueNode { spec, subtype: code as u8 + 1, leader: None, is_zero_glue: spec.is_zero_glue() }
     }
 
     pub fn skip_param(spec: Glue, code: u32) -> GlueNode {

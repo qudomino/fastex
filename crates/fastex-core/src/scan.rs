@@ -586,17 +586,12 @@ impl Engine {
     pub fn scan_glue(&mut self, level: u32) -> R<()> {
         let mu = level == MU_VAL;
         let negative = self.scan_sign()?;
-        self.scanned_internal_glue = false;
-        self.cur_glue_shared = false;
         if self.cur_cmd >= Cmd::MIN_INTERNAL && self.cur_cmd <= Cmd::MAX_INTERNAL {
-            let register = matches!(self.cur_cmd, Cmd::ASSIGN_GLUE | Cmd::ASSIGN_MU_GLUE | Cmd::REGISTER);
             self.scan_something_internal(level, negative)?;
             if self.cur_val_level >= GLUE_VAL {
                 if self.cur_val_level != level {
                     self.mu_error()?;
                 }
-                self.scanned_internal_glue = !negative;
-                self.cur_glue_shared = register && !negative;
                 return Ok(());
             }
             if self.cur_val_level == INT_VAL {
@@ -877,6 +872,7 @@ impl Engine {
                 g.width = -g.width;
                 g.stretch = -g.stretch;
                 g.shrink = -g.shrink;
+                g.spec = crate::state::SpecId::ANONYMOUS;
             } else {
                 self.cur_val = -self.cur_val;
             }
@@ -899,6 +895,7 @@ impl Engine {
                 g.width = -g.width;
                 g.stretch = -g.stretch;
                 g.shrink = -g.shrink;
+                g.spec = crate::state::SpecId::ANONYMOUS;
             } else {
                 self.cur_val = -self.cur_val;
             }
@@ -1156,7 +1153,7 @@ impl Engine {
                 match s {
                     NONE => {
                         t = if l >= GLUE_VAL && o != NONE {
-                            let mut g = glue(f);
+                            let mut g = glue(f).anonymous();
                             normalize(&mut g);
                             V::G(g)
                         } else {
@@ -1250,7 +1247,7 @@ impl Engine {
                             self.print_err("Arithmetic overflow");
                             self.help(&["I can't evaluate this expression,", "since the result is out of range."]);
                             self.error()?;
-                            e = zero(l);
+                            e = if l >= GLUE_VAL { V::G(Glue::ZERO_GLUE) } else { V::I(0) };
                         }
                         self.ar.error = a;
                         match e {

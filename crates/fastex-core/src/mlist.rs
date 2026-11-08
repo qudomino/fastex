@@ -9,7 +9,7 @@ use crate::node::*;
 use crate::state::Glue;
 use std::rc::Rc;
 
-const SS_GLUE: Glue = Glue { width: 0, stretch: 0x10000, shrink: 0x10000, stretch_order: 1, shrink_order: 1 };
+const SS_GLUE: Glue = Glue { width: 0, stretch: 0x10000, shrink: 0x10000, stretch_order: 1, shrink_order: 1, ..Glue::ZERO };
 
 const MATH_SPACING: &[u8; 64] = b"02340001\
 22*40001\
@@ -290,7 +290,7 @@ impl Engine {
         let width = self.mu_mult(n, f, g.width);
         let stretch = if g.stretch_order == NORMAL { self.mu_mult(n, f, g.stretch) } else { g.stretch };
         let shrink = if g.shrink_order == NORMAL { self.mu_mult(n, f, g.shrink) } else { g.shrink };
-        Glue { width, stretch, shrink, stretch_order: g.stretch_order, shrink_order: g.shrink_order }
+        Glue { width, stretch, shrink, stretch_order: g.stretch_order, shrink_order: g.shrink_order, ..Glue::ZERO }
     }
 
     fn math_kern(&mut self, width: &mut i32, subtype: &mut u8, m: i32) {

@@ -513,8 +513,7 @@ impl Engine {
                 } else {
                     Loc::GluePar(p as u16)
                 };
-                let shared = self.cur_glue_shared;
-                self.define_glue(loc, self.cur_glue, global(a), shared);
+                self.define_glue(loc, self.cur_glue, global(a));
             }
             Cmd::DEF_CODE => {
                 let which = self.cur_chr;
@@ -778,7 +777,7 @@ impl Engine {
                         g.shrink = r.shrink;
                         g.shrink_order = r.shrink_order;
                     }
-                    self.cur_glue = g;
+                    self.cur_glue = g.anonymous();
                 }
             }
         } else {
@@ -805,7 +804,7 @@ impl Engine {
                     g.stretch = self.ar.x_over_n(s.stretch, k);
                     g.shrink = self.ar.x_over_n(s.shrink, k);
                 }
-                self.cur_glue = g;
+                self.cur_glue = g.anonymous();
             }
         }
         if self.ar.error {
@@ -819,8 +818,7 @@ impl Engine {
         if p < GLUE_VAL {
             self.define(loc, self.cur_val, global);
         } else {
-            let shared = q == Cmd::REGISTER && self.cur_glue_shared;
-            self.define_glue(loc, self.cur_glue, global, shared);
+            self.define_glue(loc, self.cur_glue, global);
         }
         Ok(())
     }
@@ -1406,11 +1404,13 @@ fn trap_zero_glue(g: Glue) -> Option<Glue> {
 }
 
 impl Engine {
-    fn define_glue(&mut self, loc: Loc, g: Glue, global: bool, shared: bool) {
+    fn define_glue(&mut self, loc: Loc, g: Glue, global: bool) {
         match trap_zero_glue(g) {
-            None => self.define(loc, Glue::ZERO, global),
-            Some(g) if shared => self.define(loc, g, global),
-            Some(g) => self.define_fresh(loc, g, global),
+            None => self.define(loc, Glue::ZERO_GLUE, global),
+            Some(g) => {
+                let g = self.st.identify_glue(g);
+                self.define(loc, g, global)
+            }
         }
     }
 }

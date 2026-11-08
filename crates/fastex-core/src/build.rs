@@ -12,10 +12,10 @@ use std::rc::Rc;
 
 pub const INF_PENALTY: i32 = 10000;
 
-const FIL_GLUE: Glue = Glue { width: 0, stretch: 0x10000, shrink: 0, stretch_order: 1, shrink_order: 0 };
-pub const FILL_GLUE: Glue = Glue { width: 0, stretch: 0x10000, shrink: 0, stretch_order: 2, shrink_order: 0 };
-const SS_GLUE: Glue = Glue { width: 0, stretch: 0x10000, shrink: 0x10000, stretch_order: 1, shrink_order: 1 };
-const FIL_NEG_GLUE: Glue = Glue { width: 0, stretch: -0x10000, shrink: 0, stretch_order: 1, shrink_order: 0 };
+const FIL_GLUE: Glue = Glue { width: 0, stretch: 0x10000, shrink: 0, stretch_order: 1, shrink_order: 0, ..Glue::ZERO };
+pub const FILL_GLUE: Glue = Glue { width: 0, stretch: 0x10000, shrink: 0, stretch_order: 2, shrink_order: 0, ..Glue::ZERO };
+const SS_GLUE: Glue = Glue { width: 0, stretch: 0x10000, shrink: 0x10000, stretch_order: 1, shrink_order: 1, ..Glue::ZERO };
+const FIL_NEG_GLUE: Glue = Glue { width: 0, stretch: -0x10000, shrink: 0, stretch_order: 1, shrink_order: 0, ..Glue::ZERO };
 
 impl Engine {
     pub fn build_lists(&mut self) -> R<bool> {
@@ -212,8 +212,8 @@ impl Engine {
             codes::FIL_NEG_CODE => GlueNode::new(FIL_NEG_GLUE),
             _ => {
                 self.scan_glue(if s == codes::SKIP_CODE { codes::GLUE_VAL } else { codes::MU_VAL })?;
-                let g = self.cur_glue;
-                GlueNode { is_zero_glue: self.scanned_internal_glue && is_zero_glue_value(&g), ..GlueNode::new(g) }
+                let g = self.st.identify_glue(self.cur_glue);
+                GlueNode { is_zero_glue: g.is_zero_glue(), ..GlueNode::new(g) }
             }
         };
         if s > codes::SKIP_CODE {

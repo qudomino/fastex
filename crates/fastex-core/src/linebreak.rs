@@ -223,6 +223,7 @@ impl Engine {
         let g = self.st.eqtb.glue(code);
         if g.shrink_order != NORMAL && g.shrink != 0 {
             let q = self.finite_shrink(b, g)?;
+            let q = self.st.identify_glue(q.anonymous());
             let level = self.st.eqtb.glue_pars[code as usize].level;
             self.st.write(Loc::GluePar(code as u16), q, level);
             return Ok(q);

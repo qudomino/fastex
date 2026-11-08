@@ -99,8 +99,7 @@ impl Engine {
             width: self.font_dimen_param(f, crate::codes::SPACE_CODE),
             stretch: self.font_dimen_param(f, crate::codes::SPACE_STRETCH_CODE),
             shrink: self.font_dimen_param(f, crate::codes::SPACE_SHRINK_CODE),
-            stretch_order: 0,
-            shrink_order: 0,
+            ..Glue::ZERO
         };
         self.fonts[f as usize].glue = Some(g);
         g

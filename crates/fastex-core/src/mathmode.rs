@@ -96,6 +96,7 @@ fn cancel_glue(code: u32, amount: i32, g: &Glue) -> Node {
         shrink: -g.shrink,
         stretch_order: g.stretch_order,
         shrink_order: g.shrink_order,
+        ..Glue::ZERO
     };
     Node::Glue(GlueNode::skip_param(spec, code))
 }

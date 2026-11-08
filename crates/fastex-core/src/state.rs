@@ -16,22 +16,58 @@ pub const REGISTERS: usize = 32768;
 pub const MATH_FONTS: usize = 48;
 pub const ETEX_PENS: usize = 4;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct SpecId(pub u32);
+
+impl SpecId {
+    pub const ANONYMOUS: SpecId = SpecId(0);
+    pub const ZERO_GLUE: SpecId = SpecId(1);
+    const FIRST_FRESH: u32 = 2;
+}
+
+/// A glue specification. `spec` stands for the identity of pdfTeX's glue-spec node:
+/// copies share it, `SpecId::ZERO_GLUE` is the shared `zero_glue`, and
+/// `SpecId::ANONYMOUS` marks a newly computed spec that has not been stored yet.
+/// Equality and hashing look at the value only.
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Glue {
     pub width: i32,
     pub stretch: i32,
     pub shrink: i32,
     pub stretch_order: u8,
     pub shrink_order: u8,
+    pub spec: SpecId,
 }
 
+impl PartialEq for Glue {
+    fn eq(&self, o: &Glue) -> bool {
+        self.width == o.width
+            && self.stretch == o.stretch
+            && self.shrink == o.shrink
+            && self.stretch_order == o.stretch_order
+            && self.shrink_order == o.shrink_order
+    }
+}
+
+impl Eq for Glue {}
+
 impl Glue {
-    pub const ZERO: Glue = Glue { width: 0, stretch: 0, shrink: 0, stretch_order: 0, shrink_order: 0 };
+    pub const ZERO: Glue =
+        Glue { width: 0, stretch: 0, shrink: 0, stretch_order: 0, shrink_order: 0, spec: SpecId::ANONYMOUS };
+    pub const ZERO_GLUE: Glue = Glue { spec: SpecId::ZERO_GLUE, ..Glue::ZERO };
 
     pub fn hash64(&self) -> u64 {
         let a = (self.width as u32 as u64) | ((self.stretch as u32 as u64) << 32);
         let b = (self.shrink as u32 as u64) | ((self.stretch_order as u64) << 32) | ((self.shrink_order as u64) << 40);
         h2(a, b).0
+    }
+
+    pub fn is_zero_glue(&self) -> bool {
+        self.spec == SpecId::ZERO_GLUE
+    }
+
+    pub fn anonymous(self) -> Glue {
+        Glue { spec: SpecId::ANONYMOUS, ..self }
     }
 }
 
@@ -82,6 +118,9 @@ pub struct ParShape(pub Rc<[i32]>);
 pub trait Val: Clone {
     fn hash64(&self) -> u64;
     fn same(&self, o: &Self) -> bool;
+    fn same_value(&self, o: &Self) -> bool {
+        self.same(o)
+    }
     fn wrap(self) -> Value;
 }
 
@@ -102,6 +141,9 @@ impl Val for Glue {
         Glue::hash64(self)
     }
     fn same(&self, o: &Glue) -> bool {
+        self == o && self.spec == o.spec && self.spec != SpecId::ANONYMOUS
+    }
+    fn same_value(&self, o: &Glue) -> bool {
         self == o
     }
     fn wrap(self) -> Value {
@@ -598,12 +640,12 @@ impl Eqtb {
             meanings: Vec::new(),
             int_pars: (0..ALL_INT_PARS).map(|i| Cell::new(default_int_par(i), LEVEL_ONE)).collect(),
             dimen_pars: (0..DIMEN_PARS).map(|i| Cell::new(default_dimen_par(i), LEVEL_ONE)).collect(),
-            glue_pars: (0..GLUE_PARS).map(|_| Cell::new(Glue::ZERO, LEVEL_ONE)).collect(),
+            glue_pars: (0..GLUE_PARS).map(|_| Cell::new(Glue::ZERO_GLUE, LEVEL_ONE)).collect(),
             toks_pars: (0..TOKS_PARS).map(|_| Cell::new(None, LEVEL_ZERO)).collect(),
             counts: cells(REGISTERS, 0),
             dimens: cells(REGISTERS, 0),
-            skips: (0..REGISTERS).map(|_| Cell::new(Glue::ZERO, LEVEL_ONE)).collect(),
-            muskips: (0..REGISTERS).map(|_| Cell::new(Glue::ZERO, LEVEL_ONE)).collect(),
+            skips: (0..REGISTERS).map(|_| Cell::new(Glue::ZERO_GLUE, LEVEL_ONE)).collect(),
+            muskips: (0..REGISTERS).map(|_| Cell::new(Glue::ZERO_GLUE, LEVEL_ONE)).collect(),
             toks: (0..REGISTERS).map(|_| Cell::new(None, LEVEL_ZERO)).collect(),
             boxes: (0..REGISTERS).map(|_| Cell::new(None, LEVEL_ONE)).collect(),
             cat: CharTable::new(default_cat),
@@ -756,7 +798,7 @@ impl Slot<Glue> for Slots {
         }
     }
     fn default_of(_: &Eqtb, _: Loc) -> (Glue, Level) {
-        (Glue::ZERO, LEVEL_ONE)
+        (Glue::ZERO_GLUE, LEVEL_ONE)
     }
 }
 
@@ -905,6 +947,7 @@ pub struct State {
     epoch: u32,
     segment: Option<Segment>,
     font_contents: Vec<H128>,
+    next_spec: u32,
     pub journaling: bool,
 }
 
@@ -931,7 +974,7 @@ where
     Slots: Slot<T>,
 {
     let (dv, dl) = <Slots as Slot<T>>::default_of(eqtb, loc);
-    if v.same(&dv) && level == dl { H128::default() } else { term(loc, v.hash64(), level) }
+    if v.same_value(&dv) && level == dl { H128::default() } else { term(loc, v.hash64(), level) }
 }
 
 fn cell_term<T: Val>(eqtb: &Eqtb, loc: Loc) -> H128
@@ -1021,6 +1064,7 @@ impl State {
             epoch: 0,
             segment: None,
             font_contents: vec![H128::default()],
+            next_spec: SpecId::FIRST_FRESH,
             journaling: true,
         }
     }
@@ -1047,6 +1091,15 @@ impl State {
             Some(seg) if self.journaling && !cfg!(feature = "no-journal") => seg.base_hash ^ self.segment_delta(seg),
             _ => self.full_hash(),
         }
+    }
+
+    pub fn identify_glue(&mut self, g: Glue) -> Glue {
+        if g.spec != SpecId::ANONYMOUS {
+            return g;
+        }
+        let spec = SpecId(self.next_spec);
+        self.next_spec += 1;
+        Glue { spec, ..g }
     }
 
     pub fn journal_started(&self) -> bool {

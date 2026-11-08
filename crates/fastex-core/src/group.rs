@@ -280,24 +280,6 @@ impl Engine {
         self.assign_trace(loc, "into");
     }
 
-    pub fn define_fresh<T: Val>(&mut self, loc: Loc, v: T, global: bool)
-    where
-        Slots: Slot<T>,
-    {
-        if global {
-            return self.define(loc, v, true);
-        }
-        let level = <Slots as Slot<T>>::cell(&mut self.st.eqtb, loc).level;
-        self.assign_trace(loc, "changing");
-        if level != self.cur_level && self.cur_level > LEVEL_ONE {
-            let (old, old_level) = self.st.read_value(loc);
-            self.save.push(SaveEntry::Restore { loc, old, level: old_level });
-        }
-        let cur_level = self.cur_level;
-        self.st.write(loc, v, cur_level);
-        self.assign_trace(loc, "into");
-    }
-
     pub fn save_for_after(&mut self, t: Token) {
         if self.cur_level > LEVEL_ONE {
             self.save.push(SaveEntry::InsertToken(t));
