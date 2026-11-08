@@ -27,6 +27,10 @@ fastex-render.workspace = true
 name = "diff"
 harness = false
 
+[[test]]
+name = "trip"
+harness = false
+
 [[bench]]
 name = "interp"
 harness = false
