@@ -752,7 +752,7 @@ impl Engine {
         self.scan_int()?;
         Ok(if self.cur_val < 0 {
             17
-        } else if self.cur_val > 15 {
+        } else if self.cur_val > 15 && self.cur_val != 18 {
             16
         } else {
             self.cur_val

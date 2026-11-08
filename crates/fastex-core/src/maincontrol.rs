@@ -1145,7 +1145,7 @@ impl Engine {
                 let j = self.scan_write_stream()?;
                 self.cur_cs = k;
                 let (toks, _) = self.scan_toks(false, false)?;
-                self.write_out(j, toks)?;
+                self.write_out(j, &TokList::new(toks))?;
             }
             _ => {
                 self.scan_four_bit_int()?;
@@ -1156,13 +1156,13 @@ impl Engine {
         Ok(())
     }
 
-    pub fn write_out(&mut self, j: i32, toks: Vec<Token>) -> R<()> {
+    pub fn expand_write_tokens(&mut self, toks: &TokList) -> R<Vec<Token>> {
         let end_write = self.frozen(Frozen::EndWrite);
         self.ins_list(vec![
             Token::char(Cmd::RIGHT_BRACE, b'}' as u32),
             Token::cs(end_write),
         ])?;
-        self.begin_token_list(toks.into(), crate::input::TokenType::WRITE)?;
+        self.begin_toks_param(toks, crate::input::TokenType::WRITE)?;
         self.ins_list(vec![Token::char(Cmd::LEFT_BRACE, b'{' as u32)])?;
         let old_mode = self.mode;
         self.mode = 0;
@@ -1185,6 +1185,11 @@ impl Engine {
             }
         }
         self.end_token_list()?;
+        Ok(expanded)
+    }
+
+    pub fn write_out(&mut self, j: i32, toks: &TokList) -> R<()> {
+        let expanded = self.expand_write_tokens(toks)?;
         let old = self.out.selector;
         if j == 18 {
             self.out.selector = Selector::NEW_STRING;
@@ -1312,7 +1317,7 @@ impl Engine {
             self.close_write(j);
         }
         self.disable_new_line_char();
-        self.print_nl("No pages of output.");
+        self.finish_dvi_file();
         if self.log_opened {
             self.out.log.push(b'\n');
             self.log_opened = false;

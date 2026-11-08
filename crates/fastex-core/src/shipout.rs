@@ -1,0 +1,649 @@
+use crate::arith::MAX_DIMEN;
+use crate::codes;
+use crate::dvi::*;
+use crate::engine::{Engine, R};
+use crate::lists::tex_round;
+use crate::node::*;
+use crate::pack::end_lr_type;
+use crate::print::MAX_PRINT_LINE;
+use crate::token::TokList;
+use std::rc::Rc;
+
+const BILLION: f64 = 1_000_000_000.0;
+
+fn vet_glue(g: f64) -> f64 {
+    g.clamp(-BILLION, BILLION)
+}
+
+struct GlueRounding {
+    order: u8,
+    sign: u8,
+    set: f64,
+    cur_g: i32,
+    cur_glue: f64,
+}
+
+impl GlueRounding {
+    fn new(b: &BoxNode) -> GlueRounding {
+        GlueRounding { order: b.glue_order, sign: b.glue_sign, set: b.glue_set, cur_g: 0, cur_glue: 0.0 }
+    }
+
+    fn effective_width(&mut self, g: &crate::state::Glue) -> i32 {
+        let mut w = g.width - self.cur_g;
+        if self.sign != NORMAL {
+            if self.sign == STRETCHING {
+                if g.stretch_order == self.order {
+                    self.cur_glue += g.stretch as f64;
+                    self.cur_g = tex_round(vet_glue(self.set * self.cur_glue));
+                }
+            } else if g.shrink_order == self.order {
+                self.cur_glue -= g.shrink as f64;
+                self.cur_g = tex_round(vet_glue(self.set * self.cur_glue));
+            }
+        }
+        w += self.cur_g;
+        w
+    }
+}
+
+impl Engine {
+    pub fn ship_out(&mut self, p: Rc<BoxNode>) -> R<()> {
+        if self.int_par(codes::PDF_OUTPUT_CODE) > 0 {
+            self.print_err("fastex does not write PDF yet, so this page is discarded");
+            self.help(&["Set \\pdfoutput=0 to write DVI; fastex's PDF backend belongs to a later slice."]);
+            return self.error();
+        }
+        self.dvi_ship_out(p)
+    }
+
+    fn dvi_ship_out(&mut self, p: Rc<BoxNode>) -> R<()> {
+        let tracing = self.int_par(codes::TRACING_OUTPUT_CODE) > 0;
+        if tracing {
+            self.print_nl("");
+            self.print_ln();
+            self.print_raw("Completed box being shipped out");
+        }
+        if self.out.term_offset > MAX_PRINT_LINE - 9 {
+            self.print_ln();
+        } else if self.out.term_offset > 0 || self.out.file_offset > 0 {
+            self.print_char(b' ' as u32);
+        }
+        self.print_char(b'[' as u32);
+        let mut j = 9;
+        while self.st.eqtb.counts[j].v == 0 && j > 0 {
+            j -= 1;
+        }
+        for k in 0..=j {
+            self.print_int(self.st.eqtb.counts[k].v);
+            if k < j {
+                self.print_char(b'.' as u32);
+            }
+        }
+        if tracing {
+            self.print_char(b']' as u32);
+            self.begin_diagnostic();
+            self.show_list(&[Node::Box(p.clone())]);
+            self.end_diagnostic(true);
+        }
+        self.ship_box_out(&p)?;
+        if self.dvi.lr_problems > 0 {
+            self.report_lr_problems();
+            self.print_char(b')' as u32);
+            self.print_ln();
+        }
+        if !tracing {
+            self.print_char(b']' as u32);
+        }
+        self.dead_cycles = 0;
+        Ok(())
+    }
+
+    fn report_lr_problems(&mut self) {
+        self.print_ln();
+        self.print_nl("\\endL or \\endR problem (");
+        self.print_int(self.dvi.lr_problems / 10000);
+        self.print_raw(" missing, ");
+        self.print_int(self.dvi.lr_problems % 10000);
+        self.print_raw(" extra");
+        self.dvi.lr_problems = 0;
+    }
+
+    fn ship_box_out(&mut self, p: &Rc<BoxNode>) -> R<()> {
+        let h_offset = self.st.eqtb.dimen(codes::H_OFFSET_CODE);
+        let v_offset = self.st.eqtb.dimen(codes::V_OFFSET_CODE);
+        if p.height > MAX_DIMEN
+            || p.depth > MAX_DIMEN
+            || p.height + p.depth + v_offset > MAX_DIMEN
+            || p.width + h_offset > MAX_DIMEN
+        {
+            self.print_err("Huge page cannot be shipped out");
+            self.help(&[
+                "The page just created is more than 18 feet tall or",
+                "more than 18 feet wide, so I suspect something went wrong.",
+            ]);
+            self.error()?;
+            if self.int_par(codes::TRACING_OUTPUT_CODE) <= 0 {
+                self.begin_diagnostic();
+                self.print_nl("The following box has been deleted:");
+                self.show_list(&[Node::Box(p.clone())]);
+                self.end_diagnostic(true);
+            }
+            return Ok(());
+        }
+        let d = &mut self.dvi;
+        d.max_v = d.max_v.max(p.height + p.depth + v_offset);
+        d.max_h = d.max_h.max(p.width + h_offset);
+        d.dvi_h = 0;
+        d.dvi_v = 0;
+        d.cur_h = h_offset;
+        d.dvi_f = crate::lists::NULL_FONT;
+        self.ensure_dvi_open();
+        if self.dvi.total_pages == 0 {
+            self.dvi.out(PRE);
+            self.dvi.out(ID_BYTE);
+            self.dvi.four(25400000);
+            self.dvi.four(473628672);
+            self.prepare_mag()?;
+            self.dvi.four(self.int_par(codes::MAG_CODE));
+            let comment = format!(
+                " TeX output {}.{:02}.{:02}:{:02}{:02}",
+                self.int_par(codes::YEAR_CODE),
+                self.int_par(codes::MONTH_CODE).abs() % 100,
+                self.int_par(codes::DAY_CODE).abs() % 100,
+                (self.int_par(codes::TIME_CODE) / 60).abs() % 100,
+                (self.int_par(codes::TIME_CODE) % 60).abs() % 100
+            );
+            self.dvi.out(comment.len() as u8);
+            for b in comment.bytes() {
+                self.dvi.out(b);
+            }
+        }
+        let page_loc = self.dvi.pos();
+        self.dvi.out(BOP);
+        for k in 0..10 {
+            let c = self.st.eqtb.counts[k].v;
+            self.dvi.four(c);
+        }
+        let last_bop = self.dvi.last_bop;
+        self.dvi.four(last_bop);
+        self.dvi.last_bop = page_loc as i32;
+        self.dvi.cur_v = p.height + v_offset;
+        match p.kind {
+            BoxKind::V => self.vlist_out(p)?,
+            BoxKind::H => self.hlist_out(p)?,
+        }
+        self.dvi.out(EOP);
+        self.dvi.total_pages += 1;
+        self.dvi.cur_s = -1;
+        self.dvi.pages.push(page_loc..self.dvi.pos());
+        Ok(())
+    }
+
+    fn ensure_dvi_open(&mut self) {
+        if self.dvi.output_file_name.is_some() {
+            return;
+        }
+        if self.job_name.is_none() {
+            self.open_log_file();
+        }
+        let job = self.job_name.clone().unwrap_or_else(|| "texput".into());
+        self.dvi.output_file_name = Some(format!("{job}.dvi"));
+    }
+
+    fn dvi_font_def(&mut self, f: u32) {
+        let n = f - 1;
+        if f <= 256 {
+            self.dvi.out(FNT_DEF1);
+            self.dvi.out(n as u8);
+        } else {
+            self.dvi.out(FNT_DEF1 + 1);
+            self.dvi.out((n / 256) as u8);
+            self.dvi.out((n % 256) as u8);
+        }
+        let font = &self.fonts[f as usize];
+        let (check, size, dsize) = (font.check, font.size, font.dsize);
+        let (area, name) = (font.area.clone(), font.name.clone());
+        for b in check {
+            self.dvi.out(b);
+        }
+        self.dvi.four(size);
+        self.dvi.four(dsize);
+        let area: Vec<u32> = area.chars().map(|c| c as u32).collect();
+        let name: Vec<u32> = name.chars().map(|c| c as u32).collect();
+        self.dvi.out(area.len() as u8);
+        self.dvi.out(name.len() as u8);
+        for c in area.into_iter().chain(name) {
+            self.dvi.out(c as u8);
+        }
+    }
+
+    fn change_font(&mut self, f: u32) {
+        let fu = f as usize;
+        if self.dvi.font_used.len() <= fu {
+            self.dvi.font_used.resize(fu + 1, false);
+        }
+        if !self.dvi.font_used[fu] {
+            self.dvi_font_def(f);
+            self.dvi.font_used[fu] = true;
+        }
+        if f <= 64 {
+            self.dvi.out((f - 1) as u8 + FNT_NUM_0);
+        } else if f <= 256 {
+            self.dvi.out(FNT1);
+            self.dvi.out((f - 1) as u8);
+        } else {
+            self.dvi.out(FNT1 + 1);
+            self.dvi.out(((f - 1) / 256) as u8);
+            self.dvi.out(((f - 1) % 256) as u8);
+        }
+        self.dvi.dvi_f = f;
+    }
+
+    fn out_char(&mut self, f: u32, c: u32) {
+        self.dvi.synch_h();
+        self.dvi.synch_v();
+        if f != self.dvi.dvi_f {
+            self.change_font(f);
+        }
+        let Some(info) = self.font_char(f, c) else { return };
+        if c >= 128 {
+            self.dvi.out(SET1);
+        }
+        self.dvi.out(c as u8);
+        self.dvi.cur_h += info.width;
+        self.dvi.dvi_h = self.dvi.cur_h;
+    }
+
+    fn enter_box(&mut self) -> usize {
+        let d = &mut self.dvi;
+        d.cur_s += 1;
+        if d.cur_s > 0 {
+            d.out(PUSH);
+        }
+        if d.cur_s > d.max_push {
+            d.max_push = d.cur_s;
+        }
+        d.pos()
+    }
+
+    fn leave_box(&mut self, save_loc: usize) {
+        let d = &mut self.dvi;
+        d.prune_movements(save_loc);
+        if d.cur_s > 0 {
+            d.pop(save_loc);
+        }
+        d.cur_s -= 1;
+    }
+
+    fn out_box(&mut self, b: &Rc<BoxNode>) -> R<()> {
+        match b.kind {
+            BoxKind::V => self.vlist_out(b),
+            BoxKind::H => self.hlist_out(b),
+        }
+    }
+
+    fn out_leader_box(&mut self, b: &Rc<BoxNode>) -> R<()> {
+        let outer = self.dvi.doing_leaders;
+        self.dvi.doing_leaders = true;
+        let r = self.out_box(b);
+        self.dvi.doing_leaders = outer;
+        r
+    }
+
+    pub fn hlist_out(&mut self, this_box: &Rc<BoxNode>) -> R<()> {
+        let mut glue = GlueRounding::new(this_box);
+        let save_loc = self.enter_box();
+        let base_line = self.dvi.cur_v;
+        self.dvi.lr.push(BEFORE);
+        let left_edge = self.dvi.cur_h;
+        for p in &this_box.list {
+            let mut rule = None;
+            match p {
+                Node::Char { font, c } => self.out_char(*font, *c),
+                Node::Ligature(l) => self.out_char(l.font, l.c),
+                Node::Box(b) => {
+                    if b.list.is_empty() {
+                        self.dvi.cur_h += b.width;
+                    } else {
+                        let (save_h, save_v) = (self.dvi.dvi_h, self.dvi.dvi_v);
+                        self.dvi.cur_v = base_line + b.shift;
+                        let edge = self.dvi.cur_h + b.width;
+                        self.out_box(b)?;
+                        self.dvi.dvi_h = save_h;
+                        self.dvi.dvi_v = save_v;
+                        self.dvi.cur_h = edge;
+                        self.dvi.cur_v = base_line;
+                    }
+                }
+                Node::Rule { width, height, depth } => rule = Some((*height, *depth, *width)),
+                Node::Whatsit(w) => self.out_what(w)?,
+                Node::Glue(g) => {
+                    let rule_wd = glue.effective_width(&g.spec);
+                    match (g.subtype >= A_LEADERS).then_some(g.leader.as_deref()).flatten() {
+                        Some(Node::Rule { height, depth, .. }) => rule = Some((*height, *depth, rule_wd)),
+                        Some(Node::Box(leader)) if leader.width > 0 && rule_wd > 0 => {
+                            self.hlist_leaders(g.subtype, leader, rule_wd, left_edge, base_line)?;
+                        }
+                        _ => self.dvi.cur_h += rule_wd,
+                    }
+                }
+                Node::Kern { width, .. } => self.dvi.cur_h += width,
+                Node::Math { width, subtype } => {
+                    if subtype % 2 == 1 {
+                        if self.dvi.lr.last() == Some(&end_lr_type(*subtype)) {
+                            self.dvi.lr.pop();
+                        } else if *subtype as u32 > codes::L_CODE {
+                            self.dvi.lr_problems += 1;
+                        }
+                    } else {
+                        self.dvi.lr.push(end_lr_type(*subtype));
+                        if *subtype as u32 / codes::R_CODE != 0 {
+                            self.right_to_left_not_supported()?;
+                        }
+                    }
+                    self.dvi.cur_h += width;
+                }
+                _ => {}
+            }
+            if let Some((mut rule_ht, mut rule_dp, rule_wd)) = rule {
+                if rule_ht == NULL_FLAG {
+                    rule_ht = this_box.height;
+                }
+                if rule_dp == NULL_FLAG {
+                    rule_dp = this_box.depth;
+                }
+                rule_ht += rule_dp;
+                if rule_ht > 0 && rule_wd > 0 {
+                    self.dvi.synch_h();
+                    self.dvi.cur_v = base_line + rule_dp;
+                    self.dvi.synch_v();
+                    self.dvi.out(SET_RULE);
+                    self.dvi.four(rule_ht);
+                    self.dvi.four(rule_wd);
+                    self.dvi.cur_v = base_line;
+                    self.dvi.dvi_h += rule_wd;
+                }
+                self.dvi.cur_h += rule_wd;
+            }
+        }
+        while let Some(&top) = self.dvi.lr.last() {
+            if top == BEFORE {
+                break;
+            }
+            if top as u32 > codes::L_CODE {
+                self.dvi.lr_problems += 10000;
+            }
+            self.dvi.lr.pop();
+        }
+        self.dvi.lr.pop();
+        self.leave_box(save_loc);
+        Ok(())
+    }
+
+    fn right_to_left_not_supported(&mut self) -> R<()> {
+        self.print_err("fastex does not reverse right-to-left text at shipout yet");
+        self.help(&["TeXXeT's \\beginR segments are shipped out left to right; this page differs from pdfTeX's."]);
+        self.error()
+    }
+
+    fn hlist_leaders(
+        &mut self,
+        subtype: u8,
+        leader: &Rc<BoxNode>,
+        rule_wd: i32,
+        left_edge: i32,
+        base_line: i32,
+    ) -> R<()> {
+        let leader_wd = leader.width;
+        let rule_wd = rule_wd + 10;
+        let edge = self.dvi.cur_h + rule_wd;
+        let mut lx = 0;
+        if subtype == A_LEADERS {
+            let save_h = self.dvi.cur_h;
+            self.dvi.cur_h = left_edge + leader_wd * ((self.dvi.cur_h - left_edge) / leader_wd);
+            if self.dvi.cur_h < save_h {
+                self.dvi.cur_h += leader_wd;
+            }
+        } else {
+            let lq = rule_wd / leader_wd;
+            let lr = rule_wd % leader_wd;
+            if subtype == C_LEADERS {
+                self.dvi.cur_h += lr / 2;
+            } else {
+                lx = lr / (lq + 1);
+                self.dvi.cur_h += (lr - (lq - 1) * lx) / 2;
+            }
+        }
+        while self.dvi.cur_h + leader_wd <= edge {
+            self.dvi.cur_v = base_line + leader.shift;
+            self.dvi.synch_v();
+            let save_v = self.dvi.dvi_v;
+            self.dvi.synch_h();
+            let save_h = self.dvi.dvi_h;
+            self.out_leader_box(leader)?;
+            self.dvi.dvi_v = save_v;
+            self.dvi.dvi_h = save_h;
+            self.dvi.cur_v = base_line;
+            self.dvi.cur_h = save_h + leader_wd + lx;
+        }
+        self.dvi.cur_h = edge - 10;
+        Ok(())
+    }
+
+    pub fn vlist_out(&mut self, this_box: &Rc<BoxNode>) -> R<()> {
+        let mut glue = GlueRounding::new(this_box);
+        let save_loc = self.enter_box();
+        let left_edge = self.dvi.cur_h;
+        self.dvi.cur_v -= this_box.height;
+        let top_edge = self.dvi.cur_v;
+        for p in &this_box.list {
+            let mut rule = None;
+            match p {
+                Node::Char { .. } => return Err(self.confusion("vlistout")),
+                Node::Box(b) => {
+                    if b.list.is_empty() {
+                        self.dvi.cur_v += b.height + b.depth;
+                    } else {
+                        self.dvi.cur_v += b.height;
+                        self.dvi.synch_v();
+                        let (save_h, save_v) = (self.dvi.dvi_h, self.dvi.dvi_v);
+                        self.dvi.cur_h = left_edge + b.shift;
+                        self.out_box(b)?;
+                        self.dvi.dvi_h = save_h;
+                        self.dvi.dvi_v = save_v;
+                        self.dvi.cur_v = save_v + b.depth;
+                        self.dvi.cur_h = left_edge;
+                    }
+                }
+                Node::Rule { width, height, depth } => rule = Some((*height, *depth, *width)),
+                Node::Whatsit(w) => self.out_what(w)?,
+                Node::Glue(g) => {
+                    let rule_ht = glue.effective_width(&g.spec);
+                    match (g.subtype >= A_LEADERS).then_some(g.leader.as_deref()).flatten() {
+                        Some(Node::Rule { width, .. }) => rule = Some((rule_ht, 0, *width)),
+                        Some(Node::Box(leader)) if leader.height + leader.depth > 0 && rule_ht > 0 => {
+                            self.vlist_leaders(g.subtype, leader, rule_ht, left_edge, top_edge)?;
+                        }
+                        _ => self.dvi.cur_v += rule_ht,
+                    }
+                }
+                Node::Kern { width, .. } => self.dvi.cur_v += width,
+                _ => {}
+            }
+            if let Some((rule_ht, rule_dp, mut rule_wd)) = rule {
+                if rule_wd == NULL_FLAG {
+                    rule_wd = this_box.width;
+                }
+                let rule_ht = rule_ht + rule_dp;
+                self.dvi.cur_v += rule_ht;
+                if rule_ht > 0 && rule_wd > 0 {
+                    self.dvi.synch_h();
+                    self.dvi.synch_v();
+                    self.dvi.out(PUT_RULE);
+                    self.dvi.four(rule_ht);
+                    self.dvi.four(rule_wd);
+                    self.dvi.cur_h = left_edge;
+                }
+            }
+        }
+        self.leave_box(save_loc);
+        Ok(())
+    }
+
+    fn vlist_leaders(
+        &mut self,
+        subtype: u8,
+        leader: &Rc<BoxNode>,
+        rule_ht: i32,
+        left_edge: i32,
+        top_edge: i32,
+    ) -> R<()> {
+        let leader_ht = leader.height + leader.depth;
+        let rule_ht = rule_ht + 10;
+        let edge = self.dvi.cur_v + rule_ht;
+        let mut lx = 0;
+        if subtype == A_LEADERS {
+            let save_v = self.dvi.cur_v;
+            self.dvi.cur_v = top_edge + leader_ht * ((self.dvi.cur_v - top_edge) / leader_ht);
+            if self.dvi.cur_v < save_v {
+                self.dvi.cur_v += leader_ht;
+            }
+        } else {
+            let lq = rule_ht / leader_ht;
+            let lr = rule_ht % leader_ht;
+            if subtype == C_LEADERS {
+                self.dvi.cur_v += lr / 2;
+            } else {
+                lx = lr / (lq + 1);
+                self.dvi.cur_v += (lr - (lq - 1) * lx) / 2;
+            }
+        }
+        while self.dvi.cur_v + leader_ht <= edge {
+            self.dvi.cur_h = left_edge + leader.shift;
+            self.dvi.synch_h();
+            let save_h = self.dvi.dvi_h;
+            self.dvi.cur_v += leader.height;
+            self.dvi.synch_v();
+            let save_v = self.dvi.dvi_v;
+            self.out_leader_box(leader)?;
+            self.dvi.dvi_v = save_v;
+            self.dvi.dvi_h = save_h;
+            self.dvi.cur_h = left_edge;
+            self.dvi.cur_v = save_v - leader.height + leader_ht + lx;
+        }
+        self.dvi.cur_v = edge - 10;
+        Ok(())
+    }
+
+    fn out_what(&mut self, w: &Whatsit) -> R<()> {
+        match w {
+            Whatsit::Open { stream, name } => {
+                if !self.dvi.doing_leaders {
+                    let j = *stream as usize;
+                    self.close_write(j);
+                    if j < 16 {
+                        self.open_write(j, name);
+                    }
+                }
+            }
+            Whatsit::Write { stream, toks } => {
+                if !self.dvi.doing_leaders {
+                    self.write_out(*stream, toks)?;
+                }
+            }
+            Whatsit::Close { stream } => {
+                if !self.dvi.doing_leaders {
+                    self.close_write(*stream as usize);
+                }
+            }
+            Whatsit::Special { toks } => self.special_out(toks, false)?,
+            Whatsit::LateSpecial { toks } => self.special_out(toks, true)?,
+            Whatsit::Language { .. } => {}
+        }
+        Ok(())
+    }
+
+    fn special_out(&mut self, toks: &TokList, late: bool) -> R<()> {
+        self.dvi.synch_h();
+        self.dvi.synch_v();
+        let expanded;
+        let toks = if late {
+            expanded = self.expand_write_tokens(toks)?;
+            &expanded[..]
+        } else {
+            &toks.toks[..]
+        };
+        let ns = self.begin_new_string();
+        self.token_show(toks);
+        let s = self.end_new_string(ns);
+        if s.len() < 256 {
+            self.dvi.out(XXX1);
+            self.dvi.out(s.len() as u8);
+        } else {
+            self.dvi.out(XXX4);
+            self.dvi.four(s.len() as i32);
+        }
+        for c in s {
+            self.dvi.out(c as u8);
+        }
+        Ok(())
+    }
+
+    pub fn finish_dvi_file(&mut self) {
+        while self.dvi.cur_s > -1 {
+            if self.dvi.cur_s > 0 {
+                self.dvi.out(POP);
+            } else {
+                self.dvi.out(EOP);
+                self.dvi.total_pages += 1;
+            }
+            self.dvi.cur_s -= 1;
+        }
+        if self.dvi.total_pages == 0 {
+            self.print_nl("No pages of output.");
+            return;
+        }
+        if self.dvi.cur_s == -2 {
+            return;
+        }
+        self.dvi.out(POST);
+        let last_bop = self.dvi.last_bop;
+        self.dvi.four(last_bop);
+        self.dvi.last_bop = self.dvi.pos() as i32 - 5;
+        self.dvi.four(25400000);
+        self.dvi.four(473628672);
+        let _ = self.prepare_mag();
+        self.dvi.four(self.int_par(codes::MAG_CODE));
+        let (max_v, max_h, max_push, total) = (self.dvi.max_v, self.dvi.max_h, self.dvi.max_push, self.dvi.total_pages);
+        self.dvi.four(max_v);
+        self.dvi.four(max_h);
+        self.dvi.out((max_push / 256) as u8);
+        self.dvi.out((max_push % 256) as u8);
+        self.dvi.out(((total / 256) % 256) as u8);
+        self.dvi.out((total % 256) as u8);
+        for f in (1..self.fonts.len()).rev() {
+            if self.dvi.font_used.get(f).copied().unwrap_or(false) {
+                self.dvi_font_def(f as u32);
+            }
+        }
+        self.dvi.out(POST_POST);
+        let last_bop = self.dvi.last_bop;
+        self.dvi.four(last_bop);
+        self.dvi.out(ID_BYTE);
+        for _ in 0..self.dvi.trailer_count() {
+            self.dvi.out(223);
+        }
+        let name = self.dvi.output_file_name.clone().unwrap_or_default();
+        self.print_nl("Output written on ");
+        self.print_file_name(&name, "");
+        self.print_raw(" (");
+        self.print_int(total);
+        self.print_raw(if total != 1 { " pages" } else { " page" });
+        self.print_raw(", ");
+        self.print_int(self.dvi.pos() as i32);
+        self.print_raw(" bytes).");
+        let data: Rc<[u8]> = std::mem::take(&mut self.dvi.bytes).into();
+        self.written.push((name, data.clone()));
+        self.dvi_file = Some(data);
+    }
+}

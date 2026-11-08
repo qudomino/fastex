@@ -148,6 +148,8 @@ pub struct Engine {
     pub node_prefix: String,
     pub lists: crate::nest::Lists,
     pub scanned_internal_glue: bool,
+    pub dvi: crate::dvi::DviWriter,
+    pub dvi_file: Option<Rc<[u8]>>,
 }
 
 pub struct ReadFile {
@@ -254,6 +256,8 @@ impl Engine {
             node_prefix: String::new(),
             lists: crate::nest::Lists::default(),
             scanned_internal_glue: false,
+            dvi: crate::dvi::DviWriter::default(),
+            dvi_file: None,
         };
         e.par_loc = e.cs.multi("par");
         e.write_loc = e.cs.multi("write");

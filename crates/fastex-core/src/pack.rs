@@ -547,10 +547,8 @@ impl Engine {
                     ]);
                     self.back_error()?;
                 }
-            } else {
-                self.print_err("\\shipout is not implemented yet");
-                self.help(&["fastex has no page output yet; this box has been discarded."]);
-                self.error()?;
+            } else if let Node::Box(b) = cur_box {
+                self.ship_out(b)?;
             }
         }
         Ok(())
