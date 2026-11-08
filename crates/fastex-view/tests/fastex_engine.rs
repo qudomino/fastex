@@ -177,7 +177,7 @@ async fn constructs_fastex_lacks_fall_back_to_texlive() {
     let root = dir.path().canonicalize().unwrap();
     let main = root.join("rtl.tex");
     std::fs::write(&main, RIGHT_TO_LEFT).unwrap();
-    let (mut server, url) = Server::start_with(&root, json!({"debounceMs": 10}), &["--engine", "fastex"]);
+    let (mut server, url) = Server::start_with(&root, json!({"debounceMs": 10}), &["--engine", "auto"]);
     let mut preview = Preview::connect(&url).await;
     server.open(&main, RIGHT_TO_LEFT);
     let doc = preview.next_build().await;

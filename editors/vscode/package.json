@@ -67,8 +67,8 @@
             "texlive"
           ],
           "enumDescriptions": [
-            "fastex for plain TeX documents, TeX Live for LaTeX ones.",
             "fastex's own engine, falling back to TeX Live for a build that needs a feature fastex lacks.",
+            "fastex's own engine only; a build that needs a feature fastex lacks fails and says why.",
             "TeX Live's pdftex or pdflatex in DVI mode."
           ],
           "default": "auto",

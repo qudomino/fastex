@@ -18,20 +18,11 @@ use crate::server::{self, Pages, Report, Snapshot};
 /// Which engine builds the preview.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum EngineChoice {
-    /// fastex for plain TeX documents, TeX Live for LaTeX ones.
+    /// fastex, falling back to TeX Live for a build that needs a feature fastex lacks.
     Auto,
+    /// fastex only; a build that needs a feature fastex lacks fails instead of falling back.
     Fastex,
     Texlive,
-}
-
-impl EngineChoice {
-    fn uses_fastex(self, format: Format) -> bool {
-        match self {
-            EngineChoice::Auto => format == Format::Plain,
-            EngineChoice::Fastex => true,
-            EngineChoice::Texlive => false,
-        }
-    }
 }
 
 struct TexLiveJob {
@@ -278,10 +269,13 @@ impl Builder for PreviewBuilder {
     fn build(&mut self, project: &Project, cancelled: &dyn Fn() -> bool) -> BuildOutcome {
         let format = self.format_of(project);
         let mut note = None;
-        if self.choice.uses_fastex(format) {
+        if self.choice != EngineChoice::Texlive {
             match self.try_fastex(project, format, cancelled) {
                 Attempt::Published(summary) => return BuildOutcome::Built(summary),
                 Attempt::Cancelled => return BuildOutcome::Cancelled,
+                Attempt::Fallback(reason) if self.choice == EngineChoice::Fastex => {
+                    return BuildOutcome::Failed(format!("fastex could not build this document: {reason}"));
+                }
                 Attempt::Fallback(reason) => {
                     let message = format!("falling back to TeX Live for this build: {reason}");
                     eprintln!("fastex: {message}");

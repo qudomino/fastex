@@ -31,5 +31,5 @@ The server's log, including the preview's address, is in the **fastex** output c
 | `fastex.path` | `fastex` | The executable; a bare name is looked up on `PATH`. |
 | `fastex.debounceMs` | `80` | How long the buffers must stay unchanged before a rebuild. |
 | `fastex.main` | empty | The root document. If empty, it is taken from `% !TEX root = …` lines or from the open file that has `\documentclass` or `\bye`. |
-| `fastex.engine` | `auto` | `auto` (fastex for plain TeX, TeX Live for LaTeX), `fastex` or `texlive`. |
+| `fastex.engine` | `auto` | `auto` (fastex, falling back to TeX Live for builds that need a feature fastex lacks), `fastex` (fastex only; such builds fail and say why) or `texlive`. |
 | `fastex.port` | `0` | The preview server's port; `0` picks a free one. |
