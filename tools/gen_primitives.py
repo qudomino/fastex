@@ -28,12 +28,13 @@ TOKEN = re.compile(r"@\"[0-9A-Fa-f]+|@'[0-7]+|[A-Za-z_][A-Za-z_0-9]*|\d+|[-+*()]
 
 
 def parse_defs(src):
-    defs = {}
+    defs, positions = {}, {}
     for m in re.finditer(r"^(?:@ )?@d ([A-Za-z_][A-Za-z_0-9]*)\s*==?\s*([^{\n]*)", src, re.M):
+        positions.setdefault(m.group(1), m.start())
         expr = m.group(2).strip().removesuffix("@;").strip()
         if expr:
             defs.setdefault(m.group(1), expr)
-    return defs
+    return defs, positions
 
 
 def tokens(expr):
@@ -108,7 +109,7 @@ def symbolic(expr, real_bases):
 
 def main(web, out_dir):
     src = open(web, encoding="latin-1").read()
-    defs = parse_defs(src)
+    defs, positions = parse_defs(src)
     zero, real = Evaluator(defs, True), Evaluator(defs, False)
 
     start = src.index("@d escape=0")
@@ -136,7 +137,7 @@ def main(web, out_dir):
                 wanted.add(t)
 
     codes = {}
-    for n in sorted(wanted, key=lambda n: src.find(f"@d {n}")):
+    for n in sorted(wanted, key=lambda n: (positions.get(n, -1), n)):
         try:
             codes[n] = (real if n.endswith(ABSOLUTE_SUFFIXES) else zero).name(n)
         except (KeyError, ValueError, SyntaxError, TypeError, ZeroDivisionError):
