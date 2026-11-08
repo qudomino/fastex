@@ -75,7 +75,7 @@ pub struct Engine {
 
     pub interaction: Interaction,
     pub history: History,
-    pub error_count: u32,
+    pub error_count: i32,
     pub help_lines: Vec<&'static str>,
     pub use_err_help: bool,
     pub deletions_allowed: bool,

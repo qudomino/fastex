@@ -1086,7 +1086,7 @@ impl Engine {
         }
         if self.interaction < Interaction::ErrorStop {
             self.help_lines.clear();
-            self.error_count = self.error_count.saturating_sub(1);
+            self.error_count -= 1;
         } else if self.int_par(codes::TRACING_ONLINE_CODE) > 0 {
             self.help(&[
                 "This isn't an error message; I'm just \\showing something.",
