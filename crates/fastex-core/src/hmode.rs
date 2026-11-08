@@ -147,7 +147,39 @@ impl Engine {
         } else {
             GlueNode::param(space_skip, codes::SPACE_SKIP_CODE)
         };
+        let mut g = g;
+        if self.int_par(codes::PDF_ADJUST_INTERWORD_GLUE_CODE) > 0 {
+            let prev = self.char_before_interword_glue();
+            self.adjust_interword_glue(prev, &mut g);
+        }
         self.cur_list.push(Node::Glue(g));
+    }
+
+    fn char_before_interword_glue(&self) -> Option<(u32, u32)> {
+        let n = self.cur_list.len();
+        match self.cur_list.last()? {
+            Node::Char { font, c } => Some((*font, *c)),
+            Node::Ligature(l) => Some((l.font, l.c)),
+            Node::Kern { subtype: AUTO_KERN, .. } if self.lists.auto_kern_tail && n >= 2 => match &self.cur_list[n - 2] {
+                Node::Char { font, c } => Some((*font, *c)),
+                Node::Ligature(l) => Some((l.font, l.c)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn append_auto_kern(&mut self, s: &mut MainLoop, k: Node) {
+        let rt = s.rt_hit;
+        self.wrapup(s, rt);
+        self.lists.auto_kern_tail = true;
+        let n = self.cur_list.len();
+        let null_disc = matches!(self.cur_list.last(), Some(Node::Disc(d)) if d.replace_count == 0 && d.pre.is_empty() && d.post.is_empty());
+        if null_disc && n >= 2 {
+            self.cur_list.insert(n - 1, k);
+        } else {
+            self.cur_list.push(k);
+        }
     }
 
     pub fn app_space(&mut self) {
@@ -190,6 +222,7 @@ impl Engine {
     }
 
     fn pack_lig(&mut self, s: &mut MainLoop, rt: bool) {
+        let kern = if self.int_par(codes::PDF_PREPEND_KERN_CODE) > 0 { self.get_auto_kern(s.f, NON_CHAR, s.cur_l) } else { None };
         let orig: Vec<u32> = self
             .cur_list
             .drain(s.cur_q..)
@@ -207,6 +240,7 @@ impl Engine {
             subtype += 1;
             s.rt_hit = false;
         }
+        self.cur_list.extend(kern);
         self.cur_list.push(Node::Ligature(Rc::new(LigatureNode { font: s.f, c: s.cur_l, subtype, orig })));
         s.ligature_present = false;
     }
@@ -249,13 +283,18 @@ impl Engine {
         s.bchar = bchar;
         s.false_bchar = false_bchar;
         s.main_i = self.cur_chr;
+        self.lists.auto_kern_tail = false;
+        if let Some(k) = self.get_auto_kern(f, NON_CHAR, s.cur_l) {
+            self.append_auto_kern(s, k);
+            return self.run_main_loop_from(s, Label::Move);
+        }
         let start = if self.lists.cancel_boundary {
             self.lists.cancel_boundary = false;
             None
         } else {
             bchar_label
         };
-        let mut label = match start {
+        let label = match start {
             None => Label::Move2,
             Some(k) => {
                 s.cur_r = s.cur_l;
@@ -264,6 +303,11 @@ impl Engine {
                 Label::Lig1
             }
         };
+        self.run_main_loop_from(s, label)
+    }
+
+    fn run_main_loop_from(&mut self, s: &mut MainLoop, mut label: Label) -> R<AfterMainLoop> {
+        let f = s.f;
         loop {
             label = match label {
                 Label::Wrapup => {
@@ -323,6 +367,11 @@ impl Engine {
                     Label::Lig
                 }
                 Label::Lig => {
+                    if let Some(k) = self.get_auto_kern(f, s.cur_l, s.cur_r) {
+                        self.append_auto_kern(s, k);
+                        label = Label::Move;
+                        continue;
+                    }
                     let start = TypesetMetrics::lig_kern_start(self.font_metrics(f), s.main_i);
                     match start {
                         Some(k) if s.cur_r != NON_CHAR => {

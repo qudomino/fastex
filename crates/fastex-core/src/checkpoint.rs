@@ -187,6 +187,7 @@ struct ListsSnapshot {
     page_discards: Vec<Node>,
     split_discards: Vec<Node>,
     main_loop_flags: [bool; 4],
+    auto_kern_tail: bool,
     set_box_forbidden: bool,
     just_box: Option<Rc<BoxNode>>,
     lr_save: Vec<u8>,
@@ -498,6 +499,7 @@ impl Engine {
                 page_discards: lists.page_discards.clone(),
                 split_discards: lists.split_discards.clone(),
                 main_loop_flags: lists.main_loop_flags,
+                auto_kern_tail: lists.auto_kern_tail,
                 set_box_forbidden: lists.set_box_forbidden,
                 just_box: lists.just_box.clone(),
                 lr_save: lists.lr_save.clone(),
@@ -736,6 +738,7 @@ impl Engine {
         self.lists.page_discards = l.page_discards.clone();
         self.lists.split_discards = l.split_discards.clone();
         self.lists.main_loop_flags = l.main_loop_flags;
+        self.lists.auto_kern_tail = l.auto_kern_tail;
         self.lists.set_box_forbidden = l.set_box_forbidden;
         self.lists.just_box = l.just_box.clone();
         self.lists.lr_save = l.lr_save.clone();
@@ -1143,6 +1146,7 @@ impl Engine {
         for f in l.main_loop_flags {
             s.bool(f);
         }
+        s.bool(l.auto_kern_tail);
         s.bool(l.set_box_forbidden);
         s.h(l.just_box.as_ref().map_or(H128::default(), |b| b.hash));
         s.bytes(&l.lr_save);

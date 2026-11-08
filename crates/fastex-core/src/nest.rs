@@ -43,6 +43,7 @@ pub struct Lists {
     pub page_discards: Vec<Node>,
     pub split_discards: Vec<Node>,
     pub main_loop_flags: [bool; 4],
+    pub auto_kern_tail: bool,
     pub set_box_forbidden: bool,
     pub just_box: Option<std::rc::Rc<crate::node::BoxNode>>,
     pub lr_save: Vec<u8>,
