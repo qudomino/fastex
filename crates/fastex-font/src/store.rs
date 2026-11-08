@@ -8,7 +8,7 @@ use std::sync::Arc;
 use fastex_display::{FaceId, FontId, FontInstance, GlyphId, GlyphSource, Outline};
 
 use crate::enc::parse_encoding;
-use crate::kpse::Kpse;
+use crate::kpse::{self, Format, Kpse};
 use crate::map::{MapEntry, MapFile};
 use crate::tfm::Tfm;
 use crate::type1::Type1Font;
@@ -53,12 +53,13 @@ impl Default for FontStore {
 
 impl FontStore {
     pub fn new() -> FontStore {
-        FontStore::with_map("pdftex.map")
+        FontStore::with_kpse(kpse::pdftex(), "pdftex.map")
     }
 
-    pub fn with_map(map_name: &str) -> FontStore {
+    /// A store that finds files through `kpse` and reads glyph outlines from `map_name`.
+    pub fn with_kpse(kpse: Kpse, map_name: &str) -> FontStore {
         FontStore {
-            kpse: Kpse::new(),
+            kpse,
             map: None,
             map_name: map_name.to_string(),
             tfms: HashMap::new(),
@@ -80,42 +81,14 @@ impl FontStore {
         }
     }
 
-    /// Looks up the TFM and VF files of all `names` in one batch.
-    pub fn prefetch_metrics<S: AsRef<str>>(&mut self, names: &[S]) {
-        let mut files: Vec<String> = names
-            .iter()
-            .filter(|n| !self.tfms.contains_key(n.as_ref()))
-            .flat_map(|n| [format!("{}.tfm", n.as_ref()), format!("{}.vf", n.as_ref())])
-            .collect();
-        if self.map.is_none() {
-            files.push(self.map_name.clone());
-        }
-        self.kpse.prefetch(&files);
-    }
-
-    /// Looks up the outline and encoding files of all non-virtual `names` in one batch.
-    pub fn prefetch_outlines<S: AsRef<str>>(&mut self, names: &[S]) {
-        let mut files = Vec::new();
-        for name in names {
-            if self.natives.contains_key(name.as_ref()) {
-                continue;
-            }
-            if let Some(entry) = self.map_entry(name.as_ref()) {
-                files.extend(entry.font_file);
-                files.extend(entry.encoding_file);
-            }
-        }
-        self.kpse.prefetch(&files);
-    }
-
     pub fn tfm(&mut self, name: &str) -> Option<Arc<Tfm>> {
         if let Some(cached) = self.tfms.get(name) {
             return cached.clone();
         }
         let file = format!("{name}.tfm");
-        let loaded = match self.kpse.find(&file) {
+        let loaded = match self.kpse.find(name, Format::Tfm) {
             None => {
-                self.warn(format!("font metrics {file} not found by kpsewhich"));
+                self.warn(format!("font metrics {file} not found by kpathsea"));
                 None
             }
             Some(path) => match std::fs::read(&path)
@@ -139,7 +112,7 @@ impl FontStore {
         }
         let loaded = self
             .kpse
-            .find(&format!("{name}.vf"))
+            .find(name, Format::Vf)
             .and_then(|path| std::fs::read(path).ok())
             .map(Arc::new);
         self.vfs.insert(name.to_string(), loaded.clone());
@@ -150,7 +123,7 @@ impl FontStore {
         if self.map.is_none() {
             let loaded = self
                 .kpse
-                .find(&self.map_name.clone())
+                .find(&self.map_name, Format::Map)
                 .and_then(|p| std::fs::read(p).ok())
                 .map(MapFile::new);
             if loaded.is_none() {
@@ -189,9 +162,9 @@ impl FontStore {
         if let Some(cached) = self.encodings.get(file) {
             return cached.clone();
         }
-        let loaded = match self.kpse.find(file) {
+        let loaded = match self.kpse.find(file, Format::Enc) {
             None => {
-                self.warn(format!("encoding file {file} not found by kpsewhich"));
+                self.warn(format!("encoding file {file} not found by kpathsea"));
                 None
             }
             Some(path) => match std::fs::read_to_string(&path)
@@ -279,9 +252,9 @@ impl FontStore {
             ));
             return None;
         };
-        let Some(path) = self.kpse.find(&file) else {
+        let Some(path) = self.kpse.find(&file, Format::Type1) else {
             self.warn(format!(
-                "font file {file} for {tfm_name} not found by kpsewhich"
+                "font file {file} for {tfm_name} not found by kpathsea"
             ));
             return None;
         };

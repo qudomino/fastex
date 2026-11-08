@@ -1,12 +1,12 @@
 use fastex_display::{GlyphSource, PathCommand};
 use fastex_font::FontStore;
-use fastex_font::kpse::Kpse;
+use fastex_font::kpse::{self, Format};
 use fastex_font::type1::Type1Font;
 
 fn load(name: &str) -> Type1Font {
-    let path = Kpse::new()
-        .find(name)
-        .unwrap_or_else(|| panic!("{name} not found by kpsewhich"));
+    let path = kpse::pdftex()
+        .find(name, Format::Type1)
+        .unwrap_or_else(|| panic!("{name} not found by kpathsea"));
     Type1Font::parse(&std::fs::read(path).unwrap()).unwrap()
 }
 

@@ -10,7 +10,7 @@ use fastex_display::{
 use fastex_font::{FontStore, Tfm, scale_fix_word};
 
 use crate::color::{ColorSpecial, NamedColors, parse_color_special};
-use crate::ops::{Dvi, DviError, FontDef, Op, Reader};
+use crate::ops::{Dvi, DviError, Op, Reader};
 use crate::vf::VirtualFont;
 
 const MAX_VF_DEPTH: usize = 8;
@@ -145,32 +145,9 @@ impl Converter {
         parsed
     }
 
-    fn prefetch(&mut self, store: &mut FontStore, defs: &[FontDef], warnings: &mut Vec<String>) {
-        let mut level: Vec<String> = defs.iter().map(|d| d.name.clone()).collect();
-        let mut natives = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        for _ in 0..MAX_VF_DEPTH {
-            level.retain(|n| seen.insert(n.clone()));
-            if level.is_empty() {
-                break;
-            }
-            store.prefetch_metrics(&level);
-            let mut next = Vec::new();
-            for name in &level {
-                match self.virtual_font(store, name, warnings) {
-                    Some(vf) => next.extend(vf.fonts.iter().map(|f| f.name.clone())),
-                    None => natives.push(name.clone()),
-                }
-            }
-            level = next;
-        }
-        store.prefetch_outlines(&natives);
-    }
-
     pub fn convert(&mut self, data: &[u8], store: &mut FontStore) -> Result<Conversion, DviError> {
         let dvi = Dvi::parse(data)?;
-        let mut warnings = Vec::new();
-        self.prefetch(store, &dvi.font_defs, &mut warnings);
+        let warnings = Vec::new();
         let standard = dvi.num == 25_400_000 && dvi.den == 473_628_672 && dvi.mag == 1000;
         let unit = (!standard).then(|| {
             dvi.num as f64 / dvi.den as f64 * dvi.mag as f64 / 1000.0 * 473_628_672.0 / 25_400_000.0

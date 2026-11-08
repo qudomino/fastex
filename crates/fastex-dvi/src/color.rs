@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use fastex_display::Color;
+use fastex_font::kpse::Format;
 
 /// Named colours from `dvipsnam.def`, loaded only when a special uses a name.
 #[derive(Default)]
@@ -14,15 +15,8 @@ impl NamedColors {
     fn table(&mut self) -> &HashMap<String, Color> {
         self.table.get_or_insert_with(|| {
             let mut table = HashMap::new();
-            let path = std::process::Command::new("kpsewhich")
-                .arg("dvipsnam.def")
-                .output()
-                .ok()
-                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
-            if let Some(text) = path
-                .filter(|p| !p.is_empty())
-                .and_then(|p| std::fs::read_to_string(p).ok())
-            {
+            let path = fastex_font::kpse::pdftex().find("dvipsnam.def", Format::Tex);
+            if let Some(text) = path.and_then(|p| std::fs::read_to_string(p).ok()) {
                 for line in text.lines() {
                     let Some(rest) = line.trim().strip_prefix("\\DefineNamedColor{named}{") else {
                         continue;

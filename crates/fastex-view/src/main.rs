@@ -140,13 +140,9 @@ fn render(
         conversion.stats.glyphs,
         conversion.stats.rules
     );
-    for warning in &conversion.warnings {
+    for warning in store.kpse.warnings().iter().chain(&conversion.warnings) {
         eprintln!("warning: {warning}");
     }
-    eprintln!(
-        "kpsewhich: {} invocations for {} files",
-        store.kpse.invocations, store.kpse.lookups
-    );
     let pages = conversion.document.pages.len();
     let Some(page_data) = page
         .checked_sub(1)
