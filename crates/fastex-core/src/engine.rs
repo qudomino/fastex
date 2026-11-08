@@ -141,7 +141,7 @@ pub struct Engine {
     pub date: crate::files::DateTime,
     pub write_names: Vec<Option<String>>,
     pub written: Vec<(String, Rc<[u8]>)>,
-    pub rng_state: u64,
+    pub randoms: crate::arith::Randoms,
     pub cur_list: Vec<crate::node::Node>,
     pub node_prefix: String,
     pub lists: crate::nest::Lists,
@@ -245,7 +245,7 @@ impl Engine {
             date: crate::files::DateTime::now(),
             write_names: (0..16).map(|_| None).collect(),
             written: Vec::new(),
-            rng_state: 0x9e37_79b9_7f4a_7c15,
+            randoms: crate::arith::Randoms::new(0),
             cur_list: Vec::new(),
             node_prefix: String::new(),
             lists: crate::nest::Lists::default(),
@@ -255,6 +255,8 @@ impl Engine {
         e.write_loc = e.cs.multi("write");
         e.install_primitives();
         e.fix_date_and_time();
+        let seed = initial_random_seed();
+        e.set_random_seed(seed);
         e
     }
 
@@ -325,6 +327,13 @@ impl Engine {
 }
 
 pub const RELAX_CHR: u32 = 256;
+
+fn initial_random_seed() -> i32 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let micros = now.subsec_micros() as i64;
+    let seconds = now.as_secs() as i64;
+    (micros * 1000 + seconds % 1_000_000) as i32
+}
 
 pub const PARTOKEN_NAME_CHR: u32 = 1;
 

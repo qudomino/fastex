@@ -1223,6 +1223,19 @@ impl Engine {
     }
 
     fn pdf_extension(&mut self) -> R<()> {
+        match self.cur_chr {
+            codes::SET_RANDOM_SEED_CODE => {
+                self.scan_int()?;
+                let seed = self.cur_val.wrapping_abs();
+                self.set_random_seed(seed);
+                return Ok(());
+            }
+            codes::RESET_TIMER_CODE => {
+                self.start_time = std::time::Instant::now();
+                return Ok(());
+            }
+            _ => {}
+        }
         self.print_err("This pdfTeX extension is not supported yet");
         self.help(&["fastex has no PDF backend yet."]);
         self.error()

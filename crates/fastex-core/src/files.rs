@@ -144,23 +144,15 @@ impl Engine {
     }
 
     pub fn unif_rand(&mut self, x: i32) -> i32 {
-        let r = self.next_random();
-        let y = ((x.unsigned_abs() as u64 * r as u64) >> 28) as i32;
-        if x < 0 { -y } else { y }
+        self.randoms.unif_rand(&mut self.ar, x)
     }
 
     pub fn norm_rand(&mut self) -> i32 {
-        let a = self.next_random() as i64 - (1 << 27);
-        let b = self.next_random() as i64 - (1 << 27);
-        ((a + b) >> 12) as i32
+        self.randoms.norm_rand(&mut self.ar)
     }
 
-    fn next_random(&mut self) -> u32 {
-        let mut x = self.rng_state;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.rng_state = x;
-        (x >> 36) as u32 & 0x0fff_ffff
+    pub fn set_random_seed(&mut self, seed: i32) {
+        self.random_seed = seed;
+        self.randoms.init(seed);
     }
 }
