@@ -151,6 +151,7 @@ pub struct Engine {
     pub page: crate::page::PageBuilder,
     pub dvi: crate::dvi::DviWriter,
     pub dvi_file: Option<Rc<[u8]>>,
+    pub display: Option<Box<crate::display::DisplayOutput>>,
 }
 
 pub struct ReadFile {
@@ -260,6 +261,7 @@ impl Engine {
             page: crate::page::PageBuilder::default(),
             dvi: crate::dvi::DviWriter::default(),
             dvi_file: None,
+            display: None,
         };
         e.par_loc = e.cs.multi("par");
         e.write_loc = e.cs.multi("write");

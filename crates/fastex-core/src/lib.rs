@@ -3,6 +3,7 @@ pub mod build;
 pub mod cmd;
 pub mod codes;
 pub mod cs;
+pub mod display;
 pub mod dvi;
 pub mod engine;
 pub mod expand;

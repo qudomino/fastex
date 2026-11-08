@@ -167,15 +167,18 @@ impl Engine {
         let last_bop = self.dvi.last_bop;
         self.dvi.four(last_bop);
         self.dvi.last_bop = page_loc as i32;
+        let content_start = self.dvi.pos();
         self.dvi.cur_v = p.height + v_offset;
         match p.kind {
             BoxKind::V => self.vlist_out(p)?,
             BoxKind::H => self.hlist_out(p)?,
         }
+        let content_end = self.dvi.pos();
         self.dvi.out(EOP);
         self.dvi.total_pages += 1;
         self.dvi.cur_s = -1;
         self.dvi.pages.push(page_loc..self.dvi.pos());
+        self.display_page(content_start..content_end);
         Ok(())
     }
 

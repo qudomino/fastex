@@ -312,6 +312,9 @@ dependencies = [
 name = "fastex-core"
 version = "0.1.0"
 dependencies = [
+ "fastex-display",
+ "fastex-dvi",
+ "fastex-font",
  "fastex-kpse",
  "libc",
  "md-5",
