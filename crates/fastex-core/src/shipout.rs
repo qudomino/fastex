@@ -844,7 +844,7 @@ impl Engine {
         self.print_raw(", ");
         self.print_int(self.dvi.pos() as i32);
         self.print_raw(" bytes).");
-        let data: Rc<[u8]> = std::mem::take(&mut self.dvi.bytes).into();
+        let data: Rc<[u8]> = Rc::from(&self.dvi.bytes[..]);
         self.written.push((name, data.clone()));
         self.dvi_file = Some(data);
     }

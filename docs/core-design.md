@@ -103,7 +103,7 @@ Every field of `Engine` is classified in the exhaustive destructuring at the top
 - `out.term` and `out.log`, with the printer's position (`selector`, `term_offset`, `file_offset`, `tally`, the pseudo-printing buffer, `out.string` and the `out.printable` table a `.tcx` file sets) restored alongside;
 - open `\openout` buffers, as (generation, length); a stream closed after the checkpoint is recovered from `written`;
 - `written` and `written_streams`, and the overlay entries `\closeout` added (`FileSystem::add_written` journals them; the host's `add_overlay` is input and is not journalled);
-- `dvi.bytes`, recovered from `dvi_file` once `\bye` has moved them there; `dvi_file`;
+- `dvi.bytes`, which the writer keeps after `\bye` copies them into `dvi_file`, so its position and layout stay defined; `dvi_file`;
 - display pages and their errors; the DVI converter's `PageStream` is snapshot, shared while no page is converted;
 - `Engine::fonts` (`sync_fonts_with_state` truncates it to eqtb's font count, drops the cached interword glue, and re-derives the character tags that `\tagcode` and `\pdfnoligatures` removed from the journalled `TagRemoved` cells);
 - the hyphenation trie and exceptions (`Hyphenation::checkpoint` and `restore`, with their own undo log);

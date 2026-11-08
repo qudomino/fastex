@@ -306,6 +306,28 @@ fn plain_doc(name: &str, body: &str) -> Doc {
     }
 }
 
+#[test]
+fn the_dvi_writer_keeps_its_bytes_and_position_once_the_file_is_finished() {
+    let d = plain_doc("finished", "\\catcode`\\{=1 \\catcode`\\}=2 \\shipout\\hbox{}\\shipout\\hbox{}\\end\n");
+    let mut e = engine(&d);
+    start_paused(&mut e, "finished");
+    let start = e.checkpoint();
+    let start_layout = e.state_hashes().dvi_layout;
+    e.pause_at_step = u64::MAX;
+    assert_eq!(e.resume(), Ok(RunState::Finished));
+    let file = e.dvi_file.clone().expect("two pages are shipped out");
+    assert_eq!(e.dvi.pos(), file.len());
+    assert_eq!(e.dvi.bytes[..], file[..]);
+    let finished = e.state_hashes();
+    e.restore(&start).unwrap();
+    assert_eq!(e.dvi.pos(), 0);
+    assert_eq!(e.state_hashes().dvi_layout, start_layout);
+    e.pause_at_step = u64::MAX;
+    assert_eq!(e.resume(), Ok(RunState::Finished));
+    assert_eq!(e.dvi_file.as_deref(), Some(&file[..]));
+    assert_eq!(e.state_hashes(), finished);
+}
+
 fn run_until(e: &mut Engine, mut stop: impl FnMut(&Engine) -> bool) -> bool {
     loop {
         if stop(e) {

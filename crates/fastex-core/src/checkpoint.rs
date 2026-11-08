@@ -655,11 +655,7 @@ impl Engine {
 
         let sh = &cp.shipping;
         let mut bytes = std::mem::take(&mut self.dvi.bytes);
-        if bytes.len() < sh.dvi_len {
-            let finished =
-                self.dvi_file.as_ref().expect("DVI bytes written before the checkpoint went into the finished file");
-            bytes = finished[..sh.dvi_len].to_vec();
-        }
+        assert!(bytes.len() >= sh.dvi_len, "the DVI bytes written before a restorable checkpoint are never removed");
         bytes.truncate(sh.dvi_len);
         self.dvi = sh.dvi.clone();
         self.dvi.bytes = bytes;
