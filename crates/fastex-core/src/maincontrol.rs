@@ -1243,8 +1243,16 @@ impl Engine {
         self.error()
     }
 
+    fn disable_new_line_char(&mut self) {
+        let level = self.st.eqtb.int_pars[codes::NEW_LINE_CHAR_CODE as usize].level;
+        self.st.write(Loc::IntPar(codes::NEW_LINE_CHAR_CODE as u16), -1, level);
+    }
+
     pub fn final_cleanup(&mut self) -> R<()> {
         let c = self.cur_chr;
+        if c != 1 {
+            self.disable_new_line_char();
+        }
         if self.job_name.is_none() {
             self.open_log_file();
         }
@@ -1303,6 +1311,7 @@ impl Engine {
         for j in 0..16 {
             self.close_write(j);
         }
+        self.disable_new_line_char();
         self.print_nl("No pages of output.");
         if self.log_opened {
             self.out.log.push(b'\n');
