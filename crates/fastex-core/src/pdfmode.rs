@@ -756,7 +756,17 @@ impl Engine {
                 let m = mag as f64 / 1000.0;
                 base = base.pre(&Matrix([m, 0.0, 0.0, m, 0.0, 0.0]));
             }
-            ship.canvas = Some(Canvas::new(page.height, base));
+            let mut canvas = Canvas::new(page.height, base);
+            let dict = match shipping_page {
+                true => self.st.eqtb.toks_pars[codes::PDF_PAGE_RESOURCES_LOC as usize].v.clone(),
+                false => self.pdf.objs.xform(form).and_then(|f| f.resources.clone()),
+            };
+            if let Some(dict) = dict {
+                let text = self.tokens_to_string(&dict);
+                let bytes: Vec<u8> = text.iter().map(|&c| c as u8).collect();
+                canvas.add_resources(&bytes);
+            }
+            ship.canvas = Some(canvas);
             ship.page = Some(page);
         }
         self.pdf.pos_stack.clear();

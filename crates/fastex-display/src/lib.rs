@@ -12,6 +12,7 @@ use serde::Serialize;
 mod compose;
 pub mod graphics;
 pub mod runs;
+pub mod shading;
 pub mod spans;
 
 pub use graphics::{ClipIndex, GroupIndex, ImageIndex, ShapeIndex, TransformIndex};

@@ -170,6 +170,8 @@ pub struct Shape {
     pub commands: Vec<PathCommand>,
     pub fill: Option<FillRule>,
     pub stroke: Option<StrokeStyle>,
+    /// Paints the fill with a shading instead of the item's colour.
+    pub gradient: Option<crate::shading::Gradient>,
 }
 
 fn command_bits(c: &PathCommand) -> (u8, [u32; 6]) {
@@ -185,6 +187,7 @@ impl PartialEq for Shape {
     fn eq(&self, other: &Self) -> bool {
         self.fill == other.fill
             && self.stroke == other.stroke
+            && self.gradient == other.gradient
             && self.commands.iter().map(command_bits).eq(other.commands.iter().map(command_bits))
     }
 }
@@ -195,6 +198,7 @@ impl Hash for Shape {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.fill.hash(state);
         self.stroke.hash(state);
+        self.gradient.hash(state);
         self.commands.len().hash(state);
         for c in &self.commands {
             command_bits(c).hash(state);
@@ -586,6 +590,7 @@ pub struct Canvas {
     text_line: Matrix,
     text_size: f64,
     leading: f64,
+    shadings: std::collections::HashMap<Vec<u8>, Result<crate::shading::Gradient, &'static str>>,
     unsupported: std::collections::BTreeMap<String, usize>,
 }
 
@@ -622,6 +627,7 @@ impl Canvas {
             text_line: Matrix::IDENTITY,
             text_size: 0.0,
             leading: 0.0,
+            shadings: Default::default(),
             unsupported: Default::default(),
         }
     }
@@ -629,6 +635,11 @@ impl Canvas {
     /// Operators the canvas met but cannot draw, with how often.
     pub fn unsupported(&self) -> &std::collections::BTreeMap<String, usize> {
         &self.unsupported
+    }
+
+    /// Makes the shadings of a PDF resource dictionary available to `sh`.
+    pub fn add_resources(&mut self, resources: &[u8]) {
+        self.shadings.extend(crate::shading::shadings_in(resources));
     }
 
     pub fn depth(&self) -> usize {
@@ -936,7 +947,7 @@ impl Canvas {
                 self.text_line = Matrix::IDENTITY;
             }
             b"Do" => self.note("XObject drawn by name (Do)"),
-            b"sh" => self.note("shading (sh)"),
+            b"sh" => self.shade(page, operands),
             b"BMC" | b"BDC" | b"EMC" | b"MP" | b"DP" | b"BX" | b"EX" | b"d0" | b"d1" => {}
             other => {
                 let name = String::from_utf8_lossy(other).into_owned();
@@ -992,6 +1003,24 @@ impl Canvas {
         }
     }
 
+    fn shade(&mut self, page: &mut Page, operands: &[Operand]) {
+        let Some(Operand::Name(name)) = operands.last() else { return };
+        let gradient = match self.shadings.get(name) {
+            Some(Ok(g)) => g.clone(),
+            Some(Err(why)) => return self.note(why),
+            None => return self.note("shading not in the resources (sh)"),
+        };
+        let commands = gradient.region();
+        if commands.is_empty() {
+            return;
+        }
+        let color = gradient.stops.first().map_or(Color::BLACK, |s| s.1);
+        let (x, y) = self.page_point(0.0, 0.0);
+        let shape =
+            page.push_shape(Shape { commands, fill: Some(FillRule::NonZero), stroke: None, gradient: Some(gradient) });
+        self.push(page, ItemKind::Path { shape, x, y }, color);
+    }
+
     fn close_subpath(&mut self) {
         if self.current.is_some() {
             self.path.push(PathCommand::Close);
@@ -1018,7 +1047,7 @@ impl Canvas {
                 dash_phase: self.state.dash_phase,
                 color: self.state.stroke,
             });
-            let shape = page.push_shape(Shape { commands: commands.clone(), fill, stroke });
+            let shape = page.push_shape(Shape { commands: commands.clone(), fill, stroke, gradient: None });
             let color = page.intern_color(self.state.fill);
             page.items.push(Item {
                 kind: ItemKind::Path { shape, x, y },
@@ -1029,7 +1058,7 @@ impl Canvas {
             });
         }
         if let Some(rule) = clip {
-            let shape = page.push_shape(Shape { commands, fill: None, stroke: None });
+            let shape = page.push_shape(Shape { commands, fill: None, stroke: None, gradient: None });
             self.state.clip = page.push_clip(Clip { parent: self.state.clip, shape, rule, x, y, transform });
         }
     }

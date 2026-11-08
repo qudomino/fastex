@@ -5,10 +5,11 @@ use std::fmt::Write;
 use std::rc::Rc;
 
 use fastex_display::graphics::{self, Affine, DrawnClip, DrawnKind, ImageFormat, ImageRef, Shape};
+use fastex_display::shading::{Gradient, GradientKind};
 use fastex_display::{Color, FaceId, GlyphId, GlyphSource, Outline, Page, PathCommand, SP_PER_BP, SP_PER_INCH};
 use tiny_skia::{
-    FillRule, LineCap, LineJoin, Mask, Paint, Path, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke, StrokeDash,
-    Transform,
+    FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Mask, Paint, Path, PathBuilder, Pixmap, PixmapPaint,
+    Point, RadialGradient, Rect, SpreadMode, Stroke, StrokeDash, Transform,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -75,6 +76,30 @@ fn paint_for(color: Color) -> Paint<'static> {
     paint.set_color_rgba8((r * 255.0).round() as u8, (g * 255.0).round() as u8, (b * 255.0).round() as u8, 255);
     paint.anti_alias = true;
     paint
+}
+
+fn gradient_paint(gradient: &Gradient) -> Option<Paint<'static>> {
+    let stops: Vec<GradientStop> = gradient
+        .focal_stops()
+        .into_iter()
+        .map(|(offset, color)| {
+            let [r, g, b] = color.to_rgb();
+            GradientStop::new(offset, tiny_skia::Color::from_rgba(r, g, b, 1.0).unwrap_or(tiny_skia::Color::BLACK))
+        })
+        .collect();
+    let (x0, y0) = gradient.start();
+    let (x1, y1) = gradient.end();
+    let (start, end) = (Point::from_xy(x0, y0), Point::from_xy(x1, y1));
+    let shader = match gradient.kind {
+        GradientKind::Axial => LinearGradient::new(start, end, stops, SpreadMode::Pad, Transform::identity()),
+        GradientKind::Radial => {
+            RadialGradient::new(start, end, gradient.coords[5], stops, SpreadMode::Pad, Transform::identity())
+        }
+    }?;
+    let mut paint = Paint::default();
+    paint.shader = shader;
+    paint.anti_alias = true;
+    Some(paint)
 }
 
 fn skia(m: &Affine) -> Transform {
@@ -201,7 +226,8 @@ impl Rasterizer {
                 DrawnKind::Shape(shape) => {
                     let Some(path) = shape_path(shape) else { continue };
                     if let Some(rule) = shape.fill {
-                        pixmap.fill_path(&path, &paint, fill_rule(rule), skia(&m), mask);
+                        let shaded = shape.gradient.as_ref().and_then(gradient_paint);
+                        pixmap.fill_path(&path, shaded.as_ref().unwrap_or(&paint), fill_rule(rule), skia(&m), mask);
                     }
                     if let Some(style) = &shape.stroke {
                         let stroke_paint = paint_for(style.color);
@@ -474,12 +500,12 @@ fn svg_matrix(m: &Affine) -> String {
     format!("matrix({a:.6} {b:.6} {c:.6} {d:.6} {e:.4} {f:.4})")
 }
 
-/// SVG attributes painting `shape` with `fill` as its fill colour.
-pub fn shape_attributes(shape: &Shape, fill: Color) -> String {
+/// SVG attributes painting `shape` with `fill`, a colour or paint server reference.
+fn shape_attributes(shape: &Shape, fill: &str) -> String {
     let mut attrs = match shape.fill {
         None => r#" fill="none""#.to_string(),
-        Some(graphics::FillRule::NonZero) => format!(r#" fill="{}""#, css(fill)),
-        Some(graphics::FillRule::EvenOdd) => format!(r#" fill="{}" fill-rule="evenodd""#, css(fill)),
+        Some(graphics::FillRule::NonZero) => format!(r#" fill="{fill}""#),
+        Some(graphics::FillRule::EvenOdd) => format!(r#" fill="{fill}" fill-rule="evenodd""#),
     };
     if let Some(s) = &shape.stroke {
         let _ = write!(
@@ -499,6 +525,26 @@ pub fn shape_attributes(shape: &Shape, fill: Color) -> String {
     attrs
 }
 
+/// An SVG paint server for `gradient`, in the user space of the element it fills.
+pub fn svg_gradient(id: &str, gradient: &Gradient) -> String {
+    let stops: String = gradient
+        .focal_stops()
+        .iter()
+        .map(|(offset, color)| format!(r#"<stop offset="{offset}" stop-color="{}"/>"#, css(*color)))
+        .collect();
+    let (x0, y0) = gradient.start();
+    let (x1, y1) = gradient.end();
+    match gradient.kind {
+        GradientKind::Axial => format!(
+            r#"<linearGradient id="{id}" gradientUnits="userSpaceOnUse" x1="{x0}" y1="{y0}" x2="{x1}" y2="{y1}">{stops}</linearGradient>"#
+        ),
+        GradientKind::Radial => format!(
+            r#"<radialGradient id="{id}" gradientUnits="userSpaceOnUse" cx="{x1}" cy="{y1}" r="{}" fx="{x0}" fy="{y0}">{stops}</radialGradient>"#,
+            gradient.coords[5]
+        ),
+    }
+}
+
 /// Standalone SVG of a page, in big points, with each glyph outline and clip defined once.
 pub fn render_svg(page: &Page, glyphs: &dyn GlyphSource) -> String {
     let to_bp = Affine::scale(1.0 / SP_PER_BP, 1.0 / SP_PER_BP);
@@ -506,6 +552,7 @@ pub fn render_svg(page: &Page, glyphs: &dyn GlyphSource) -> String {
     let mut body = String::new();
     let mut defined = std::collections::HashSet::new();
     let mut clip_ids: HashMap<String, String> = HashMap::new();
+    let mut gradients = 0usize;
     if let Some(bg) = page.background {
         let _ = writeln!(body, r#"<rect width="100%" height="100%" fill="{}"/>"#, css(bg));
     }
@@ -556,12 +603,23 @@ pub fn render_svg(page: &Page, glyphs: &dyn GlyphSource) -> String {
                 0.2 * SP_PER_BP,
                 svg_matrix(&m)
             ),
-            DrawnKind::Shape(shape) => format!(
-                r#"<path d="{}"{} transform="{}"/>"#,
-                shape.to_svg_path(),
-                shape_attributes(shape, drawn.color),
-                svg_matrix(&m)
-            ),
+            DrawnKind::Shape(shape) => {
+                let paint = match &shape.gradient {
+                    None => fill.clone(),
+                    Some(gradient) => {
+                        let id = format!("s{gradients}");
+                        gradients += 1;
+                        let _ = writeln!(defs, "{}", svg_gradient(&id, gradient));
+                        format!("url(#{id})")
+                    }
+                };
+                format!(
+                    r#"<path d="{}"{} transform="{}"/>"#,
+                    shape.to_svg_path(),
+                    shape_attributes(shape, &paint),
+                    svg_matrix(&m)
+                )
+            }
             DrawnKind::Image { image, width, height } => format!(
                 r#"<image href="file://{}" width="{width}" height="{height}" preserveAspectRatio="none" transform="{}"/>"#,
                 image.path,
