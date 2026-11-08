@@ -1,8 +1,9 @@
 //! Runs stock TeX Live as a stand-in for our own engine.
 
 use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
@@ -38,6 +39,10 @@ pub struct Engine {
     pub source: PathBuf,
     pub format: Format,
     pub out_dir: PathBuf,
+    /// The directory TeX runs in, against which relative `\input` names resolve.
+    pub working_dir: PathBuf,
+    /// A directory searched before every other `TEXINPUTS` entry.
+    pub search_first: Option<PathBuf>,
 }
 
 pub struct RunResult {
@@ -60,10 +65,13 @@ impl Engine {
         };
         std::fs::create_dir_all(&out_dir)
             .with_context(|| format!("cannot create output directory {}", out_dir.display()))?;
+        let working_dir = source.parent().unwrap_or(Path::new(".")).to_path_buf();
         Ok(Engine {
             source,
             format,
             out_dir,
+            working_dir,
+            search_first: None,
         })
     }
 
@@ -76,6 +84,17 @@ impl Engine {
     }
 
     pub fn run(&self, output: Output) -> Result<RunResult> {
+        let run = self.run_cancellable(output, &|| false)?;
+        Ok(run.expect("a run that is never cancelled completes"))
+    }
+
+    /// Runs TeX, polling `cancelled` while it works and killing it once that returns
+    /// true; a cancelled run yields `None`.
+    pub fn run_cancellable(
+        &self,
+        output: Output,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<RunResult>> {
         let program = match self.format {
             Format::Latex => "pdflatex",
             Format::Plain => "pdftex",
@@ -84,26 +103,47 @@ impl Engine {
             Output::Dvi => "-output-format=dvi",
             Output::Pdf => "-output-format=pdf",
         };
-        let dir = self.source.parent().unwrap_or(Path::new("."));
-        let started = Instant::now();
-        let status = Command::new(program)
-            .current_dir(dir)
-            .arg(format_flag)
-            .arg("-interaction=nonstopmode")
-            .arg("-file-line-error")
-            .arg("-recorder")
-            .arg(format!("-output-directory={}", self.out_dir.display()))
-            .arg(&self.source)
-            .stdin(std::process::Stdio::null())
-            .output()
-            .with_context(|| format!("cannot run {program}; is TeX Live on PATH?"))?;
-        let elapsed = started.elapsed();
         let jobname = self.jobname();
         let extension = match output {
             Output::Dvi => "dvi",
             Output::Pdf => "pdf",
         };
         let produced = self.out_dir.join(format!("{jobname}.{extension}"));
+        let _ = std::fs::remove_file(&produced);
+        let started = Instant::now();
+        let mut command = Command::new(program);
+        command
+            .current_dir(&self.working_dir)
+            .arg(format_flag)
+            .arg("-interaction=nonstopmode")
+            .arg("-file-line-error")
+            .arg("-recorder")
+            .arg(format!("-output-directory={}", self.out_dir.display()))
+            .arg(&self.source)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if let Some(first) = &self.search_first {
+            command.env("TEXINPUTS", texinputs_with_first(first));
+        }
+        let mut child = command
+            .spawn()
+            .with_context(|| format!("cannot run {program}; is TeX Live on PATH?"))?;
+        let status = loop {
+            if let Some(status) = child
+                .try_wait()
+                .with_context(|| format!("cannot wait for {program}"))?
+            {
+                break status;
+            }
+            if cancelled() {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Ok(None);
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        let elapsed = started.elapsed();
         let log = std::fs::read(self.out_dir.join(format!("{jobname}.log"))).unwrap_or_default();
         let log = String::from_utf8_lossy(&log).into_owned();
         let errors: Vec<String> = log
@@ -114,38 +154,28 @@ impl Engine {
             .collect();
         let tail: Vec<&str> = log.lines().rev().take(15).collect();
         let log_tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
-        let fresh = std::fs::metadata(&produced)
-            .and_then(|m| m.modified())
-            .map(|t| {
-                t.elapsed()
-                    .map_or(true, |age| age <= elapsed + Duration::from_secs(1))
-            })
-            .unwrap_or(false);
+        let fresh = produced.exists();
         let inputs = self.recorded_inputs(&jobname);
-        if !status.status.success() && !fresh && errors.is_empty() {
+        if !status.success() && !fresh && errors.is_empty() {
             bail!(
                 "{program} failed without producing {}:\n{log_tail}",
                 produced.display()
             );
         }
-        Ok(RunResult {
+        Ok(Some(RunResult {
             output: fresh.then_some(produced),
             log_tail,
             errors,
             inputs,
             elapsed,
-            success: status.status.success(),
-        })
+            success: status.success(),
+        }))
     }
 
     fn recorded_inputs(&self, jobname: &str) -> BTreeSet<PathBuf> {
         let text = std::fs::read_to_string(self.out_dir.join(format!("{jobname}.fls")))
             .unwrap_or_default();
-        let mut pwd = self
-            .source
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_default();
+        let mut pwd = self.working_dir.clone();
         let mut inputs = BTreeSet::new();
         for line in text.lines() {
             if let Some(dir) = line.strip_prefix("PWD ") {
@@ -159,4 +189,13 @@ impl Engine {
         }
         inputs
     }
+}
+
+fn texinputs_with_first(first: &Path) -> OsString {
+    let mut value = first.as_os_str().to_os_string();
+    value.push(":");
+    if let Some(existing) = std::env::var_os("TEXINPUTS") {
+        value.push(existing);
+    }
+    value
 }
