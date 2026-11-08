@@ -1,0 +1,285 @@
+//! Backend-neutral display list: what the engine ships out, and what the PDF writer,
+//! the live view and the test renderer all consume.
+//!
+//! Coordinates are TeX scaled points (65536 sp = 1 pt) measured from the top-left
+//! corner of the page, with y growing downwards.
+
+use std::hash::{Hash, Hasher};
+use std::num::NonZeroU32;
+
+use serde::Serialize;
+
+pub type Sp = i32;
+
+pub const SP_PER_PT: f64 = 65536.0;
+pub const SP_PER_BP: f64 = 65536.0 * 72.27 / 72.0;
+pub const SP_PER_INCH: f64 = 65536.0 * 72.27;
+
+/// A font program: one outline file under one fixed transformation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+pub struct FaceId(pub u32);
+
+/// A face at a particular size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+pub struct FontId(pub u32);
+
+/// A glyph within a face. Never a Unicode code point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+pub struct GlyphId(pub u32);
+
+/// Identifies the source location an item was produced from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+pub struct SpanId(pub NonZeroU32);
+
+/// Index into [`Page::colors`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
+pub struct ColorIndex(pub u16);
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub enum Color {
+    Gray(f32),
+    Rgb(f32, f32, f32),
+    Cmyk(f32, f32, f32, f32),
+}
+
+impl Color {
+    pub const BLACK: Color = Color::Gray(0.0);
+
+    fn components(&self) -> (u8, [f32; 4]) {
+        match *self {
+            Color::Gray(g) => (0, [g, 0.0, 0.0, 0.0]),
+            Color::Rgb(r, g, b) => (1, [r, g, b, 0.0]),
+            Color::Cmyk(c, m, y, k) => (2, [c, m, y, k]),
+        }
+    }
+
+    /// Device RGB in 0..=1, using the naive conversion for CMYK.
+    pub fn to_rgb(&self) -> [f32; 3] {
+        let clamp = |v: f32| v.clamp(0.0, 1.0);
+        match *self {
+            Color::Gray(g) => [clamp(g); 3],
+            Color::Rgb(r, g, b) => [clamp(r), clamp(g), clamp(b)],
+            Color::Cmyk(c, m, y, k) => [
+                clamp(1.0 - (c + k)),
+                clamp(1.0 - (m + k)),
+                clamp(1.0 - (y + k)),
+            ],
+        }
+    }
+}
+
+impl PartialEq for Color {
+    fn eq(&self, other: &Self) -> bool {
+        let (ta, a) = self.components();
+        let (tb, b) = other.components();
+        ta == tb && a.map(f32::to_bits) == b.map(f32::to_bits)
+    }
+}
+
+impl Eq for Color {}
+
+impl Hash for Color {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let (tag, values) = self.components();
+        tag.hash(state);
+        values.map(f32::to_bits).hash(state);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+pub enum ItemKind {
+    /// `(x, y)` is the glyph origin on the baseline.
+    Glyph {
+        font: FontId,
+        glyph: GlyphId,
+        x: Sp,
+        y: Sp,
+    },
+    /// Filled rectangle; `(x, y)` is its top-left corner.
+    Rule { x: Sp, y: Sp, width: Sp, height: Sp },
+    /// Something we cannot draw (a glyph without outlines, an image); `(x, y)` is
+    /// the top-left corner of its bounding box.
+    Placeholder { x: Sp, y: Sp, width: Sp, height: Sp },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+pub struct Item {
+    pub kind: ItemKind,
+    pub color: ColorIndex,
+    pub span: Option<SpanId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+pub struct Page {
+    pub width: Sp,
+    pub height: Sp,
+    pub background: Option<Color>,
+    /// Palette referenced by [`Item::color`]; entry 0 is always black.
+    pub colors: Vec<Color>,
+    /// Items in painting order.
+    pub items: Vec<Item>,
+}
+
+impl Page {
+    pub fn new(width: Sp, height: Sp) -> Page {
+        Page {
+            width,
+            height,
+            background: None,
+            colors: vec![Color::BLACK],
+            items: Vec::new(),
+        }
+    }
+
+    pub fn intern_color(&mut self, color: Color) -> ColorIndex {
+        if let Some(index) = self.colors.iter().position(|c| *c == color) {
+            return ColorIndex(index as u16);
+        }
+        let index = u16::try_from(self.colors.len()).unwrap_or(u16::MAX);
+        if index != u16::MAX {
+            self.colors.push(color);
+        }
+        ColorIndex(index.min(u16::MAX - 1))
+    }
+
+    pub fn color(&self, index: ColorIndex) -> Color {
+        self.colors
+            .get(index.0 as usize)
+            .copied()
+            .unwrap_or(Color::BLACK)
+    }
+
+    /// Stable hash of everything that affects how the page looks.
+    pub fn content_hash(&self) -> u64 {
+        let mut hasher = xxhash_rust::xxh3::Xxh3::new();
+        self.hash(&mut hasher);
+        hasher.finish()
+    }
+}
+
+/// How a font instance maps glyph-space coordinates (y up) to page offsets in sp
+/// (y down) relative to the glyph origin: `dx = a*u + c*v`, `dy = b*u + d*v`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct FontInstance {
+    pub face: FaceId,
+    pub size: Sp,
+    pub matrix: [f64; 4],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub enum PathCommand {
+    MoveTo(f32, f32),
+    LineTo(f32, f32),
+    CurveTo(f32, f32, f32, f32, f32, f32),
+    Close,
+}
+
+/// A glyph outline in glyph-space units, y up, filled with the nonzero rule.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Outline {
+    pub commands: Vec<PathCommand>,
+}
+
+impl Outline {
+    /// SVG path data in glyph space.
+    pub fn to_svg_path(&self) -> String {
+        use std::fmt::Write;
+        let mut out = String::with_capacity(self.commands.len() * 16);
+        let num = |out: &mut String, v: f32| {
+            let rounded = (v * 100.0).round() / 100.0;
+            if rounded == rounded.trunc() {
+                let _ = write!(out, "{}", rounded as i64);
+            } else {
+                let _ = write!(out, "{rounded}");
+            }
+        };
+        for command in &self.commands {
+            match *command {
+                PathCommand::MoveTo(x, y) => {
+                    out.push('M');
+                    num(&mut out, x);
+                    out.push(' ');
+                    num(&mut out, y);
+                }
+                PathCommand::LineTo(x, y) => {
+                    out.push('L');
+                    num(&mut out, x);
+                    out.push(' ');
+                    num(&mut out, y);
+                }
+                PathCommand::CurveTo(x1, y1, x2, y2, x, y) => {
+                    out.push('C');
+                    for (i, v) in [x1, y1, x2, y2, x, y].into_iter().enumerate() {
+                        if i > 0 {
+                            out.push(' ');
+                        }
+                        num(&mut out, v);
+                    }
+                }
+                PathCommand::Close => out.push('Z'),
+            }
+        }
+        out
+    }
+}
+
+/// Resolves the font and glyph references in a display list.
+pub trait GlyphSource {
+    fn font(&self, id: FontId) -> Option<FontInstance>;
+    fn outline(&self, face: FaceId, glyph: GlyphId) -> Option<&Outline>;
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Document {
+    pub pages: Vec<Page>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn glyph(x: Sp) -> Item {
+        Item {
+            kind: ItemKind::Glyph {
+                font: FontId(0),
+                glyph: GlyphId(1),
+                x,
+                y: 0,
+            },
+            color: ColorIndex(0),
+            span: None,
+        }
+    }
+
+    #[test]
+    fn hash_changes_with_content() {
+        let mut a = Page::new(100, 100);
+        a.items.push(glyph(5));
+        let mut b = a.clone();
+        assert_eq!(a.content_hash(), b.content_hash());
+        b.items[0] = glyph(6);
+        assert_ne!(a.content_hash(), b.content_hash());
+    }
+
+    #[test]
+    fn palette_interns() {
+        let mut page = Page::new(1, 1);
+        assert_eq!(page.intern_color(Color::BLACK), ColorIndex(0));
+        let red = page.intern_color(Color::Rgb(1.0, 0.0, 0.0));
+        assert_eq!(red, ColorIndex(1));
+        assert_eq!(page.intern_color(Color::Rgb(1.0, 0.0, 0.0)), red);
+    }
+
+    #[test]
+    fn svg_path() {
+        let outline = Outline {
+            commands: vec![
+                PathCommand::MoveTo(0.0, 0.0),
+                PathCommand::LineTo(10.5, 0.0),
+                PathCommand::CurveTo(1.0, 2.0, 3.0, 4.0, 5.0, 6.0),
+                PathCommand::Close,
+            ],
+        };
+        assert_eq!(outline.to_svg_path(), "M0 0L10.5 0C1 2 3 4 5 6Z");
+    }
+}
