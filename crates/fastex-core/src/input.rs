@@ -8,7 +8,9 @@ use crate::token::{CsId, TokList, Token};
 use rustc_hash::FxHashMap;
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use fastex_kpse::{Format, Kpse};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -135,91 +137,75 @@ pub struct FileSystem {
     pub overlay: FxHashMap<String, Rc<[u8]>>,
     found: RefCell<FxHashMap<String, Option<String>>>,
     contents: RefCell<FxHashMap<String, Rc<[u8]>>>,
-    pub use_kpathsea: bool,
+    pub kpse: Option<Kpse>,
+}
+
+const KPATHSEA_TEX_SUFFIXES: &[&str] = &[".tex", ".sty", ".cls", ".fd", ".aux", ".bbl", ".def", ".clo", ".ldf"];
+
+pub fn shared_kpse(progname: &str) -> Kpse {
+    static SHARED: OnceLock<Mutex<FxHashMap<String, Kpse>>> = OnceLock::new();
+    let mut map = SHARED.get_or_init(Mutex::default).lock().expect("kpathsea cache lock is not poisoned");
+    map.entry(progname.to_string()).or_insert_with(|| Kpse::builder(progname).engine("pdftex").build()).clone()
 }
 
 impl FileSystem {
     pub fn new(cwd: impl Into<PathBuf>) -> FileSystem {
+        FileSystem::with_progname(cwd, "pdftex")
+    }
+
+    pub fn with_progname(cwd: impl Into<PathBuf>, progname: &str) -> FileSystem {
+        let cwd = cwd.into();
+        let kpse = shared_kpse(progname).with_current_dir(&cwd);
+        FileSystem { cwd, overlay: FxHashMap::default(), found: RefCell::default(), contents: RefCell::default(), kpse: Some(kpse) }
+    }
+
+    pub fn without_search_paths(cwd: impl Into<PathBuf>) -> FileSystem {
         FileSystem {
             cwd: cwd.into(),
             overlay: FxHashMap::default(),
             found: RefCell::default(),
             contents: RefCell::default(),
-            use_kpathsea: true,
+            kpse: None,
         }
     }
 
-    pub fn find(&self, name: &str) -> Option<String> {
-        if let Some(r) = self.found.borrow().get(name) {
-            return r.clone();
-        }
-        let r = self.find_uncached(name);
-        self.found.borrow_mut().insert(name.to_string(), r.clone());
-        r
-    }
-
-    fn find_uncached(&self, name: &str) -> Option<String> {
-        let with_tex = if Path::new(name).extension().is_some() { None } else { Some(format!("{name}.tex")) };
-        for cand in with_tex.iter().map(String::as_str).chain(std::iter::once(name)) {
-            if self.overlay.contains_key(cand) {
-                return Some(cand.to_string());
-            }
-            let local = if Path::new(cand).is_absolute() { PathBuf::from(cand) } else { self.cwd.join(cand) };
-            if local.is_file() {
-                return Some(if Path::new(cand).is_absolute() || cand.starts_with("./") || cand.starts_with("../") {
-                    cand.to_string()
-                } else {
-                    format!("./{cand}")
-                });
-            }
-        }
-        if !self.use_kpathsea || Path::new(name).is_absolute() {
-            return None;
-        }
-        let out = std::process::Command::new("kpsewhich")
-            .arg("-progname=pdftex")
-            .arg("-format=tex")
-            .arg(name)
-            .current_dir(&self.cwd)
-            .output()
-            .ok()?;
-        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if s.is_empty() { None } else { Some(s) }
-    }
-
-    pub fn find_tfm(&self, name: &str) -> Option<String> {
-        let key = format!("tfm:{name}");
+    fn cached(&self, key: String, find: impl FnOnce() -> Option<String>) -> Option<String> {
         if let Some(r) = self.found.borrow().get(&key) {
             return r.clone();
         }
-        let r = self.find_tfm_uncached(name);
+        let r = find();
         self.found.borrow_mut().insert(key, r.clone());
         r
     }
 
-    fn find_tfm_uncached(&self, name: &str) -> Option<String> {
-        let with_tfm = if name.ends_with(".tfm") { None } else { Some(format!("{name}.tfm")) };
-        for cand in with_tfm.iter().map(String::as_str).chain(std::iter::once(name)) {
-            if self.overlay.contains_key(cand) {
-                return Some(cand.to_string());
-            }
-            let local = if Path::new(cand).is_absolute() { PathBuf::from(cand) } else { self.cwd.join(cand) };
-            if local.is_file() {
-                return Some(local.to_string_lossy().into_owned());
-            }
-        }
-        if !self.use_kpathsea || Path::new(name).is_absolute() {
-            return None;
-        }
-        let out = std::process::Command::new("kpsewhich")
-            .arg("-progname=pdftex")
-            .arg("-format=tfm")
-            .arg(name)
-            .current_dir(&self.cwd)
-            .output()
-            .ok()?;
-        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if s.is_empty() { None } else { Some(s) }
+    fn overlay_hit(&self, candidates: &[String]) -> Option<String> {
+        candidates.iter().find(|c| self.overlay.contains_key(c.as_str())).cloned().or_else(|| {
+            candidates.iter().map(|c| format!("./{c}")).find(|c| self.overlay.contains_key(c.as_str()))
+        })
+    }
+
+    pub fn find(&self, name: &str) -> Option<String> {
+        self.cached(format!("tex:{name}"), || {
+            let candidates = if KPATHSEA_TEX_SUFFIXES.iter().any(|s| name.ends_with(s)) {
+                vec![name.to_string()]
+            } else {
+                vec![format!("{name}.tex"), name.to_string()]
+            };
+            self.overlay_hit(&candidates).or_else(|| {
+                let path = self.kpse.as_ref()?.find_must_exist(name, Format::Tex)?;
+                Some(path.to_string_lossy().into_owned())
+            })
+        })
+    }
+
+    pub fn find_tfm(&self, name: &str) -> Option<String> {
+        self.cached(format!("tfm:{name}"), || {
+            let candidates = if name.ends_with(".tfm") { vec![name.to_string()] } else { vec![format!("{name}.tfm"), name.to_string()] };
+            self.overlay_hit(&candidates).or_else(|| {
+                let path = self.kpse.as_ref()?.find_must_exist(name, Format::Tfm)?;
+                Some(path.to_string_lossy().into_owned())
+            })
+        })
     }
 
     pub fn read(&self, found: &str) -> Option<Rc<[u8]>> {

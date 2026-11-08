@@ -482,8 +482,7 @@ mod tests {
 
     #[test]
     fn engine_restore_unloads_fonts_and_their_cells() {
-        let mut fs = crate::input::FileSystem::new("/nonexistent");
-        fs.use_kpathsea = false;
+        let mut fs = crate::input::FileSystem::without_search_paths("/nonexistent");
         fs.overlay.insert("tiny.tfm".into(), tfm::tests::minimal(2).into());
         let mut e = Engine::new(fs);
         let u = e.cs.multi("tiny");
