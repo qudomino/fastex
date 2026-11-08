@@ -107,7 +107,7 @@ async fn newer_edits_supersede_a_running_build() {
     let text = r"\documentclass{article}
 \begin{document}
 \count255=0
-\loop\ifnum\count255<4000 Filler text for a slow build. \advance\count255 by 1 \repeat
+\loop\ifnum\count255<40000 Filler text for a slow build. \advance\count255 by 1 \repeat
 VERSION
 \end{document}
 ";
