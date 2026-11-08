@@ -36,8 +36,17 @@ impl Engine {
         if let Some(t) = every_job {
             self.begin_toks_param(&t, crate::input::TokenType(codes::EVERY_JOB_TEXT as u8))?;
         }
+        self.command_loop()
+    }
+
+    pub fn command_loop(&mut self) -> R<()> {
         loop {
             self.check_interrupt()?;
+            if self.steps == self.pause_at_step {
+                self.paused = true;
+                return Ok(());
+            }
+            self.steps += 1;
             if !std::mem::take(&mut self.lists.reswitch) {
                 self.get_x_token()?;
             }
@@ -1336,6 +1345,31 @@ impl Engine {
     }
 
     pub fn run(&mut self, first_line: &str) -> R<()> {
+        let r = self.begin_run(first_line).and_then(|()| self.main_control()).and_then(|()| self.final_cleanup());
+        self.close_files_and_terminate();
+        r.or_else(|s| if s == Stop::End { Ok(()) } else { Err(s) })
+    }
+
+    pub fn start_run(&mut self, first_line: &str) -> R<RunState> {
+        let r = self.begin_run(first_line).and_then(|()| self.main_control());
+        self.after_command_loop(r)
+    }
+
+    pub fn resume(&mut self) -> R<RunState> {
+        let r = self.command_loop();
+        self.after_command_loop(r)
+    }
+
+    fn after_command_loop(&mut self, r: R<()>) -> R<RunState> {
+        if r.is_ok() && std::mem::take(&mut self.paused) {
+            return Ok(RunState::Paused);
+        }
+        let r = r.and_then(|()| self.final_cleanup());
+        self.close_files_and_terminate();
+        r.map(|()| RunState::Finished).or_else(|s| if s == Stop::End { Ok(RunState::Finished) } else { Err(s) })
+    }
+
+    fn begin_run(&mut self, first_line: &str) -> R<()> {
         use crate::input::InputLevel;
         let first_line = first_line.trim_end_matches([' ', '\t']);
         if let InputLevel::File(f) = &mut self.cur {
@@ -1354,20 +1388,17 @@ impl Engine {
             .chars()
             .next()
             .is_some_and(|c| self.st.eqtb.cat(c as u32) == Cmd::ESCAPE.0 as i32);
-        let r = (|| -> R<()> {
-            if !first_line.is_empty() && !starts_with_escape {
-                self.start_input()?;
-            }
-            self.main_control()?;
-            self.final_cleanup()
-        })();
-        match r {
-            Ok(()) | Err(Stop::End) => {}
-            Err(Stop::Fatal) => {}
+        if !first_line.is_empty() && !starts_with_escape {
+            self.start_input()?;
         }
-        self.close_files_and_terminate();
-        r.or_else(|s| if s == Stop::End { Ok(()) } else { Err(s) })
+        Ok(())
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RunState {
+    Paused,
+    Finished,
 }
 
 fn trap_zero_glue(g: Glue) -> Option<Glue> {

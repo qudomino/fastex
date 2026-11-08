@@ -155,6 +155,9 @@ pub struct Engine {
     pub display: Option<Box<crate::display::DisplayOutput>>,
     pub math: crate::math::MathState,
     pub interrupt: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    pub steps: u64,
+    pub pause_at_step: u64,
+    pub paused: bool,
 }
 
 pub struct ReadFile {
@@ -268,6 +271,9 @@ impl Engine {
             display: None,
             math: crate::math::MathState::default(),
             interrupt: None,
+            steps: 0,
+            pause_at_step: u64::MAX,
+            paused: false,
         };
         e.par_loc = e.cs.multi("par");
         e.write_loc = e.cs.multi("write");
