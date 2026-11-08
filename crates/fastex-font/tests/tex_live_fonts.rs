@@ -1,0 +1,137 @@
+use fastex_display::{GlyphSource, PathCommand};
+use fastex_font::FontStore;
+use fastex_font::kpse::Kpse;
+use fastex_font::type1::Type1Font;
+
+fn load(name: &str) -> Type1Font {
+    let path = Kpse::new()
+        .find(name)
+        .unwrap_or_else(|| panic!("{name} not found by kpsewhich"));
+    Type1Font::parse(&std::fs::read(path).unwrap()).unwrap()
+}
+
+#[test]
+fn every_glyph_of_common_fonts_interprets() {
+    for file in [
+        "cmr10.pfb",
+        "cmmi10.pfb",
+        "cmsy10.pfb",
+        "cmex10.pfb",
+        "msam10.pfb",
+        "msbm10.pfb",
+        "eufm10.pfb",
+        "lmr10.pfb",
+        "lmri10.pfb",
+        "utmr8a.pfb",
+        "utmri8a.pfb",
+        "usyr.pfb",
+        "sfrm1000.pfb",
+        "rtxr.pfb",
+    ] {
+        let font = load(file);
+        assert!(
+            font.glyph_count() > 20,
+            "{file} has only {} glyphs",
+            font.glyph_count()
+        );
+        for glyph in 0..font.glyph_count() as u32 {
+            if let Err(error) = font.outline(glyph) {
+                panic!("{file} glyph {}: {error}", font.glyph_names[glyph as usize]);
+            }
+        }
+    }
+}
+
+fn bounds(commands: &[PathCommand]) -> (f32, f32, f32, f32) {
+    let mut b = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    let mut add = |x: f32, y: f32| {
+        b = (b.0.min(x), b.1.min(y), b.2.max(x), b.3.max(y));
+    };
+    for c in commands {
+        match *c {
+            PathCommand::MoveTo(x, y) | PathCommand::LineTo(x, y) => add(x, y),
+            PathCommand::CurveTo(_, _, _, _, x, y) => add(x, y),
+            PathCommand::Close => {}
+        }
+    }
+    b
+}
+
+#[test]
+fn cmr10_glyph_shapes_are_plausible() {
+    let font = load("cmr10.pfb");
+    let outline = |name: &str| font.outline(font.glyph_by_name(name).unwrap()).unwrap();
+    let h = bounds(&outline("H").commands);
+    assert!(
+        (h.0 - 33.0).abs() < 3.0 && (h.2 - 717.0).abs() < 5.0,
+        "H x-extent {h:?}"
+    );
+    assert!(
+        h.1.abs() < 1.0 && (h.3 - 683.0).abs() < 2.0,
+        "H y-extent {h:?}"
+    );
+    let o = outline("o");
+    assert_eq!(
+        o.commands
+            .iter()
+            .filter(|c| matches!(c, PathCommand::MoveTo(..)))
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn seac_composes_base_and_accent() {
+    let font = load("utmr8a.pfb");
+    let eacute = font.outline(font.glyph_by_name("eacute").unwrap()).unwrap();
+    let e = font.outline(font.glyph_by_name("e").unwrap()).unwrap();
+    let contours = |o: &fastex_display::Outline| {
+        o.commands
+            .iter()
+            .filter(|c| matches!(c, PathCommand::MoveTo(..)))
+            .count()
+    };
+    assert!(
+        contours(&eacute) > contours(&e),
+        "eacute should contain e plus an accent"
+    );
+    let (_, _, _, top) = bounds(&eacute.commands);
+    let (_, _, _, e_top) = bounds(&e.commands);
+    assert!(top > e_top + 100.0);
+}
+
+#[test]
+fn store_resolves_reencoded_fonts() {
+    let mut store = FontStore::new();
+    let times = store
+        .native("ptmr8r")
+        .expect("ptmr8r maps to utmr8a.pfb via 8r.enc");
+    let face = store.face_info(times.face).unwrap();
+    assert!(face.path.ends_with("utmr8a.pfb"));
+    let a = times.glyphs[b'A' as usize].expect("A is encoded in 8r");
+    assert_eq!(face.font.glyph_names[a.0 as usize], "A");
+    let registered = times.glyphs[0xAE].expect("8r slot 0xAE is registered");
+    assert_eq!(face.font.glyph_names[registered.0 as usize], "registered");
+    let cmr = store.native("cmr10").unwrap();
+    let ff = cmr.glyphs[0x0B].expect("OT1 slot 11 is ff in cmr10's builtin encoding");
+    let cmr_face = store.face_info(cmr.face).unwrap();
+    assert_eq!(cmr_face.font.glyph_names[ff.0 as usize], "ff");
+    let id = store.instance(cmr.face, 10 * 65536);
+    let instance = store.font(id).unwrap();
+    assert!(
+        (instance.matrix[0] - 655.36).abs() < 1e-9 && (instance.matrix[3] + 655.36).abs() < 1e-9
+    );
+    assert!(store.outline(cmr.face, ff).is_some());
+}
+
+#[test]
+fn store_applies_slant() {
+    let mut store = FontStore::new();
+    let slanted = store.native("ptmro8r").expect("ptmro8r is a slanted Times");
+    let face = store.face_info(slanted.face).unwrap();
+    assert!(
+        face.matrix[2] > 0.0001,
+        "slant should shear x by y: {:?}",
+        face.matrix
+    );
+}
