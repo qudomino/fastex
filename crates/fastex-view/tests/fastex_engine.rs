@@ -329,3 +329,24 @@ async fn edit_to_page_latency_on_fastex_and_texlive() {
         }
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn latex_pages_from_fastex_equal_those_of_pdflatex() {
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus");
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    for name in ["latex-ams.tex", "color.tex", "lmodern-t1.tex", "cmsuper-t1.tex", "times-vf.tex"] {
+        let text = std::fs::read_to_string(corpus.join(name)).unwrap();
+        let (ours, engine) = pages_from("fastex", &root, name, &text).await;
+        assert_eq!(engine, "fastex", "{name} builds on fastex");
+        let (theirs, _) = pages_from("texlive", &root, name, &text).await;
+        assert_eq!(ours.len(), theirs.len(), "{name}: page count");
+        for (i, (a, b)) in ours.iter().zip(&theirs).enumerate() {
+            if let Some(at) = a.iter().zip(b).position(|(x, y)| x != y) {
+                panic!("{name}: page {} differs at item {at}: fastex {} vs pdfTeX {}", i + 1, a[at], b[at]);
+            }
+            assert_eq!(a.len(), b.len(), "{name}: page {} item count", i + 1);
+        }
+        eprintln!("{name}: {} pages identical", ours.len());
+    }
+}
