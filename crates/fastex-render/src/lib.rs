@@ -204,8 +204,19 @@ impl Rasterizer {
                         pixmap.fill_path(&path, &paint, fill_rule(rule), skia(&m), mask);
                     }
                     if let Some(style) = &shape.stroke {
-                        let stroke = stroke_for(style, &m);
-                        pixmap.stroke_path(&path, &paint_for(style.color), &stroke, skia(&m), mask);
+                        let stroke_paint = paint_for(style.color);
+                        let snapped = options.snap_rules
+                            && axis_aligned
+                            && thin_stroke_rects(shape, style, &m).is_some_and(|rects| {
+                                for rect in rects {
+                                    pixmap.fill_rect(rect, &stroke_paint, Transform::identity(), mask);
+                                }
+                                true
+                            });
+                        if !snapped {
+                            let stroke = stroke_for(style, &m);
+                            pixmap.stroke_path(&path, &stroke_paint, &stroke, skia(&m), mask);
+                        }
                     }
                 }
                 DrawnKind::Image { image, width: w, height: h } => {
@@ -217,8 +228,25 @@ impl Rasterizer {
                         outline(&mut pixmap, w, h);
                         continue;
                     };
-                    let place =
+                    let mut place =
                         m.then(&Affine::scale(w as f64 / bitmap.width() as f64, h as f64 / bitmap.height() as f64));
+                    if axis_aligned && options.snap_rules {
+                        let (ax, ay) = m.apply(0.0, 0.0);
+                        let (bx, by) = m.apply(w as f64, h as f64);
+                        let (x0, x1) = snap(ax.min(bx) as f32, ax.max(bx) as f32);
+                        let (y0, y1) = snap(ay.min(by) as f32, ay.max(by) as f32);
+                        let sx = (x1 - x0) as f64 / bitmap.width() as f64;
+                        let sy = (y1 - y0) as f64 / bitmap.height() as f64;
+                        let (fx, fy) = (place.0[0].signum(), place.0[3].signum());
+                        place = Affine([
+                            fx * sx,
+                            0.0,
+                            0.0,
+                            fy * sy,
+                            if fx < 0.0 { x1 as f64 } else { x0 as f64 },
+                            if fy < 0.0 { y1 as f64 } else { y0 as f64 },
+                        ]);
+                    }
                     let paint = PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..PixmapPaint::default() };
                     pixmap.draw_pixmap(0, 0, bitmap.as_ref().as_ref(), &paint, skia(&place), mask);
                 }
@@ -249,6 +277,101 @@ impl Rasterizer {
         let key = (image.path.clone(), image.page, size.0, size.1);
         self.images.entry(key).or_insert_with(|| decode_image(image, width, height).map(Rc::new)).clone()
     }
+}
+
+/// The device rectangles covering a stroke thinner than two pixels whose segments
+/// are all horizontal or vertical, dashes included, snapped to whole pixels as
+/// poppler's stroke adjustment does.
+fn thin_stroke_rects(shape: &Shape, style: &graphics::StrokeStyle, m: &Affine) -> Option<Vec<Rect>> {
+    let scale = mean_scale(m);
+    let width = style.width as f64 * scale;
+    if width > 2.0 || shape.commands.is_empty() {
+        return None;
+    }
+    let half = width / 2.0;
+    let cap = if style.cap == 0 { 0.0 } else { half };
+    let dash: Vec<f64> = style.dash.iter().map(|&d| d.max(0.0) as f64 * scale).collect();
+    let dashed = !dash.is_empty() && dash.iter().sum::<f64>() > 0.0;
+    let mut subpaths: Vec<(Vec<(f64, f64)>, bool)> = Vec::new();
+    for command in &shape.commands {
+        match *command {
+            PathCommand::MoveTo(x, y) => subpaths.push((vec![m.apply(x as f64, y as f64)], false)),
+            PathCommand::LineTo(x, y) => subpaths.last_mut()?.0.push(m.apply(x as f64, y as f64)),
+            PathCommand::Close => {
+                let (points, closed) = subpaths.last_mut()?;
+                if points.first() != points.last() {
+                    let first = points[0];
+                    points.push(first);
+                }
+                *closed = true;
+            }
+            PathCommand::CurveTo(..) => return None,
+        }
+    }
+    let mut rects = Vec::new();
+    for (points, closed) in subpaths {
+        let (mut index, mut left, mut on) = (0usize, 0.0f64, true);
+        if dashed {
+            let mut phase = style.dash_phase.max(0.0) as f64 * scale % dash.iter().sum::<f64>();
+            while phase >= dash[index] && dash[index] > 0.0 || dash[index] == 0.0 && phase > 0.0 {
+                phase -= dash[index];
+                index = (index + 1) % dash.len();
+                on = !on;
+            }
+            left = dash[index] - phase;
+        }
+        let segments = points.len().saturating_sub(1);
+        for i in 0..segments {
+            let ((ax, ay), (bx, by)) = (points[i], points[i + 1]);
+            let length = ((bx - ax).powi(2) + (by - ay).powi(2)).sqrt();
+            if (ax - bx).abs() > 1e-6 && (ay - by).abs() > 1e-6 {
+                return None;
+            }
+            let joined_start = i > 0 || closed;
+            let joined_end = i + 1 < segments || closed;
+            let mut pieces = Vec::new();
+            if !dashed {
+                pieces.push((0.0, length));
+            } else {
+                let mut at = 0.0;
+                loop {
+                    let step = left.min(length - at);
+                    if on {
+                        pieces.push((at, at + step));
+                    }
+                    at += step;
+                    left -= step;
+                    if left <= 1e-9 {
+                        index = (index + 1) % dash.len();
+                        left = dash[index];
+                        on = !on;
+                        if left == 0.0 && on {
+                            pieces.push((at, at));
+                        }
+                    }
+                    if at >= length - 1e-9 {
+                        break;
+                    }
+                }
+            }
+            let (ux, uy) = if length > 0.0 { ((bx - ax) / length, (by - ay) / length) } else { (1.0, 0.0) };
+            for (from, to) in pieces {
+                let before = if from <= 1e-9 && joined_start { half } else { cap };
+                let after = if to >= length - 1e-9 && joined_end { half } else { cap };
+                let (sx, sy) = (ax + ux * (from - before), ay + uy * (from - before));
+                let (ex, ey) = (ax + ux * (to + after), ay + uy * (to + after));
+                let (l, r) = if uy.abs() > ux.abs() { (sx - half, sx + half) } else { (sx.min(ex), sx.max(ex)) };
+                let (t, b) = if uy.abs() > ux.abs() { (sy.min(ey), sy.max(ey)) } else { (sy - half, sy + half) };
+                if r - l <= 0.0 || b - t <= 0.0 {
+                    continue;
+                }
+                let (l, r) = snap(l as f32, r as f32);
+                let (t, b) = snap(t as f32, b as f32);
+                rects.push(Rect::from_ltrb(l, t, r, b)?);
+            }
+        }
+    }
+    Some(rects)
 }
 
 fn snap(a: f32, b: f32) -> (f32, f32) {
