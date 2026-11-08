@@ -11,6 +11,7 @@ use serde::Serialize;
 
 mod compose;
 pub mod runs;
+pub mod spans;
 
 pub type Sp = i32;
 
@@ -30,7 +31,8 @@ pub struct FontId(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 pub struct GlyphId(pub u32);
 
-/// Identifies the source location an item was produced from.
+/// Identifies the source location an item was produced from; resolved through a
+/// [`spans::SpanTable`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 pub struct SpanId(pub NonZeroU32);
 
