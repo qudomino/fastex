@@ -21,6 +21,7 @@ flate2.workspace = true
 
 [dev-dependencies]
 libc.workspace = true
+fastex-render.workspace = true
 
 [[test]]
 name = "diff"
