@@ -1,0 +1,26 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\tracingonline=1 \showboxdepth=100 \showboxbreadth=100
+\font\rm=cmr10 \rm
+\vsize=50pt \hsize=100pt \topskip=10pt \baselineskip=12pt
+\output={\shipout\box255 \global\output={\shipout\box255 x}}
+\hbox{four}\penalty-10000
+\hbox{five}\penalty-10000
+\output={\shipout\vbox to 200pt{\unvbox255 \vfil}}
+\vsize=0pt \hbox{too}\hbox{big}
+\vsize=1000pt
+\def\a{\hbox{n}\penalty 100 \kern 3pt}
+\a\a\a\a \kern 2pt \vskip 3pt \kern 1pt
+\showlists
+\noindent par\par
+\output={\showlists \shipout\box255}
+\vsize=40pt \parskip=3pt plus 100pt
+\hbox{l1}\hbox{l2}\hbox{l3}
+\noindent paragraph start\par
+\output={\showlists \shipout\box255 \hbox{held}\mark{m}\insert200{\hbox{i}}}
+\hbox{l1}\hbox{l2}\hbox{l3}\hbox{l4}
+\noindent another\par
+\output={\shipout\box255 \global\holdinginserts=0 }
+\holdinginserts=1 \dimen200=100pt \count200=1000
+\hbox{l1}\insert200{\hbox{k}}\hbox{l2}\hbox{l3}\hbox{l4}\penalty-10000
+\showbox200
+\end

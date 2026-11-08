@@ -318,6 +318,29 @@ fn unified_diff(work: &Path, what: &str, expected: &[u8], actual: &[u8]) -> Stri
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
+fn dvitype_listing(path: &Path) -> Option<Vec<u8>> {
+    let out = Command::new("dvitype").arg(path).stdin(Stdio::null()).output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    Some(text.lines().skip(2).flat_map(|l| [l.as_bytes(), b"\n"].concat()).collect())
+}
+
+fn dvi_report(work: &Path, what: &str, expected: &[u8], actual: &[u8]) -> String {
+    let first = expected.iter().zip(actual).position(|(e, a)| e != a).unwrap_or(expected.len().min(actual.len()));
+    let mut report = format!(
+        "file {what}: DVI differs (pdftex {} bytes, fastex {} bytes, first difference at byte {first})\n",
+        expected.len(),
+        actual.len()
+    );
+    std::fs::create_dir_all(work).unwrap();
+    let (a, b) = (work.join(format!("pdftex-{what}")), work.join(format!("fastex-{what}")));
+    std::fs::write(&a, expected).unwrap();
+    std::fs::write(&b, actual).unwrap();
+    if let (Some(la), Some(lb)) = (dvitype_listing(&a), dvitype_listing(&b)) {
+        report += &unified_diff(work, &format!("{what}.dvitype"), &la, &lb);
+    }
+    report
+}
+
 fn compare(case_work: &Path, expected: &RunOutput, actual: &RunOutput) -> Option<String> {
     let mut report = String::new();
     if expected.exit != actual.exit {
@@ -335,6 +358,7 @@ fn compare(case_work: &Path, expected: &RunOutput, actual: &RunOutput) -> Option
     for n in names {
         match (expected.written.get(n), actual.written.get(n)) {
             (Some(e), Some(a)) if e == a => {}
+            (Some(e), Some(a)) if n.ends_with(".dvi") => report += &dvi_report(case_work, n, e, a),
             (Some(e), Some(a)) => report += &unified_diff(case_work, n, e, a),
             (Some(_), None) => report += &format!("file {n}: written by pdftex only\n"),
             (None, Some(_)) => report += &format!("file {n}: written by fastex only\n"),

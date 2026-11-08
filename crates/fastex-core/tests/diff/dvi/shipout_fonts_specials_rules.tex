@@ -1,0 +1,18 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\tracingonline=1
+\count255=0
+\def\f{\advance\count255 by 1 \expandafter\font\csname f\the\count255\endcsname=cmr10 scaled \the\numexpr 1000+\count255\relax
+  \csname f\the\count255\endcsname A\ifnum\count255<70 \expandafter\f\fi}
+\shipout\hbox{\f}
+\def\long{0123456789012345678901234567890123456789012345678901234567890123456789}
+\shipout\hbox{\special{\long\long\long\long}\special{}}
+\immediate\openout5=noext
+\shipout\hbox{\write5{deferred}\openout6=other.txt \write6{six}\write18{echo hi}\write17{seventeen}}
+\shipout\vbox to 30pt{\hrule height 2pt depth 1pt \vfil\hrule width 5pt\vskip -10pt\hrule\vss}
+\mag=2000
+\shipout\hbox{\vrule height -1pt depth 3pt width 2pt\vrule width 0pt\vrule height 1pt depth -1pt}
+\output={\global\setbox9\box255 \deadcycles=1 }
+\hbox{x}\penalty-10000
+\message{\the\deadcycles}
+\output={\global\setbox9\box255 }
+\end

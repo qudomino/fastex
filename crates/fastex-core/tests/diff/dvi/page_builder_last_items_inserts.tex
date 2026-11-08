@@ -1,0 +1,25 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\font\rm=cmr10 \rm \tracingpages=1
+\vsize=60pt \hsize=100pt \topskip=10pt plus 2pt \baselineskip=12pt \maxdepth=1pt \parfillskip=0pt plus 1fil
+\output={\message{[\the\outputpenalty]}\shipout\box255}
+\hbox{a}\vskip 5pt plus 1pt minus 2pt
+\message{\the\lastskip|\the\lastpenalty|\the\lastkern|\the\lastnodetype}
+\penalty 77
+\message{\the\lastskip|\the\lastpenalty|\the\lastkern|\the\lastnodetype}
+\kern 3pt
+\message{\the\lastskip|\the\lastpenalty|\the\lastkern|\the\lastnodetype}
+\hbox{b}
+\message{\the\lastskip|\the\lastpenalty|\the\lastkern|\the\lastnodetype|\the\pagetotal|\the\pagegoal|\the\pagestretch|\the\pageshrink|\the\pagedepth}
+\pagegoal=30pt \pagedepth=7pt
+\vskip 0pt plus 1fil \vskip 0pt plus 1fill \vskip 0pt plus 1filll
+\message{\the\pagetotal|\the\pagegoal|\the\pagefilstretch|\the\pagefillstretch|\the\pagefilllstretch|\the\pagedepth}
+\hbox{c}\hbox{d}\hbox{e}\hbox{f}\hbox{g}\hbox{h}\hbox{i}\hbox{j}
+\insert100{\hbox{insert}}\mark{only}
+\output={\message{[\the\outputpenalty:\the\insertpenalties]}\showbox100 \shipout\box255 \global\setbox100\box100}
+\dimen100=5pt \count100=2000 \skip100=1pt plus 1fil
+\hbox{k}\insert100{\hbox{big1}\penalty 30 \hbox{big2}}\floatingpenalty=17 \insert100{\hbox{n}}\insert100{\hbox{m}}\hbox{l}
+\penalty-10000
+\showlists
+\hbox{x}\vskip 2pt\unskip\unpenalty\unkern
+\message{\the\lastnodetype}
+\end

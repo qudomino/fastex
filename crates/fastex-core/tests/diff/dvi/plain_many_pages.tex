@@ -1,0 +1,22 @@
+\input plain
+\footline={\hss\tenrm-- \folio\ --\hss}
+\headline={\tenit Running head \topmark\hfil\botmark}
+\newcount\n \n=0
+\def\words{Pack my box with five dozen liquor jugs. The quick brown fox jumps
+over the lazy dog. Sphinx of black quartz, judge my vow. How vexingly quick
+daft zebras jump! Bright vixens jump; dozy fowl quack. }
+\long\def\section{%
+\advance\n by 1
+\mark{\number\n}%
+\noindent{\bf Section \number\n.} \words\words
+\ifodd\n {\it Odd sections get italics: \words}\fi
+\ifnum\n=7 \footnote{*}{A footnote in section seven that is rather long so that it
+wraps to the next line in the footnote block.}\fi
+\words\par
+\ifnum\n=20 \vfill\eject \fi
+\ifnum\n=33 \topinsert\vbox to 100pt{\vfil\hbox{A floating insert}\vfil}\endinsert\fi
+\ifnum\n=40 \midinsert\hbox{Mid insert}\endinsert\fi
+\ifnum\n=50 \pageinsert\hbox{Page insert}\endinsert\fi
+\ifnum\n=60 \hrule\penalty-50 \vskip 6pt plus 2pt \goodbreak\fi}
+\loop\section\ifnum\n<80 \repeat
+\bye

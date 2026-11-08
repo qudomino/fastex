@@ -1,0 +1,14 @@
+\input plain
+\special{papersize=5in,7in}
+\headline={\tenrm Head \topmark\hfil}
+\newcount\n
+\def\words{Pack my box with five dozen liquor jugs. The quick brown fox jumps
+over the lazy dog. Sphinx of black quartz, judge my vow. }
+\def\section{\advance\n by 1 \mark{\number\n}\noindent{\bf Section \number\n.}
+\ifodd\n \special{color push rgb 1 0 0}\it\fi \words\words
+\ifodd\n \special{color pop}\fi \words\footnote*{A footnote.}\par
+\line{\leaders\hrule\hfil}}
+\loop\section\ifnum\n<30 \repeat
+\special{color push gray 0.5}
+\vbox{\hrule height 2pt \hbox{\vrule width 3pt \kern 2pt grey box}}
+\bye

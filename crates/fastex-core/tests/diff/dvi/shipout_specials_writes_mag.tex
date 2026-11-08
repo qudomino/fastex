@@ -1,0 +1,23 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\tracingonline=1 \showboxdepth=100 \showboxbreadth=100
+\font\rm=cmr10 \rm \font\bf=cmbx10 \font\big=cmr10 at 15pt
+\hoffset=-20pt \voffset=1in \mag=1200
+\def\x{expanded}
+\openout3=writ
+\write3{first line \x}
+\shipout\hbox{\special{color push rgb 1 0 0}A\special{color pop}\write3{inside \x}\write-1{to log \x}%
+  \write16{to term \x}\special{\x}\bf B\big C\rm D\special shipout{late \x}\closeout3}
+\tracingoutput=1
+\shipout\vbox{\hrule width 10pt \vskip 3pt \hbox{\vrule height 5pt depth 2pt width 3pt\kern-2pt\raise3pt\hbox{q}}
+  \moveleft5pt\vbox to 20pt{\vfil\hbox{r}\vss}\vtop{\hbox{s}\hbox{t}}\special{in a vbox}
+  \openout4=two.out \write4{in two}\closeout4 \hbox to 30pt{a\hfil b\hskip 0pt plus -1fil c}%
+  \hbox to 20pt{a\hskip 3pt minus 1pt b\hskip 4pt minus 2pt c\hskip 5pt minus 1fil}}
+\count0=-5 \count5=3
+\shipout\vbox{\hbox to 100pt{\leaders\hbox{\write3{never}\special{lead}.}\hfil}}
+\count5=0
+\setbox1\hbox{\special{\the\count0}}
+\shipout\copy1
+\shipout\box1
+\shipout\vbox{}
+\immediate\write16{\the\deadcycles}
+\end

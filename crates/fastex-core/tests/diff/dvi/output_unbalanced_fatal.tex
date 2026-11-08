@@ -1,0 +1,24 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\tracingonline=1 \showboxdepth=100 \showboxbreadth=100
+\font\rm=cmr10 \rm
+\vsize=50pt \hsize=100pt \topskip=10pt \baselineskip=12pt
+\output={\global\setbox1=\copy255 }
+\hbox{one}\penalty-10000
+\def\b{\egroup}
+\output={\shipout\box255 \b\b}
+\hbox{two}\penalty-10000
+\output={\shipout\box255 \begingroup}
+\hbox{three}\penalty-10000
+\endgroup
+\output={\shipout\box255 \global\output={\shipout\box255 x}}
+\hbox{four}\penalty-10000
+\hbox{five}\penalty-10000
+\output={\shipout\vbox to 200pt{\unvbox255 \vfil}}
+\vsize=0pt \hbox{too}\hbox{big}
+\vsize=1000pt
+\def\a{\hbox{n}\penalty 100 \kern 3pt}
+\a\a\a\a \kern 2pt \vskip 3pt \kern 1pt
+\showlists
+\noindent par\par
+\output={\showlists \shipout\box255}
+\end

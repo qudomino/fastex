@@ -1,0 +1,12 @@
+\input plain
+\tracingpages=1 \tracingonline=1 \tracingoutput=1 \showboxdepth=2 \showboxbreadth=10
+\vsize=120pt
+\def\t{Words fill this line with text so that it wraps around more than once in the paragraph. }
+\t\t\footnote{a}{\t\t\t\t\t\t\t\t\t\t\t\t}\t\t\t\par
+\t\t\t\t\t\t\t\t\t\t\par
+\count1=-3 \count9=12
+\t\t\t\t\t\t\t\t\t\t\par
+\savingvdiscards=1
+\output={\setbox0\vbox{\pagediscards}\showbox0 \plainoutput}
+\t\t\t\t\t\t\t\t\t\t\par
+\bye

@@ -1,0 +1,32 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\tracingonline=1 \showboxdepth=100 \showboxbreadth=100
+\font\rm=cmr10 \rm
+\vsize=50pt \hsize=100pt \topskip=10pt \baselineskip=12pt
+\setbox255=\hbox{junk}
+\hbox{one}\penalty-10000
+\output={\setbox0\box255 \deadcycles=0}
+\hbox{two}\penalty-10000
+\output={\global\setbox1=\vbox{\unvbox255}}
+\hbox{three}\penalty-10000
+\output={\shipout\box255 }}
+\hbox{four}\penalty-10000
+\output={\shipout\box255 \egroup}
+\hbox{five}\penalty-10000
+\output={\setbox0\box255 }
+\maxdeadcycles=3
+\hbox{six}\penalty-10000
+\hbox{seven}\penalty-10000
+\hbox{eight}\penalty-10000
+\hbox{nine}\penalty-10000
+\setbox3\hbox{h}\setbox4\vsplit3 to 5pt
+\insert255{x}
+\setbox100=\hbox{z}\insert100{\hbox{in}}
+\vskip 0pt minus 1fil
+\hbox{ten}\penalty-10000
+\setbox5\vbox{\hbox{a}\vskip 0pt minus 1fil\hbox{b}}\setbox6\vsplit5 to 1pt
+\output={\shipout\box255 \global\hsize=50pt}
+\vbox to 20000pt{}\vbox to 20000pt{}\penalty-10000
+\hbox to 20000pt{}\penalty-10000
+\showlists
+\hbox{a}\vskip 0pt minus 1fil\hbox{b}
+\end

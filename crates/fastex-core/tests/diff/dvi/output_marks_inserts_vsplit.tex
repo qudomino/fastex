@@ -1,0 +1,34 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\tracingonline=1 \showboxdepth=100 \showboxbreadth=100
+\font\rm=cmr10 \rm
+\vsize=100pt \hsize=200pt \maxdepth=2pt \topskip=10pt \baselineskip=12pt
+\parfillskip=0pt plus 1fil
+\tracingpages=1 \def\space{ } \dimen100=1000pt \count100=1000 \skip100=8pt
+\count1=7 \count3=-2
+\output={\message{[output \the\outputpenalty\space top=\topmark\space first=\firstmark\space bot=\botmark\space
+  tops1=\topmarks1 firsts1=\firstmarks1 bots1=\botmarks1 dead=\the\deadcycles\space ip=\the\insertpenalties]}%
+  \showbox255 \showlists
+  \shipout\vbox{\box255 \ifvoid100 \else\box100\fi}\advance\count0 by 1 }
+\def\l#1{\hbox{line #1}}
+\l1 \mark{a}\marks1{x}\l2 \penalty50 \l3 \mark{b}\l4
+\insert100{\l{ins1}\l{ins2}\penalty0\l{ins3}\l{ins4}}
+\l5 \l6 \marks1{y}\l7 \l8 \l9 \l{10} \l{11} \l{12}\mark{c}
+\showlists
+\l{13} \penalty-10000
+\l{14}\marks2{z}
+\setbox1=\vbox{\l{v1}\mark{s1}\marks3{t1}\penalty0\l{v2}\mark{s2}\l{v3}\penalty-50\l{v4}\vskip 3pt\l{v5}}
+\setbox2=\vsplit1 to 25pt
+\showbox1 \showbox2
+\message{split: \splitfirstmark, \splitbotmark, \splitfirstmarks3, \splitbotmarks3}
+\savingvdiscards=1
+\setbox2=\vsplit1 to 12pt
+\showbox2 \showbox1
+\setbox3=\vbox{\splitdiscards}\showbox3
+\message{\pagegoal=\the\pagegoal, \the\pagetotal, \the\pagedepth, \the\pageshrink}
+\holdinginserts=1
+\l{15}\insert100{\l{held}}\l{16}\penalty-10000
+\holdinginserts=0
+\skip100=5pt plus 1pt \count100=500 \dimen100=30pt
+\l{17}\insert100{\l{a}\l{b}\l{c}\l{d}\l{e}\l{f}}\l{18}\l{19}
+\pagediscards
+\end

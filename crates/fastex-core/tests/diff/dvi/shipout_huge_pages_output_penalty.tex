@@ -1,0 +1,18 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\font\rm=cmr10 \rm \tracingonline=1
+\voffset=10pt
+\shipout\vbox to 16380pt{}
+\tracingoutput=1
+\shipout\vbox to 16380pt{\hbox{x}}
+\tracingoutput=0 \voffset=0pt \hoffset=16000pt
+\shipout\hbox to 1000pt{}
+\hoffset=0pt
+\tracingassigns=1 \tracingrestores=1
+\vsize=20pt
+\output={\shipout\box255}
+\hbox{a}\penalty-123 \hbox{b}\hbox{c}
+\tracingassigns=0
+\output={\shipout\vbox{\unvbox255 \hbox{\the\outputpenalty}}}
+\hbox{d}\hbox{e}\hbox{f}
+\showlists
+\end

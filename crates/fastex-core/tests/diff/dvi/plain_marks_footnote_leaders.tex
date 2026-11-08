@@ -1,0 +1,28 @@
+\input plain
+\tracingpages=1 \tracingonline=1
+\headline={\tenrm Top: \topmark\hfil First: \firstmark\hfil Bot: \botmark}
+\def\para#1{\mark{#1}Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do
+eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim
+veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo
+consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse
+cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non
+proident, sunt in culpa qui officia deserunt mollit anim id est laborum.\par}
+\para{one}\para{two}\para{three}
+Text with a footnote\footnote*{This is the footnote text, which is long enough
+to need more than one line in the footnote area at the bottom of the page.}
+and more text after it.
+\para{four}\para{five}\para{six}\para{seven}\para{eight}\para{nine}\para{ten}
+\para{eleven}\para{twelve}\para{thirteen}\para{fourteen}\para{fifteen}
+\bigskip
+\centerline{A centred line}
+\medskip
+\line{\hrulefill\ leaders\ \leaders\hbox to 1em{\hss.\hss}\hfill\ \cleaders\hbox to 7pt{\hss.\hss}\hfill\
+\xleaders\hbox to 7pt{\hss.\hss}\hfill}
+\leaders\vrule\vskip 10pt \cleaders\vbox to 3pt{\vss\hrule\vss}\vskip 20pt
+\xleaders\vbox to 3pt{\vss\hrule width 5pt\vss}\vskip 20pt
+\leaders\vbox to 3pt{\vss\hrule\vss}\vskip 20pt
+\moveright 1in\vbox{\hrule height 2pt \hbox{x}\vrule}
+\para{sixteen}\para{seventeen}
+\vfill\eject
+\para{eighteen}
+\bye
