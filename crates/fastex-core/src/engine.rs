@@ -153,6 +153,7 @@ pub struct Engine {
     pub dvi_file: Option<Rc<[u8]>>,
     pub display: Option<Box<crate::display::DisplayOutput>>,
     pub math: crate::math::MathState,
+    pub interrupt: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 pub struct ReadFile {
@@ -264,6 +265,7 @@ impl Engine {
             dvi_file: None,
             display: None,
             math: crate::math::MathState::default(),
+            interrupt: None,
         };
         e.par_loc = e.cs.multi("par");
         e.write_loc = e.cs.multi("write");

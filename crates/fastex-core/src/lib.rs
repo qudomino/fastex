@@ -16,6 +16,7 @@ pub mod hash;
 pub mod hmode;
 pub mod hyph;
 pub mod input;
+pub mod interrupt;
 pub mod linebreak;
 pub mod lists;
 pub mod maincontrol;

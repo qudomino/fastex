@@ -37,6 +37,7 @@ impl Engine {
             self.begin_toks_param(&t, crate::input::TokenType(codes::EVERY_JOB_TEXT as u8))?;
         }
         loop {
+            self.check_interrupt()?;
             if !std::mem::take(&mut self.lists.reswitch) {
                 self.get_x_token()?;
             }

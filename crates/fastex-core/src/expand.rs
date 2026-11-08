@@ -269,6 +269,7 @@ impl Engine {
     }
 
     pub fn macro_call(&mut self) -> R<()> {
+        self.check_interrupt()?;
         crate::stats::bump(crate::stats::Counter::MacroCall);
         let save_scanner_status = self.scanner_status;
         let save_warning_index = self.warning_index;
