@@ -1,3 +1,4 @@
+use crate::align::Alignments;
 use crate::arith::{Arith, Randoms};
 use crate::cmd::Cmd;
 use crate::display::DisplayMark;
@@ -8,6 +9,7 @@ use crate::files::DateTime;
 use crate::group::SaveStack;
 use crate::hash::H128;
 use crate::input::{AnchorError, FileName, InputLevel, Source};
+use crate::math::MathState;
 use crate::nest::NestSnapshot;
 use crate::node::{BoxNode, Node, list_hash};
 use crate::page::PageBuilder;
@@ -180,6 +182,7 @@ struct ListsSnapshot {
     set_box_forbidden: bool,
     just_box: Option<Rc<BoxNode>>,
     lr_save: Vec<u8>,
+    align: Alignments,
 }
 
 struct Page {
@@ -225,6 +228,7 @@ pub struct EngineCheckpoint {
     random: Random,
     steps: u64,
     start_time: std::time::Instant,
+    math: MathState,
 }
 
 impl EngineCheckpoint {
@@ -354,11 +358,11 @@ impl Engine {
             dvi,
             dvi_file,
             display,
+            math,
             steps,
             pause_at_step: _,
             paused: _,
             lineage,
-            math: _,
             glyph_unicode: _,
             interrupt: _,
         } = self;
@@ -480,6 +484,7 @@ impl Engine {
                 set_box_forbidden: lists.set_box_forbidden,
                 just_box: lists.just_box.clone(),
                 lr_save: lists.lr_save.clone(),
+                align: lists.align.clone(),
             },
             page: Page {
                 builder: page.clone(),
@@ -503,6 +508,7 @@ impl Engine {
             random: Random { seed: *random_seed, randoms: randoms.clone() },
             steps: *steps,
             start_time: *start_time,
+            math: math.clone(),
         }
     }
 
@@ -638,6 +644,7 @@ impl Engine {
         self.randoms = cp.random.randoms.clone();
         self.steps = cp.steps;
         self.start_time = cp.start_time;
+        self.math = cp.math.clone();
         self.paused = false;
         Ok(())
     }
@@ -692,6 +699,7 @@ impl Engine {
         self.lists.set_box_forbidden = l.set_box_forbidden;
         self.lists.just_box = l.just_box.clone();
         self.lists.lr_save = l.lr_save.clone();
+        self.lists.align = l.align.clone();
     }
 }
 
@@ -1000,6 +1008,12 @@ impl Engine {
         s.cs(Some(self.write_loc));
         s.bool(self.scanned_internal_glue);
         s.i32(self.shown_mode);
+        let m = &self.math;
+        s.u32(m.cur_style as u32 | (m.cur_c as u32) << 8);
+        s.u32(m.cur_size);
+        s.i32(m.cur_mu);
+        s.u32(m.cur_f);
+        s.str(&format!("{:?}", m.cur_i));
         s.finish()
     }
 
@@ -1087,6 +1101,7 @@ impl Engine {
         s.bool(l.set_box_forbidden);
         s.h(l.just_box.as_ref().map_or(H128::default(), |b| b.hash));
         s.bytes(&l.lr_save);
+        s.h(l.align.hash());
         s.finish()
     }
 

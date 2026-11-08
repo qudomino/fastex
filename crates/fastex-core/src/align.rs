@@ -6,7 +6,8 @@ use crate::input::{InputLevel, TokLevel, TokenType};
 use crate::lists::ADDITIONAL;
 use crate::node::*;
 use crate::state::{Glue, Loc, Meaning};
-use crate::token::Token;
+use crate::hash::{Domain, H128, Stream};
+use crate::token::{Token, hash_tokens};
 use std::rc::Rc;
 
 const MAX_QUARTERWORD: usize = 255;
@@ -35,7 +36,7 @@ enum PreambleItem {
     Record(AlignRecord),
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct AlignLevel {
     preamble: Vec<PreambleItem>,
     cur_align: Option<usize>,
@@ -46,14 +47,73 @@ struct AlignLevel {
     pre_adjust: Vec<Node>,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Alignments {
     cur: AlignLevel,
     stack: Vec<AlignLevel>,
     omit_template: Option<Rc<[Token]>>,
 }
 
+fn push_tokens(s: &mut Stream, t: &[Token]) {
+    let h = hash_tokens(t);
+    s.push(h.0);
+    s.push(h.1);
+}
+
+fn push_index(s: &mut Stream, i: Option<usize>) {
+    s.push(i.map_or(u64::MAX, |i| i as u64));
+}
+
+impl AlignLevel {
+    fn hash_into(&self, s: &mut Stream) {
+        s.push(self.preamble.len() as u64);
+        for item in &self.preamble {
+            match item {
+                PreambleItem::Head => s.push(0),
+                PreambleItem::Glue(g) => {
+                    s.push(1);
+                    let h = list_hash(&[Node::Glue(g.clone())]);
+                    s.push(h.0);
+                    s.push(h.1);
+                }
+                PreambleItem::Record(r) => {
+                    s.push(2);
+                    push_tokens(s, &r.u_part);
+                    push_tokens(s, &r.v_part);
+                    s.push(((r.width as u32 as u64) << 32) | r.extra_info as u64);
+                    s.push(r.spans.len() as u64);
+                    for &(n, w) in &r.spans {
+                        s.push(((n as u64) << 32) | w as u32 as u64);
+                    }
+                }
+            }
+        }
+        push_index(s, self.cur_align);
+        push_index(s, self.cur_span);
+        push_index(s, self.cur_loop);
+        s.push(self.align_state as u32 as u64);
+        for l in [&self.adjust, &self.pre_adjust] {
+            let h = list_hash(l);
+            s.push(h.0);
+            s.push(h.1);
+        }
+    }
+}
+
 impl Alignments {
+    pub fn hash(&self) -> H128 {
+        let mut s = Stream::new(Domain::Node);
+        s.push(self.stack.len() as u64);
+        for l in self.stack.iter().chain(std::iter::once(&self.cur)) {
+            l.hash_into(&mut s);
+        }
+        match &self.omit_template {
+            None => s.push(0),
+            Some(t) => push_tokens(&mut s, t),
+        }
+        s.finish()
+    }
+
     fn record(&self, i: usize) -> &AlignRecord {
         match &self.cur.preamble[i] {
             PreambleItem::Record(r) => r,
