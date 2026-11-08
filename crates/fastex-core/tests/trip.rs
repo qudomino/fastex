@@ -9,8 +9,10 @@
 //! which pdfTeX's own strings exceed. Like that file it leaves `log_openout` unset, so
 //! `\openout` is not logged.
 //!
-//! Each test runs two jobs: INITEX reads the first terminal file and dumps a format,
-//! then a second job loads it and reads the second terminal file. fastex keeps the
+//! Each test runs two jobs: INITEX, started without `-etex`, reads the first terminal
+//! file and dumps a format, then a second job loads it and reads the second terminal
+//! file. `ctrip` is Knuth's test in e-TeX's compatibility mode, `xtrip` the same in
+//! extended mode, which a first line beginning with `*` selects. fastex keeps the
 //! format in memory instead of writing a `.fmt` file. The terminal output, the logs,
 //! the files the jobs write and `dvitype`'s listing of the DVI file are compared byte
 //! for byte except for what [`mask`] lists.
@@ -63,6 +65,7 @@ struct Trip {
 }
 
 const TRIPS: &[Trip] = &[
+    Trip { name: "ctrip", job: "trip", font: "trip", first_job: "trip1.in", second_job: "trip2.in" },
     Trip { name: "xtrip", job: "trip", font: "trip", first_job: "etrip1.in", second_job: "etrip-trip2.in" },
     Trip { name: "etrip", job: "etrip", font: "etrip", first_job: "etrip2.in", second_job: "etrip3.in" },
 ];
@@ -158,7 +161,11 @@ fn run_pdftex(trip: &Trip, dir: &Path) -> Result<Outputs, String> {
 fn trip_engine(fs: FileSystem, format: Option<&Format>) -> Engine {
     let mut e = match format {
         Some(f) => Engine::from_format(f, fs),
-        None => Engine::new(fs),
+        None => {
+            let mut e = Engine::new(fs);
+            e.enter_compatibility_mode();
+            e
+        }
     };
     e.out.error_line = 64;
     e.out.half_error_line = 32;
