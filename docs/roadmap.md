@@ -41,7 +41,7 @@ Correctness is not negotiable. The cached path must produce exactly what a from-
 | In-process kpathsea | in progress |
 | LSP (`didChange` only, alongside texlab) and VS Code preview webview | in progress |
 | Hyphenation patterns and trie | paused |
-| PDF backend | paused |
+| PDF backend | last |
 
 ## Milestones
 
@@ -87,16 +87,7 @@ These follow `pdftex.web`'s order. Each step is byte-checked against pdfTeX:
 - `trip` and `etrip` pass.
 - Plain TeX, LaTeX articles, beamer and the pgf manual produce pages identical to pdfTeX's: box dumps identical, glyph positions identical, pixel differences at the noise floor.
 
-### M5 — PDF output
-Output is a text-extractable PDF identical to pdfTeX's apart from byte order. It has subset Type 1 fonts and ToUnicode maps, and compression runs in parallel.
-
-**Exit:**
-- `pdftotext` output is identical to pdfTeX's.
-- Renders differ by no more than the noise floor.
-- `qpdf --check` passes.
-- Writing is faster than pdfTeX's.
-
-### M6 — Incrementality 1: checkpoints and early cut-off
+### M5 — Incrementality 1: checkpoints and early cut-off
 - **Checkpoints at paragraph ends in vertical mode.** Each records the journal position, the state hash, and snapshots of the input, condition and save stacks and of the nest. Input positions are stored relative to edit anchors.
 - **Edit triage.** Re-tokenise only the edited lines. If the token stream is unchanged, do nothing; otherwise the first token that differs picks the restart checkpoint.
 - **Restore and re-run** from that checkpoint, keeping a redo log so the old run's later segments can still be reused.
@@ -105,27 +96,27 @@ Output is a text-extractable PDF identical to pdfTeX's apart from byte order. It
 
 **Exit:** on the corpus, the in-paragraph edit meets its target, and cached results are identical to a from-scratch run (checked automatically on random edits).
 
-### M7 — Incrementality 2: memoisation and dependencies
+### M6 — Incrementality 2: memoisation and dependencies
 - **Memoised paragraphs and environments.** Each is keyed by its input tokens plus the state it actually read (the read set). When page breaks shift, cached paragraph boxes are reused and only the page builder and output routine re-run.
 - **Counters and cross-references as tracked dependencies.** A changed `\ref`, `\cite` or counter value re-runs only the paragraphs that read it. This replaces rerunning the whole document until the `.aux` file stops changing.
 - **Two-tier updates.** On each keystroke the edited paragraph is re-broken in place and shown immediately; the exact result replaces it when ready.
 
 **Exit:** the page-shift and new-numbered-item edits meet their targets on the corpus.
 
-### M8 — Caching across runs and documents
+### M7 — Caching across runs and documents
 - **A content-addressed cache** keyed by (state hash at the checkpoint, hashes of the inputs the segment read), holding outputs and state deltas, saved on disk.
 - **Automatic formats.** Documents that load the same packages share a cached preamble snapshot, and it is invalidated correctly when a package file changes.
 - **Cached tokenisation** of input files, keyed by (file hash, catcode-table hash).
 
 **Exit:** a cold start on a document seen before costs about 0; a new document that uses the same packages skips the preamble.
 
-### M9 — Parallelism
+### M8 — Parallelism
 - **Speculative segments.** The previous run predicts the state at each checkpoint; segments run in parallel from those predictions and are validated by the hash and liveness check. A wrong prediction re-runs that segment and the ones after it.
 - **The PDF and display-list side** runs in parallel: compression, font subsetting and page encoding.
 
 **Exit:** preamble edits and full rebuilds scale with the number of cores on long documents.
 
-### M10 — Single-pass speed
+### M9 — Single-pass speed
 - **Profile-guided work on the hot paths:**
   - `get_next`, `macro_call` and `expand`
   - arguments as slices of one shared buffer, without reference-count churn
@@ -137,6 +128,17 @@ Output is a text-extractable PDF identical to pdfTeX's apart from byte order. It
 **Exit:**
 - On macro-heavy work the interpreter is at least as fast as pdfTeX.
 - TikZ-heavy documents are 5× faster where native versions apply.
+
+### M10 — PDF output (last)
+Output is a text-extractable PDF identical to pdfTeX's apart from byte order. It has subset Type 1 fonts and ToUnicode maps, and compression runs in parallel.
+
+**Exit:**
+- `pdftotext` output is identical to pdfTeX's.
+- Renders differ by no more than the noise floor.
+- `qpdf --check` passes.
+- Writing is faster than pdfTeX's.
+
+The PDF backend comes last: the preview needs only the display list, and PDF output is kept until everything else is done.
 
 ### Later, not scheduled
 - **Unicode and OpenType** (XeTeX-like). The core's types are already Unicode-wide.
@@ -158,7 +160,7 @@ Output is a text-extractable PDF identical to pdfTeX's apart from byte order. It
 | Risk | Consequence | Mitigation |
 |---|---|---|
 | Journalling and hashing make the hot path too slow | M3 fails | Redesign at M3, before typesetting depends on it |
-| States rarely reconverge on real LaTeX | early cut-off stops late | liveness-based comparison (M6), memoised paragraphs (M7) |
+| States rarely reconverge on real LaTeX | early cut-off stops late | liveness-based comparison (M5), memoised paragraphs (M6) |
 | LaTeX's output routine is expensive per page | page-shift edits miss the target | measure in M4; memoise output-routine runs keyed by their read sets |
 | Packages read volatile global state (`lineno`, timers, random numbers) | caches miss | treat these as tracked dependencies; accept falling back to re-running |
 | Native library macros drift from the real macros | wrong output | definition-hash guards and differential tests; never on unless verified |
