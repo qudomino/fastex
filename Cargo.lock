@@ -319,6 +319,7 @@ dependencies = [
  "libc",
  "md-5",
  "rustc-hash",
+ "xxhash-rust",
 ]
 
 [[package]]

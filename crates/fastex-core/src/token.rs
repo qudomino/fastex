@@ -1,11 +1,13 @@
 use crate::cmd::Cmd;
-use crate::hash::{Domain, H128, Stream};
+use crate::hash::H128;
+use xxhash_rust::xxh3::xxh3_128_with_seed;
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct CsId(pub u32);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(transparent)]
 pub struct Token(pub u32);
 
 const CS_FLAG: u32 = 1 << 31;
@@ -86,15 +88,22 @@ impl PartialEq for TokList {
     }
 }
 
+pub fn token_bytes(toks: &[Token]) -> &[u8] {
+    unsafe { std::slice::from_raw_parts(toks.as_ptr().cast::<u8>(), std::mem::size_of_val(toks)) }
+}
+
+const TOKENS_SEED: u64 = 0x746f_6b65_6e73_0000;
+const MACRO_SEED: u64 = 0x6d61_6372_6f00_0000;
+
+fn split(h: u128) -> H128 {
+    H128(h as u64, (h >> 64) as u64)
+}
+
 pub fn hash_tokens(toks: &[Token]) -> H128 {
     if cfg!(feature = "no-journal") {
         return H128::default();
     }
-    let mut s = Stream::new(Domain::Tokens);
-    for t in toks {
-        s.push(t.0 as u64);
-    }
-    s.finish()
+    split(xxh3_128_with_seed(token_bytes(toks), TOKENS_SEED))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -125,16 +134,13 @@ pub struct Macro {
 
 impl Macro {
     pub fn new(toks: Vec<Token>, body_start: usize, flags: MacroFlags) -> Macro {
-        if cfg!(feature = "no-journal") {
-            return Macro { toks: toks.into(), body_start: body_start as u32, flags, hash: H128::default() };
-        }
-        let mut s = Stream::new(Domain::Macro);
-        s.push(flags.0 as u64);
-        for t in &toks {
-            s.push(t.0 as u64);
-        }
-        s.push(body_start as u64);
-        Macro { toks: toks.into(), body_start: body_start as u32, flags, hash: s.finish() }
+        let hash = if cfg!(feature = "no-journal") {
+            H128::default()
+        } else {
+            let seed = MACRO_SEED ^ ((body_start as u64) << 8) ^ flags.0 as u64;
+            split(xxh3_128_with_seed(token_bytes(&toks), seed))
+        };
+        Macro { toks: toks.into(), body_start: body_start as u32, flags, hash }
     }
 
     pub fn params(&self) -> &[Token] {
