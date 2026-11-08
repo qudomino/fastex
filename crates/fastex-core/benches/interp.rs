@@ -92,7 +92,7 @@ struct Row {
     steps: usize,
     wall: Vec<Timing>,
     cpu: Vec<Timing>,
-    identical: bool,
+    identical: String,
     counts: BTreeMap<String, u64>,
     rss: Vec<Option<f64>>,
 }
@@ -158,7 +158,7 @@ fn print_times(rows: &[Row], c: Clock, title: &str) {
             100.0 * (on / feat - 1.0),
             100.0 * (on / rt - 1.0),
             cv.join("/"),
-            if r.identical { "yes" } else { "NO" }
+            r.identical
         );
     }
     println!(
@@ -186,42 +186,65 @@ fn main() {
     ];
     let stats_bin = env_path("FASTEX_TEX_STATS");
 
-    let mut programs = common::programs(scale);
+    let set = std::env::var("FASTEX_BENCH_SET").unwrap_or_else(|_| "micro".into());
+    let mut programs = match set.as_str() {
+        "micro" => common::programs(scale),
+        "texlive" => common::texlive_programs(),
+        other => panic!("FASTEX_BENCH_SET={other}: expected micro or texlive"),
+    };
     programs.retain(|p| filter.is_empty() || filter.iter().any(|f| p.name.contains(f.as_str())));
     programs.insert(0, Program { name: "empty".into(), preamble: String::new(), steps: Steps::Repeat(String::new(), 0), epilogue: String::new() });
 
     let mut rows: Vec<Row> = Vec::new();
     for p in &programs {
-        let dir = work.join(&p.name);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(format!("{}.tex", common::JOB)), p.source(true)).unwrap();
+        let source = p.source(true);
+        let dirs: Vec<PathBuf> = (0..=variants.len())
+            .map(|i| {
+                let d = work.join(&set).join(&p.name).join(i.to_string());
+                std::fs::create_dir_all(&d).unwrap();
+                std::fs::write(d.join(format!("{}.tex", common::JOB)), &source).unwrap();
+                d
+            })
+            .collect();
 
-        let mut identical = true;
+        let mut differences = Vec::new();
         let mut reference: Option<String> = None;
-        for v in &variants {
-            v.time(&dir, common::JOB);
+        for (v, dir) in variants.iter().zip(&dirs) {
+            v.time(dir, common::JOB);
             let log = log_from_first_line(&std::fs::read(dir.join(format!("{}.log", common::JOB))).unwrap_or_default());
             match &reference {
                 None => reference = Some(log),
                 Some(r) if *r != log => {
-                    identical = false;
-                    eprintln!("{}: the {} log differs from pdfTeX's:\n--- pdfTeX\n{r}\n--- {}\n{log}", p.name, v.label, v.label);
+                    let (a, b): (Vec<&str>, Vec<&str>) = (r.lines().collect(), log.lines().collect());
+                    let line = a.iter().zip(&b).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
+                    eprintln!(
+                        "{}: the {} log differs from pdfTeX's at line {} of {}:\n  pdfTeX: {}\n  {}: {}",
+                        p.name,
+                        v.label,
+                        line + 1,
+                        a.len(),
+                        a.get(line).unwrap_or(&"<end>"),
+                        v.label,
+                        b.get(line).unwrap_or(&"<end>")
+                    );
+                    differences.push(format!("{}: line {}/{}", v.label, line + 1, a.len()));
                 }
                 Some(_) => {}
             }
         }
+        let identical = if differences.is_empty() { "yes".to_string() } else { format!("NO ({})", differences.join("; ")) };
 
         let mut wall: Vec<Timing> = variants.iter().map(|_| Timing { secs: Vec::new() }).collect();
         let mut cpu: Vec<Timing> = variants.iter().map(|_| Timing { secs: Vec::new() }).collect();
         for _ in 0..runs {
             for (i, v) in variants.iter().enumerate() {
-                let (w, c) = v.time(&dir, common::JOB);
+                let (w, c) = v.time(&dirs[i], common::JOB);
                 wall[i].secs.push(w);
                 cpu[i].secs.push(c);
             }
         }
-        let counts = stats_counts(&stats_bin, &dir, common::JOB);
-        let rss = variants.iter().map(|v| v.max_rss_mib(&dir, common::JOB)).collect();
+        let counts = stats_counts(&stats_bin, &dirs[variants.len()], common::JOB);
+        let rss = variants.iter().zip(&dirs).map(|(v, d)| v.max_rss_mib(d, common::JOB)).collect();
         let mins: Vec<String> = cpu.iter().map(|t| format!("{:.1}", t.min() * 1e3)).collect();
         eprintln!("{}: min cpu ms {}", p.name, mins.join(" / "));
         rows.push(Row { name: p.name.clone(), steps: p.step_count(), wall, cpu, identical, counts, rss });

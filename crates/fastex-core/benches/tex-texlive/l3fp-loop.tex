@@ -1,0 +1,12 @@
+\input etex.src
+\input expl3-generic.tex
+\ExplSyntaxOn
+\fp_new:N \l__bench_acc_fp
+\int_step_inline:nn { 1000 }
+  {
+    \fp_set:Nn \l_tmpa_fp { sin(#1 / 100) * 3.5 + sqrt(#1) / 7 - exp(-#1 / 500) }
+    \fp_add:Nn \l__bench_acc_fp { \l_tmpa_fp * 1.5 }
+  }
+\message { \fp_to_tl:N \l__bench_acc_fp }
+\ExplSyntaxOff
+\end

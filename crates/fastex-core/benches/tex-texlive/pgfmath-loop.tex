@@ -1,0 +1,13 @@
+\input etex.src
+\input tikz.tex
+\newcount\benchi
+\newdimen\benchacc
+\benchi=0
+\loop
+  \advance\benchi by 1
+  \pgfmathparse{sin(\the\benchi)*3.5 + sqrt(\the\benchi)/7 - 2^(\the\benchi/500)}%
+  \advance\benchacc by \pgfmathresult pt
+  \pgfmathsetmacro\benchtmp{max(\the\benchi, 17) * 0.25 + mod(\the\benchi, 7)}%
+\ifnum\benchi<2000 \repeat
+\message{\the\benchacc\space\benchtmp}
+\end

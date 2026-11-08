@@ -17,6 +17,7 @@ const PRELUDE: &str = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 \\catcode
 pub enum Steps {
     Repeat(String, usize),
     Each(Vec<String>),
+    Verbatim,
 }
 
 pub struct Program {
@@ -31,10 +32,18 @@ impl Program {
         match &self.steps {
             Steps::Repeat(_, n) => *n,
             Steps::Each(v) => v.len(),
+            Steps::Verbatim => 0,
         }
     }
 
+    pub fn needs_search_paths(&self) -> bool {
+        matches!(self.steps, Steps::Verbatim)
+    }
+
     pub fn source(&self, define_sentinel_as_relax: bool) -> String {
+        if let Steps::Verbatim = self.steps {
+            return self.preamble.clone();
+        }
         let n = self.step_count();
         let mut s = String::from(PRELUDE);
         if define_sentinel_as_relax {
@@ -48,6 +57,7 @@ impl Program {
         match &self.steps {
             Steps::Repeat(body, n) => (0..*n).for_each(|_| push_step(body)),
             Steps::Each(v) => v.iter().for_each(|b| push_step(b)),
+            Steps::Verbatim => unreachable!(),
         }
         s.push_str(&self.epilogue);
         s.push_str("\\end\n");
@@ -72,6 +82,25 @@ pub fn thread_cpu_secs() -> f64 {
     let rc = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
     assert_eq!(rc, 0, "clock_gettime(CLOCK_THREAD_CPUTIME_ID) failed");
     ts.tv_sec as f64 + ts.tv_nsec as f64 * 1e-9
+}
+
+pub fn texlive_programs() -> Vec<Program> {
+    let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/benches/tex-texlive"));
+    let mut paths: Vec<_> = std::fs::read_dir(dir)
+        .expect("benches/tex-texlive holds the TeX Live workloads")
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "tex"))
+        .collect();
+    paths.sort();
+    paths
+        .iter()
+        .map(|p| Program {
+            name: p.file_stem().unwrap().to_string_lossy().to_string(),
+            preamble: std::fs::read_to_string(p).unwrap(),
+            steps: Steps::Verbatim,
+            epilogue: String::new(),
+        })
+        .collect()
 }
 
 pub fn tex_dir() -> &'static Path {
@@ -285,7 +314,12 @@ pub fn log_from_first_line(log: &[u8]) -> String {
 }
 
 pub fn engine_for(doc: &str, journaling: bool) -> Engine {
-    let mut fs = FileSystem::without_search_paths(std::env::temp_dir());
+    engine_with(doc, journaling, false)
+}
+
+pub fn engine_with(doc: &str, journaling: bool, search_paths: bool) -> Engine {
+    let cwd = std::env::temp_dir();
+    let mut fs = if search_paths { FileSystem::new(cwd) } else { FileSystem::without_search_paths(cwd) };
     fs.overlay.insert(format!("{JOB}.tex"), Rc::from(doc.as_bytes()));
     let mut e = Engine::new(fs);
     e.interaction = Interaction::Batch;
@@ -330,6 +364,8 @@ pub struct Mark {
     pub save_hash: fastex_core::hash::H128,
     pub input: InputMark,
     pub journal_len: usize,
+    pub hyph: fastex_core::trie::HyphCheckpoint,
+    pub hyph_hash: fastex_core::hash::H128,
 }
 
 pub struct Driver {
@@ -339,7 +375,11 @@ pub struct Driver {
 
 impl Driver {
     pub fn new(doc: &str, journaling: bool, checkpoints: bool) -> R<Driver> {
-        let mut e = engine_for(doc, journaling);
+        Driver::start(doc, journaling, checkpoints, false)
+    }
+
+    pub fn start(doc: &str, journaling: bool, checkpoints: bool, search_paths: bool) -> R<Driver> {
+        let mut e = engine_with(doc, journaling, search_paths);
         let sentinel = e.cs.multi(SENTINEL);
         let meaning = if checkpoints { Meaning::Simple(Cmd::STOP, 0) } else { Meaning::Simple(Cmd::RELAX, 256) };
         e.st.write(Loc::Meaning(sentinel), meaning, LEVEL_ONE);
@@ -379,11 +419,15 @@ impl Driver {
         let InputLevel::File(f) = &self.e.cur else { unreachable!() };
         let input = InputMark { level: clone_file_level(f), line: self.e.line };
         let cp = self.e.st.checkpoint();
-        Mark { journal_len: cp.journal_len(), cp, save_hash: self.e.save.hash(), input }
+        let hyph = self.e.hyphenation.checkpoint();
+        let hyph_hash = self.e.hyphenation.hash();
+        Mark { journal_len: cp.journal_len(), cp, save_hash: self.e.save.hash(), input, hyph, hyph_hash }
     }
 
     pub fn restore(&mut self, m: &Mark) {
         self.e.st.restore(&m.cp);
+        self.e.sync_fonts_with_state();
+        self.e.hyphenation.restore(&m.hyph);
         self.e.cur = InputLevel::File(Box::new(clone_file_level(&m.input.level)));
         self.e.line = m.input.line;
     }

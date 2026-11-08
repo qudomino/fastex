@@ -77,11 +77,76 @@ fn percentile(v: &mut [usize], p: f64) -> usize {
     v[((v.len() - 1) as f64 * p).round() as usize]
 }
 
+fn texlive(runs: usize, filter: &[String]) {
+    println!("| program | run ms (journal on) | journal-off ms | journal entries | journal MiB alloc | by kind (int, glue, cmd, macro, toks, other) | retained tok | restore to start ms | ns/entry | replay = | fresh run = |");
+    println!("|---|---:|---:|---:|---:|---|---:|---:|---:|---|---|");
+    for p in common::texlive_programs() {
+        if !filter.is_empty() && !filter.iter().any(|f| p.name.contains(f.as_str())) {
+            continue;
+        }
+        let doc = p.source(false);
+        let timed = |journaling: bool| -> (Duration, Driver, Option<Mark>) {
+            let mut d = Driver::start(&doc, journaling, true, true).expect("the workload starts");
+            let mark = journaling.then(|| d.mark());
+            let t = CpuInstant::now();
+            while d.run_segment().expect("the workload runs") {}
+            (t.elapsed(), d, mark)
+        };
+        let on = (0..runs).map(|_| timed(true).0).min().unwrap();
+        let off = (0..runs).map(|_| timed(false).0).min().unwrap();
+        let mut restore_best = Duration::MAX;
+        let (mut same, mut fresh, mut undone) = (true, true, 0);
+        let mut summary = None;
+        let mut bytes = 0;
+        for run in 0..runs {
+            let (_, mut d, mark) = timed(true);
+            let mark = mark.unwrap();
+            let end = d.e.st.hash();
+            if run == 0 {
+                summary = Some(summarize_journal(d.e.st.journal()));
+                bytes = d.e.st.journal_capacity_bytes();
+                fresh = timed(true).1.e.st.hash() == end;
+            }
+            undone = d.e.st.journal_len() - mark.journal_len;
+            let t = CpuInstant::now();
+            d.restore(&mark);
+            restore_best = restore_best.min(t.elapsed());
+            while d.run_segment().expect("the replay runs") {}
+            same &= d.e.st.hash() == end;
+        }
+        let s = summary.unwrap();
+        let yes = |b: bool| if b { "yes" } else { "NO" };
+        println!(
+            "| {} | {:.1} | {:.1} | {} | {:.2} | {}, {}, {}, {}, {}, {} | {} | {:.3} | {:.1} | {} | {} |",
+            p.name,
+            on.as_secs_f64() * 1e3,
+            off.as_secs_f64() * 1e3,
+            s.entries,
+            bytes as f64 / (1024.0 * 1024.0),
+            s.by_kind[0],
+            s.by_kind[1],
+            s.by_kind[2],
+            s.by_kind[3],
+            s.by_kind[4],
+            s.by_kind[5],
+            s.retained_tokens,
+            restore_best.as_secs_f64() * 1e3,
+            restore_best.as_secs_f64() * 1e9 / undone.max(1) as f64,
+            yes(same),
+            yes(fresh)
+        );
+    }
+}
+
 fn main() {
     let filter: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with("--")).collect();
     let runs = env_num("FASTEX_BENCH_RUNS", 5.0) as usize;
     let scale = env_num("FASTEX_BENCH_SCALE", 1.0);
     let entry = std::mem::size_of::<JournalEntry>();
+    if std::env::var("FASTEX_BENCH_SET").is_ok_and(|s| s == "texlive") {
+        texlive(runs, &filter);
+        return;
+    }
 
     println!("journal entry: {entry} bytes; eqtb cells: Cell<i32> {} B, Cell<Glue> {} B, Cell<Meaning> {} B, Cell<Option<TokList>> {} B (each includes a 4-byte checkpoint epoch)",
         std::mem::size_of::<Cell<i32>>(),
