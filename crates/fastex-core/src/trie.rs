@@ -457,13 +457,22 @@ impl Hyphenation {
     /// Returns every j with odd hyf[j], i.e. a hyphen may go between hc[j] and hc[j+1]; empty when hn < l_hyf+r_hyf.
     /// Requires `init_trie` to have run.
     pub fn hyphenate(&self, word: &[u8], lang: u8, l_hyf: usize, r_hyf: usize) -> Vec<usize> {
-        let t = self.packed.as_deref().expect("init_trie packs the trie before the first word is hyphenated");
         let hn = word.len();
-        assert!(hn <= MAX_WORD, "TeX never collects more than {MAX_WORD} letters for hyphenation, got {hn}");
         if l_hyf == 0 || r_hyf == 0 || hn < l_hyf + r_hyf {
             return Vec::new();
         }
         let mut hyf = [0u8; MAX_WORD + 2];
+        self.hyphenate_into(word, lang, l_hyf, r_hyf, &mut hyf);
+        (l_hyf..=hn - r_hyf).filter(|&j| hyf[j] % 2 == 1).collect()
+    }
+
+    /// The `hyf` table of part 42 for `word` = hc[1..hn]: hyf[j] is odd where a hyphen may follow hc[j], and zero
+    /// within `l_hyf` letters of the start and `r_hyf` of the end. Requires hn >= l_hyf + r_hyf >= 2 and `init_trie`.
+    pub fn hyphenate_into(&self, word: &[u8], lang: u8, l_hyf: usize, r_hyf: usize, hyf: &mut [u8; MAX_WORD + 2]) {
+        let t = self.packed.as_deref().expect("init_trie packs the trie before the first word is hyphenated");
+        let hn = word.len();
+        assert!(hn <= MAX_WORD, "TeX never collects more than {MAX_WORD} letters for hyphenation, got {hn}");
+        hyf[..=hn].fill(0);
         if let Some(positions) = self.find_exception(word, lang) {
             for &k in positions {
                 hyf[k as usize] = 1;
@@ -471,7 +480,7 @@ impl Hyphenation {
         } else {
             let lang = lang as usize;
             if t.chr[lang + 1] as usize != lang {
-                return Vec::new();
+                return;
             }
             let mut hc = [0u16; MAX_WORD + 3];
             for (i, &c) in word.iter().enumerate() {
@@ -506,7 +515,6 @@ impl Hyphenation {
         for j in 0..r_hyf {
             hyf[hn - j] = 0;
         }
-        (l_hyf..=hn - r_hyf).filter(|&j| hyf[j] % 2 == 1).collect()
     }
 }
 
