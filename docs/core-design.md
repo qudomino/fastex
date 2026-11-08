@@ -1,6 +1,8 @@
 # fastex core design
 
-The specification is `pdftex.web` from TeX Live (pdfTeX 1.40, with e-TeX merged in), checked against `tex.web`. Command codes, primitive names and the meanings they print follow `pdftex.web` exactly, so that the output of `\meaning`, `\show` and the log can be compared with pdfTeX's line by line.
+The specification is `pdftex.web` with e-TeX merged in, plus TeX Live's `tex.ch` and the extra web2c change files (`tracingstacklevels.ch`, `partoken.ch`, `showstream.ch`, `unbalanced-braces.ch`, `char-warning-pdftex.ch`, `locnull-optimize.ch`).
+
+The oracle is the installed pdfTeX, 1.40.27 from TeX Live 2025, so the specification must be the matching sources: TeX Live svn r74609 (`texk/web2c/pdftexdir/pdftex.web` and the change files above). Newer sources differ from the oracle; for example, TeX Live 2026's `tex.ch` adds a `\mkern` mu-error fix that 1.40.27 does not have. When the two disagree, the oracle wins. Command codes, primitive names and the meanings they print follow `pdftex.web` exactly, so that the output of `\meaning`, `\show` and the log can be compared with pdfTeX's line by line.
 
 ## State
 
