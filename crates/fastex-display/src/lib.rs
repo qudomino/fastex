@@ -61,19 +61,48 @@ impl Color {
         }
     }
 
-    /// Device RGB in 0..=1, using the naive conversion for CMYK.
+    /// Device RGB in 0..=1; CMYK goes through the ink-mixing table of xpdf and
+    /// poppler, so colours look as they do in common PDF viewers.
     pub fn to_rgb(&self) -> [f32; 3] {
         let clamp = |v: f32| v.clamp(0.0, 1.0);
         match *self {
             Color::Gray(g) => [clamp(g); 3],
             Color::Rgb(r, g, b) => [clamp(r), clamp(g), clamp(b)],
-            Color::Cmyk(c, m, y, k) => [
-                clamp(1.0 - (c + k)),
-                clamp(1.0 - (m + k)),
-                clamp(1.0 - (y + k)),
-            ],
+            Color::Cmyk(c, m, y, k) => cmyk_to_rgb([c, m, y, k].map(clamp)).map(clamp),
         }
     }
+}
+
+const CMYK_CORNERS: [[f32; 3]; 16] = [
+    [1.0, 1.0, 1.0],
+    [0.1373, 0.1216, 0.1255],
+    [1.0, 0.9490, 0.0],
+    [0.1098, 0.1020, 0.0],
+    [0.9255, 0.0, 0.5490],
+    [0.1412, 0.0, 0.0],
+    [0.9294, 0.1098, 0.1412],
+    [0.1333, 0.0, 0.0],
+    [0.0, 0.6784, 0.9373],
+    [0.0, 0.0588, 0.1412],
+    [0.0, 0.6510, 0.3137],
+    [0.0, 0.0745, 0.0],
+    [0.1804, 0.1922, 0.5725],
+    [0.0, 0.0, 0.0078],
+    [0.2118, 0.2119, 0.2235],
+    [0.0, 0.0, 0.0],
+];
+
+fn cmyk_to_rgb(inks: [f32; 4]) -> [f32; 3] {
+    let mut rgb = [0.0f32; 3];
+    for (corner, colour) in CMYK_CORNERS.iter().enumerate() {
+        let weight: f32 = (0..4)
+            .map(|i| if corner >> (3 - i) & 1 == 1 { inks[i] } else { 1.0 - inks[i] })
+            .product();
+        for (out, component) in rgb.iter_mut().zip(colour) {
+            *out += weight * component;
+        }
+    }
+    rgb
 }
 
 impl PartialEq for Color {
