@@ -1,0 +1,221 @@
+use crate::hash::{H128, Stream};
+use crate::token::CsId;
+use rustc_hash::FxHashMap;
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum CsName {
+    Active(u32),
+    Single(u32),
+    Multi(Box<str>),
+    Frozen(Frozen, &'static str),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum Frozen {
+    Protection,
+    Cr,
+    EndGroup,
+    Right,
+    Fi,
+    EndTemplate,
+    EndV,
+    Relax,
+    EndWrite,
+    DontExpand,
+    Primitive,
+    Special,
+    NullFont,
+    Undefined,
+}
+
+const FROZEN: &[(Frozen, &str)] = &[
+    (Frozen::Protection, "inaccessible "),
+    (Frozen::Cr, "cr"),
+    (Frozen::EndGroup, "endgroup"),
+    (Frozen::Right, "right"),
+    (Frozen::Fi, "fi"),
+    (Frozen::EndTemplate, "endtemplate"),
+    (Frozen::EndV, "endtemplate"),
+    (Frozen::Relax, "relax"),
+    (Frozen::EndWrite, "endwrite"),
+    (Frozen::DontExpand, "notexpanded:"),
+    (Frozen::Primitive, "pdfprimitive"),
+    (Frozen::Special, "special"),
+    (Frozen::NullFont, "nullfont"),
+    (Frozen::Undefined, "undefined"),
+];
+
+pub struct Interner {
+    names: Vec<CsName>,
+    name_hashes: Vec<u64>,
+    multi: FxHashMap<Box<str>, CsId>,
+    active_low: Vec<CsId>,
+    single_low: Vec<CsId>,
+    active_high: FxHashMap<u32, CsId>,
+    single_high: FxHashMap<u32, CsId>,
+    frozen_base: u32,
+    null_cs: CsId,
+}
+
+const LOW: u32 = 256;
+
+impl Default for Interner {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Interner {
+    pub fn new() -> Interner {
+        let mut i = Interner {
+            names: Vec::new(),
+            name_hashes: Vec::new(),
+            multi: FxHashMap::default(),
+            active_low: Vec::new(),
+            single_low: Vec::new(),
+            active_high: FxHashMap::default(),
+            single_high: FxHashMap::default(),
+            frozen_base: 0,
+            null_cs: CsId(0),
+        };
+        for c in 0..LOW {
+            let id = i.push(CsName::Active(c));
+            i.active_low.push(id);
+        }
+        for c in 0..LOW {
+            let id = i.push(CsName::Single(c));
+            i.single_low.push(id);
+        }
+        i.null_cs = i.multi("");
+        i.frozen_base = i.names.len() as u32;
+        for &(f, name) in FROZEN {
+            i.push(CsName::Frozen(f, name));
+        }
+        i
+    }
+
+    fn push(&mut self, name: CsName) -> CsId {
+        let id = CsId(self.names.len() as u32);
+        self.name_hashes.push(name_hash(&name));
+        self.names.push(name);
+        id
+    }
+
+    #[inline]
+    pub fn active(&mut self, c: u32) -> CsId {
+        if c < LOW {
+            return self.active_low[c as usize];
+        }
+        if let Some(&id) = self.active_high.get(&c) {
+            return id;
+        }
+        let id = self.push(CsName::Active(c));
+        self.active_high.insert(c, id);
+        id
+    }
+
+    #[inline]
+    pub fn single(&mut self, c: u32) -> CsId {
+        if c < LOW {
+            return self.single_low[c as usize];
+        }
+        if let Some(&id) = self.single_high.get(&c) {
+            return id;
+        }
+        let id = self.push(CsName::Single(c));
+        self.single_high.insert(c, id);
+        id
+    }
+
+    #[inline]
+    pub fn multi(&mut self, name: &str) -> CsId {
+        if let Some(&id) = self.multi.get(name) {
+            return id;
+        }
+        let id = self.push(CsName::Multi(name.into()));
+        self.multi.insert(name.into(), id);
+        id
+    }
+
+    pub fn lookup_multi(&self, name: &str) -> Option<CsId> {
+        self.multi.get(name).copied()
+    }
+
+    pub fn from_chars(&mut self, chars: &[u32]) -> CsId {
+        match chars {
+            [] => self.null_cs,
+            [c] => self.single(*c),
+            _ => {
+                let s: String = chars.iter().map(|&c| char::from_u32(c).unwrap_or('\u{fffd}')).collect();
+                self.multi(&s)
+            }
+        }
+    }
+
+    pub fn lookup_chars(&self, chars: &[u32]) -> Option<CsId> {
+        match chars {
+            [] => Some(self.null_cs),
+            [c] if *c < LOW => Some(self.single_low[*c as usize]),
+            [c] => self.single_high.get(c).copied(),
+            _ => {
+                let s: String = chars.iter().map(|&c| char::from_u32(c).unwrap_or('\u{fffd}')).collect();
+                self.multi.get(s.as_str()).copied()
+            }
+        }
+    }
+
+    pub fn null_cs(&self) -> CsId {
+        self.null_cs
+    }
+
+    pub fn frozen(&self, f: Frozen) -> CsId {
+        let k = FROZEN.iter().position(|&(g, _)| g == f).unwrap();
+        CsId(self.frozen_base + k as u32)
+    }
+
+    pub fn is_frozen(&self, id: CsId) -> bool {
+        id.0 >= self.frozen_base && id.0 < self.frozen_base + FROZEN.len() as u32
+    }
+
+    pub fn name(&self, id: CsId) -> &CsName {
+        &self.names[id.0 as usize]
+    }
+
+    pub fn name_hash(&self, id: CsId) -> u64 {
+        self.name_hashes[id.0 as usize]
+    }
+
+    pub fn len(&self) -> usize {
+        self.names.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.names.is_empty()
+    }
+}
+
+fn name_hash(name: &CsName) -> u64 {
+    let mut s = Stream::new(0x6373);
+    match name {
+        CsName::Active(c) => {
+            s.push(1);
+            s.push(*c as u64)
+        }
+        CsName::Single(c) => {
+            s.push(2);
+            s.push(*c as u64)
+        }
+        CsName::Multi(n) => {
+            s.push(3);
+            for c in n.chars() {
+                s.push(c as u64)
+            }
+        }
+        CsName::Frozen(f, _) => {
+            s.push(4);
+            s.push(*f as u64)
+        }
+    }
+    let H128(a, _) = s.finish();
+    a
+}
