@@ -1201,6 +1201,7 @@ impl Engine {
             s.i32(x);
         }
         s.bool(d.doing_leaders);
+        s.u32(d.cur_dir as u32);
         s.u32(d.dvi_f);
         s.usize(d.font_used.len());
         for &u in &d.font_used {

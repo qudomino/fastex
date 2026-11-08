@@ -37,6 +37,9 @@ struct Movement {
     info: u8,
 }
 
+pub const LEFT_TO_RIGHT: u8 = 0;
+pub const RIGHT_TO_LEFT: u8 = 1;
+
 #[derive(Clone)]
 pub struct DviWriter {
     pub bytes: Vec<u8>,
@@ -62,6 +65,7 @@ pub struct DviWriter {
     pub pages: Vec<std::ops::Range<usize>>,
     pub lr: Vec<u8>,
     pub lr_problems: i32,
+    pub cur_dir: u8,
 }
 
 impl Default for DviWriter {
@@ -90,6 +94,7 @@ impl Default for DviWriter {
             pages: Vec::new(),
             lr: Vec::new(),
             lr_problems: 0,
+            cur_dir: LEFT_TO_RIGHT,
         }
     }
 }

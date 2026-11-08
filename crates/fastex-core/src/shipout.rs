@@ -10,6 +10,26 @@ use crate::token::TokList;
 use std::rc::Rc;
 
 const BILLION: f64 = 1_000_000_000.0;
+const REVERSED: u8 = 1;
+const NEVER_MATCHING_ORDER: u8 = 4;
+
+enum Item {
+    Node(Node),
+    Edge { dir: u8, width: i32, dist: i32 },
+}
+
+fn lr_dir(subtype: u8) -> u8 {
+    subtype / codes::R_CODE as u8
+}
+
+fn rigid_glue(width: i32) -> crate::state::Glue {
+    crate::state::Glue {
+        width,
+        stretch_order: NEVER_MATCHING_ORDER,
+        shrink_order: NEVER_MATCHING_ORDER,
+        ..crate::state::Glue::ZERO
+    }
+}
 
 fn vet_glue(g: f64) -> f64 {
     g.clamp(-BILLION, BILLION)
@@ -26,6 +46,11 @@ struct GlueRounding {
 impl GlueRounding {
     fn new(b: &BoxNode) -> GlueRounding {
         GlueRounding { order: b.glue_order, sign: b.glue_sign, set: b.glue_set, cur_g: 0, cur_glue: 0.0 }
+    }
+
+    fn applies_to(&self, g: &crate::state::Glue) -> bool {
+        (self.sign == STRETCHING && g.stretch_order == self.order)
+            || (self.sign == SHRINKING && g.shrink_order == self.order)
     }
 
     fn effective_width(&mut self, g: &crate::state::Glue) -> i32 {
@@ -81,6 +106,9 @@ impl Engine {
             self.report_lr_problems();
             self.print_char(b')' as u32);
             self.print_ln();
+        }
+        if !self.dvi.lr.is_empty() || self.dvi.cur_dir != LEFT_TO_RIGHT {
+            return Err(self.confusion("LR3"));
         }
         if !tracing {
             self.print_char(b']' as u32);
@@ -292,56 +320,87 @@ impl Engine {
         let mut glue = GlueRounding::new(this_box);
         let save_loc = self.enter_box();
         let base_line = self.dvi.cur_v;
+        let mut items: Vec<Item> = this_box.list.iter().cloned().map(Item::Node).collect();
         self.dvi.lr.push(BEFORE);
-        let left_edge = self.dvi.cur_h;
-        for p in &this_box.list {
+        let mut box_lr = this_box.lr_mode;
+        if box_lr == DLIST {
+            if self.dvi.cur_dir == RIGHT_TO_LEFT {
+                self.dvi.cur_dir = LEFT_TO_RIGHT;
+                self.dvi.cur_h -= this_box.width;
+            } else {
+                box_lr = 0;
+            }
+        }
+        if self.dvi.cur_dir == RIGHT_TO_LEFT && box_lr != REVERSED {
+            let save_h = self.dvi.cur_h;
+            self.dvi.cur_h = 0;
+            let reversed = self.reverse(std::mem::take(&mut items), None, &mut glue)?;
+            items.push(Item::Node(Node::kern(-self.dvi.cur_h, NORMAL)));
+            items.extend(reversed);
+            self.dvi.cur_h = save_h;
+        }
+        let mut left_edge = self.dvi.cur_h;
+        let mut i = 0;
+        while i < items.len() {
             let mut rule = None;
-            match p {
-                Node::Char { font, c } => self.out_char(*font, *c),
-                Node::Ligature(l) => self.out_char(l.font, l.c),
-                Node::Box(b) => {
-                    if b.list.is_empty() {
-                        self.dvi.cur_h += b.width;
-                    } else {
-                        let (save_h, save_v) = (self.dvi.dvi_h, self.dvi.dvi_v);
-                        self.dvi.cur_v = base_line + b.shift;
-                        let edge = self.dvi.cur_h + b.width;
-                        self.out_box(b)?;
-                        self.dvi.dvi_h = save_h;
-                        self.dvi.dvi_v = save_v;
-                        self.dvi.cur_h = edge;
-                        self.dvi.cur_v = base_line;
-                    }
-                }
-                Node::Rule { width, height, depth } => rule = Some((*height, *depth, *width)),
-                Node::Whatsit(w) => self.out_what(w)?,
-                Node::Glue(g) => {
-                    let rule_wd = glue.effective_width(&g.spec);
-                    match (g.subtype >= A_LEADERS).then_some(g.leader.as_deref()).flatten() {
-                        Some(Node::Rule { height, depth, .. }) => rule = Some((*height, *depth, rule_wd)),
-                        Some(Node::Box(leader)) if leader.width > 0 && rule_wd > 0 => {
-                            self.hlist_leaders(g.subtype, leader, rule_wd, left_edge, base_line)?;
-                        }
-                        _ => self.dvi.cur_h += rule_wd,
-                    }
-                }
-                Node::Kern { width, .. } | Node::MarginKern { width, .. } => self.dvi.cur_h += width,
-                Node::Math { width, subtype } => {
-                    if subtype % 2 == 1 {
-                        if self.dvi.lr.last() == Some(&end_lr_type(*subtype)) {
-                            self.dvi.lr.pop();
-                        } else if *subtype as u32 > codes::L_CODE {
-                            self.dvi.lr_problems += 1;
-                        }
-                    } else {
-                        self.dvi.lr.push(end_lr_type(*subtype));
-                        if *subtype as u32 / codes::R_CODE != 0 {
-                            self.right_to_left_not_supported()?;
-                        }
-                    }
+            match &items[i] {
+                Item::Edge { dir, width, dist } => {
                     self.dvi.cur_h += width;
+                    left_edge = self.dvi.cur_h + dist;
+                    self.dvi.cur_dir = *dir;
                 }
-                _ => {}
+                Item::Node(p) => match p {
+                    Node::Char { font, c } => self.out_char(*font, *c),
+                    Node::Ligature(l) => self.out_char(l.font, l.c),
+                    Node::Box(b) => {
+                        if b.list.is_empty() {
+                            self.dvi.cur_h += b.width;
+                        } else {
+                            let (save_h, save_v) = (self.dvi.dvi_h, self.dvi.dvi_v);
+                            self.dvi.cur_v = base_line + b.shift;
+                            let edge = self.dvi.cur_h + b.width;
+                            if self.dvi.cur_dir == RIGHT_TO_LEFT {
+                                self.dvi.cur_h = edge;
+                            }
+                            self.out_box(b)?;
+                            self.dvi.dvi_h = save_h;
+                            self.dvi.dvi_v = save_v;
+                            self.dvi.cur_h = edge;
+                            self.dvi.cur_v = base_line;
+                        }
+                    }
+                    Node::Rule { width, height, depth } => rule = Some((*height, *depth, *width)),
+                    Node::Whatsit(w) => self.out_what(w)?,
+                    Node::Glue(g) => {
+                        let rule_wd = glue.effective_width(&g.spec);
+                        match (g.subtype >= A_LEADERS).then_some(g.leader.as_deref()).flatten() {
+                            Some(Node::Rule { height, depth, .. }) => rule = Some((*height, *depth, rule_wd)),
+                            Some(Node::Box(leader)) if leader.width > 0 && rule_wd > 0 => {
+                                self.hlist_leaders(g.subtype, leader, rule_wd, left_edge, base_line)?;
+                            }
+                            _ => self.dvi.cur_h += rule_wd,
+                        }
+                    }
+                    Node::Kern { width, .. } | Node::MarginKern { width, .. } => self.dvi.cur_h += width,
+                    Node::Math { width, subtype } => {
+                        let (width, subtype) = (*width, *subtype);
+                        if subtype % 2 == 1 {
+                            if self.dvi.lr.last() == Some(&end_lr_type(subtype)) {
+                                self.dvi.lr.pop();
+                            } else if subtype as u32 > codes::L_CODE {
+                                self.dvi.lr_problems += 1;
+                            }
+                        } else {
+                            self.dvi.lr.push(end_lr_type(subtype));
+                            if lr_dir(subtype) != self.dvi.cur_dir {
+                                self.reverse_segment(&mut items, i, width, left_edge, &mut glue)?;
+                                continue;
+                            }
+                        }
+                        self.dvi.cur_h += width;
+                    }
+                    _ => {}
+                },
             }
             if let Some((mut rule_ht, mut rule_dp, rule_wd)) = rule {
                 if rule_ht == NULL_FLAG {
@@ -363,6 +422,7 @@ impl Engine {
                 }
                 self.dvi.cur_h += rule_wd;
             }
+            i += 1;
         }
         while let Some(&top) = self.dvi.lr.last() {
             if top == BEFORE {
@@ -374,14 +434,120 @@ impl Engine {
             self.dvi.lr.pop();
         }
         self.dvi.lr.pop();
+        if box_lr == DLIST {
+            self.dvi.cur_dir = RIGHT_TO_LEFT;
+        }
         self.leave_box(save_loc);
         Ok(())
     }
 
-    fn right_to_left_not_supported(&mut self) -> R<()> {
-        self.print_err("fastex does not reverse right-to-left text at shipout yet");
-        self.help(&["TeXXeT's \\beginR segments are shipped out left to right; this page differs from pdfTeX's."]);
-        self.error()
+    fn reverse_segment(
+        &mut self,
+        items: &mut Vec<Item>,
+        i: usize,
+        rule_wd: i32,
+        left_edge: i32,
+        glue: &mut GlueRounding,
+    ) -> R<()> {
+        let save_h = self.dvi.cur_h;
+        let rest = items.split_off(i + 1);
+        self.dvi.cur_dir = 1 - self.dvi.cur_dir;
+        let dir = self.dvi.cur_dir;
+        self.dvi.cur_h = self.dvi.cur_h - left_edge + rule_wd;
+        let reversed = self.reverse(rest, Some(1 - dir), glue)?;
+        items[i] = Item::Edge { dir, width: rule_wd, dist: self.dvi.cur_h };
+        items.extend(reversed);
+        self.dvi.cur_dir = 1 - dir;
+        self.dvi.cur_h = save_h;
+        Ok(())
+    }
+
+    fn reverse(&mut self, input: Vec<Item>, tail: Option<u8>, glue: &mut GlueRounding) -> R<Vec<Item>> {
+        let mut input: std::collections::VecDeque<Item> = input.into();
+        let mut out: Vec<Item> = Vec::new();
+        let (mut m, mut n) = (0u32, 0u32);
+        loop {
+            while let Some(item) = input.pop_front() {
+                let Item::Node(mut node) = item else { return Err(self.confusion("LR2")) };
+                let rule_wd;
+                match &mut node {
+                    Node::Char { font, c } => {
+                        self.dvi.cur_h += self.char_width(*font, *c);
+                        out.push(Item::Node(node));
+                        continue;
+                    }
+                    Node::Ligature(l) => {
+                        let (font, c) = (l.font, l.c);
+                        self.dvi.cur_h += self.char_width(font, c);
+                        out.push(Item::Node(Node::Char { font, c }));
+                        continue;
+                    }
+                    Node::Box(b) => rule_wd = b.width,
+                    Node::Rule { width, .. } | Node::Kern { width, .. } => rule_wd = *width,
+                    Node::Glue(g) => {
+                        rule_wd = glue.effective_width(&g.spec);
+                        if glue.applies_to(&g.spec) {
+                            if g.subtype < A_LEADERS {
+                                node = Node::kern(rule_wd, NORMAL);
+                            } else {
+                                g.spec = rigid_glue(rule_wd);
+                            }
+                        }
+                    }
+                    Node::Math { width, subtype } => {
+                        rule_wd = *width;
+                        let s = *subtype;
+                        if s % 2 == 1 {
+                            if self.dvi.lr.last() != Some(&end_lr_type(s)) {
+                                node = Node::kern(rule_wd, NORMAL);
+                                self.dvi.lr_problems += 1;
+                            } else {
+                                self.dvi.lr.pop();
+                                if n > 0 {
+                                    n -= 1;
+                                    *subtype = s - 1;
+                                } else if m > 0 {
+                                    m -= 1;
+                                    node = Node::kern(rule_wd, NORMAL);
+                                } else {
+                                    let Some(dir) = tail else { return Err(self.confusion("LR2")) };
+                                    let mut result: Vec<Item> = out.into_iter().rev().collect();
+                                    let dist = -self.dvi.cur_h - rule_wd;
+                                    result.push(Item::Edge { dir, width: rule_wd, dist });
+                                    result.extend(input);
+                                    return Ok(result);
+                                }
+                            }
+                        } else {
+                            self.dvi.lr.push(end_lr_type(s));
+                            if n > 0 || lr_dir(s) != self.dvi.cur_dir {
+                                n += 1;
+                                *subtype = s + 1;
+                            } else {
+                                node = Node::kern(rule_wd, NORMAL);
+                                m += 1;
+                            }
+                        }
+                    }
+                    _ => {
+                        out.push(Item::Node(node));
+                        continue;
+                    }
+                }
+                self.dvi.cur_h += rule_wd;
+                if matches!(node, Node::Kern { .. }) && (rule_wd == 0 || (tail.is_none() && out.is_empty())) {
+                    continue;
+                }
+                out.push(Item::Node(node));
+            }
+            if tail.is_none() && m == 0 && n == 0 {
+                break;
+            }
+            let Some(&top) = self.dvi.lr.last() else { return Err(self.confusion("LR2")) };
+            input.push_back(Item::Node(Node::Math { width: 0, subtype: top }));
+            self.dvi.lr_problems += 10000;
+        }
+        Ok(out.into_iter().rev().collect())
     }
 
     fn hlist_leaders(
@@ -394,6 +560,10 @@ impl Engine {
     ) -> R<()> {
         let leader_wd = leader.width;
         let rule_wd = rule_wd + 10;
+        let rtl = self.dvi.cur_dir == RIGHT_TO_LEFT;
+        if rtl {
+            self.dvi.cur_h -= 10;
+        }
         let edge = self.dvi.cur_h + rule_wd;
         let mut lx = 0;
         if subtype == A_LEADERS {
@@ -418,13 +588,16 @@ impl Engine {
             let save_v = self.dvi.dvi_v;
             self.dvi.synch_h();
             let save_h = self.dvi.dvi_h;
+            if rtl {
+                self.dvi.cur_h += leader_wd;
+            }
             self.out_leader_box(leader)?;
             self.dvi.dvi_v = save_v;
             self.dvi.dvi_h = save_h;
             self.dvi.cur_v = base_line;
             self.dvi.cur_h = save_h + leader_wd + lx;
         }
-        self.dvi.cur_h = edge - 10;
+        self.dvi.cur_h = if rtl { edge } else { edge - 10 };
         Ok(())
     }
 
@@ -445,7 +618,8 @@ impl Engine {
                         self.dvi.cur_v += b.height;
                         self.dvi.synch_v();
                         let (save_h, save_v) = (self.dvi.dvi_h, self.dvi.dvi_v);
-                        self.dvi.cur_h = left_edge + b.shift;
+                        self.dvi.cur_h =
+                            if self.dvi.cur_dir == RIGHT_TO_LEFT { left_edge - b.shift } else { left_edge + b.shift };
                         self.out_box(b)?;
                         self.dvi.dvi_h = save_h;
                         self.dvi.dvi_v = save_v;
@@ -475,6 +649,9 @@ impl Engine {
                 let rule_ht = rule_ht + rule_dp;
                 self.dvi.cur_v += rule_ht;
                 if rule_ht > 0 && rule_wd > 0 {
+                    if self.dvi.cur_dir == RIGHT_TO_LEFT {
+                        self.dvi.cur_h -= rule_wd;
+                    }
                     self.dvi.synch_h();
                     self.dvi.synch_v();
                     self.dvi.out(PUT_RULE);
@@ -517,7 +694,8 @@ impl Engine {
             }
         }
         while self.dvi.cur_v + leader_ht <= edge {
-            self.dvi.cur_h = left_edge + leader.shift;
+            self.dvi.cur_h =
+                if self.dvi.cur_dir == RIGHT_TO_LEFT { left_edge - leader.shift } else { left_edge + leader.shift };
             self.dvi.synch_h();
             let save_h = self.dvi.dvi_h;
             self.dvi.cur_v += leader.height;
