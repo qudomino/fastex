@@ -206,7 +206,10 @@ impl Engine {
     }
 
     pub fn insert_dollar_sign(&mut self) -> R<()> {
-        self.not_yet("math mode, so this math-only command is dropped instead of inserting a `$'")
+        self.print_err("fastex does not implement math mode yet, so this math-only command is dropped: ");
+        self.print_cmd_chr(self.cur_cmd, self.cur_chr);
+        self.help(&["pdfTeX would insert a `$' here and start a formula; math belongs to a later slice of fastex."]);
+        self.error()
     }
 
     fn scan_moved_box(&mut self) -> R<()> {
