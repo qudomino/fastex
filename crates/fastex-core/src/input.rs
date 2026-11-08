@@ -206,6 +206,11 @@ impl FileSystem {
         })
     }
 
+    pub fn add_overlay(&mut self, name: String, data: Rc<[u8]>) {
+        self.overlay.insert(name, data);
+        self.found.borrow_mut().clear();
+    }
+
     pub fn read(&self, found: &str) -> Option<Rc<[u8]>> {
         if let Some(d) = self.overlay.get(found) {
             return Some(d.clone());

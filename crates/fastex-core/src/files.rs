@@ -127,7 +127,7 @@ impl Engine {
         }
         if let (Some(data), Some(name)) = (self.out.writes[j].take(), self.write_names[j].take()) {
             let data: std::rc::Rc<[u8]> = data.into();
-            self.fs.overlay.insert(format!("./{name}"), data.clone());
+            self.fs.add_overlay(format!("./{name}"), data.clone());
             self.written.push((name, data));
         }
     }
