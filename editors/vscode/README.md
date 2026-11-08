@@ -10,7 +10,7 @@ The preview is a native webview: the extension inlines the client that the serve
 
 Text in the preview can be selected and copied (Cmd/Ctrl+C or the context menu), Cmd/Ctrl+A selects the document's text, and Cmd/Ctrl+F searches it.
 
-Clicking a word in the preview opens its source line in the editor you were using. Moving the cursor in a `.tex` file briefly highlights where that line landed in the preview, scrolling to it if it is off screen. Both work with unsaved buffers. For TeX Live builds the positions come from SyncTeX, which knows lines but not columns; fastex builds will have them once the engine records source spans.
+Clicking a word in the preview opens its source line in the editor you were using. Moving the cursor in a `.tex` file scrolls the preview to where that line landed, if it is off screen. Both work with unsaved buffers. For TeX Live builds the positions come from SyncTeX, which knows lines but not columns; fastex builds will have them once the engine records source spans.
 
 ## Build
 

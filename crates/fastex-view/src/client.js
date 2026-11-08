@@ -814,30 +814,19 @@ function reveal(targets) {
   const slot = slots[page];
   const pageData = slot && model.pages.get(slot.hash);
   if (!pageData) return;
-  for (const old of pagesEl.querySelectorAll(".mark")) old.remove();
-  const pad = 1.5 * SP_PER_PT;
   let top = Infinity;
   let bottom = -Infinity;
   for (const target of targets.filter(t => t.page === page)) {
-    const mark = document.createElement("div");
-    mark.className = "mark";
-    const x = target.x - pad, y = target.y - pad, w = target.w + 2 * pad, h = target.h + 2 * pad;
-    mark.style.left = (100 * x) / pageData.w + "%";
-    mark.style.top = (100 * y) / pageData.h + "%";
-    mark.style.width = (100 * w) / pageData.w + "%";
-    mark.style.height = (100 * h) / pageData.h + "%";
-    mark.addEventListener("animationend", () => mark.remove());
-    slot.el.appendChild(mark);
-    top = Math.min(top, y);
-    bottom = Math.max(bottom, y + h);
+    top = Math.min(top, target.y);
+    bottom = Math.max(bottom, target.y + target.h);
   }
   const box = slot.el.getBoundingClientRect();
   const scale = box.height / pageData.h;
-  const markTop = box.top + top * scale;
-  const markBottom = box.top + bottom * scale;
+  const targetTop = box.top + top * scale;
+  const targetBottom = box.top + bottom * scale;
   const margin = Math.min(80, innerHeight / 6);
-  if (markTop < margin || markBottom > innerHeight - margin) {
-    window.scrollTo({ top: scrollY + markTop - innerHeight / 3, behavior: "smooth" });
+  if (targetTop < margin || targetBottom > innerHeight - margin) {
+    window.scrollTo({ top: scrollY + targetTop - innerHeight / 3, behavior: "smooth" });
   }
 }
 

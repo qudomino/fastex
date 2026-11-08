@@ -6,7 +6,6 @@
   --rule: rgb(0 0 0 / 0.1);
   --error: #b3261e;
   --accent: #2a7fff;
-  --highlight: rgb(255 196 0 / 0.38);
   --selection: rgb(0 110 255 / 0.28);
   --page-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.08), 0 1px 2px rgb(0 0 0 / 0.12), 0 3px 10px rgb(0 0 0 / 0.08);
   --badge-bg: rgb(40 40 40 / 0.78);
@@ -38,7 +37,6 @@ html.vscode {
   --rule: var(--vscode-widget-border, var(--vscode-editorWidget-border, rgb(128 128 128 / 0.25)));
   --error: var(--vscode-errorForeground);
   --accent: var(--vscode-focusBorder);
-  --highlight: var(--vscode-editor-findMatchHighlightBackground, rgb(255 196 0 / 0.38));
   --selection: color-mix(in srgb, var(--vscode-editor-selectionBackground, #0064ff) 45%, transparent);
   --badge-bg: var(--vscode-editorWidget-background);
   --badge-fg: var(--vscode-editorWidget-foreground, var(--vscode-foreground));
@@ -132,25 +130,6 @@ html.selecting .text > .selection-end {
 .text ::selection {
   color: transparent;
   background: var(--selection);
-}
-
-.page > .mark {
-  position: absolute;
-  z-index: 2;
-  pointer-events: none;
-  border-radius: 2px;
-  background: var(--highlight);
-  animation: fastex-mark 1.6s ease-out forwards;
-}
-
-@keyframes fastex-mark {
-  0%,
-  45% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-  }
 }
 
 #defs {
