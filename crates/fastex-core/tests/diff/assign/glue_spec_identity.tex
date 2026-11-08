@@ -1,0 +1,20 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\&=4 \catcode`\@=11
+\tracingonline1 \showboxdepth100 \showboxbreadth100
+\skip3=0pt \skip4=1pt plus 1fil \skip5=1pt plus 1fil
+\tracingassigns1
+\skip6=\skip4 \skip6=\skip4 \skip6=\skip5 \skip6=1pt plus 1fil
+\parfillskip=0pt plus 1fil \parfillskip=\skip4 \parfillskip=\skip4
+\skip7=\glueexpr\skip4\relax \skip7=\glueexpr\skip4\relax \skip7=\glueexpr\skip4*1\relax
+\skip3=\skip8 \skip3=0pt \skip3=\glueexpr 0pt\relax
+\advance\skip6 by 0pt \multiply\skip6 by 1
+\tracingassigns0
+\setbox0\hbox{a\hskip\glueexpr 0pt\relax b\hskip\glueexpr\skip3\relax c\hskip\skip3 d\hskip 0pt e\hskip-\skip3 f\hskip\glueexpr(\skip3)\relax g}
+\showbox0 \message{\setbox1\hbox{\unhcopy0}}
+\font\rm=cmr10 \rm
+\setbox0\hbox{a\hskip\glueexpr 0pt\relax b\hskip\glueexpr\skip3\relax c\hskip\skip3 d\hskip 0pt e\hskip-\skip3 f}
+\hbadness=-1 \setbox1\hbox to 100pt{\unhcopy0}
+\setbox1\vbox{\halign to 10pt{\tabskip0pt#\cr \vrule width 1pt\cr}}
+\tracingassigns1
+\setbox1\vbox{\halign{\tabskip0pt#\tabskip\skip3\cr \vrule width 1pt\cr}}
+\skip9=\lastskip \hbox{\hskip\skip4 \skip9=\lastskip \skip9=\lastskip}
+\end
