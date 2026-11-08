@@ -333,7 +333,7 @@ impl Engine {
     }
 
     fn back_input_list(&mut self, toks: Vec<Token>) -> R<()> {
-        while matches!(&self.cur, InputLevel::Tokens(t) if t.loc >= t.toks.len() && t.kind != TokenType::V_TEMPLATE)
+        while matches!(&self.cur, InputLevel::Tokens(t) if t.loc >= t.toks.len() && t.kind != TokenType::V_TEMPLATE && t.kind != TokenType::OUTPUT)
             || matches!(&self.cur, InputLevel::Backed { read: true, .. })
         {
             self.end_token_list()?;

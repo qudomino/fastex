@@ -488,7 +488,9 @@ impl Engine {
 
     fn cur_exhausted_non_v(&self) -> bool {
         match &self.cur {
-            InputLevel::Tokens(t) => t.loc >= t.toks.len() && t.kind != TokenType::V_TEMPLATE,
+            InputLevel::Tokens(t) => {
+                t.loc >= t.toks.len() && t.kind != TokenType::V_TEMPLATE && t.kind != TokenType::OUTPUT
+            }
             InputLevel::Backed { read, .. } => *read,
             InputLevel::File(_) => false,
         }

@@ -1166,6 +1166,7 @@ impl Engine {
         self.mode = 0;
         self.cur_cs = Some(self.write_loc);
         let (expanded, _) = self.scan_toks(false, true)?;
+        self.mode = old_mode;
         self.get_token()?;
         if self.cur_tok != Token::cs(end_write) {
             self.print_err("Unbalanced write command");
@@ -1181,7 +1182,6 @@ impl Engine {
                 }
             }
         }
-        self.mode = old_mode;
         self.end_token_list()?;
         let old = self.out.selector;
         if j == 18 {

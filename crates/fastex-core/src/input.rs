@@ -121,7 +121,9 @@ impl InputLevel {
     #[inline]
     fn exhausted_token_list(&self) -> bool {
         match self {
-            InputLevel::Tokens(t) => t.loc >= t.toks.len() && t.kind != TokenType::V_TEMPLATE,
+            InputLevel::Tokens(t) => {
+                t.loc >= t.toks.len() && t.kind != TokenType::V_TEMPLATE && t.kind != TokenType::OUTPUT
+            }
             InputLevel::Backed { read, .. } => *read,
             InputLevel::File(_) => false,
         }
@@ -475,6 +477,9 @@ impl Engine {
                 if self.cur_cmd == Cmd::DONT_EXPAND {
                     self.next_unexpanded(in_list);
                 } else {
+                    if self.mode == 0 && cs == self.frozen(Frozen::EndWrite) {
+                        return Err(self.fatal_error("Unbalanced write command"));
+                    }
                     self.check_outer_validity()?;
                 }
             }
