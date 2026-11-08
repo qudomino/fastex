@@ -1,0 +1,10 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\&=4
+\tracingonline1 \showboxdepth100 \showboxbreadth100
+\cr & \span \crcr
+\noalign{} \omit
+\setbox1\hbox{\vrule & x \cr}
+\setbox1\vbox{\halign{#\cr x\cr \hbox{\cr}\cr \noalign{\omit\cr}\cr}}
+\showbox1
+\setbox1\vbox{\halign{#\cr \hbox{\noalign{x}}\cr}}
+\showbox1
+\end

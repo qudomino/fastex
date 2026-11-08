@@ -1,0 +1,14 @@
+\input plain
+\tracingonline=1 \showboxdepth=3 \showboxbreadth=10
+\hsize=4in \vsize=3in
+Some text before a centred table, which is set by an alignment
+in the main vertical list so the page builder sees every row.
+$$\vbox{\offinterlineskip\halign{\strut\vrule\quad#\hfil\quad&\vrule\quad\hfil#\quad\vrule\cr
+\noalign{\hrule}Item&Price\cr\noalign{\hrule}Bread&2.50\cr Cheese&7.25\cr\noalign{\hrule}}}$$
+\halign{#\hfil\tabskip 1em&\hfil#\cr
+\noalign{\penalty-10000}
+first&1\cr second&2\cr third&3\cr \noalign{\vskip 2in}fourth&4\cr fifth&5\cr}
+\showlists
+\noindent\valign{\hbox{#}\vfil\cr a\cr b&c\cr} and text\par
+\line{\hfil$\displaystyle\matrix{1&2\cr3&4\cr}$\hfil}
+\bye

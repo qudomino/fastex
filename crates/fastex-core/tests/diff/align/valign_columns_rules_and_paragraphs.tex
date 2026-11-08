@@ -1,0 +1,13 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\&=4
+\tracingonline1 \showboxdepth100 \showboxbreadth100
+\setbox1\hbox{\valign{\hrule height #pt depth 1pt\vfil\tabskip 2pt plus 1pt&\vskip#pt\cr 10&20\cr 5&\omit\showlists\cr \noalign{\kern 4pt\showlists}15&\omit\vskip 1pt\vbox{}\cr}}
+\showbox1
+\setbox2\hbox to 50pt{\valign to 30pt{#\vfil\cr \hrule height 10pt\cr \noalign{\vrule}\hrule height 50pt depth 3pt\cr}}
+\showbox2
+\setbox3\hbox{\valign spread 4pt{\hsize 20pt\parindent 0pt #\cr x\par\hrule\cr \noindent y\cr}}
+\showbox3
+\setbox4\vbox{\hsize 100pt \valign{#\cr\hrule\cr} after\par}
+\showbox4
+\setbox5\hbox{\valign{#\cr\hrule\vrule\cr}}
+\showbox5
+\end

@@ -1,0 +1,13 @@
+\input plain
+\tracingonline=1 \showboxdepth=100 \showboxbreadth=100
+\setbox1=\vbox{\noindent x $$x+y\halign{#\cr a\cr}$$ y\par}
+\showbox1
+\setbox1=\vbox{\noindent $$\halign{#\cr a\cr} x$$\par}
+\showbox1
+\setbox1=\vbox{\noindent $$\halign{#\cr a\cr}$ \par}
+\showbox1
+\setbox1=\vbox{\noindent $$\halign{#\cr a\cr}\setbox0\hbox{}$$\par}
+\showbox1
+\setbox1=\hbox{$\halign{#\cr}$}
+\showbox1
+\end

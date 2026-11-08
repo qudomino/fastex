@@ -1,0 +1,14 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\&=4
+\tracingonline1 \showboxdepth100 \showboxbreadth100
+\everycr{\noalign{\penalty 1}}
+\setbox1\vbox{\halign{(#)&[#]\cr a&b\cr\crcr\omit c&\omit d\cr\noalign{\kern 2pt}\crcr e\crcr}}
+\showbox1
+\everycr{}
+\protected\def\p{\omit}\def\q{\omit}
+\setbox1\vbox{\halign{(#)&[#]\cr\p a&\q b\cr \relax\omit c\cr}}
+\showbox1
+\setbox1\vbox{\halign{#\cr x\cr\noalign{\hrule}\noalign{\vskip 2pt}}}
+\showbox1
+\setbox1\vbox{\halign{#\cr\noalign{\hrule height 2pt}}}
+\showbox1
+\end

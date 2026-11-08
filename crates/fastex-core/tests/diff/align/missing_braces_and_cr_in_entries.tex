@@ -1,0 +1,11 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\&=4
+\tracingonline1 \showboxdepth100 \showboxbreadth100
+\setbox1\vbox{\halign{#&#\cr {x&y}\cr x}\cr}}
+\showbox1
+\setbox1\vbox{\halign{#&#\cr x&y}}
+\showbox1
+\setbox1\vbox{\halign{#\cr \par x\cr \vbox{\par y}\cr}}
+\showbox1
+\setbox1\vbox{\halign{#\cr \vbox{\halign{&#\cr a&b}}&\cr}}
+\showbox1
+\end

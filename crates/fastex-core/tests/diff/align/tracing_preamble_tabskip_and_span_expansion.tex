@@ -1,0 +1,14 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\&=4
+\tracingonline1 \showboxdepth100 \showboxbreadth100
+\tracingcommands2 \tracingassigns1 \tracinggroups1 \tracingmacros2
+\def\foo{\hskip 1pt}\def\bar{\tabskip 2pt plus 1fil}
+\everycr{\noalign{}}
+\setbox1\vbox{\halign{\tabskip 1pt#\tabskip\skip1&\span\foo#\span\bar\cr a&b\cr}\showthe\tabskip}
+\setbox1\vbox{\halign{\global\tabskip=4pt#\tabskip=5pt\cr a\cr}\showthe\tabskip}
+\globaldefs1
+\setbox1\vbox{\halign{\tabskip=6pt#\cr a\cr}}
+\globaldefs0
+\showthe\tabskip
+\tracingcommands0 \tracingassigns0 \tracinggroups0 \tracingmacros0
+\showbox1
+\end

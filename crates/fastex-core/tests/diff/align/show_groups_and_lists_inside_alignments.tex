@@ -1,0 +1,9 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\&=4
+\tracingonline1 \showboxdepth100 \showboxbreadth100
+\setbox1\vbox{\halign to 50pt{#\cr x\showgroups\showlists\cr \noalign{\showgroups}\omit\span\omit\showgroups\cr}}
+\setbox1\hbox{\valign spread 3pt{#\cr \showgroups\cr\noalign{\showgroups\showlists}\cr}}
+\setbox1\vbox{\halign{#\cr \vbox{\halign{#\cr\showgroups\cr}}\cr}}
+\setbox1\vbox{\halign{#\cr\showifs\show\endtemplate\cr}}
+\tracinggroups1
+\setbox1\vbox{\halign{#\cr x\cr\noalign{}y\cr}}
+\end

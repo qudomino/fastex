@@ -1,0 +1,31 @@
+\input plain
+\tracingonline=1
+\count1=0
+\def\row{\global\advance\count1 by 1 \number\count1&Entry number \number\count1&\hfil\romannumeral\count1\cr}
+\centerline{\bf A table that runs across pages}
+\medskip
+\halign to\hsize{\tabskip=0pt plus 1fil\hfil#\hfil&\quad#\hfil&\hfil#\quad\tabskip=0pt\cr
+\noalign{\hrule\smallskip}
+\omit\bf No.&\omit\bf Description\hfil&\omit\hfil\bf Roman\cr
+\noalign{\smallskip\hrule\smallskip}
+\row\row\row\row\row\row\row\row\row\row
+\row\row\row\row\row\row\row\row\row\row
+\row\row\row\row\row\row\row\row\row\row
+\row\row\row\row\row\row\row\row\row\row
+\row\row\row\row\row\row\row\row\row\row
+\row\row\row\row\row\row\row\row\row\row
+\noalign{\smallskip\hrule}}
+\bigskip
+\settabs 4\columns
+\+Tabbing&with&settabs&columns\cr
+\+&second&&fourth\cr
+\settabs\+\indent Sample\quad&A longer sample column\quad&\cr
+\+\indent One&Two&Three\cr
+A paragraph with a display alignment:
+$$\eqalignno{(a+b)^2&=a^2+2ab+b^2&(1)\cr (a-b)^2&=a^2-2ab+b^2&(2)\cr}$$
+and a matrix $\pmatrix{a&b\cr c&d\cr}$ inline, with cases
+$$|x|=\cases{x,&if $x\ge0$;\cr -x,&otherwise.\cr}$$
+and an aligned display
+$$\eqalign{x&=y+z\cr u&=v\cr}\qquad\overbrace{a+\cdots+z}^{26}$$
+\leftline{\valign{\hbox{#}\vfil\cr Top\cr Middle\cr\noalign{\hskip 1em}Bottom&row\cr}}
+\bye
