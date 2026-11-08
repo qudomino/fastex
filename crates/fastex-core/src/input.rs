@@ -460,7 +460,9 @@ impl Engine {
         if self.input_stack.len() >= STACK_SIZE {
             return Err(self.overflow("input stack size", STACK_SIZE));
         }
-        if !matches!(&level, InputLevel::Tokens(t) if t.kind == TokenType::MACRO) {
+        if matches!(self.cur, InputLevel::File(_))
+            && !matches!(&level, InputLevel::Tokens(t) if t.kind == TokenType::MACRO)
+        {
             self.note_call_site();
         }
         let old = std::mem::replace(&mut self.cur, level);
