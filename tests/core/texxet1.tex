@@ -1,0 +1,12 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\^=7 \catcode`\$=3
+\tracingonline=1 \showboxdepth=100 \showboxbreadth=100
+\font\tenrm=cmr10 \tenrm \hyphenchar\tenrm=`-
+\baselineskip=12pt \hsize=100pt \parfillskip=0pt plus 1fil \parindent=0pt
+\tolerance=10000 \TeXXeTstate=1 \tracingparagraphs=1
+\setbox1\vbox{Lorem ipsum \beginR dolor sit amet, consectetur adipiscing elit,
+sed \beginL do eiusmod tempor\endL\ incididunt ut labore et\endR\ dolore
+magna aliqua.\par
+\beginL Lorem ipsum dolor sit amet, consectetur \endL adipiscing \endR elit sed
+do eiusmod \beginR tempor\par}
+\showbox1
+\end

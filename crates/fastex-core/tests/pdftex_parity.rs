@@ -85,6 +85,11 @@ fn last_line_fit_penalty_arrays_line_dimens_migration_and_shrinkage() {
 }
 
 #[test]
+fn texxet_lr_nodes_across_line_breaks() {
+    check("texxet1");
+}
+
+#[test]
 fn showhyphens_with_plain_patterns_and_uchyph() {
     check("hyph1");
 }

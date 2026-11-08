@@ -145,6 +145,26 @@ impl Engine {
         let w = if m == ADDITIONAL { x + w } else { w };
         let mut r = BoxNode::new(BoxKind::H, w, h, d, Vec::new());
         let mut list = list;
+        let texxet = self.int_par(codes::ETEX_STATE_BASE + codes::TEXXET_CODE) > 0;
+        let mut lr: Vec<u8> = Vec::new();
+        let mut lr_problems = 0;
+        if texxet {
+            lr.push(BEFORE);
+            for n in list.iter_mut() {
+                if let Node::Math { width, subtype } = *n {
+                    if subtype % 2 == 1 {
+                        if lr.last() == Some(&end_lr_type(subtype)) {
+                            lr.pop();
+                        } else {
+                            lr_problems += 1;
+                            *n = Node::Kern { width, subtype: EXPLICIT };
+                        }
+                    } else {
+                        lr.push(end_lr_type(subtype));
+                    }
+                }
+            }
+        }
         let x = w - x;
         let mut report = Report::None;
         if x == 0 {
@@ -207,6 +227,28 @@ impl Engine {
         r.set_list(list);
         if let Report::Pending = report {
             self.finish_hbox_report(&r);
+        }
+        if texxet {
+            if lr.last() != Some(&BEFORE) {
+                let mut list = std::mem::take(&mut r.list);
+                while let Some(&top) = lr.last()
+                    && top != BEFORE
+                {
+                    list.push(Node::Math { width: 0, subtype: top });
+                    lr_problems += 10000;
+                    lr.pop();
+                }
+                r.set_list(list);
+            }
+            if lr_problems > 0 {
+                self.print_ln();
+                self.print_nl("\\endL or \\endR problem (");
+                self.print_int(lr_problems / 10000);
+                self.print_raw(" missing, ");
+                self.print_int(lr_problems % 10000);
+                self.print_raw(" extra");
+                self.finish_hbox_report(&r);
+            }
         }
         r
     }
