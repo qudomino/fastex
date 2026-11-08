@@ -4,40 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>fastex</title>
-<style>
-  :root { --bg: #e8e8e8; --bar: #fafafa; --text: #222; --muted: #777; --error: #b00020; --changed: #2a7fff; --selection: #2a7fff55; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #2b2b2b; --bar: #1e1e1e; --text: #ddd; --muted: #999; --error: #ff6b81; } }
-  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, sans-serif; }
-  #bar { position: sticky; top: 0; z-index: 2; display: flex; gap: 12px; align-items: center; padding: 6px 12px; background: var(--bar); border-bottom: 1px solid #0002; user-select: none; }
-  #bar .muted { color: var(--muted); }
-  #status.error { color: var(--error); }
-  #errors { display: none; margin: 0; padding: 8px 12px; background: var(--bar); color: var(--error); white-space: pre-wrap; font: 12px/1.35 ui-monospace, monospace; max-height: 30vh; overflow: auto; border-bottom: 1px solid #0002; }
-  #pages { display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 16px; }
-  .page { position: relative; flex: none; background: #fff; box-shadow: 0 1px 4px #0004; content-visibility: auto; }
-  .page > .ink { position: absolute; inset: 0; display: block; width: 100%; height: 100%; user-select: none; pointer-events: none; }
-  .page > .text { position: absolute; left: 0; top: 0; transform-origin: 0 0; color: transparent; line-height: normal; white-space: pre; cursor: text; }
-  .text > div { position: absolute; left: 0; top: 0; }
-  .text span { position: absolute; transform-origin: 0 0; }
-  .text ::selection { color: transparent; background: var(--selection); }
-  .page.changed { outline: 2px solid var(--changed); transition: outline-color 1.2s; }
-  .page.settled { outline-color: transparent; }
-  #defs { position: absolute; width: 0; height: 0; overflow: hidden; }
-  button { font: inherit; padding: 2px 8px; }
-</style>
+<link rel="stylesheet" href="client.css">
 </head>
 <body>
-<div id="bar">
-  <strong>fastex</strong>
-  <span id="status" class="muted">connecting…</span>
-  <span style="flex:1"></span>
-  <button id="zoom-out" title="Zoom out (-)">−</button>
-  <span id="zoom-label" class="muted"></span>
-  <button id="zoom-in" title="Zoom in (+)">+</button>
-  <button id="zoom-fit" title="Fit width (0)">fit</button>
-</div>
-<pre id="errors"></pre>
-<svg id="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs></defs></svg>
-<div id="pages"></div>
 <script src="canvas.js"></script>
 <script src="client.js"></script>
 </body>

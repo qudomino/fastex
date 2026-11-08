@@ -2,8 +2,10 @@
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const SP_PER_PT = 65536;
+const config = window.fastexConfig || {};
 const params = new URLSearchParams(location.search);
 const patching = params.get("patch") !== "0";
+const host = config.vscode ? vscodeHost() : browserHost();
 
 const model = {
   fonts: new Map(),
@@ -15,10 +17,85 @@ const model = {
 const stats = { patches: [], lastDoc: null };
 let slots = [];
 const slotOf = new WeakMap();
-let zoom = null;
-const pagesEl = document.getElementById("pages");
-const statusEl = document.getElementById("status");
-const errorsEl = document.getElementById("errors");
+const runOfNode = new WeakMap();
+let widest = 1;
+let currentDoc = null;
+
+const ui = mountUi();
+const pagesEl = ui.pages;
+
+function vscodeHost() {
+  const api = acquireVsCodeApi();
+  return {
+    kind: "vscode",
+    state: () => api.getState() || {},
+    saveState: state => api.setState(state),
+    openLog: () => api.postMessage({ type: "openLog" }),
+    copy: text => api.postMessage({ type: "copy", text }),
+  };
+}
+
+function browserHost() {
+  const key = "fastex.view";
+  const base = config.base || new URL(".", location.href).href;
+  return {
+    kind: "browser",
+    state() {
+      try {
+        return JSON.parse(localStorage.getItem(key)) || {};
+      } catch {
+        return {};
+      }
+    },
+    saveState(state) {
+      try {
+        localStorage.setItem(key, JSON.stringify(state));
+      } catch {}
+    },
+    openLog: () => window.open(new URL("log", base).href, "_blank"),
+    copy: text => navigator.clipboard?.writeText(text).catch(() => {}),
+  };
+}
+
+function element(tag, attributes = {}, parent = document.body) {
+  const el = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes)) el.setAttribute(name, value);
+  parent.appendChild(el);
+  return el;
+}
+
+function mountUi() {
+  const root = document.documentElement;
+  if (config.vscode) root.classList.add("vscode");
+  const debug = element("div", { id: "debug" });
+  const status = element("span", { id: "status" }, debug);
+  status.textContent = "connecting…";
+  const log = element("a", { href: "#" }, debug);
+  log.textContent = "log";
+  log.addEventListener("click", event => {
+    event.preventDefault();
+    host.openLog();
+  });
+  const errors = element("pre", { id: "errors" });
+  const defs = document.createElementNS(SVG_NS, "svg");
+  defs.id = "defs";
+  defs.setAttribute("aria-hidden", "true");
+  defs.appendChild(document.createElementNS(SVG_NS, "defs"));
+  document.body.appendChild(defs);
+  const pages = element("main", { id: "pages" });
+  const badge = element("div", { id: "badge", role: "status" });
+  badge.addEventListener("click", () => {
+    if (!badge.classList.contains("waiting")) host.openLog();
+  });
+  const placeholder = element("div", { id: "placeholder" });
+  return { root, status, errors, pages, badge, placeholder };
+}
+
+function setDebug(on) {
+  ui.root.classList.toggle("debug", !!on);
+}
+
+setDebug(config.debug ?? params.get("debug") === "1");
 
 function glyphKey(face, glyph) {
   return face * 65536 + glyph;
@@ -60,7 +137,7 @@ function reconcile(container, entries, wanted, layer) {
   }
   if (creating.length) {
     const nodes = parseFragment(layer.markup(creating), layer.namespace);
-    creating.forEach((entry, i) => (entry.node = nodes[i]));
+    creating.forEach((entry, i) => layer.adopt(entry, nodes[i]));
     counts.created = creating.length;
   }
   for (const list of pool.values()) {
@@ -80,7 +157,7 @@ function reconcile(container, entries, wanted, layer) {
 function build(container, wanted, layer) {
   const entries = wanted.map(([key, x, y]) => ({ key, x, y, node: null }));
   container.innerHTML = layer.markup(entries);
-  Array.from(container.childNodes).forEach((node, i) => (entries[i].node = node));
+  Array.from(container.childNodes).forEach((node, i) => layer.adopt(entries[i], node));
   return entries;
 }
 
@@ -95,20 +172,24 @@ function textLayer() {
   measure.font = `100px ${family}`;
   const ascent = measure.measureText("Hg").fontBoundingBoxAscent / 100 || 0.9;
   const pt = sp => +(sp / SP_PER_PT).toFixed(3);
+  const length = sp => `calc(var(--pt) * ${pt(sp)})`;
   const escape = text => text.replace(/[&<>]/g, c => (c === "&" ? "&amp;" : c === "<" ? "&lt;" : "&gt;"));
-  const style = (x, y) => `transform:translate(${pt(x)}px,${pt(y)}px)`;
+  const style = (x, y) => `transform:translate(${length(x)},${length(y)})`;
 
   function spanMarkup([dx, dy, size, text, width]) {
-    const px = size / SP_PER_PT;
-    const natural = measure.measureText(text).width * px / 100;
-    const stretch = natural > 0 ? (width / SP_PER_PT) / natural : 1;
-    return `<span style="left:${pt(dx)}px;top:${pt(dy - ascent * size)}px;font-size:${pt(size)}px;transform:scaleX(${stretch.toFixed(4)})">${escape(text)}</span>`;
+    const natural = (measure.measureText(text).width * size) / 100;
+    const stretch = natural > 0 ? width / natural : 1;
+    return `<span style="left:${length(dx)};top:${length(dy - ascent * size)};font-size:${length(size)};transform:scaleX(${stretch.toFixed(4)})">${escape(text)}</span>`;
   }
 
   const layer = {
     namespace: null,
     place(node, x, y) {
       node.setAttribute("style", style(x, y));
+    },
+    adopt(entry, node) {
+      entry.node = node;
+      runOfNode.set(node, entry);
     },
     markup(entries) {
       let s = "";
@@ -131,16 +212,9 @@ function textLayer() {
       slot.text = { el, entries: [] };
     },
     show(slot, page, previous) {
-      const el = slot.text.el;
-      el.style.width = pt(page.w) + "px";
-      el.style.height = pt(page.h) + "px";
-      el.style.transform = `scale(${cssPerSp() * SP_PER_PT})`;
-      const result = update(el, slot.text.entries, textRuns(page), layer, previous);
+      const result = update(slot.text.el, slot.text.entries, textRuns(page), layer, previous);
       slot.text.entries = result.entries;
       return result.counts;
-    },
-    relayout(slot) {
-      slot.text.el.style.transform = `scale(${cssPerSp() * SP_PER_PT})`;
     },
   };
 }
@@ -149,7 +223,7 @@ function svgInk() {
   // Chrome's layout clamps coordinates beyond 2^25, which a page in sp exceeds.
   const UNIT = 64;
   const u = sp => Math.round(sp / UNIT);
-  const defsEl = document.querySelector("#defs defs");
+  const defsEl = ui.root.querySelector("#defs defs");
   let defined = new Set();
   const snapRules = params.get("rules") !== "smooth";
   let devicePixel = 1;
@@ -189,10 +263,26 @@ function svgInk() {
 
   const translate = (x, y) => `translate(${u(x)} ${u(y)})`;
 
+  const itemMarkup = {
+    0(items, i, fill, pending) {
+      const dx = u(items[i + 3]), dy = u(items[i + 4]);
+      return `<use href="#${glyphRef(items[i + 1], items[i + 2], pending)}"` + (dx ? ` x="${dx}"` : "") + (dy ? ` y="${dy}"` : "") + fill + "/>";
+    },
+    1(items, i, fill) {
+      return ruleMarkup(u(items[i + 1]), u(items[i + 2]), u(items[i + 3]), u(items[i + 4]), fill);
+    },
+    2(items, i, fill, pending, color) {
+      return `<rect x="${u(items[i + 1])}" y="${u(items[i + 2])}" width="${u(items[i + 3])}" height="${u(items[i + 4])}" fill="none" stroke="${color}" stroke-width="${u(13107)}"/>`;
+    },
+  };
+
   const layer = {
     namespace: SVG_NS,
     place(node, x, y) {
       node.setAttribute("transform", translate(x, y));
+    },
+    adopt(entry, node) {
+      entry.node = node;
     },
     markup(entries) {
       const pending = [];
@@ -201,17 +291,9 @@ function svgInk() {
         const { items, colors } = model.runs.get(key);
         s += `<g transform="${translate(x, y)}"` + (colors[0] !== "#000000" ? ` fill="${colors[0]}"` : "") + ">";
         for (let i = 0; i < items.length; i += 6) {
-          const kind = items[i];
           const c = items[i + 5];
-          const fill = c ? ` fill="${colors[c]}"` : "";
-          if (kind === 0) {
-            const dx = u(items[i + 3]), dy = u(items[i + 4]);
-            s += `<use href="#${glyphRef(items[i + 1], items[i + 2], pending)}"` + (dx ? ` x="${dx}"` : "") + (dy ? ` y="${dy}"` : "") + fill + "/>";
-            continue;
-          }
-          const x0 = u(items[i + 1]), y0 = u(items[i + 2]), w = u(items[i + 3]), h = u(items[i + 4]);
-          if (kind === 1) s += ruleMarkup(x0, y0, w, h, fill);
-          else s += `<rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="none" stroke="${colors[c]}" stroke-width="${u(13107)}"/>`;
+          const draw = itemMarkup[items[i]];
+          if (draw) s += draw(items, i, c ? ` fill="${colors[c]}"` : "", pending, colors[c]);
         }
         s += "</g>";
       }
@@ -349,32 +431,28 @@ const farObserver = new IntersectionObserver(entries => {
 }, { rootMargin: "300% 0px" });
 
 function cssPerSp() {
-  if (zoom !== null) return zoom;
-  const widest = Math.max(1, ...slots.map(s => model.pages.get(s.hash)?.w ?? 1));
-  return Math.max(0.1, pagesEl.clientWidth - 48) / widest;
+  for (const slot of slots) {
+    const page = model.pages.get(slot.hash);
+    if (page) return slot.el.getBoundingClientRect().width / page.w;
+  }
+  return 1 / SP_PER_PT;
 }
 
-function layoutSlot(slot, scale) {
+function layoutSlot(slot) {
   const page = model.pages.get(slot.hash);
   if (!page) return;
-  slot.el.style.width = page.w * scale + "px";
-  slot.el.style.height = page.h * scale + "px";
+  const style = slot.el.style;
+  style.setProperty("--rel", page.w / widest);
+  style.setProperty("--aspect", `${page.w} / ${page.h}`);
+  style.setProperty("--pt", `calc(100cqw / ${page.w / SP_PER_PT})`);
+  style.background = page.bg || "";
 }
 
-function zoomLabel() {
-  document.getElementById("zoom-label").textContent =
-    Math.round(cssPerSp() * SP_PER_PT * 72.27 / 96 * 100) + "%" + (zoom === null ? " (fit)" : "");
-}
-
-function relayout() {
-  const scale = cssPerSp();
-  for (const slot of slots) {
-    layoutSlot(slot, scale);
-    text.relayout(slot);
-  }
-  ink.relayout(slots);
-  zoomLabel();
-}
+let relayoutFrame = 0;
+new ResizeObserver(() => {
+  cancelAnimationFrame(relayoutFrame);
+  relayoutFrame = requestAnimationFrame(() => ink.relayout(slots));
+}).observe(pagesEl);
 
 function createSlot(index) {
   const el = document.createElement("div");
@@ -398,12 +476,6 @@ function removeSlot(slot) {
   slot.el.remove();
 }
 
-function flash(slot) {
-  slot.el.classList.remove("settled");
-  slot.el.classList.add("changed");
-  setTimeout(() => slot.el.classList.add("settled"), 50);
-}
-
 function prune(doc) {
   const keep = new Set(doc.pages);
   for (const hash of model.pages.keys()) if (!keep.has(hash)) model.pages.delete(hash);
@@ -423,31 +495,95 @@ function showPage(slot, page, previous) {
   }
 }
 
+function topPage() {
+  const slot = slots.find(s => s.el.getBoundingClientRect().bottom > 0);
+  return slot && { index: slot.index, hash: slot.hash, top: slot.el.getBoundingClientRect().top };
+}
+
+function keepInView(anchor, doc) {
+  if (!anchor || slots[anchor.index]?.hash === anchor.hash) return;
+  const old = model.pages.get(anchor.hash);
+  if (!old) return;
+  const runs = new Set(old.runs.map(([key]) => key));
+  let best = -1;
+  let bestShared = 0;
+  doc.pages.forEach((hash, index) => {
+    const shared = (model.pages.get(hash)?.runs ?? []).filter(([key]) => runs.has(key)).length;
+    const closer = best < 0 || Math.abs(index - anchor.index) < Math.abs(best - anchor.index);
+    if (shared > bestShared || (shared === bestShared && shared > 0 && closer)) {
+      best = index;
+      bestShared = shared;
+    }
+  });
+  if (best < 0 || best === anchor.index || bestShared < runs.size / 2) return;
+  window.scrollBy(0, slots[best].el.getBoundingClientRect().top - anchor.top);
+}
+
 function applyDoc(doc) {
   const started = performance.now();
-  const scale = cssPerSp();
+  const firstDoc = currentDoc === null;
+  const anchor = topPage();
+  const nextWidest = Math.max(1, ...doc.pages.map(hash => model.pages.get(hash)?.w ?? 1));
+  const widthChanged = nextWidest !== widest;
+  widest = nextWidest;
   let changed = 0;
   doc.pages.forEach((hash, index) => {
     const slot = slots[index] ?? (slots[index] = createSlot(index));
-    if (slot.hash === hash) return;
+    if (slot.hash === hash) {
+      if (widthChanged) layoutSlot(slot);
+      return;
+    }
     const previous = slot.hash;
     slot.hash = hash;
-    layoutSlot(slot, scale);
+    layoutSlot(slot);
     showPage(slot, model.pages.get(hash), previous);
-    if (previous !== null) flash(slot);
+    if (previous !== null && ui.root.classList.contains("debug")) flash(slot);
     changed++;
   });
   while (slots.length > doc.pages.length) removeSlot(slots.pop());
+  keepInView(anchor, doc);
   prune(doc);
-  if (zoom === null && Math.abs(cssPerSp() - scale) > 1e-12) relayout();
+  currentDoc = doc;
   stats.lastDoc = { gen: doc.gen, changed, ms: performance.now() - started };
-  const errors = doc.errors || [];
-  statusEl.textContent = `build ${doc.gen} · ${doc.pages.length} pages · ${doc.engine} ${doc.tex_ms} ms · display list ${doc.convert_ms} ms` + (errors.length ? ` · ${errors.length} errors` : "");
-  statusEl.classList.toggle("error", errors.length > 0);
-  errorsEl.style.display = errors.length ? "block" : "none";
-  errorsEl.textContent = errors.join("\n");
-  zoomLabel();
+  showStatus(doc);
+  if (firstDoc) restorePosition();
   document.dispatchEvent(new CustomEvent("fastex:doc", { detail: stats.lastDoc }));
+}
+
+function flash(slot) {
+  slot.el.animate([{ outline: "2px solid var(--accent)" }, { outline: "2px solid transparent" }], { duration: 1200, easing: "ease-out" });
+}
+
+function showStatus(doc) {
+  const errors = doc.errors || [];
+  const failed = doc.ok === false || errors.length > 0;
+  ui.root.classList.toggle("failed", failed);
+  ui.status.textContent =
+    `build ${doc.gen} · ${doc.pages.length} pages · ${doc.engine} ${doc.tex_ms} ms · display list ${doc.convert_ms} ms` +
+    (errors.length ? ` · ${errors.length} errors` : "");
+  ui.status.classList.toggle("error", failed);
+  ui.errors.textContent = errors.join("\n");
+  ui.placeholder.classList.remove("shown");
+  if (failed) {
+    ui.badge.className = "shown";
+    ui.badge.textContent = errors.length === 1 ? "Build error" : `${errors.length || "Build"} errors`.replace("Build errors", "Build failed");
+    ui.badge.title = errors.slice(0, 4).join("\n") + (errors.length > 4 ? "\n…" : "") + "\n\nClick to open the log.";
+  } else {
+    ui.badge.className = "";
+  }
+}
+
+function showWaiting(message) {
+  ui.status.textContent = message;
+  ui.status.classList.add("error");
+  if (currentDoc === null) {
+    ui.placeholder.textContent = message;
+    ui.placeholder.classList.add("shown");
+    return;
+  }
+  ui.badge.className = "shown waiting";
+  ui.badge.textContent = message;
+  ui.badge.title = "";
 }
 
 function reset() {
@@ -455,12 +591,19 @@ function reset() {
   slots = [];
   for (const map of Object.values(model)) map.clear();
   ink.reset();
+  currentDoc = null;
 }
 
 let connections = 0;
 
+function socketUrl() {
+  if (config.socket) return config.socket;
+  return `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
+}
+
 function connect() {
-  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  const ws = new WebSocket(socketUrl());
+  let waitingTimer = setTimeout(() => showWaiting(currentDoc ? "Reconnecting…" : "Waiting for the first build…"), currentDoc ? 1500 : 400);
   ws.onopen = () => {
     if (connections++ > 0) reset();
   };
@@ -485,44 +628,160 @@ function connect() {
         break;
       }
       case "doc":
+        clearTimeout(waitingTimer);
         applyDoc(msg);
         break;
     }
   };
   ws.onclose = () => {
-    statusEl.textContent = "disconnected; retrying…";
-    statusEl.classList.add("error");
+    clearTimeout(waitingTimer);
+    waitingTimer = setTimeout(() => showWaiting(currentDoc ? "Reconnecting…" : "Waiting for the preview server…"), currentDoc ? 1500 : 400);
     setTimeout(connect, 1000);
   };
 }
 
-function setZoom(z) {
-  const before = document.documentElement.scrollHeight;
-  const anchor = (window.scrollY + window.innerHeight / 2) / before;
-  zoom = z;
-  relayout();
-  window.scrollTo(window.scrollX, anchor * document.documentElement.scrollHeight - window.innerHeight / 2);
+function textNodesIn(range) {
+  const nodes = [];
+  for (const slot of slots) {
+    if (!range.intersectsNode(slot.text.el)) continue;
+    for (const entry of slot.text.entries) {
+      if (!range.intersectsNode(entry.node)) continue;
+      const spans = [];
+      for (const span of entry.node.children) {
+        if (span.tagName !== "SPAN" || !range.intersectsNode(span)) continue;
+        const node = span.firstChild;
+        if (!node) continue;
+        const from = node === range.startContainer ? range.startOffset : span === range.startContainer && range.startOffset > 0 ? node.length : 0;
+        const to = node === range.endContainer ? range.endOffset : span === range.endContainer && range.endOffset === 0 ? 0 : node.length;
+        if (to > from) spans.push(node.data.slice(from, to));
+      }
+      if (spans.length) nodes.push({ entry, spans });
+    }
+  }
+  return nodes;
 }
 
-document.getElementById("zoom-in").onclick = () => setZoom(cssPerSp() * 1.2);
-document.getElementById("zoom-out").onclick = () => setZoom(cssPerSp() / 1.2);
-document.getElementById("zoom-fit").onclick = () => setZoom(null);
-document.addEventListener("keydown", e => {
-  if (e.target !== document.body || e.metaKey || e.ctrlKey) return;
-  if (e.key === "+" || e.key === "=") setZoom(cssPerSp() * 1.2);
-  else if (e.key === "-") setZoom(cssPerSp() / 1.2);
-  else if (e.key === "0") setZoom(null);
-});
-window.addEventListener("wheel", e => {
-  if (!e.ctrlKey) return;
-  e.preventDefault();
-  setZoom(cssPerSp() * Math.exp(-e.deltaY / 200));
-}, { passive: false });
-let resizeTimer = null;
-window.addEventListener("resize", () => {
-  clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(() => { if (zoom === null) relayout(); }, 100);
+function joinRuns(pieces) {
+  let out = "";
+  let last = null;
+  for (const { entry, spans } of pieces) {
+    const run = model.runs.get(entry.key);
+    const first = run.text[0];
+    const final = run.text[run.text.length - 1];
+    const baseline = entry.y + first[1];
+    const start = entry.x + first[0];
+    if (last) {
+      const sameLine = Math.abs(baseline - last.baseline) < 0.4 * first[2];
+      if (!sameLine) out += "\n";
+      else if (start - last.end > 0.1 * first[2] && !out.endsWith(" ")) out += " ";
+    }
+    out += spans.join(" ");
+    last = { baseline: entry.y + final[1], end: entry.x + final[0] + final[4] };
+  }
+  return out;
+}
+
+function selectedText() {
+  const selection = getSelection();
+  if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
+  const pieces = [];
+  for (let i = 0; i < selection.rangeCount; i++) pieces.push(...textNodesIn(selection.getRangeAt(i)));
+  if (pieces.length === 0) return selection.toString() || null;
+  return joinRuns(pieces);
+}
+
+function selectAllText() {
+  const layers = slots.map(slot => slot.text.el).filter(el => el.firstChild);
+  if (layers.length === 0) return;
+  const range = document.createRange();
+  range.setStart(layers[0], 0);
+  range.setEnd(layers[layers.length - 1], layers[layers.length - 1].childNodes.length);
+  const selection = getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
+function editing(target) {
+  return target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+}
+
+document.addEventListener("copy", event => {
+  const text = selectedText();
+  if (text === null) return;
+  event.clipboardData.setData("text/plain", text);
+  event.preventDefault();
 });
 
-window.fastex = { model, stats, ink, setZoom, get slots() { return slots; } };
+window.addEventListener("keydown", event => {
+  if (!(event.metaKey || event.ctrlKey) || event.altKey || editing(event.target)) return;
+  const key = event.key.toLowerCase();
+  if (key === "a" && !event.shiftKey) {
+    event.preventDefault();
+    event.stopPropagation();
+    selectAllText();
+  } else if (key === "c" && host.kind === "vscode") {
+    const text = selectedText();
+    if (text !== null) host.copy(text);
+  }
+}, true);
+
+const selectionEnd = document.createElement("div");
+selectionEnd.className = "selection-end";
+
+function followFocus() {
+  const focus = getSelection()?.focusNode;
+  const element = focus && (focus.nodeType === Node.ELEMENT_NODE ? focus : focus.parentElement);
+  const run = element?.closest(".text > div");
+  if (run && run.nextSibling !== selectionEnd) run.after(selectionEnd);
+}
+
+pagesEl.addEventListener("mousedown", event => {
+  const layer = event.target instanceof Element ? event.target.closest(".text") : null;
+  if (event.button !== 0 || !layer) return;
+  if (selectionEnd.parentNode !== layer) layer.appendChild(selectionEnd);
+  ui.root.classList.add("selecting");
+});
+
+window.addEventListener("mouseup", () => ui.root.classList.remove("selecting"));
+
+document.addEventListener("selectionchange", () => {
+  if (ui.root.classList.contains("selecting")) followFocus();
+});
+
+function positionKey() {
+  return currentDoc?.document || "";
+}
+
+function savePosition() {
+  if (!currentDoc) return;
+  const state = host.state();
+  const positions = state.positions || {};
+  const slot = slots.find(s => s.el.getBoundingClientRect().bottom > 0);
+  if (!slot) return;
+  const box = slot.el.getBoundingClientRect();
+  positions[positionKey()] = { page: slot.index, offset: -box.top / box.height };
+  host.saveState({ ...state, positions });
+}
+
+function restorePosition() {
+  const saved = host.state().positions?.[positionKey()];
+  const slot = saved && slots[saved.page];
+  if (!slot) return;
+  const box = slot.el.getBoundingClientRect();
+  window.scrollTo(0, scrollY + box.top + saved.offset * box.height);
+}
+
+let saveTimer = 0;
+window.addEventListener("scroll", () => {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(savePosition, 250);
+}, { passive: true });
+
+window.addEventListener("message", event => {
+  const message = event.data;
+  if (!message || typeof message !== "object") return;
+  if (message.type === "config") setDebug(message.debug);
+});
+
+window.fastex = { model, stats, ink, selectedText, setDebug, get slots() { return slots; } };
 connect();

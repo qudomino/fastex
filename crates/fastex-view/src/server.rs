@@ -44,6 +44,7 @@ use crate::engine::{Engine, Format, Output, RunResult};
 use crate::sourcemap::SourceMap;
 
 const CLIENT_HTML: &str = include_str!("client.html");
+const CLIENT_CSS: &str = include_str!("client.css");
 const CLIENT_JS: &str = include_str!("client.js");
 const CANVAS_JS: &str = include_str!("canvas.js");
 
@@ -455,6 +456,16 @@ async fn index() -> Html<&'static str> {
     Html(CLIENT_HTML)
 }
 
+async fn client_css() -> impl IntoResponse {
+    ([(axum::http::header::CONTENT_TYPE, "text/css; charset=utf-8")], CLIENT_CSS)
+}
+
+/// The client's stylesheet and scripts in one document, in load order, for hosts
+/// such as an editor webview that inline them instead of fetching each.
+async fn client_bundle() -> Json<serde_json::Value> {
+    Json(json!({ "styles": [CLIENT_CSS], "scripts": [CANVAS_JS, CLIENT_JS] }))
+}
+
 fn javascript(source: &'static str) -> impl IntoResponse {
     (
         [(
@@ -750,6 +761,8 @@ pub async fn serve(
 ) -> Result<()> {
     let app = Router::new()
         .route("/", get(index))
+        .route("/client.css", get(client_css))
+        .route("/client.json", get(client_bundle))
         .route("/client.js", get(client_js))
         .route("/canvas.js", get(canvas_js))
         .route("/ws", get(websocket))

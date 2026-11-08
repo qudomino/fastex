@@ -90,6 +90,11 @@ async fn pushes_only_changed_pages_after_an_edit() {
         script.contains("text/javascript") && script.contains("svgInk"),
         "client script is served"
     );
+    let bundle = reqwest_free_get(port, "/client.json").await;
+    assert!(
+        bundle.contains("application/json") && bundle.contains(r#""styles":"#) && bundle.contains("svgInk"),
+        "the inlinable client is served"
+    );
 
     let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/ws"))
         .await
