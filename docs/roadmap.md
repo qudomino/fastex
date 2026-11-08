@@ -32,16 +32,16 @@ Correctness is not negotiable. The cached path must produce exactly what a from-
 
 | Area | State |
 |---|---|
-| Research | done (`research.md`, `core-design.md`) |
-| Display list, DVI and VF reader, Type 1 fonts, canvas viewer (DVI from TeX Live) | done, on main |
-| Engine slice 1: input, expansion, conditionals, scanning, grouping, assignments | done, on main; first differential test byte-identical to pdfTeX |
-| Differential test harness and corpus | in progress |
-| TFM font loading | in progress |
-| Boxes, node lists, semantic nest | in progress |
-| In-process kpathsea | in progress |
-| LSP (`didChange` only, alongside texlab) and VS Code preview webview | in progress |
-| Hyphenation patterns and trie | paused |
-| PDF backend | last |
+| Research and prior-art survey | done (`research.md`, `core-design.md`) |
+| M1: live preview in VS Code | done: clean native webview, line-level updates, two-way source sync |
+| M2: interpreter matches pdfTeX | done: 856-case differential suite (855 pass, 1 expected difference: the engine's banner) |
+| M3: benchmark gate | done: caching design costs 1.6% on the hot path after M5's hashing changes (`m3-benchmark-gate.md`) |
+| M4: typesetting matches pdfTeX | done: fonts, boxes, line breaking, hyphenation, page builder and output, math, alignments, PDF mode and graphics, microtype, TeXXeT; trip and etrip pass; 380 of 396 public LaTeX documents byte-identical to pdfLaTeX |
+| Preview on fastex's own engine | done: default engine, TeX Live as fallback; engine source spans for sync |
+| M5: checkpoints and early cut-off | checkpoint, restore and state hash done; incremental rebuilds in the preview in progress |
+| M9: single-pass speed | profiling and PGO in progress |
+| M6–M8, M10 | not started |
+| M11: PDF output | last |
 
 ## Milestones
 
