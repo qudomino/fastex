@@ -10,8 +10,11 @@ use std::num::NonZeroU32;
 use serde::Serialize;
 
 mod compose;
+pub mod graphics;
 pub mod runs;
 pub mod spans;
+
+pub use graphics::{ClipIndex, GroupIndex, ImageIndex, ShapeIndex, TransformIndex};
 
 pub type Sp = i32;
 
@@ -105,6 +108,12 @@ pub enum ItemKind {
     /// Something we cannot draw (a glyph without outlines, an image); `(x, y)` is
     /// the top-left corner of its bounding box.
     Placeholder { x: Sp, y: Sp, width: Sp, height: Sp },
+    /// A shape from [`Page::shapes`]; `(x, y)` is where its user origin lands.
+    Path { shape: ShapeIndex, x: Sp, y: Sp },
+    /// An image filling a rectangle whose top-left corner is `(x, y)`.
+    Image { image: ImageIndex, x: Sp, y: Sp, width: Sp, height: Sp },
+    /// A group from [`Page::groups`] whose top-left corner is at `(x, y)`.
+    Group { group: GroupIndex, x: Sp, y: Sp },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
@@ -112,6 +121,21 @@ pub struct Item {
     pub kind: ItemKind,
     pub color: ColorIndex,
     pub span: Option<SpanId>,
+    /// How the item's local offsets map to the page about `(x, y)`.
+    pub transform: TransformIndex,
+    pub clip: ClipIndex,
+}
+
+impl Item {
+    pub fn new(kind: ItemKind, color: ColorIndex) -> Item {
+        Item {
+            kind,
+            color,
+            span: None,
+            transform: TransformIndex::IDENTITY,
+            clip: ClipIndex::NONE,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
@@ -123,6 +147,11 @@ pub struct Page {
     pub colors: Vec<Color>,
     /// Items in painting order.
     pub items: Vec<Item>,
+    pub transforms: Vec<graphics::Linear>,
+    pub shapes: Vec<graphics::Shape>,
+    pub clips: Vec<graphics::Clip>,
+    pub images: Vec<graphics::ImageRef>,
+    pub groups: Vec<graphics::Group>,
 }
 
 impl Page {
@@ -133,6 +162,11 @@ impl Page {
             background: None,
             colors: vec![Color::BLACK],
             items: Vec::new(),
+            transforms: Vec::new(),
+            shapes: Vec::new(),
+            clips: Vec::new(),
+            images: Vec::new(),
+            groups: Vec::new(),
         }
     }
 
@@ -190,10 +224,19 @@ pub struct Outline {
 impl Outline {
     /// SVG path data in glyph space.
     pub fn to_svg_path(&self) -> String {
+        self.svg_path(100.0)
+    }
+
+    /// SVG path data with five decimals, for shapes in big points.
+    pub fn to_svg_path_precise(&self) -> String {
+        self.svg_path(100_000.0)
+    }
+
+    fn svg_path(&self, scale: f32) -> String {
         use std::fmt::Write;
         let mut out = String::with_capacity(self.commands.len() * 16);
         let num = |out: &mut String, v: f32| {
-            let rounded = (v * 100.0).round() / 100.0;
+            let rounded = (v * scale).round() / scale;
             if rounded == rounded.trunc() {
                 let _ = write!(out, "{}", rounded as i64);
             } else {
@@ -246,16 +289,15 @@ mod tests {
     use super::*;
 
     fn glyph(x: Sp) -> Item {
-        Item {
-            kind: ItemKind::Glyph {
+        Item::new(
+            ItemKind::Glyph {
                 font: FontId(0),
                 glyph: GlyphId(1),
                 x,
                 y: 0,
             },
-            color: ColorIndex(0),
-            span: None,
-        }
+            ColorIndex(0),
+        )
     }
 
     #[test]

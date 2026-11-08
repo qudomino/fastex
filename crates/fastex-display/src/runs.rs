@@ -5,7 +5,7 @@
 //! selection, copying and search.
 
 use std::borrow::Cow;
-use std::hash::{Hash, Hasher};
+use std::hash::Hasher;
 use std::ops::Range;
 
 use crate::compose::compose;
@@ -128,31 +128,17 @@ pub fn item_origin(kind: &ItemKind) -> (Sp, Sp) {
     match *kind {
         ItemKind::Glyph { x, y, .. }
         | ItemKind::Rule { x, y, .. }
-        | ItemKind::Placeholder { x, y, .. } => (x, y),
+        | ItemKind::Placeholder { x, y, .. }
+        | ItemKind::Path { x, y, .. }
+        | ItemKind::Image { x, y, .. }
+        | ItemKind::Group { x, y, .. } => (x, y),
     }
 }
 
-fn run_hash(page: &Page, items: Range<usize>, (ox, oy): (Sp, Sp)) -> u64 {
+fn run_hash(page: &Page, items: Range<usize>, origin: (Sp, Sp)) -> u64 {
     let mut hasher = xxhash_rust::xxh3::Xxh3::new();
     for item in &page.items[items] {
-        page.color(item.color).hash(&mut hasher);
-        match item.kind {
-            ItemKind::Glyph { font, glyph, x, y } => {
-                (0u8, font, glyph, x - ox, y - oy).hash(&mut hasher)
-            }
-            ItemKind::Rule {
-                x,
-                y,
-                width,
-                height,
-            } => (1u8, x - ox, y - oy, width, height).hash(&mut hasher),
-            ItemKind::Placeholder {
-                x,
-                y,
-                width,
-                height,
-            } => (2u8, x - ox, y - oy, width, height).hash(&mut hasher),
-        }
+        crate::graphics::hash_item(page, item, origin, &mut hasher);
     }
     hasher.finish()
 }
@@ -392,16 +378,15 @@ mod tests {
     }
 
     fn glyph(glyph: u32, x_pt: f64, y_pt: f64) -> Item {
-        Item {
-            kind: ItemKind::Glyph {
+        Item::new(
+            ItemKind::Glyph {
                 font: FontId(0),
                 glyph: GlyphId(glyph),
                 x: (x_pt * 65536.0) as Sp,
                 y: (y_pt * 65536.0) as Sp,
             },
-            color: ColorIndex(0),
-            span: None,
-        }
+            ColorIndex(0),
+        )
     }
 
     fn page(items: Vec<Item>) -> Page {

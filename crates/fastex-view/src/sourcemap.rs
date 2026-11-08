@@ -227,9 +227,12 @@ impl SourceMap {
                         let size = fonts.font(font).map_or(10 * 65536, |f| f.size);
                         (Rect::from_edges(x, y - size * 3 / 4, x + size / 2, y + size / 4), Some(y))
                     }
-                    ItemKind::Rule { x, y, width, height } | ItemKind::Placeholder { x, y, width, height } => {
+                    ItemKind::Rule { x, y, width, height }
+                    | ItemKind::Placeholder { x, y, width, height }
+                    | ItemKind::Image { x, y, width, height, .. } => {
                         (Rect::from_edges(x, y, x + width, y + height), None)
                     }
+                    ItemKind::Path { x, y, .. } | ItemKind::Group { x, y, .. } => (Rect::from_edges(x, y, x, y), None),
                 };
                 let mark = Mark {
                     x: rect.right(),

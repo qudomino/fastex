@@ -148,6 +148,7 @@ fn run_body(page: &Page, run: &Run) -> String {
                 width,
                 height,
             } => write!(items, "2,{},{},{width},{height},{c}", x - ox, y - oy),
+            ItemKind::Path { .. } | ItemKind::Image { .. } | ItemKind::Group { .. } => Ok(()),
         };
     }
     let colors: Vec<String> = palette.into_iter().map(css).collect();

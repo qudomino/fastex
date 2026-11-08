@@ -7,3 +7,5 @@ license.workspace = true
 [dependencies]
 fastex-display.workspace = true
 tiny-skia.workspace = true
+png.workspace = true
+zune-jpeg.workspace = true

@@ -384,16 +384,15 @@ impl Run<'_> {
                     );
                     let color = self.current_color(page);
                     self.stats.placeholders += 1;
-                    page.items.push(Item {
-                        kind: ItemKind::Placeholder {
+                    page.items.push(Item::new(
+                        ItemKind::Placeholder {
                             x,
                             y: bottom - height,
                             width,
                             height,
                         },
                         color,
-                        span: None,
-                    });
+                    ));
                 }
                 None => self.warnings.push(format!("cannot parse special `{text}`")),
             }
@@ -471,11 +470,10 @@ impl Run<'_> {
                 match glyph {
                     Some((font, glyph)) => {
                         self.stats.glyphs += 1;
-                        page.items.push(Item {
-                            kind: ItemKind::Glyph { font, glyph, x, y },
+                        page.items.push(Item::new(
+                            ItemKind::Glyph { font, glyph, x, y },
                             color,
-                            span: None,
-                        });
+                        ));
                     }
                     None if outline.is_some() => {
                         if tfm.has_char(code) {
@@ -486,16 +484,15 @@ impl Run<'_> {
                         if let Some(m) = tfm.scaled_metrics(code, *size) {
                             self.stats.placeholders += 1;
                             let (h, d) = (self.to_sp(m.height), self.to_sp(m.depth));
-                            page.items.push(Item {
-                                kind: ItemKind::Placeholder {
+                            page.items.push(Item::new(
+                                ItemKind::Placeholder {
                                     x,
                                     y: y - h,
                                     width: self.to_sp(m.width),
                                     height: h + d,
                                 },
                                 color,
-                                span: None,
-                            });
+                            ));
                         }
                     }
                 }
@@ -588,16 +585,15 @@ impl Run<'_> {
         let x = self.to_sp(regs.h) + Self::origin();
         let bottom = self.to_sp(regs.v) + Self::origin();
         self.stats.rules += 1;
-        page.items.push(Item {
-            kind: ItemKind::Rule {
+        page.items.push(Item::new(
+            ItemKind::Rule {
                 x,
                 y: bottom - h,
                 width: w,
                 height: h,
             },
             color,
-            span: None,
-        });
+        ));
     }
 
     fn motion_or_draw(

@@ -2,12 +2,14 @@
 
 use std::collections::HashMap;
 use std::fmt::Write;
+use std::rc::Rc;
 
-use fastex_display::{
-    Color, FaceId, GlyphId, GlyphSource, ItemKind, Outline, Page, PathCommand, SP_PER_BP,
-    SP_PER_INCH,
+use fastex_display::graphics::{self, Affine, DrawnClip, DrawnKind, ImageFormat, ImageRef, Shape};
+use fastex_display::{Color, FaceId, GlyphId, GlyphSource, Outline, Page, PathCommand, SP_PER_BP, SP_PER_INCH};
+use tiny_skia::{
+    FillRule, LineCap, LineJoin, Mask, Paint, Path, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke, StrokeDash,
+    Transform,
 };
-use tiny_skia::{FillRule, Paint, Path, PathBuilder, Pixmap, Rect, Stroke, Transform};
 
 #[derive(Clone, Copy, Debug)]
 pub struct RasterOptions {
@@ -30,11 +32,7 @@ pub enum GlyphPlacement {
 
 impl Default for RasterOptions {
     fn default() -> Self {
-        RasterOptions {
-            dpi: 150.0,
-            snap_rules: true,
-            glyph_placement: GlyphPlacement::Exact,
-        }
+        RasterOptions { dpi: 150.0, snap_rules: true, glyph_placement: GlyphPlacement::Exact }
     }
 }
 
@@ -47,11 +45,12 @@ pub fn page_pixels(page: &Page, dpi: f64) -> (u32, u32) {
 #[derive(Default)]
 pub struct Rasterizer {
     paths: HashMap<(FaceId, GlyphId), Option<Path>>,
+    images: HashMap<(String, u32, u32, u32), Option<Rc<Pixmap>>>,
 }
 
-fn outline_path(outline: &Outline) -> Option<Path> {
+fn commands_path(commands: &[PathCommand]) -> Option<Path> {
     let mut pb = PathBuilder::new();
-    for command in &outline.commands {
+    for command in commands {
         match *command {
             PathCommand::MoveTo(x, y) => pb.move_to(x, y),
             PathCommand::LineTo(x, y) => pb.line_to(x, y),
@@ -62,17 +61,67 @@ fn outline_path(outline: &Outline) -> Option<Path> {
     pb.finish()
 }
 
+fn outline_path(outline: &Outline) -> Option<Path> {
+    commands_path(&outline.commands)
+}
+
+fn shape_path(shape: &Shape) -> Option<Path> {
+    commands_path(&shape.commands)
+}
+
 fn paint_for(color: Color) -> Paint<'static> {
     let [r, g, b] = color.to_rgb();
     let mut paint = Paint::default();
-    paint.set_color_rgba8(
-        (r * 255.0).round() as u8,
-        (g * 255.0).round() as u8,
-        (b * 255.0).round() as u8,
-        255,
-    );
+    paint.set_color_rgba8((r * 255.0).round() as u8, (g * 255.0).round() as u8, (b * 255.0).round() as u8, 255);
     paint.anti_alias = true;
     paint
+}
+
+fn skia(m: &Affine) -> Transform {
+    let [a, b, c, d, e, f] = m.0.map(|v| v as f32);
+    Transform::from_row(a, b, c, d, e, f)
+}
+
+fn mean_scale(m: &Affine) -> f64 {
+    let [a, b, c, d, _, _] = m.0;
+    (a * d - b * c).abs().sqrt().max(1e-12)
+}
+
+fn fill_rule(rule: graphics::FillRule) -> FillRule {
+    match rule {
+        graphics::FillRule::NonZero => FillRule::Winding,
+        graphics::FillRule::EvenOdd => FillRule::EvenOdd,
+    }
+}
+
+fn stroke_for(style: &graphics::StrokeStyle, m: &Affine) -> Stroke {
+    let mut stroke = Stroke {
+        width: style.width,
+        miter_limit: style.miter_limit.max(1.0),
+        line_cap: match style.cap {
+            1 => LineCap::Round,
+            2 => LineCap::Square,
+            _ => LineCap::Butt,
+        },
+        line_join: match style.join {
+            1 => LineJoin::Round,
+            2 => LineJoin::Bevel,
+            _ => LineJoin::Miter,
+        },
+        dash: None,
+    };
+    if !style.dash.is_empty() {
+        let mut pattern = style.dash.clone();
+        if pattern.len() % 2 == 1 {
+            pattern.extend_from_within(..);
+        }
+        stroke.dash = StrokeDash::new(pattern, style.dash_phase);
+    }
+    let thinnest = (1.0 / mean_scale(m)) as f32;
+    if stroke.width < thinnest {
+        stroke.width = thinnest;
+    }
+    stroke
 }
 
 impl Rasterizer {
@@ -80,12 +129,7 @@ impl Rasterizer {
         Rasterizer::default()
     }
 
-    pub fn render(
-        &mut self,
-        page: &Page,
-        glyphs: &dyn GlyphSource,
-        options: RasterOptions,
-    ) -> Pixmap {
+    pub fn render(&mut self, page: &Page, glyphs: &dyn GlyphSource, options: RasterOptions) -> Pixmap {
         let (w, h) = page_pixels(page, options.dpi);
         self.render_into(page, glyphs, options, w, h)
     }
@@ -100,71 +144,110 @@ impl Rasterizer {
     ) -> Pixmap {
         let mut pixmap = Pixmap::new(width, height).expect("page has a non-zero pixel size");
         let background = page.background.unwrap_or(Color::Gray(1.0)).to_rgb();
-        pixmap.fill(
-            tiny_skia::Color::from_rgba(background[0], background[1], background[2], 1.0).unwrap(),
-        );
-        let scale = (options.dpi / SP_PER_INCH) as f32;
-        for item in &page.items {
-            let paint = paint_for(page.color(item.color));
-            match item.kind {
-                ItemKind::Glyph { font, glyph, x, y } => {
+        pixmap.fill(tiny_skia::Color::from_rgba(background[0], background[1], background[2], 1.0).unwrap());
+        let scale = options.dpi / SP_PER_INCH;
+        let device = Affine::scale(scale, scale);
+        for drawn in page.drawn() {
+            let mask = self.clip_mask(&drawn.clips, &device, width, height);
+            if !drawn.clips.is_empty() && mask.is_none() {
+                continue;
+            }
+            let mask = mask.as_ref();
+            let paint = paint_for(drawn.color);
+            let m = device.then(&drawn.matrix);
+            let axis_aligned = m.0[1].abs() < 1e-9 && m.0[2].abs() < 1e-9;
+            let outline = |pixmap: &mut Pixmap, w: i32, h: i32| {
+                if let Some(rect) = Rect::from_xywh(0.0, 0.0, (w as f32).max(1.0), (h as f32).max(1.0)) {
+                    let stroke = Stroke { width: (0.5 / mean_scale(&m)) as f32, ..Stroke::default() };
+                    pixmap.stroke_path(&PathBuilder::from_rect(rect), &paint, &stroke, skia(&m), mask);
+                }
+            };
+            match drawn.kind {
+                DrawnKind::Glyph { font, glyph } => {
                     let Some(instance) = glyphs.font(font) else {
                         continue;
                     };
-                    let path = self.paths.entry((instance.face, glyph)).or_insert_with(|| {
-                        glyphs.outline(instance.face, glyph).and_then(outline_path)
-                    });
+                    let path = self
+                        .paths
+                        .entry((instance.face, glyph))
+                        .or_insert_with(|| glyphs.outline(instance.face, glyph).and_then(outline_path));
                     let Some(path) = path else { continue };
-                    let [a, b, c, d] = instance.matrix.map(|m| m as f32 * scale);
-                    let (mut tx, mut ty) = (x as f32 * scale, y as f32 * scale);
-                    if options.glyph_placement == GlyphPlacement::SplashCompatible {
-                        tx = (tx * 4.0).floor() / 4.0;
-                        ty = ty.floor();
+                    let [fa, fb, fc, fd] = instance.matrix;
+                    let mut t = m.then(&Affine([fa, fb, fc, fd, 0.0, 0.0]));
+                    if axis_aligned && options.glyph_placement == GlyphPlacement::SplashCompatible {
+                        t.0[4] = (t.0[4] * 4.0).floor() / 4.0;
+                        t.0[5] = t.0[5].floor();
                     }
-                    let transform = Transform::from_row(a, b, c, d, tx, ty);
-                    pixmap.fill_path(path, &paint, FillRule::Winding, transform, None);
+                    pixmap.fill_path(path, &paint, FillRule::Winding, skia(&t), mask);
                 }
-                ItemKind::Rule {
-                    x,
-                    y,
-                    width,
-                    height,
-                } => {
-                    let (mut x0, mut y0) = (x as f32 * scale, y as f32 * scale);
-                    let (mut x1, mut y1) =
-                        ((x + width) as f32 * scale, (y + height) as f32 * scale);
-                    if options.snap_rules {
-                        (x0, x1) = snap(x0, x1);
-                        (y0, y1) = snap(y0, y1);
-                    }
-                    if let Some(rect) = Rect::from_ltrb(x0, y0, x1, y1) {
-                        pixmap.fill_rect(rect, &paint, Transform::identity(), None);
+                DrawnKind::Rule { width: w, height: h } => {
+                    if axis_aligned {
+                        let (ax, ay) = m.apply(0.0, 0.0);
+                        let (bx, by) = m.apply(w as f64, h as f64);
+                        let (mut x0, mut x1) = (ax.min(bx) as f32, ax.max(bx) as f32);
+                        let (mut y0, mut y1) = (ay.min(by) as f32, ay.max(by) as f32);
+                        if options.snap_rules {
+                            (x0, x1) = snap(x0, x1);
+                            (y0, y1) = snap(y0, y1);
+                        }
+                        if let Some(rect) = Rect::from_ltrb(x0, y0, x1, y1) {
+                            pixmap.fill_rect(rect, &paint, Transform::identity(), mask);
+                        }
+                    } else if let Some(rect) = Rect::from_xywh(0.0, 0.0, w as f32, h as f32) {
+                        pixmap.fill_path(&PathBuilder::from_rect(rect), &paint, FillRule::Winding, skia(&m), mask);
                     }
                 }
-                ItemKind::Placeholder {
-                    x,
-                    y,
-                    width,
-                    height,
-                } => {
-                    let rect = Rect::from_xywh(
-                        x as f32 * scale,
-                        y as f32 * scale,
-                        (width as f32 * scale).max(1.0),
-                        (height as f32 * scale).max(1.0),
+                DrawnKind::Placeholder { width: w, height: h } => outline(&mut pixmap, w, h),
+                DrawnKind::Shape(shape) => {
+                    let Some(path) = shape_path(shape) else { continue };
+                    if let Some(rule) = shape.fill {
+                        pixmap.fill_path(&path, &paint, fill_rule(rule), skia(&m), mask);
+                    }
+                    if let Some(style) = &shape.stroke {
+                        let stroke = stroke_for(style, &m);
+                        pixmap.stroke_path(&path, &paint_for(style.color), &stroke, skia(&m), mask);
+                    }
+                }
+                DrawnKind::Image { image, width: w, height: h } => {
+                    let pixels = (
+                        (w as f64 * mean_scale(&m)).round().max(1.0) as u32,
+                        (h as f64 * mean_scale(&m)).round().max(1.0) as u32,
                     );
-                    if let Some(rect) = rect {
-                        let path = PathBuilder::from_rect(rect);
-                        let stroke = Stroke {
-                            width: 0.5,
-                            ..Stroke::default()
-                        };
-                        pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
-                    }
+                    let Some(bitmap) = self.image(image, pixels) else {
+                        outline(&mut pixmap, w, h);
+                        continue;
+                    };
+                    let place =
+                        m.then(&Affine::scale(w as f64 / bitmap.width() as f64, h as f64 / bitmap.height() as f64));
+                    let paint = PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..PixmapPaint::default() };
+                    pixmap.draw_pixmap(0, 0, bitmap.as_ref().as_ref(), &paint, skia(&place), mask);
                 }
             }
         }
         pixmap
+    }
+
+    fn clip_mask(&mut self, clips: &[DrawnClip], device: &Affine, width: u32, height: u32) -> Option<Mask> {
+        let mut mask: Option<Mask> = None;
+        for clip in clips {
+            let path = shape_path(clip.shape)?;
+            let t = skia(&device.then(&clip.matrix));
+            match &mut mask {
+                None => {
+                    let mut m = Mask::new(width, height)?;
+                    m.fill_path(&path, fill_rule(clip.rule), true, t);
+                    mask = Some(m);
+                }
+                Some(m) => m.intersect_path(&path, fill_rule(clip.rule), true, t),
+            }
+        }
+        mask
+    }
+
+    fn image(&mut self, image: &ImageRef, (width, height): (u32, u32)) -> Option<Rc<Pixmap>> {
+        let size = if image.format == ImageFormat::Pdf { (width, height) } else { (0, 0) };
+        let key = (image.path.clone(), image.page, size.0, size.1);
+        self.images.entry(key).or_insert_with(|| decode_image(image, width, height).map(Rc::new)).clone()
     }
 }
 
@@ -174,6 +257,78 @@ fn snap(a: f32, b: f32) -> (f32, f32) {
     (lo, hi)
 }
 
+fn decode_image(image: &ImageRef, width: u32, height: u32) -> Option<Pixmap> {
+    match image.format {
+        ImageFormat::Png => decode_png(&std::fs::read(&image.path).ok()?),
+        ImageFormat::Jpeg => decode_jpeg(&std::fs::read(&image.path).ok()?),
+        ImageFormat::Pdf => rasterise_pdf(image, width, height),
+        ImageFormat::Jbig2 => None,
+    }
+}
+
+fn pixmap_from_rgba(width: u32, height: u32, rgba: &[u8]) -> Option<Pixmap> {
+    let mut pixmap = Pixmap::new(width, height)?;
+    for (dst, src) in pixmap.pixels_mut().iter_mut().zip(rgba.chunks_exact(4)) {
+        *dst = tiny_skia::ColorU8::from_rgba(src[0], src[1], src[2], src[3]).premultiply();
+    }
+    Some(pixmap)
+}
+
+/// Decodes a PNG of any colour type into premultiplied RGBA.
+pub fn decode_png(data: &[u8]) -> Option<Pixmap> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(data));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().ok()?;
+    let mut buf = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let (w, h) = (info.width, info.height);
+    let n = (w * h) as usize;
+    let rgba: Vec<u8> = match info.color_type {
+        png::ColorType::Rgba => buf[..n * 4].to_vec(),
+        png::ColorType::Rgb => buf.chunks_exact(3).take(n).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+        png::ColorType::GrayscaleAlpha => buf.chunks_exact(2).take(n).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
+        png::ColorType::Grayscale => buf.iter().take(n).flat_map(|&g| [g, g, g, 255]).collect(),
+        png::ColorType::Indexed => return None,
+    };
+    pixmap_from_rgba(w, h, &rgba)
+}
+
+/// Decodes a JPEG into RGBA.
+pub fn decode_jpeg(data: &[u8]) -> Option<Pixmap> {
+    use zune_jpeg::zune_core::colorspace::ColorSpace;
+    use zune_jpeg::zune_core::options::DecoderOptions;
+    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
+    let mut decoder = zune_jpeg::JpegDecoder::new_with_options(std::io::Cursor::new(data), options);
+    let pixels = decoder.decode().ok()?;
+    let (w, h) = decoder.dimensions()?;
+    pixmap_from_rgba(w as u32, h as u32, &pixels)
+}
+
+/// PDF pages are rasterised by poppler's `pdftoppm` when it is installed.
+fn rasterise_pdf(image: &ImageRef, width: u32, height: u32) -> Option<Pixmap> {
+    let dir = std::env::temp_dir().join(format!("fastex-pdf-images-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).ok()?;
+    let stem = dir.join(format!("{}-{}x{}", image.page, width, height));
+    let page = image.page.to_string();
+    let status = std::process::Command::new("pdftoppm")
+        .args(["-png", "-singlefile", "-f", &page, "-l", &page])
+        .args(["-scale-to-x", &width.to_string(), "-scale-to-y", &height.to_string()])
+        .arg(&image.path)
+        .arg(&stem)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .ok()?;
+    if !status.success() {
+        return None;
+    }
+    let file = stem.with_extension("png");
+    let data = std::fs::read(&file).ok()?;
+    let _ = std::fs::remove_file(&file);
+    decode_png(&data)
+}
+
 /// Luminance in 0..=255 with the weights poppler uses for `pdftoppm -gray`.
 pub fn to_gray(pixmap: &Pixmap) -> Vec<u8> {
     pixmap
@@ -181,9 +336,7 @@ pub fn to_gray(pixmap: &Pixmap) -> Vec<u8> {
         .iter()
         .map(|p| {
             let c = p.demultiply();
-            (0.3 * c.red() as f32 + 0.59 * c.green() as f32 + 0.11 * c.blue() as f32)
-                .round()
-                .clamp(0.0, 255.0) as u8
+            (0.3 * c.red() as f32 + 0.59 * c.green() as f32 + 0.11 * c.blue() as f32).round().clamp(0.0, 255.0) as u8
         })
         .collect()
 }
@@ -193,75 +346,147 @@ fn css(color: Color) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }
 
-/// Standalone SVG of a page, in big points, with each glyph outline defined once.
+fn svg_matrix(m: &Affine) -> String {
+    let [a, b, c, d, e, f] = m.0;
+    format!("matrix({a:.6} {b:.6} {c:.6} {d:.6} {e:.4} {f:.4})")
+}
+
+/// SVG attributes painting `shape` with `fill` as its fill colour.
+pub fn shape_attributes(shape: &Shape, fill: Color) -> String {
+    let mut attrs = match shape.fill {
+        None => r#" fill="none""#.to_string(),
+        Some(graphics::FillRule::NonZero) => format!(r#" fill="{}""#, css(fill)),
+        Some(graphics::FillRule::EvenOdd) => format!(r#" fill="{}" fill-rule="evenodd""#, css(fill)),
+    };
+    if let Some(s) = &shape.stroke {
+        let _ = write!(
+            attrs,
+            r#" stroke="{}" stroke-width="{}" stroke-linecap="{}" stroke-linejoin="{}" stroke-miterlimit="{}""#,
+            css(s.color),
+            s.width,
+            ["butt", "round", "square"][s.cap as usize % 3],
+            ["miter", "round", "bevel"][s.join as usize % 3],
+            s.miter_limit.max(1.0)
+        );
+        if !s.dash.is_empty() {
+            let dash: Vec<String> = s.dash.iter().map(|v| v.to_string()).collect();
+            let _ = write!(attrs, r#" stroke-dasharray="{}" stroke-dashoffset="{}""#, dash.join(" "), s.dash_phase);
+        }
+    }
+    attrs
+}
+
+/// Standalone SVG of a page, in big points, with each glyph outline and clip defined once.
 pub fn render_svg(page: &Page, glyphs: &dyn GlyphSource) -> String {
-    let bp = |sp: i32| sp as f64 / SP_PER_BP;
+    let to_bp = Affine::scale(1.0 / SP_PER_BP, 1.0 / SP_PER_BP);
     let mut defs = String::new();
     let mut body = String::new();
     let mut defined = std::collections::HashSet::new();
+    let mut clip_ids: HashMap<String, String> = HashMap::new();
     if let Some(bg) = page.background {
-        let _ = writeln!(
-            body,
-            r#"<rect width="100%" height="100%" fill="{}"/>"#,
-            css(bg)
-        );
+        let _ = writeln!(body, r#"<rect width="100%" height="100%" fill="{}"/>"#, css(bg));
     }
-    for item in &page.items {
-        let fill = css(page.color(item.color));
-        match item.kind {
-            ItemKind::Glyph { font, glyph, x, y } => {
-                let Some(instance) = glyphs.font(font) else {
-                    continue;
-                };
-                let Some(outline) = glyphs.outline(instance.face, glyph) else {
-                    continue;
-                };
+    for drawn in page.drawn() {
+        let mut parent: Option<String> = None;
+        for clip in &drawn.clips {
+            let geometry = format!(
+                r#"<path d="{}" transform="{}"{}/>"#,
+                clip.shape.to_svg_path(),
+                svg_matrix(&to_bp.then(&clip.matrix)),
+                if clip.rule == graphics::FillRule::EvenOdd { r#" clip-rule="evenodd""# } else { "" }
+            );
+            let key = format!("{geometry}|{parent:?}");
+            let next = clip_ids.len();
+            let id = clip_ids
+                .entry(key)
+                .or_insert_with(|| {
+                    let id = format!("c{next}");
+                    let inherit = parent.as_ref().map_or(String::new(), |p| format!(r#" clip-path="url(#{p})""#));
+                    let _ = writeln!(
+                        defs,
+                        r#"<clipPath id="{id}" clipPathUnits="userSpaceOnUse"{inherit}>{geometry}</clipPath>"#
+                    );
+                    id
+                })
+                .clone();
+            parent = Some(id);
+        }
+        let fill = css(drawn.color);
+        let m = to_bp.then(&drawn.matrix);
+        let element = match drawn.kind {
+            DrawnKind::Glyph { font, glyph } => {
+                let Some(instance) = glyphs.font(font) else { continue };
+                let Some(outline) = glyphs.outline(instance.face, glyph) else { continue };
                 let id = format!("g{}-{}", instance.face.0, glyph.0);
                 if defined.insert(id.clone()) {
                     let _ = writeln!(defs, r#"<path id="{id}" d="{}"/>"#, outline.to_svg_path());
                 }
-                let [a, b, c, d] = instance.matrix.map(|m| m / SP_PER_BP);
-                let _ = writeln!(
-                    body,
-                    r##"<use href="#{id}" fill="{fill}" transform="matrix({a:.6} {b:.6} {c:.6} {d:.6} {:.4} {:.4})"/>"##,
-                    bp(x),
-                    bp(y)
-                );
+                let [fa, fb, fc, fd] = instance.matrix;
+                let t = m.then(&Affine([fa, fb, fc, fd, 0.0, 0.0]));
+                format!(r##"<use href="#{id}" fill="{fill}" transform="{}"/>"##, svg_matrix(&t))
             }
-            ItemKind::Rule {
-                x,
-                y,
-                width,
-                height,
-            } => {
-                let _ = writeln!(
-                    body,
-                    r#"<rect x="{:.4}" y="{:.4}" width="{:.4}" height="{:.4}" fill="{fill}"/>"#,
-                    bp(x),
-                    bp(y),
-                    bp(width),
-                    bp(height)
-                );
+            DrawnKind::Rule { width, height } => {
+                format!(r#"<rect width="{width}" height="{height}" fill="{fill}" transform="{}"/>"#, svg_matrix(&m))
             }
-            ItemKind::Placeholder {
-                x,
-                y,
-                width,
-                height,
-            } => {
-                let _ = writeln!(
-                    body,
-                    r#"<rect x="{:.4}" y="{:.4}" width="{:.4}" height="{:.4}" fill="none" stroke="{fill}" stroke-width="0.2"/>"#,
-                    bp(x),
-                    bp(y),
-                    bp(width),
-                    bp(height)
-                );
+            DrawnKind::Placeholder { width, height } => format!(
+                r#"<rect width="{width}" height="{height}" fill="none" stroke="{fill}" stroke-width="{:.0}" transform="{}"/>"#,
+                0.2 * SP_PER_BP,
+                svg_matrix(&m)
+            ),
+            DrawnKind::Shape(shape) => format!(
+                r#"<path d="{}"{} transform="{}"/>"#,
+                shape.to_svg_path(),
+                shape_attributes(shape, drawn.color),
+                svg_matrix(&m)
+            ),
+            DrawnKind::Image { image, width, height } => format!(
+                r#"<image href="file://{}" width="{width}" height="{height}" preserveAspectRatio="none" transform="{}"/>"#,
+                image.path,
+                svg_matrix(&m)
+            ),
+        };
+        match parent {
+            None => {
+                let _ = writeln!(body, "{element}");
+            }
+            Some(id) => {
+                let _ = writeln!(body, r#"<g clip-path="url(#{id})">{element}</g>"#);
             }
         }
     }
-    let (w, h) = (bp(page.width), bp(page.height));
+    let (w, h) = (page.width as f64 / SP_PER_BP, page.height as f64 / SP_PER_BP);
     format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w:.3}pt\" height=\"{h:.3}pt\" viewBox=\"0 0 {w:.3} {h:.3}\">\n<rect width=\"100%\" height=\"100%\" fill=\"#fff\"/>\n<defs>\n{defs}</defs>\n{body}</svg>\n"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastex_display::graphics::{Canvas, user_to_device};
+    use fastex_display::{FontId, FontInstance};
+
+    struct NoGlyphs;
+
+    impl GlyphSource for NoGlyphs {
+        fn font(&self, _: FontId) -> Option<FontInstance> {
+            None
+        }
+        fn outline(&self, _: FaceId, _: GlyphId) -> Option<&Outline> {
+            None
+        }
+    }
+
+    #[test]
+    fn filled_shapes_and_clips_rasterise() {
+        let mut page = Page::new((72.0 * SP_PER_BP) as i32, (72.0 * SP_PER_BP) as i32);
+        let mut canvas = Canvas::new(page.height, user_to_device());
+        canvas.run(&mut page, b"0 0 36 72 re W n 1 0 0 rg 0 0 72 72 re f");
+        let pixmap =
+            Rasterizer::new().render(&page, &NoGlyphs, RasterOptions { dpi: 72.0, ..RasterOptions::default() });
+        let at = |x: u32, y: u32| pixmap.pixel(x, y).unwrap().demultiply();
+        assert_eq!((at(10, 10).red(), at(10, 10).green()), (255, 0), "inside the clip is red");
+        assert_eq!(at(60, 10).green(), 255, "outside the clip stays white");
+        assert!(render_svg(&page, &NoGlyphs).contains("clipPath"));
+    }
 }

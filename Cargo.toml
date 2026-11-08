@@ -31,6 +31,9 @@ lsp-server = "0.10"
 lsp-types = "0.95"
 crossbeam-channel = "0.5"
 libc = "0.2"
+png = "0.17"
+zune-jpeg = "0.5"
+flate2 = "1"
 
 [profile.release]
 debug = "line-tables-only"
