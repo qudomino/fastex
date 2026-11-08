@@ -454,13 +454,26 @@ fn default_int_par(code: u32) -> i32 {
         MAX_DEAD_CYCLES_CODE => 25,
         ESCAPE_CHAR_CODE => b'\\' as i32,
         END_LINE_CHAR_CODE => 13,
+        PDF_COMPRESS_LEVEL_CODE => 9,
+        PDF_DECIMAL_DIGITS_CODE => 3,
+        PDF_IMAGE_RESOLUTION_CODE => 72,
+        PDF_MAJOR_VERSION_CODE => 1,
+        PDF_MINOR_VERSION_CODE => 4,
+        PDF_GAMMA_CODE => 1000,
+        PDF_IMAGE_GAMMA_CODE => 2200,
+        PDF_IMAGE_HICOLOR_CODE => 1,
         _ => 0,
     }
 }
 
+const ONE_BP: i32 = 65782;
+const ONE_HUNDRED_INCH: i32 = 473628672;
+
 fn default_dimen_par(code: u32) -> i32 {
     use crate::codes::*;
     match code {
+        PDF_H_ORIGIN_CODE | PDF_V_ORIGIN_CODE => (ONE_HUNDRED_INCH + 50) / 100,
+        PDF_PX_DIMEN_CODE => ONE_BP,
         PDF_FIRST_LINE_HEIGHT_CODE | PDF_LAST_LINE_DEPTH_CODE | PDF_EACH_LINE_HEIGHT_CODE | PDF_EACH_LINE_DEPTH_CODE
         | PDF_IGNORED_DIMEN_CODE => IGNORE_DEPTH,
         _ => 0,
