@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import {
@@ -7,20 +8,61 @@ import {
   TransportKind,
 } from "vscode-languageclient/node";
 
+const VIEW_TYPE = "fastex.preview";
+const LOG_SCHEME = "fastex-log";
+
 let client: LanguageClient | undefined;
+let serverReady: Promise<void> = Promise.resolve();
 let panel: vscode.WebviewPanel | undefined;
+let previewUrl: string | undefined;
+let lastEditorColumn: vscode.ViewColumn | undefined;
+
+const logChanged = new vscode.EventEmitter<vscode.Uri>();
+const logUri = vscode.Uri.from({ scheme: LOG_SCHEME, path: "/fastex build.log" });
+
+interface ClientBundle {
+  styles: string[];
+  scripts: string[];
+}
+
+type WebviewMessage = { type: "openLog" } | { type: "copy"; text: string };
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   context.subscriptions.push(
     vscode.commands.registerCommand("fastex.openPreview", openPreview),
     vscode.commands.registerCommand("fastex.restartServer", restartServer),
+    vscode.window.registerWebviewPanelSerializer(VIEW_TYPE, {
+      async deserializeWebviewPanel(restored: vscode.WebviewPanel) {
+        adopt(restored);
+        await serverReady;
+        await showPreviewIn(restored);
+      },
+    }),
+    vscode.workspace.registerTextDocumentContentProvider(LOG_SCHEME, {
+      onDidChange: logChanged.event,
+      provideTextDocumentContent: fetchLog,
+    }),
+    vscode.workspace.onDidChangeConfiguration(event => {
+      if (event.affectsConfiguration("fastex.debug")) {
+        void panel?.webview.postMessage({ type: "config", debug: debugMode() });
+      }
+    }),
+    vscode.window.onDidChangeActiveTextEditor(editor => {
+      if (editor && editor.viewColumn !== undefined) lastEditorColumn = editor.viewColumn;
+    }),
   );
-  await startServer();
+  lastEditorColumn = vscode.window.activeTextEditor?.viewColumn;
+  serverReady = startServer();
+  await serverReady;
 }
 
 export async function deactivate(): Promise<void> {
   await client?.stop();
   client = undefined;
+}
+
+function debugMode(): boolean {
+  return vscode.workspace.getConfiguration("fastex").get<boolean>("debug", false);
 }
 
 function mainDocument(configured: string): string | undefined {
@@ -55,6 +97,7 @@ async function startServer(): Promise<void> {
     outputChannelName: "fastex",
   };
   client = new LanguageClient("fastex", "fastex Preview", serverOptions, clientOptions);
+  previewUrl = undefined;
   try {
     await client.start();
   } catch (error) {
@@ -68,7 +111,8 @@ async function startServer(): Promise<void> {
 async function restartServer(): Promise<void> {
   await client?.stop();
   client = undefined;
-  await startServer();
+  serverReady = startServer();
+  await serverReady;
   if (panel) await showPreviewIn(panel);
 }
 
@@ -77,40 +121,120 @@ async function openPreview(): Promise<void> {
     panel.reveal(vscode.ViewColumn.Beside, true);
     return;
   }
-  panel = vscode.window.createWebviewPanel(
-    "fastex.preview",
+  const created = vscode.window.createWebviewPanel(
+    VIEW_TYPE,
     "fastex Preview",
     { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
-    { enableScripts: true, retainContextWhenHidden: true },
+    { enableScripts: true, retainContextWhenHidden: true, enableFindWidget: true, localResourceRoots: [] },
   );
-  panel.onDidDispose(() => (panel = undefined));
-  await showPreviewIn(panel);
+  adopt(created);
+  await serverReady;
+  await showPreviewIn(created);
+}
+
+function adopt(target: vscode.WebviewPanel): void {
+  panel = target;
+  target.webview.options = { enableScripts: true, localResourceRoots: [] };
+  target.onDidDispose(() => {
+    if (panel === target) panel = undefined;
+  });
+  target.webview.onDidReceiveMessage((message: WebviewMessage) => handleMessage(message));
+}
+
+async function serverUrl(): Promise<string | undefined> {
+  if (!client) return undefined;
+  if (!previewUrl) {
+    const { url } = await client.sendRequest<{ url: string }>("fastex/preview");
+    previewUrl = url;
+  }
+  return previewUrl;
 }
 
 async function showPreviewIn(target: vscode.WebviewPanel): Promise<void> {
-  if (!client) {
-    target.webview.html = page("<p>The fastex server is not running.</p>", "");
+  const url = await serverUrl().catch(() => undefined);
+  if (!url) {
+    target.webview.html = notice("The fastex server is not running. Run “fastex: Restart Server” once it is installed.");
     return;
   }
-  const { url } = await client.sendRequest<{ url: string }>("fastex/preview");
+  let bundle: ClientBundle;
+  try {
+    const response = await fetch(new URL("client.json", url));
+    if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+    bundle = (await response.json()) as ClientBundle;
+  } catch (error) {
+    target.webview.html = notice(`The preview server at ${url} did not send its client: ${error}`);
+    return;
+  }
   const external = await vscode.env.asExternalUri(vscode.Uri.parse(url));
-  const origin = `${external.scheme}://${external.authority}`;
-  target.webview.html = page(`<iframe src="${external.toString(true)}"></iframe>`, origin);
+  const base = external.toString(true).replace(/\/?$/, "/");
+  const socket = new URL("ws", base);
+  socket.protocol = socket.protocol === "https:" ? "wss:" : "ws:";
+  target.webview.html = previewHtml(bundle, {
+    vscode: true,
+    socket: socket.toString(),
+    base,
+    debug: debugMode(),
+  });
 }
 
-function page(body: string, frameOrigin: string): string {
-  const frames = frameOrigin === "" ? "'none'" : frameOrigin;
+function previewHtml(bundle: ClientBundle, config: Record<string, unknown>): string {
+  const nonce = randomBytes(18).toString("base64");
+  const socket = new URL(String(config.socket));
+  const connect = `${socket.protocol}//${socket.host}`;
+  const inline = (source: string) => source.replace(/<\/(script|style)/gi, "<\\/$1");
+  const styles = bundle.styles.map(css => `<style nonce="${nonce}">${inline(css)}</style>`).join("\n");
+  const scripts = bundle.scripts.map(js => `<script nonce="${nonce}">${inline(js)}</script>`).join("\n");
+  return `<!doctype html>
+<html lang="en" class="vscode">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; style-src-attr 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src ${connect}; img-src data:;">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+${styles}
+</head>
+<body>
+<script nonce="${nonce}">window.fastexConfig = ${inline(JSON.stringify(config))};</script>
+${scripts}
+</body>
+</html>`;
+}
+
+function notice(text: string): string {
+  const escaped = text.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c] ?? c);
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src ${frames}; style-src 'unsafe-inline';">
-<style>
-  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; }
-  iframe { border: 0; width: 100%; height: 100%; display: block; }
-  p { padding: 1em; }
-</style>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';">
+<style>body { padding: 1em; color: var(--vscode-descriptionForeground); font-family: var(--vscode-font-family); }</style>
 </head>
-<body>${body}</body>
+<body><p>${escaped}</p></body>
 </html>`;
+}
+
+async function handleMessage(message: WebviewMessage): Promise<void> {
+  switch (message.type) {
+    case "copy":
+      await vscode.env.clipboard.writeText(message.text);
+      break;
+    case "openLog":
+      logChanged.fire(logUri);
+      await vscode.window.showTextDocument(logUri, { preview: true, viewColumn: editorColumn() });
+      break;
+  }
+}
+
+async function fetchLog(): Promise<string> {
+  const url = await serverUrl().catch(() => undefined);
+  if (!url) return "The fastex server is not running.";
+  try {
+    const response = await fetch(new URL("log", url));
+    return await response.text();
+  } catch (error) {
+    return `Could not fetch the build log from ${url}: ${error}`;
+  }
+}
+
+function editorColumn(): vscode.ViewColumn {
+  return lastEditorColumn ?? vscode.ViewColumn.One;
 }

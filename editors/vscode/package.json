@@ -14,7 +14,8 @@
   ],
   "activationEvents": [
     "onLanguage:latex",
-    "onLanguage:tex"
+    "onLanguage:tex",
+    "onWebviewPanel:fastex.preview"
   ],
   "main": "./out/extension.js",
   "contributes": {
@@ -78,6 +79,11 @@
           "type": "number",
           "default": 0,
           "description": "Port for the preview server; 0 picks a free one."
+        },
+        "fastex.debug": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show build details in the preview: build number, engine and timings, and the full error list."
         }
       }
     }
