@@ -237,6 +237,7 @@ impl<T> Cell<T> {
 const PAGE: usize = 256;
 const PAGES: usize = 0x110000 / PAGE;
 
+#[derive(Clone)]
 pub struct CharTable<T> {
     pages: Vec<Option<Box<[Cell<T>]>>>,
     default: fn(u32) -> T,
@@ -323,6 +324,7 @@ pub const SHOW_STREAM_CODE: u32 = INT_PARS + 2;
 pub const SYNCTEX_CODE: u32 = INT_PARS + 3;
 pub const ALL_INT_PARS: u32 = INT_PARS + 4;
 
+#[derive(Clone)]
 pub struct Eqtb {
     pub meanings: Vec<Cell<Meaning>>,
     pub int_pars: Vec<Cell<i32>>,
@@ -348,6 +350,7 @@ pub struct Eqtb {
     pub fonts: Vec<FontCells>,
 }
 
+#[derive(Clone)]
 pub struct FontCells {
     pub params: Vec<Cell<i32>>,
     pub param_count: Cell<i32>,
@@ -704,6 +707,7 @@ impl Loc {
     }
 }
 
+#[derive(Clone)]
 pub struct JournalEntry {
     pub loc: Loc,
     pub old: Value,
@@ -726,6 +730,7 @@ impl Checkpoint {
     }
 }
 
+#[derive(Clone)]
 pub struct State {
     pub eqtb: Eqtb,
     journal: Vec<JournalEntry>,

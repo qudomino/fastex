@@ -10,6 +10,7 @@ pub mod engine;
 pub mod expand;
 pub mod files;
 pub mod font;
+pub mod format;
 pub mod group;
 pub mod hash;
 pub mod hmode;

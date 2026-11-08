@@ -46,6 +46,7 @@ const FROZEN: &[(Frozen, &str)] = &[
     (Frozen::Undefined, "undefined"),
 ];
 
+#[derive(Clone)]
 pub struct Interner {
     names: Vec<CsName>,
     name_hashes: Vec<u64>,

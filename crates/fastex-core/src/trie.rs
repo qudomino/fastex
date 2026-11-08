@@ -99,6 +99,7 @@ pub struct PackedTrie {
     pub op_count: usize,
 }
 
+#[derive(Clone)]
 pub struct Hyphenation {
     trie_c: JVec<u8>,
     trie_o: JVec<u16>,
