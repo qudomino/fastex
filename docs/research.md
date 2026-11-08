@@ -188,3 +188,83 @@ Read from shallow clones at these commits, all November 2026. Nothing was built 
 - **Cross-references** become tracked dependencies on in-memory label values, instead of a fixed point reached by rerunning over the `.aux` file.
 - **Two tiers of update** (Lode, retex's spliced PDF): an approximate update on each keystroke (re-break the edited paragraph in place), then an exact background recompute.
 - **The main risk** is the cost of hashable or persistent state on the hot path, which runs about 3 M expansions/s in pdfTeX. Milestone 3 measured it: 1.1% on realistic workloads (`m3-benchmark-gate.md`).
+
+## Implications for M5–M9
+
+In priority order. Each item says what to change, where, what it should buy and what can go wrong. The numbers for our own convergence are from `core-design.md`, "Convergence after an edit".
+
+### 1. Line numbers as anchored data, read lazily (M5)
+
+- **Change.** Keep `line`, and the line fields of the input stack, condition stack (`if_line`), save stack and nest (`mode_line`), relative to edit anchors, as read positions already are (suffix identity counts bytes from the end; count lines the same way). Resolve an absolute number only when something reads it:
+  - `\inputlineno`, and every line number printed (error context `l.123`, "in paragraph at lines 12--15", group and conditional warnings), goes in a per-segment line journal. A journalled read in the old run after the convergence point, whose value the edit moved, stops reuse there (FlashTeX's rule).
+  - `mode_line` and `pack_begin_line` are read only by warnings; store the anchor, not the number (PhiTeX found that reading it at every paragraph start re-ran every later paragraph).
+  - A number that `\the\inputlineno` puts into a token list (LaTeX's `\begin` does `\edef\@currenvline{\on@line}`, `latex.ltx` line 13731) marks the list; the read happens when the list is expanded, shown or compared, not when it is built.
+- **Benefit.** On our generated document, adding a line would converge after 8 paragraph ends (10 with footnotes) instead of never, and adding a paragraph after 17 (5). FlashTeX's newline and split edits went from never converging to 19 of 19.
+- **Risk.** Soundness: a missed line-number reader gives wrong output. Each rule needs a test that fails without it, and the random-edit identity check must include line-adding edits. Printed numbers also move the printer's column; check whether a later wrap can differ before excluding them.
+
+### 2. One read-set recorder, used for cut-off now and memoisation next (M5, M6)
+
+- **Change.** Record, per segment, the locations read before being written, with their values (an upward-exposed read set). Use it in M5 for liveness at checkpoints, and keep the same record as the M6 memo trace. Record reads in execution order: a trace is valid only if its reads, checked in that order, still see the same values (rustc's rule; comemo's `CallTree` is the data structure).
+- **Benefit.** Turns INCTEX's "check dependencies instead of comparing states" into the single mechanism of M5 and M6, rather than two.
+- **Risk.** Recording reads costs time on the hot path; M3 measured only writes. Measure read recording before committing to per-location granularity. PhiTeX shows the opposite risk too: whole-table fields (all catcodes as one field) refute almost everything, so the granularity must be per location, with loads from a snapshot not counted as reads.
+
+### 3. Memo keys: content first, with reads deciding validity (M6)
+
+- **Change.**
+  - Key a paragraph or environment by the content hash of its input tokens, and file under that key a list of traces (reads with value hashes, write delta, outputs). Never key by position or ordinal: Typst rejects ordinal IDs because an edit shifts every later one. A content key is safe here because a paragraph's output does not point at its neighbours; Nominal Adapton's failure case for structural keys is outputs that do.
+  - On a hit, **apply the stored write delta to the current state** rather than restoring the old checkpoint state, so a paragraph after an inserted section is reused even though `\c@section` differs, provided it did not read it.
+  - Keep several traces per key (BSalC): typing a character and deleting it is the commonest flip-flop.
+  - Use a disambiguated identity (salsa: content hash plus occurrence counter; Typst: span plus per-layer counter) only where outputs need identity across edits: display-list diffs and source sync.
+- **Benefit.** "Add a paragraph" and "add a section" become cost proportional to the paragraphs that read what changed plus re-running the page builder, which is the target-table row "only the paragraphs that read the counter". Moved and duplicated text hits too.
+- **Risk.** Correctness depends only on the reads being complete, never on the key, so the key choice is a hit-rate question. The write delta must hold values, not operations, except as in item 4.
+
+### 4. Counters as dependencies, with relative writes (M6)
+
+- **Change.** Record `\advance` (and `\stepcounter`) on an integer register that the segment does not otherwise read as a relative write (+c) in its trace, as PhiTeX's relations do, so a memo hit replays +1 on whatever value reaches it. Readers of the value are recorded as usual and re-run.
+- **Benefit.** Segments that step a counter without reading it stay valid when an earlier insertion shifts the counter. The idea is value prediction (Lipasti) applied to counters: the delta is stable when the value is not. How much this buys in LaTeX is unclear, because most steps are followed by a read (`\refstepcounter` expands `\the<counter>` into `\@currentlabel`); measure the share of memo misses caused by counters before building it.
+- **Risk.** A new trace entry kind; modest. Do not adopt PhiTeX's symbolic page numbers unless a profile shows `\c@page` reads into macros (cleveref, tcolorbox) dominate misses: TeX already defers `\write` expansion to shipout, and symbols change expansion semantics.
+
+### 5. Cancellation and demand-driven scheduling (M5)
+
+- **Change.**
+  - Check a cancellation flag at the top of the command loop, the point where checkpoints are valid (salsa cancels at query boundaries by unwinding).
+  - On a new edit, keep every checkpoint the cancelled run took before the new edit's position; restart from the latest of them, not from the original restart point.
+  - Treat the visible pages and pending LSP queries as demands (Adapton): compute to the viewport first, then continue towards convergence at lower priority, cancellable.
+  - Tag every result with the source revision it was computed from and drop stale ones (rtex's four counters).
+- **Benefit.** Typing at 50–100 ms between keys does not queue work. FlashTeX reports that on a 592-page book keys 60 ms apart queue up, to 969 ms p50 [C].
+- **Risk.** Low; the `interrupt` flag exists. FlashTeX also found that an idle Apple Silicon core runs the next keystroke at about a third of its clock, and spins for 2 s after each edit [C]; measure before copying that.
+
+### 6. Durability, stable hashes and garbage collection for the cache (M7)
+
+- **Change.**
+  - **Durability.** Classify inputs: TeX Live's tree durable, project files normal, open buffers volatile. Keep one revision counter per class; a cached format or memo entry whose reads touch only durable files is revalidated by one counter comparison, not by re-hashing its files. A durable revision bump comes from the TeX Live database or a file watcher.
+  - **Key.** Key the cross-run cache by the segment's input content plus its read trace, not by the full state hash at the checkpoint. A full-state key is the deep-trace failure in BSalC terms: any unrelated difference (a different document's preamble) misses. Use the state hash only as a fast path.
+  - **Stable hashes.** Control-sequence ids come from a per-daemon interner, and `core-design.md` notes that hashes therefore compare only within one daemon. A cache on disk or shared between documents needs hashes of names, or a persisted interner.
+  - **Format key.** Key the automatic format by its read set, including the date and job name that the preamble reads, as FlashTeX keys S₀.
+  - **Memory.** In memory, decimate checkpoints by a byte budget, dense near the cursor and viewport and log-spaced elsewhere (FlashTeX measured fixed schemes at 0.68–3.69 GiB over 1,000 checkpoints). Age memo entries per edit generation and evict by age (comemo), keeping dependency metadata when values are evicted (salsa). On disk, collect by size target and age, never the active document's entries (texres: 512 MiB, 30 days).
+- **Benefit.** M7's "cold start ≈ 0" and "same packages skip the preamble" become possible across daemons and documents.
+- **Risk.** Name hashing costs time where ids are hashed today; do it when writing the cache, not on the hot path.
+
+### 7. Re-scope speculative parallelism (M8)
+
+- **Change.** Make speculative segments a gated experiment, not a milestone deliverable. The gate: on the corpus, measure from M6 traces the fraction of segments after an edit whose read sets meet the changed locations; speculate only if it is low and the remaining work is long. Validate with read sets and values (BOP's value-based checking), never with whole-state hashes. Keep the safe parallelism: display-list and PDF encoding, compression and font subsetting off the engine thread (FlashTeX's upper bound for shipout pipelining is 14–20% of cycles [C]).
+- **Benefit.** Avoids a large investment that two independent projects found unprofitable: FlashTeX dropped it, and PhiTeX's cold builds do not get faster with threads and waste most of their runs.
+- **Risk.** The preamble-edit target ("≤ one cold compile divided by the number of cores") depends on M8. For edits that change widely read state (`\parindent`, a font size) no prior system beats a serial re-run, and for edits that change rarely read state memoisation already wins without threads. The target should be restated.
+
+### 8. Single-pass speed: layout before cleverness (M9)
+
+- **Change.** Order M9 as: profile; PGO and code layout; the hot-path list in `m3-benchmark-gate.md`; guarded native accelerators; a tracing JIT last, if at all.
+- **Benefit.** texres's PGO build cut cycles on a TikZ document from 39.7 G to 21.0 G, mostly by cutting instruction-cache misses (3.8 G to 1.0 G) [C]; FlashTeX's profile found a per-character font-state rebuild worth 20%. Both are larger than any reported micro-optimisation.
+- **Risk.** PGO results vary by platform (FlashTeX: 8–13% on macOS, 0% on Linux). Our accelerator guard (mark the dependency closure's meaning cells, clear a flag on write, re-verify exactly) is PyPy's version-tag scheme and FlashTeX's intrinsics guard; keep it. FlashTeX's generic macro replay, the nearest thing to a TeX tracing JIT, failed its gate, so the JIT should stay research.
+
+### 9. Edit triage and lookahead (M5)
+
+- **Change.** Record at each checkpoint the furthest input consumed, as tree-sitter records lookahead per node: TeX reads whole lines into its buffer and `\futurelet` and space skipping look ahead, so the restart checkpoint must precede the first line the edit touches, not the first byte. `core-design.md` already restores at line ends; make the triage use the same rule when choosing the checkpoint.
+- **Benefit.** Triage never picks a checkpoint that `restore` would refuse with `RestoreError::Anchor`.
+- **Risk.** None beyond testing.
+
+### What this changes in the current design
+
+- **M8 as planned** contradicts the evidence from FlashTeX and PhiTeX (item 7).
+- **M7's key** (state hash plus read hashes) is over-specific, and hashes based on interner ids cannot be shared across daemons (item 6).
+- **The convergence comparison**: the plan to compare state hashes with liveness is right, but liveness alone does not fix line numbers, which are live in TeX; they need the anchored representation (item 1).
