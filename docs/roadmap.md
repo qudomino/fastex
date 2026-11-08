@@ -15,7 +15,7 @@ All targets are for a 300-page LaTeX book on an Apple M1.
 | A word that leaves the paragraph's line count unchanged | ≤ 5 ms | ≤ 20 ms |
 | A word that adds or removes a line, so later page breaks shift | visible page ≤ 10 ms; the chapter settles in ≤ 100 ms | ≤ 30 ms for the visible page |
 | A new numbered item (equation, figure, footnote) | as above, plus only the paragraphs that read the counter | ≤ 30 ms for the visible page |
-| An edit in the preamble | ≤ one cold compile divided by the number of cores | — |
+| An edit in the preamble | ≤ one cold compile; less where the edited definitions are read by little of the document | — |
 | Cold build of a document seen before | ≈ 0 (served from the cache) | — |
 | Cold build of a new document | ≤ pdfLaTeX's time | — |
 
@@ -88,42 +88,69 @@ These follow `pdftex.web`'s order. Each step is byte-checked against pdfTeX:
 - Plain TeX, LaTeX articles, beamer and the pgf manual produce pages identical to pdfTeX's: box dumps identical, glyph positions identical, pixel differences at the noise floor.
 
 ### M5 — Incrementality 1: checkpoints and early cut-off
-- **Checkpoints at paragraph ends in vertical mode.** Each records the journal position, the state hash, and snapshots of the input, condition and save stacks and of the nest. Input positions are stored relative to edit anchors.
-- **Edit triage.** Re-tokenise only the edited lines. If the token stream is unchanged, do nothing; otherwise the first token that differs picks the restart checkpoint.
-- **Restore and re-run** from that checkpoint, keeping a redo log so the old run's later segments can still be reused.
-- **Early cut-off with liveness.** The old run records which locations each segment reads before writing them. Equality at a checkpoint is checked only on locations that are still live, so scratch registers and `\@tempa`-style macros don't prevent convergence.
-- **Viewport-first scheduling.** The segment for the page on screen runs first.
+INCTEX (Harrison and Pan, 1991) built this design and stalled on exactly the cases our first measurements show: line counts, structure changes and counters. FlashTeX and PhiTeX later solved line numbers. See `research.md`, "Implications for M5–M9".
 
-**Exit:** on the corpus, the in-paragraph edit meets its target, and cached results are identical to a from-scratch run (checked automatically on random edits).
+- **Checkpoints at paragraph ends in vertical mode.** Each records the journal position, the state hash, and snapshots of the input, condition and save stacks and of the nest. Input positions are stored relative to edit anchors.
+- **Line numbers as anchored data, read lazily.**
+  - `line`, `if_line`, the save stack's lines, `mode_line` and `pack_begin_line` are stored relative to edit anchors and resolved only when printed.
+  - Every `\inputlineno` read and every printed line number is journalled. A shifted one read after the convergence point stops reuse there.
+  - A line number stored in a token list (as LaTeX's `\begin` does through `\@currenvline`) marks the list, and using the list counts as reading it.
+  - Each rule has a test that fails without it.
+- **Edit triage.** Re-tokenise only the edited lines. If the token stream is unchanged, do nothing. Otherwise restart from the last checkpoint whose consumed input, including lookahead, ends before the edit.
+- **One read-set recorder,** recording reads in execution order. M5 uses it for liveness at checkpoints, and M6 keeps it as the memo trace.
+- **Restore and re-run** from that checkpoint, keeping the old run's later checkpoints and outputs so a cut-off can splice them in.
+- **Early cut-off with liveness.** Equality at a checkpoint is checked only on locations that are still live, so scratch registers and `\@tempa`-style macros don't prevent convergence.
+- **Cancellation and scheduling.**
+  - The cancellation flag is checked at the top of the command loop.
+  - A cancelled run's checkpoints that precede the new edit are kept and restarted from.
+  - Results carry their source revision, and stale ones are dropped.
+  - The segment for the page on screen runs first.
+- **Checkpoint retention by budget.** Older checkpoints are thinned out once memory exceeds a budget.
+
+**Exit:**
+- On the corpus, the in-paragraph edit meets its target.
+- Cached results are identical to a from-scratch run, checked automatically on random edits that include adding and removing lines.
 
 ### M6 — Incrementality 2: memoisation and dependencies
-- **Memoised paragraphs and environments.** Each is keyed by its input tokens plus the state it actually read (the read set). When page breaks shift, cached paragraph boxes are reused and only the page builder and output routine re-run.
-- **Counters and cross-references as tracked dependencies.** A changed `\ref`, `\cite` or counter value re-runs only the paragraphs that read it. This replaces rerunning the whole document until the `.aux` file stops changing.
+- **Memoised paragraphs and environments.**
+  - Each is keyed by the content hash of its input tokens, with several traces per key.
+  - A trace is the ordered reads plus a write delta. On a hit the delta is applied to the *current* state, so paragraphs that don't read a changed counter are reused after it changes.
+  - Correctness depends only on the reads being complete, never on the key.
+  - When page breaks shift, cached paragraph boxes are reused and only the page builder and output routine re-run.
+- **Counters and cross-references as tracked dependencies.**
+  - A changed `\ref`, `\cite` or counter value re-runs only the paragraphs that read it, instead of rerunning the whole document until the `.aux` file stops changing.
+  - Relative counter writes (PhiTeX's +c) are added only if measurements show counter-caused misses that they would avoid; `\refstepcounter` reads the counter anyway.
 - **Two-tier updates.** On each keystroke the edited paragraph is re-broken in place and shown immediately; the exact result replaces it when ready.
 
 **Exit:** the page-shift and new-numbered-item edits meet their targets on the corpus.
 
 ### M7 — Caching across runs and documents
-- **A content-addressed cache** keyed by (state hash at the checkpoint, hashes of the inputs the segment read), holding outputs and state deltas, saved on disk.
-- **Automatic formats.** Documents that load the same packages share a cached preamble snapshot, and it is invalidated correctly when a package file changes.
+- **A content-addressed cache** keyed by (input content, read trace), holding outputs and write deltas, saved on disk. The state hash is only a fast path.
+- **Name-based hashing.** Control sequences are hashed by name, not by interner id, so entries are valid across daemons and documents.
+- **Durability classes.** TeX Live files are durable, project files normal and editor buffers volatile, so routine edits never re-check package files.
+- **Automatic formats.** Documents that load the same packages share a cached preamble snapshot, keyed by the preamble's read set, including the date. It is invalidated correctly when a package file changes.
 - **Cached tokenisation** of input files, keyed by (file hash, catcode-table hash).
+- **Garbage collection by budget.** Memo entries are evicted by age, and the disk cache is capped by size and age.
 
 **Exit:** a cold start on a document seen before costs about 0; a new document that uses the same packages skips the preamble.
 
-### M8 — Parallelism
-- **Speculative segments.** The previous run predicts the state at each checkpoint; segments run in parallel from those predictions and are validated by the hash and liveness check. A wrong prediction re-runs that segment and the ones after it.
+### M8 — Parallel output, and a speculation experiment
 - **The PDF and display-list side** runs in parallel: compression, font subsetting and page encoding.
+- **Speculative segments, as a gated experiment.** The previous run predicts the state at each checkpoint, segments run in parallel from those predictions, and the hash and liveness check validates them.
+  - Prior art is discouraging: FlashTeX dropped speculative typesetting, and PhiTeX's builds get no faster with threads.
+  - The misprediction rate is measured first, and speculation is built only if that measurement supports it.
 
-**Exit:** preamble edits and full rebuilds scale with the number of cores on long documents.
+**Exit:**
+- The output side scales with the number of cores.
+- A measured misprediction rate decides whether speculation is attempted.
 
 ### M9 — Single-pass speed
-- **Profile-guided work on the hot paths:**
+- **Profile first, then profile-guided optimisation and code layout.** In texres, PGO roughly halved the cycles on a TikZ document, mostly through fewer instruction-cache misses. That is more than any reported micro-optimisation.
+- **The M3 hot-path list:**
   - `get_next`, `macro_call` and `expand`
   - arguments as slices of one shared buffer, without reference-count churn
   - allocation-free `scan_keyword` and `\csname`
-  - profile-guided optimisation of the build
-- **Native versions of hot library macros** (pgfmath, pgfkeys, l3fp), selected by the hash of the macro's definition. If the definition differs, the guard fails and the real macros run. Each native version is differentially tested against the macros it replaces.
-- **A tracing JIT for macro expansion**, with guards on per-location versions. This is research and happens only if profiles still show interpretation dominating after the above.
+- **Native versions of hot library macros** (pgfmath, pgfkeys, l3fp, hyperref's `\pdfstringdef`), guarded by their dependency closure as described in `core-design.md`. FlashTeX's native `\pdfstringdef` took 1.1 ms down to 45 µs per call. Each native version is differentially tested against the macros it replaces.
 
 **Exit:**
 - On macro-heavy work the interpreter is at least as fast as pdfTeX.
@@ -165,6 +192,7 @@ The PDF backend comes last: the preview needs only the display list, and PDF out
 ### Later, not scheduled
 - **Unicode and OpenType** (XeTeX-like). The core's types are already Unicode-wide.
 - **Our own bibliography processing.** A `.bib` parser for the language server first. Then BibTeX/biber processing in-process, with `.bst` styles for BibTeX and biblatex's data model for biber, checked against their output. The bibliography becomes a tracked dependency like cross-references, instead of an external tool run between passes.
+- **A tracing JIT for macro expansion**, with guards on per-location versions. This is research only. FlashTeX's generic macro replay failed its gate.
 - **Semantic, reflowable HTML export.** Out of scope; the preview is fixed-layout.
 
 ## Measurement
@@ -187,4 +215,5 @@ The PDF backend comes last: the preview needs only the display list, and PDF out
 | LaTeX's output routine is expensive per page | page-shift edits miss the target | measure in M4; memoise output-routine runs keyed by their read sets |
 | Packages read volatile global state (`lineno`, timers, random numbers) | caches miss | treat these as tracked dependencies; accept falling back to re-running |
 | Native library macros drift from the real macros | wrong output | definition-hash guards and differential tests; never on unless verified |
+| A convergence rule is unsound | wrong pages after an edit | a test per rule that fails without it; random-edit identity sweeps (FlashTeX found two unsound rules this way) |
 | The test corpus is too narrow | hidden divergences from pdfTeX | grow it from public TeX Live documentation sources |
