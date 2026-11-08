@@ -17,11 +17,13 @@ All state that affects later behaviour lives in **locations**:
 Locations are stored in flat tables, so a lookup costs an index, as in pdfTeX. Every assignment goes through a single routine that does four things:
 
 1. **Save stack.** It applies TeX's grouping rule (`eq_define`/`eq_save`): each cell stores its level, and a local assignment at a deeper level saves the old value.
-2. **Journal.** It appends `(location, old value, old level)` the first time a location is written in the current checkpoint epoch. Each cell stores the epoch of its last journalled write. A checkpoint is therefore a journal position, and its size grows with the number of *distinct* locations written, not the number of writes.
-3. **State hash.** It updates a running 128-bit hash: `h ^= term(loc, old) ^ term(loc, new)`, where `term` is 0 for a default value. The hash is always current, so checking whether a re-run has converged with the previous run is one comparison at each checkpoint.
-4. **Value hashes.** Values hash by content, not by address. Token lists carry a content hash computed once when they are built. Boxes are hashed bottom-up as they are built.
+2. **Journal.** It appends `(location, old value, old level)` the first time a location is written in the current checkpoint epoch. Each cell stores the epoch of its last journalled write. A checkpoint is therefore a journal position, and its size grows with the number of *distinct* locations written, not the number of writes. Nothing is journalled before the first checkpoint: the engine starts in epoch 0, which every cell already carries.
 
-The remaining state is snapshotted by cloning at checkpoints, and its hashes are maintained incrementally:
+The state hash is the XOR over all locations of `term(loc, value, level)`, where `term` is 0 for a default value, so equal states hash equal whatever their history. It is not maintained on the write path. A checkpoint derives it from the previous checkpoint's hash and the journal segment between them: every location written in the segment appears there once, with its value at the segment's start, so `h ^= term(loc, old) ^ term(loc, current)` over the segment's entries gives the new hash. Before the first checkpoint the hash is computed by scanning every cell (about a millisecond). `State::hash` works the same way between checkpoints, in time proportional to the open segment.
+
+Values hash by content, not by address. Token lists and macros carry an xxh3-128 hash of their tokens, computed when they are built. Boxes are hashed bottom-up as they are built.
+
+The remaining state is snapshotted by cloning at checkpoints and hashed when a hash is asked for:
 - the input stack
 - the condition stack
 - the save stack
@@ -57,6 +59,66 @@ A checkpoint is taken at each paragraph end in vertical mode, with a minimum int
 - the cloned small structures
 - the input position, expressed relative to edit anchors so that shifted text still compares equal
 - the outputs produced since the previous checkpoint (shipped pages, `\write`s, log text)
+
+### Engine API (`checkpoint.rs`)
+
+- `Engine::checkpoint() -> EngineCheckpoint` and `Engine::restore(&EngineCheckpoint) -> Result<(), RestoreError>`. A checkpoint is valid where the Rust stack holds no engine state: at the top of `command_loop`, which is where `pause_at_step` stops the engine, or anywhere the caller guarantees that nothing remains of the current command. `start_run` and `resume` drive a run that pauses at `pause_at_step` and report `RunState::Paused` or `Finished`.
+- Restoring a checkpoint discards its future. Checkpoints taken after it are refused afterwards (`RestoreError::Abandoned`); keeping them reusable needs the redo log of M5.
+- `Engine::state_hash()` folds the component hashes of `Engine::state_hashes()`. `StateHashes::differing` names the components in which two states differ.
+
+### Edit anchors
+
+`FileSystem::apply_edit(file, range, new_text)` replaces bytes of a file's current text (overlay or disk) with a new version in the overlay and records a `TextEdit` from the old text to the new one. Versions are identified by their `Rc<[u8]>`, which open input levels and `\openin` streams hold.
+
+- **Restore.** `FileSystem::current_version` maps a read position through every later edit of its text. It succeeds when each edit starts at or after the position, which is the end of the line in the buffer; otherwise `restore` returns `RestoreError::Anchor` and changes nothing.
+- **Hashing.** A read position hashes as its *suffix identity*: walk back through the edits while the suffix after the position lies after the edit, and take the content hash of the oldest such version and the distance from the end. The same suffix therefore hashes equal in the old run and in a re-run after an edit before it. A fresh engine reading the edited file directly hashes it differently, so this only ever misses equalities.
+- `TextEdit::shift` maps an old position after the edit to the new text, for matching the old run's checkpoints with the re-run's.
+
+### Checkpoint contents
+
+Every field of `Engine` is classified in the exhaustive destructuring at the top of `Engine::checkpoint`, so a new field does not compile until it is classified there. Page-builder, alignment and math state is one more component: snapshot it in `EngineCheckpoint`, put it back in `restore`, and hash it in a `StateHashes` field.
+
+**(a) Journalled in `State`.** All of eqtb: meanings; integer, dimension, glue and token parameters; the count, dimen, skip, muskip, toks and box registers; the catcode, lccode, uccode, sfcode, mathcode and delcode tables; the current font and math fonts; `\parshape` and the e-TeX penalty arrays; per-font cells (font dimens, parameter count, `\hyphenchar`, `\skewchar`, identifier text); and font loads (count and content hash).
+
+**(b) Snapshot by clone.** Small at checkpoints, with lists, token lists and boxes shared through `Rc`:
+
+| component | fields |
+|---|---|
+| grouping | `save` (the entries), `cur_level`, `cur_group`, `cur_boundary`, `grp_stack` |
+| conditions | `cond_stack`, `cur_if`, `if_limit`, `if_line`, `skip_line`, `if_stack` |
+| input | `cur` and `input_stack` (token levels share their lists; file levels copy their line buffer and keep `Source::Text` as text plus offset, or the `\scantokens` lines), `param_stack`, `in_open`, `open_parens`, `line`, `force_eof`, `align_state`, `scanner_status`, `warning_index` |
+| scanner | `cur_cmd`, `cur_chr`, `cur_cs`, `cur_tok`, `cur_val`, `cur_val_level`, `cur_glue`, `cur_glue_shared`, `cur_toks`, `radix`, `cur_order`, `ar`, `mag_set`, `expand_depth`, `long_state`, `is_in_csname`, `name_in_progress`, `after_token`, `par_loc` (the `\partokenname` target), `write_loc`, `scanned_internal_glue`, `shown_mode` |
+| diagnostics | `interaction`, `history`, `error_count`, `help_lines`, `use_err_help`, `deletions_allowed`, `diag_old_selector`, `long_help_seen` |
+| files | `log_opened`, `job_name`, `log_name`, `first_line`, `read_files` (text plus offset), `write_names`, `write_generations` |
+| nest | `lists.nest` and the current level (`mode`, `cur_list`, `prev_depth`, `space_factor`, `prev_graf`, `lists.mode_line`, `lists.clang`) through `nest_snapshot`; the rest of `Lists`: `cancel_boundary`, `adjust`, `pre_adjust`, `pack_begin_line`, `font_in_short_display`, `reswitch`, `page_discards`, `split_discards`, `main_loop_flags`, `set_box_forbidden`, `just_box`, `lr_save` |
+| page | `page` (current page, insertion records, best break, class marks, `output_can_end`), `cur_mark`, `dead_cycles`, `insert_penalties`, `page_so_far`, `output_active`, `last_badness`, `last_penalty`, `last_kern`, `last_glue`, `last_node_type` |
+| dvi | every `DviWriter` field except the bytes: positions, movement stacks, `font_used`, page ranges, maxima, `last_bop`, `cur_s`, LR state |
+| random | `random_seed`, `randoms` |
+| other | `steps` and `start_time`, restored but not hashed |
+
+**(c) Append-only, restored by truncating to a length.** These never reuse an index, so a mark is a length:
+- `out.term` and `out.log`, with the printer's position (`selector`, `term_offset`, `file_offset`, `tally`, the pseudo-printing buffer and `out.string`) restored alongside;
+- open `\openout` buffers, as (generation, length); a stream closed after the checkpoint is recovered from `written`;
+- `written` and `written_streams`, and the overlay entries `\closeout` added (`FileSystem` journals them);
+- `dvi.bytes`, recovered from `dvi_file` once `\bye` has moved them there; `dvi_file`;
+- display pages and their errors; the DVI converter's `PageStream` is snapshot, shared while no page is converted;
+- `Engine::fonts` (`sync_fonts_with_state` truncates it to eqtb's font count and drops the cached interword glue);
+- the hyphenation trie and exceptions (`Hyphenation::checkpoint` and `restore`, with their own undo log);
+- the interner, never truncated: ids are never reused, so a re-run gets the same ids for the same names;
+- `FileSystem` edits, never undone: they are input.
+
+**(d) Not part of the state.** Constant after `Engine::new`: `prim_names`, `prim_lookup`, `date`, `start_date` (hashed as constants). Rebuilt before every read: `def_buf`, `arg_buf` and `hold_buf` are cleared at the start of each definition, macro call and preamble; `node_prefix` is balanced inside `show_box`; `lists.breaker` is `line_break`'s workspace. Caches: font glue, `FileSystem` lookups, read files and content hashes, kpathsea, the display converter and font store. Bookkeeping: `pause_at_step`, `paused`, `lineage`, the stats counters.
+
+### What the hash covers
+
+`state_hashes()` has one hash per component above, plus `display` (the converter's colour stack and paper size) and `constants`. Deliberate exclusions:
+
+- Output already produced: terminal, log, written-file and DVI contents. The printer's line positions are included, since they decide future line breaks.
+- Values provably dead at the top of the command loop: `cur_cmd`, `cur_chr`, `cur_cs` and `cur_tok` unless `reswitch` is set, and `skip_line` unless skipping a conditional.
+- Absolute DVI offsets (`dvi_layout`, kept as a separate hash): byte position, `last_bop` and the half-buffer phase. After convergence the old run's later DVI pages are therefore equal only after relocating their `bop` back-pointers and the postamble, and the movement-opcode choices near 8 KiB half-buffer boundaries may differ, so a cut-off must re-encode DVI rather than splice bytes. Display pages are unaffected.
+- `steps`, `start_time`, write-stream generations and the journal itself.
+
+Known cases where equal hashes do not imply an equal future: `\pdfelapsedtime` reads the clock; `\tracingassigns` prints "reassigning" by pointer identity of macros, boxes and token lists, which the content hash does not see. Hashes depend on control-sequence ids, so they compare only within one interner (one daemon). The hyphenation hash depends on the order patterns were added, which only misses equalities.
 
 ## Slices
 
