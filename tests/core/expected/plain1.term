@@ -1,0 +1,1461 @@
+(./plain1.tex (/usr/local/texlive/2025/texmf-dist/tex/plain/base/plain.tex
+Preloading the plain format: codes, registers, parameters, fonts, more fonts,
+macros, math definitions, output routines, hyphenation
+(/usr/local/texlive/2025/texmf-dist/tex/generic/hyphen/hyphen.tex))
+@firstpass
+[]\tenrm Ut enim ad minim veniam, 
+@ via @@0 b=91 p=0 d=10201
+@@1: line 1.1 t=10201 -> @@0
+quis nostrud exercitation ullamco 
+@ via @@1 b=14 p=0 d=10576
+@@2: line 2.3 t=20777 -> @@1
+@secondpass
+[]\tenrm Ut enim ad minim ve-niam, 
+@ via @@0 b=91 p=0 d=10201
+@@1: line 1.1 t=10201 -> @@0
+quis nos-trud ex-erci-ta-tion ul-lamco 
+@ via @@1 b=14 p=0 d=10576
+@@2: line 2.3 t=20777 -> @@1
+la-boris nisi ut aliquip ex ea com-
+@\discretionary via @@2 b=0 p=50 d=2600
+@@3: line 3.2- t=23377 -> @@2
+modo con-se-quat. Duis aute irure 
+@ via @@3 b=0 p=0 d=100
+@@4: line 4.2 t=23477 -> @@3
+do-lor in rep-re-hen-derit in volup-
+@\discretionary via @@4 b=99 p=50 d=14381
+@@5: line 5.1- t=37858 -> @@4
+tate velit esse cil-lum do-lore eu 
+@ via @@5 b=271 p=0 d=78961
+@@6: line 6.0 t=116819 -> @@5
+fu-
+@\discretionary via @@5 b=16 p=50 d=23176
+@@7: line 6.3- t=61034 -> @@5
+giat nulla pariatur. 
+@\par via @@6 b=0 p=-10000 d=10100
+@\par via @@7 b=0 p=-10000 d=5100
+@@8: line 7.2- t=66134 -> @@7
+
+
+Overfull \hbox (5.64845pt too wide) in paragraph at lines 17--19
+\tenit Excepteur sint oc-cae-cat cu-p-i-datat non proident, sunt|
+
+\hbox(6.94444+1.94444)x216.81, glue set - 1.0
+.\tenit E
+.\tenit x
+.\tenit c
+.\kern-0.51112
+.\tenit e
+.\tenit p
+.\tenit t
+.\tenit e
+.\tenit u
+.\tenit r
+.\glue 3.57774 plus 1.53333 minus 1.0222
+.\tenit s
+.\tenit i
+.\tenit n
+.\tenit t
+.\glue 3.57774 plus 1.53333 minus 1.0222
+.\tenit o
+.\kern-0.51112
+.\discretionary replacing 2
+..\tenit c
+..\tenit -
+.\tenit c
+.\kern-0.51112
+.\tenit c
+.\kern-0.51112
+.\tenit a
+.\discretionary replacing 2
+..\tenit e
+..\tenit -
+.\tenit e
+.\kern-0.51112
+.\tenit c
+.\kern-0.51112
+.\tenit a
+.\tenit t
+.\glue 3.57774 plus 1.53333 minus 1.0222
+.\tenit c
+.\tenit u
+.\discretionary
+..\tenit -
+.\tenit p
+.\discretionary
+..\tenit -
+.\tenit i
+.\discretionary
+..\tenit -
+.\tenit d
+.etc.
+
+
+### internal vertical mode entered at line 4
+\hbox(6.94444+2.15277)x216.81, glue set 0.46944
+.\hbox(0.0+0.0)x20.0
+.\tenrm T
+.\tenrm h
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm T
+.\kern -1.66702
+.\hbox(6.83331+0.0)x6.80557, shifted 2.15277
+..\tenrm E
+.\kern -1.25
+.\tenrm X
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm p
+.\tenrm r
+.\tenrm o
+.\discretionary
+..\tenrm -
+.\tenrm g
+.\tenrm r
+.\tenrm a
+.\tenrm m
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm r
+.\tenrm e
+.\tenrm a
+.\tenrm d
+.\tenrm s
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm a
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm ^^L (ligature fi)
+.\tenrm l
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm a
+.\tenrm n
+.\tenrm d
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm p
+.\tenrm r
+.\discretionary replacing 2
+..\tenrm o
+..\tenrm -
+.\tenrm o
+.etc.
+\penalty 150
+\glue(\baselineskip) 2.90279
+\hbox(6.94444+1.94444)x216.81, glue set - 0.42438
+.\tenrm a
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm d
+.\tenrm e
+.\tenrm v
+.\tenrm i
+.\tenrm c
+.\tenrm e
+.\tenrm -
+.\discretionary
+.\tenrm i
+.\tenrm n
+.\tenrm d
+.\tenrm e
+.\tenrm p
+.\kern0.27779
+.\tenrm e
+.\tenrm n
+.\tenrm d
+.\tenrm e
+.\tenrm n
+.\kern-0.27779
+.\tenrm t
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm ^^L (ligature fi)
+.\tenrm l
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm t
+.\tenrm h
+.\tenrm a
+.\tenrm t
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm d
+.\tenrm e
+.\discretionary
+..\tenrm -
+.\tenrm s
+.\tenrm c
+.\tenrm r
+.\tenrm i
+.etc.
+\glue(\baselineskip) 3.11111
+\hbox(6.94444+1.94444)x216.81, glue set 0.80348
+.\tenrm W
+.\kern-0.83334
+.\tenrm o
+.\tenrm r
+.\tenrm d
+.\tenrm s
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm s
+.\tenrm u
+.\tenrm c
+.\kern-0.27779
+.\tenrm h
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm a
+.\tenrm s
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm h
+.\kern-0.27779
+.\tenrm y
+.\discretionary
+..\tenrm -
+.\tenrm p
+.\tenrm h
+.\tenrm e
+.\tenrm n
+.\discretionary
+..\tenrm -
+.\tenrm a
+.\tenrm t
+.\tenrm i
+.\tenrm o
+.\tenrm n
+.\tenrm ,
+.\glue 3.33333 plus 2.08331 minus 0.88889
+.\tenrm e
+.\discretionary replacing 1
+..\tenrm f
+..\tenrm -
+.|\tenrm ^^M (ligature fl)
+.\tenrm ^^O (ligature ffl)
+.\tenrm o
+.\discretionary
+..\tenrm -
+.\tenrm r
+.\tenrm e
+.\tenrm s
+.etc.
+\penalty 100
+\glue(\baselineskip) 3.11111
+\hbox(6.94444+1.94444)x216.81, glue set 0.69688
+.\tenrm t
+.\tenrm i
+.\tenrm o
+.\tenrm n
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm a
+.\tenrm n
+.\tenrm d
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm \ (ligature ``)
+.\tenrm d
+.\tenrm i
+.\discretionary replacing 1
+..\tenrm f
+..\tenrm -
+.|\tenrm ^^L (ligature fi)
+.\tenrm ^^N (ligature ffi)
+.\discretionary
+..\tenrm -
+.\tenrm c
+.\tenrm u
+.\tenrm l
+.\tenrm t
+.\tenrm " (ligature '')
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm q
+.\tenrm u
+.\tenrm o
+.\discretionary
+..\tenrm -
+.\tenrm t
+.\tenrm a
+.\discretionary
+..\tenrm -
+.\tenrm t
+.\tenrm i
+.\tenrm o
+.\tenrm n
+.\tenrm s
+.\tenrm ,
+.\glue 3.33333 plus 2.08331 minus 0.88889
+.\tenrm i
+.\tenrm n
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm t
+.\tenrm h
+.etc.
+\glue(\baselineskip) 3.11111
+\hbox(6.94444+1.94444)x216.81, glue set 0.03868
+.\tenrm a
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm l
+.\tenrm o
+.\tenrm n
+.\tenrm g
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm p
+.\tenrm a
+.\tenrm r
+.\tenrm a
+.\discretionary
+..\tenrm -
+.\tenrm g
+.\tenrm r
+.\tenrm a
+.\tenrm p
+.\tenrm h
+.\tenrm ,
+.\glue 3.33333 plus 2.08331 minus 0.88889
+.\tenrm s
+.\tenrm h
+.\tenrm o
+.\kern-0.27779
+.\tenrm w
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm h
+.\tenrm o
+.\kern-0.27779
+.\tenrm w
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm t
+.\tenrm h
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm l
+.\tenrm i
+.\tenrm n
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm b
+.etc.
+\penalty 100
+\glue(\baselineskip) 3.11111
+\hbox(6.94444+1.94444)x216.81, glue set 0.73715
+.\tenrm s
+.\tenrm i
+.\tenrm d
+.\discretionary
+..\tenrm -
+.\tenrm e
+.\tenrm r
+.\tenrm s
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm f
+.\tenrm e
+.\tenrm a
+.\discretionary
+..\tenrm -
+.\tenrm s
+.\tenrm i
+.\discretionary
+..\tenrm -
+.\tenrm b
+.\tenrm l
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm b
+.\tenrm r
+.\tenrm e
+.\tenrm a
+.\tenrm k
+.\discretionary
+..\tenrm -
+.\tenrm p
+.\kern0.27779
+.\tenrm o
+.\tenrm i
+.\tenrm n
+.\kern-0.27779
+.\tenrm t
+.\tenrm s
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm a
+.\tenrm n
+.\tenrm d
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm d
+.\tenrm i
+.etc.
+\penalty 100
+\glue(\baselineskip) 3.11111
+\hbox(6.94444+1.94444)x216.81, glue set 0.50333
+.\tenrm p
+.\tenrm h
+.\tenrm e
+.\tenrm n
+.\tenrm s
+.\tenrm .
+.\glue 4.44444 plus 4.99997 minus 0.37036
+.\tenrm L
+.\tenrm o
+.\tenrm r
+.\tenrm e
+.\tenrm m
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm i
+.\tenrm p
+.\discretionary
+..\tenrm -
+.\tenrm s
+.\tenrm u
+.\tenrm m
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm d
+.\tenrm o
+.\discretionary
+..\tenrm -
+.\tenrm l
+.\tenrm o
+.\tenrm r
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm s
+.\tenrm i
+.\tenrm t
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm a
+.\tenrm m
+.\tenrm e
+.\tenrm t
+.\tenrm ,
+.\glue 3.33333 plus 2.08331 minus 0.88889
+.\tenrm c
+.\tenrm o
+.\tenrm n
+.etc.
+\glue(\baselineskip) 3.11111
+\hbox(6.94444+1.94444)x216.81, glue set 0.07506
+.\tenrm a
+.\tenrm d
+.\tenrm i
+.\tenrm p
+.\discretionary
+..\tenrm -
+.\tenrm i
+.\tenrm s
+.\tenrm c
+.\discretionary
+..\tenrm -
+.\tenrm i
+.\tenrm n
+.\tenrm g
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm e
+.\tenrm l
+.\tenrm i
+.\tenrm t
+.\tenrm ,
+.\glue 3.33333 plus 2.08331 minus 0.88889
+.\tenrm s
+.\tenrm e
+.\tenrm d
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm d
+.\tenrm o
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm e
+.\tenrm i
+.\tenrm u
+.\tenrm s
+.\discretionary
+..\tenrm -
+.\tenrm m
+.\tenrm o
+.\kern0.27779
+.\tenrm d
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm t
+.\tenrm e
+.\tenrm m
+.\discretionary
+..\tenrm -
+.etc.
+\penalty 150
+\glue(\baselineskip) 3.11111
+\hbox(6.94444+1.94444)x216.81, glue set 70.64302fil
+.\tenrm u
+.\tenrm t
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm l
+.\tenrm a
+.\discretionary
+..\tenrm -
+.\tenrm b
+.\kern0.27779
+.\tenrm o
+.\tenrm r
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm e
+.\tenrm t
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm d
+.\tenrm o
+.\discretionary
+..\tenrm -
+.\tenrm l
+.\tenrm o
+.\tenrm r
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm m
+.\tenrm a
+.\tenrm g
+.\tenrm n
+.\tenrm a
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm a
+.\tenrm l
+.\tenrm i
+.\discretionary
+..\tenrm -
+.\tenrm q
+.\tenrm u
+.\tenrm a
+.\tenrm .
+.\penalty 10000
+.\glue(\parfillskip) 0.0 plus 1.0fil
+.\glue(\rightskip) 0.0
+\glue(\parskip) 0.0 plus 1.0
+\glue(\baselineskip) 3.11111
+\hbox(6.94444+1.94444)x144.54, glue set 0.97263
+.\hbox(0.0+0.0)x20.0
+.\tenrm U
+.\tenrm t
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm e
+.\tenrm n
+.\tenrm i
+.\tenrm m
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm a
+.\tenrm d
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm m
+.\tenrm i
+.\tenrm n
+.\tenrm i
+.\tenrm m
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm v
+.\kern-0.27779
+.\tenrm e
+.\discretionary
+..\tenrm -
+.\tenrm n
+.\tenrm i
+.\tenrm a
+.\tenrm m
+.\tenrm ,
+.\glue(\rightskip) 0.0
+\penalty 150
+\glue(\baselineskip) 3.11111
+\hbox(6.94444+1.94444)x144.54, glue set - 0.52142
+.\tenrm q
+.\tenrm u
+.\tenrm i
+.\tenrm s
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm n
+.\tenrm o
+.\tenrm s
+.\discretionary
+..\tenrm -
+.\tenrm t
+.\tenrm r
+.\tenrm u
+.\tenrm d
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm e
+.\tenrm x
+.\discretionary
+..\tenrm -
+.\tenrm e
+.\tenrm r
+.\tenrm c
+.\tenrm i
+.\discretionary
+..\tenrm -
+.\tenrm t
+.\tenrm a
+.\discretionary
+..\tenrm -
+.\tenrm t
+.\tenrm i
+.\tenrm o
+.\tenrm n
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm u
+.\tenrm l
+.\discretionary
+..\tenrm -
+.\tenrm l
+.\tenrm a
+.\tenrm m
+.\tenrm c
+.\tenrm o
+.\glue(\rightskip) 0.0
+\glue(\baselineskip) 3.11111
+\hbox(6.94444+1.94444)x144.54, glue set 0.07898
+.\tenrm l
+.\tenrm a
+.\discretionary
+..\tenrm -
+.\tenrm b
+.\kern0.27779
+.\tenrm o
+.\tenrm r
+.\tenrm i
+.\tenrm s
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm n
+.\tenrm i
+.\tenrm s
+.\tenrm i
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm u
+.\tenrm t
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm a
+.\tenrm l
+.\tenrm i
+.\tenrm q
+.\tenrm u
+.\tenrm i
+.\tenrm p
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm e
+.\tenrm x
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm e
+.\tenrm a
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm c
+.\tenrm o
+.\tenrm m
+.\discretionary
+.\tenrm -
+.\glue(\rightskip) 0.0
+\penalty 100
+\glue(\baselineskip) 3.11111
+\hbox(6.94444+1.94444)x144.54, glue set 0.0623
+.\tenrm m
+.\tenrm o
+.\kern0.27779
+.\tenrm d
+.\tenrm o
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm c
+.\tenrm o
+.\tenrm n
+.\discretionary
+..\tenrm -
+.\tenrm s
+.\tenrm e
+.\discretionary
+..\tenrm -
+.\tenrm q
+.\tenrm u
+.\tenrm a
+.\tenrm t
+.\tenrm .
+.\glue 4.44444 plus 4.99997 minus 0.37036
+.\tenrm D
+.\tenrm u
+.\tenrm i
+.\tenrm s
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm a
+.\tenrm u
+.\tenrm t
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm i
+.\tenrm r
+.\tenrm u
+.\tenrm r
+.\tenrm e
+.\glue(\rightskip) 0.0
+\glue(\baselineskip) 3.11111
+\hbox(6.94444+1.94444)x144.54, glue set 0.99763
+.\tenrm d
+.\tenrm o
+.\discretionary
+..\tenrm -
+.\tenrm l
+.\tenrm o
+.\tenrm r
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm i
+.\tenrm n
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm r
+.\tenrm e
+.\tenrm p
+.\discretionary
+..\tenrm -
+.\tenrm r
+.\tenrm e
+.\discretionary
+..\tenrm -
+.\tenrm h
+.\tenrm e
+.\tenrm n
+.\discretionary
+..\tenrm -
+.\tenrm d
+.\tenrm e
+.\tenrm r
+.\tenrm i
+.\tenrm t
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm i
+.\tenrm n
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm v
+.\kern-0.27779
+.\tenrm o
+.\tenrm l
+.\tenrm u
+.\tenrm p
+.\discretionary
+.\tenrm -
+.\glue(\rightskip) 0.0
+\penalty 100
+\glue(\baselineskip) 3.11111
+\hbox(6.94444+0.0)x144.54, glue set - 0.5482
+.\tenrm t
+.\tenrm a
+.\tenrm t
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm v
+.\kern-0.27779
+.\tenrm e
+.\tenrm l
+.\tenrm i
+.\tenrm t
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm e
+.\tenrm s
+.\tenrm s
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm c
+.\tenrm i
+.\tenrm l
+.\discretionary
+..\tenrm -
+.\tenrm l
+.\tenrm u
+.\tenrm m
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm d
+.\tenrm o
+.\discretionary
+..\tenrm -
+.\tenrm l
+.\tenrm o
+.\tenrm r
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm e
+.\tenrm u
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm f
+.\tenrm u
+.\discretionary
+.\tenrm -
+.etc.
+\penalty 250
+\glue(\baselineskip) 5.05556
+etc.
+prevdepth 1.94444, prevgraf 4 lines
+### vertical mode entered at line 0
+prevdepth ignored
+
+! OK.
+l.23 \showlists
+               }
+> \box1=
+\vbox(294.94444+1.94444)x216.81
+.\hbox(6.94444+2.15277)x216.81, glue set 0.46944
+..\hbox(0.0+0.0)x20.0
+..\tenrm T
+..\tenrm h
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm T
+..\kern -1.66702
+..\hbox(6.83331+0.0)x6.80557, shifted 2.15277
+...\tenrm E
+..\kern -1.25
+..\tenrm X
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm p
+..\tenrm r
+..\tenrm o
+..\discretionary
+...\tenrm -
+..\tenrm g
+..\tenrm r
+..\tenrm a
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm r
+..\tenrm e
+..\tenrm a
+..\tenrm d
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm ^^L (ligature fi)
+..\tenrm l
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\tenrm n
+..\tenrm d
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm p
+..\tenrm r
+..\discretionary replacing 2
+...\tenrm o
+...\tenrm -
+..\tenrm o
+..etc.
+.\penalty 150
+.\glue(\baselineskip) 2.90279
+.\hbox(6.94444+1.94444)x216.81, glue set - 0.42438
+..\tenrm a
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm d
+..\tenrm e
+..\tenrm v
+..\tenrm i
+..\tenrm c
+..\tenrm e
+..\tenrm -
+..\discretionary
+..\tenrm i
+..\tenrm n
+..\tenrm d
+..\tenrm e
+..\tenrm p
+..\kern0.27779
+..\tenrm e
+..\tenrm n
+..\tenrm d
+..\tenrm e
+..\tenrm n
+..\kern-0.27779
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm ^^L (ligature fi)
+..\tenrm l
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm t
+..\tenrm h
+..\tenrm a
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm d
+..\tenrm e
+..\discretionary
+...\tenrm -
+..\tenrm s
+..\tenrm c
+..\tenrm r
+..\tenrm i
+..etc.
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x216.81, glue set 0.80348
+..\tenrm W
+..\kern-0.83334
+..\tenrm o
+..\tenrm r
+..\tenrm d
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm s
+..\tenrm u
+..\tenrm c
+..\kern-0.27779
+..\tenrm h
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm h
+..\kern-0.27779
+..\tenrm y
+..\discretionary
+...\tenrm -
+..\tenrm p
+..\tenrm h
+..\tenrm e
+..\tenrm n
+..\discretionary
+...\tenrm -
+..\tenrm a
+..\tenrm t
+..\tenrm i
+..\tenrm o
+..\tenrm n
+..\tenrm ,
+..\glue 3.33333 plus 2.08331 minus 0.88889
+..\tenrm e
+..\discretionary replacing 1
+...\tenrm f
+...\tenrm -
+..|\tenrm ^^M (ligature fl)
+..\tenrm ^^O (ligature ffl)
+..\tenrm o
+..\discretionary
+...\tenrm -
+..\tenrm r
+..\tenrm e
+..\tenrm s
+..etc.
+.\penalty 100
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x216.81, glue set 0.69688
+..\tenrm t
+..\tenrm i
+..\tenrm o
+..\tenrm n
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\tenrm n
+..\tenrm d
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm \ (ligature ``)
+..\tenrm d
+..\tenrm i
+..\discretionary replacing 1
+...\tenrm f
+...\tenrm -
+..|\tenrm ^^L (ligature fi)
+..\tenrm ^^N (ligature ffi)
+..\discretionary
+...\tenrm -
+..\tenrm c
+..\tenrm u
+..\tenrm l
+..\tenrm t
+..\tenrm " (ligature '')
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm q
+..\tenrm u
+..\tenrm o
+..\discretionary
+...\tenrm -
+..\tenrm t
+..\tenrm a
+..\discretionary
+...\tenrm -
+..\tenrm t
+..\tenrm i
+..\tenrm o
+..\tenrm n
+..\tenrm s
+..\tenrm ,
+..\glue 3.33333 plus 2.08331 minus 0.88889
+..\tenrm i
+..\tenrm n
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm t
+..\tenrm h
+..etc.
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x216.81, glue set 0.03868
+..\tenrm a
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm l
+..\tenrm o
+..\tenrm n
+..\tenrm g
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm p
+..\tenrm a
+..\tenrm r
+..\tenrm a
+..\discretionary
+...\tenrm -
+..\tenrm g
+..\tenrm r
+..\tenrm a
+..\tenrm p
+..\tenrm h
+..\tenrm ,
+..\glue 3.33333 plus 2.08331 minus 0.88889
+..\tenrm s
+..\tenrm h
+..\tenrm o
+..\kern-0.27779
+..\tenrm w
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm h
+..\tenrm o
+..\kern-0.27779
+..\tenrm w
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm t
+..\tenrm h
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm l
+..\tenrm i
+..\tenrm n
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm b
+..etc.
+.\penalty 100
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x216.81, glue set 0.73715
+..\tenrm s
+..\tenrm i
+..\tenrm d
+..\discretionary
+...\tenrm -
+..\tenrm e
+..\tenrm r
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm f
+..\tenrm e
+..\tenrm a
+..\discretionary
+...\tenrm -
+..\tenrm s
+..\tenrm i
+..\discretionary
+...\tenrm -
+..\tenrm b
+..\tenrm l
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm b
+..\tenrm r
+..\tenrm e
+..\tenrm a
+..\tenrm k
+..\discretionary
+...\tenrm -
+..\tenrm p
+..\kern0.27779
+..\tenrm o
+..\tenrm i
+..\tenrm n
+..\kern-0.27779
+..\tenrm t
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\tenrm n
+..\tenrm d
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm d
+..\tenrm i
+..etc.
+.\penalty 100
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x216.81, glue set 0.50333
+..\tenrm p
+..\tenrm h
+..\tenrm e
+..\tenrm n
+..\tenrm s
+..\tenrm .
+..\glue 4.44444 plus 4.99997 minus 0.37036
+..\tenrm L
+..\tenrm o
+..\tenrm r
+..\tenrm e
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm i
+..\tenrm p
+..\discretionary
+...\tenrm -
+..\tenrm s
+..\tenrm u
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm d
+..\tenrm o
+..\discretionary
+...\tenrm -
+..\tenrm l
+..\tenrm o
+..\tenrm r
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm s
+..\tenrm i
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\tenrm m
+..\tenrm e
+..\tenrm t
+..\tenrm ,
+..\glue 3.33333 plus 2.08331 minus 0.88889
+..\tenrm c
+..\tenrm o
+..\tenrm n
+..etc.
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x216.81, glue set 0.07506
+..\tenrm a
+..\tenrm d
+..\tenrm i
+..\tenrm p
+..\discretionary
+...\tenrm -
+..\tenrm i
+..\tenrm s
+..\tenrm c
+..\discretionary
+...\tenrm -
+..\tenrm i
+..\tenrm n
+..\tenrm g
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm e
+..\tenrm l
+..\tenrm i
+..\tenrm t
+..\tenrm ,
+..\glue 3.33333 plus 2.08331 minus 0.88889
+..\tenrm s
+..\tenrm e
+..\tenrm d
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm d
+..\tenrm o
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm e
+..\tenrm i
+..\tenrm u
+..\tenrm s
+..\discretionary
+...\tenrm -
+..\tenrm m
+..\tenrm o
+..\kern0.27779
+..\tenrm d
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm t
+..\tenrm e
+..\tenrm m
+..\discretionary
+...\tenrm -
+..etc.
+.\penalty 150
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x216.81, glue set 70.64302fil
+..\tenrm u
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm l
+..\tenrm a
+..\discretionary
+...\tenrm -
+..\tenrm b
+..\kern0.27779
+..\tenrm o
+..\tenrm r
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm e
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm d
+..\tenrm o
+..\discretionary
+...\tenrm -
+..\tenrm l
+..\tenrm o
+..\tenrm r
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm m
+..\tenrm a
+..\tenrm g
+..\tenrm n
+..\tenrm a
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\tenrm l
+..\tenrm i
+..\discretionary
+...\tenrm -
+..\tenrm q
+..\tenrm u
+..\tenrm a
+..\tenrm .
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\glue(\parskip) 0.0 plus 1.0
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x144.54, glue set 0.97263
+..\hbox(0.0+0.0)x20.0
+..\tenrm U
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm e
+..\tenrm n
+..\tenrm i
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\tenrm d
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm m
+..\tenrm i
+..\tenrm n
+..\tenrm i
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm v
+..\kern-0.27779
+..\tenrm e
+..\discretionary
+...\tenrm -
+..\tenrm n
+..\tenrm i
+..\tenrm a
+..\tenrm m
+..\tenrm ,
+..\glue(\rightskip) 0.0
+.\penalty 150
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x144.54, glue set - 0.52142
+..\tenrm q
+..\tenrm u
+..\tenrm i
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm n
+..\tenrm o
+..\tenrm s
+..\discretionary
+...\tenrm -
+..\tenrm t
+..\tenrm r
+..\tenrm u
+..\tenrm d
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm e
+..\tenrm x
+..\discretionary
+...\tenrm -
+..\tenrm e
+..\tenrm r
+..\tenrm c
+..\tenrm i
+..\discretionary
+...\tenrm -
+..\tenrm t
+..\tenrm a
+..\discretionary
+...\tenrm -
+..\tenrm t
+..\tenrm i
+..\tenrm o
+..\tenrm n
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm u
+..\tenrm l
+..\discretionary
+...\tenrm -
+..\tenrm l
+..\tenrm a
+..\tenrm m
+..\tenrm c
+..\tenrm o
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x144.54, glue set 0.07898
+..\tenrm l
+..\tenrm a
+..\discretionary
+...\tenrm -
+..\tenrm b
+..\kern0.27779
+..\tenrm o
+..\tenrm r
+..\tenrm i
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm n
+..\tenrm i
+..\tenrm s
+..\tenrm i
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm u
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\tenrm l
+..\tenrm i
+..\tenrm q
+..\tenrm u
+..\tenrm i
+..\tenrm p
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm e
+..\tenrm x
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm e
+..\tenrm a
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm c
+..\tenrm o
+..\tenrm m
+..\discretionary
+..\tenrm -
+..\glue(\rightskip) 0.0
+.\penalty 100
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x144.54, glue set 0.0623
+..\tenrm m
+..\tenrm o
+..\kern0.27779
+..\tenrm d
+..\tenrm o
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm c
+..\tenrm o
+..\tenrm n
+..\discretionary
+...\tenrm -
+..\tenrm s
+..\tenrm e
+..\discretionary
+...\tenrm -
+..\tenrm q
+..\tenrm u
+..\tenrm a
+..\tenrm t
+..\tenrm .
+..\glue 4.44444 plus 4.99997 minus 0.37036
+..\tenrm D
+..\tenrm u
+..\tenrm i
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\tenrm u
+..\tenrm t
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm i
+..\tenrm r
+..\tenrm u
+..\tenrm r
+..\tenrm e
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x144.54, glue set 0.99763
+..\tenrm d
+..\tenrm o
+..\discretionary
+...\tenrm -
+..\tenrm l
+..\tenrm o
+..\tenrm r
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm i
+..\tenrm n
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm r
+..\tenrm e
+..\tenrm p
+..\discretionary
+...\tenrm -
+..\tenrm r
+..\tenrm e
+..\discretionary
+...\tenrm -
+..\tenrm h
+..\tenrm e
+..\tenrm n
+..\discretionary
+...\tenrm -
+..\tenrm d
+..\tenrm e
+..\tenrm r
+..\tenrm i
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm i
+..\tenrm n
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm v
+..\kern-0.27779
+..\tenrm o
+..\tenrm l
+..\tenrm u
+..\tenrm p
+..\discretionary
+..\tenrm -
+..\glue(\rightskip) 0.0
+.\penalty 100
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+0.0)x144.54, glue set - 0.5482
+..\tenrm t
+..\tenrm a
+..\tenrm t
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm v
+..\kern-0.27779
+..\tenrm e
+..\tenrm l
+..\tenrm i
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm e
+..\tenrm s
+..\tenrm s
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm c
+..\tenrm i
+..\tenrm l
+..\discretionary
+...\tenrm -
+..\tenrm l
+..\tenrm u
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm d
+..\tenrm o
+..\discretionary
+...\tenrm -
+..\tenrm l
+..\tenrm o
+..\tenrm r
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm e
+..\tenrm u
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm f
+..\tenrm u
+..\discretionary
+..\tenrm -
+..etc.
+.\penalty 250
+.\glue(\baselineskip) 5.05556
+.etc.
+
+! OK.
+l.24 \showbox1
+              
+ )
+(see the transcript file for additional information)
+No pages of output.
+Transcript written on plain1.log.

@@ -4,7 +4,7 @@ use crate::cs::Frozen;
 use crate::engine::{Engine, R};
 use crate::hmode::AfterMainLoop;
 use crate::input::{InputLevel, TokLevel, TokenType};
-use crate::lists::{ADDITIONAL, EXACTLY};
+use crate::lists::ADDITIONAL;
 use crate::node::*;
 use crate::state::Glue;
 use crate::token::{TokList, Token};
@@ -359,83 +359,13 @@ impl Engine {
             if self.cur_list.is_empty() {
                 self.pop_nest();
             } else {
-                self.line_break_as_one_line(false)?;
+                self.line_break(false)?;
             }
+            self.lists.lr_save.clear();
             self.normal_paragraph();
             self.error_count = 0;
         }
         Ok(())
-    }
-
-    fn line_break_as_one_line(&mut self, _display: bool) -> R<()> {
-        self.lists.pack_begin_line = self.lists.mode_line;
-        let mut list = std::mem::take(&mut self.cur_list);
-        match list.last_mut() {
-            Some(last @ Node::Glue(_)) => *last = Node::Penalty(INF_PENALTY),
-            _ => list.push(Node::Penalty(INF_PENALTY)),
-        }
-        let par_fill = self.st.eqtb.glue(codes::PAR_FILL_SKIP_CODE);
-        list.push(Node::Glue(GlueNode::param(par_fill, codes::PAR_FILL_SKIP_CODE)));
-        self.pop_nest();
-        let cur_line = self.prev_graf + 1;
-        let (width, indent) = self.paragraph_line_shape(cur_line);
-        let right_skip = self.st.eqtb.glue(codes::RIGHT_SKIP_CODE);
-        list.push(Node::Glue(GlueNode::param(right_skip, codes::RIGHT_SKIP_CODE)));
-        let left_skip = self.st.eqtb.glue(codes::LEFT_SKIP_CODE);
-        if !is_zero_glue_value(&left_skip) {
-            list.insert(0, Node::Glue(GlueNode::param(left_skip, codes::LEFT_SKIP_CODE)));
-        }
-        self.lists.adjust = Some(Vec::new());
-        self.lists.pre_adjust = Some(Vec::new());
-        let mut just_box = self.hpack(list, width, EXACTLY);
-        just_box.shift = indent;
-        let ignored = self.st.eqtb.dimen(codes::PDF_IGNORED_DIMEN_CODE);
-        let each_height = self.st.eqtb.dimen(codes::PDF_EACH_LINE_HEIGHT_CODE);
-        let each_depth = self.st.eqtb.dimen(codes::PDF_EACH_LINE_DEPTH_CODE);
-        let first_height = self.st.eqtb.dimen(codes::PDF_FIRST_LINE_HEIGHT_CODE);
-        let last_depth = self.st.eqtb.dimen(codes::PDF_LAST_LINE_DEPTH_CODE);
-        if each_height != ignored {
-            just_box.height = each_height;
-        }
-        if each_depth != ignored {
-            just_box.depth = each_depth;
-        }
-        if first_height != ignored {
-            just_box.height = first_height;
-        }
-        if last_depth != ignored {
-            just_box.depth = last_depth;
-        }
-        just_box.rehash();
-        if let Some(pre) = self.lists.pre_adjust.take() {
-            self.cur_list.extend(pre);
-        }
-        self.append_to_vlist(Rc::new(just_box));
-        if let Some(adj) = self.lists.adjust.take() {
-            self.cur_list.extend(adj);
-        }
-        self.prev_graf = cur_line;
-        self.lists.pack_begin_line = 0;
-        Ok(())
-    }
-
-    fn paragraph_line_shape(&self, cur_line: i32) -> (i32, i32) {
-        let hsize = self.st.eqtb.dimen(codes::HSIZE_CODE);
-        if let Some(shape) = &self.st.eqtb.par_shape.v {
-            let n = (shape.0.len() / 2) as i32;
-            let k = cur_line.min(n) as usize;
-            return (shape.0[2 * (k - 1) + 1], shape.0[2 * (k - 1)]);
-        }
-        let hang_indent = self.st.eqtb.dimen(codes::HANG_INDENT_CODE);
-        if hang_indent == 0 {
-            return (hsize, 0);
-        }
-        let hang_after = self.int_par(codes::HANG_AFTER_CODE);
-        let last_special_line = hang_after.abs();
-        let narrowed = (hsize - hang_indent.abs(), hang_indent.max(0));
-        let first_lines_narrow = hang_after < 0;
-        let in_first_lines = cur_line <= last_special_line;
-        if in_first_lines == first_lines_narrow { narrowed } else { (hsize, 0) }
     }
 
     fn unpackage(&mut self) -> R<()> {

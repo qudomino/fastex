@@ -1,0 +1,23 @@
+\input plain
+\catcode`\{=1 \catcode`\}=2
+\tracingonline=1 \showboxdepth=100 \showboxbreadth=10000
+\def\test#1{\setbox0\vbox{\hsize=\maxdimen \parfillskip=0pt \pretolerance=-1
+  \tolerance=-1 \hbadness=10000 \noindent #1\par}\showbox0 }
+\test{affliction difficult efflorescence ``officially'' (affluent) baffling.}
+\test{\it affliction difficult efflorescence officially affluent waffling}
+\test{\lefthyphenmin=1 \righthyphenmin=1 hyphenation \lefthyphenmin=4 hyphenation}
+\test{\hyphenchar\tenrm=-1 hyphenation \hyphenchar\tenrm=`- }
+\test{\hyphenchar\tenrm=`A hyphenation \hyphenchar\tenrm=`- }
+\test{hyphen\-ation pro\discretionary{c-}{k}{ck}ess man\kern1pt uscript office}
+\test{\language=1 hyphenation \language=0 hyphenation}
+\font\ecrm=ecrm1000 \hyphenchar\ecrm=`-
+\test{\ecrm affliction difficult efflorescence ``officially'' waffling Thy-phenation}
+\font\ectt=ectt1000 \hyphenchar\ectt=`-
+\test{\ectt affliction difficult efflorescence ``officially''}
+\hyphenation{ma-nu-script of-fi-ce}
+\test{manuscript office Manuscript}
+\setbox0\vbox{\hsize=100pt \tracingparagraphs=1 \pretolerance=100 \tolerance=1000
+The difficult efflorescence of affluent officials is a baffling hyphenation
+problem for typographers and their mathematical constructions.\par}
+\showbox0
+\end

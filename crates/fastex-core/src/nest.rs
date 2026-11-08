@@ -42,6 +42,9 @@ pub struct Lists {
     pub split_discards: Vec<Node>,
     pub main_loop_flags: [bool; 4],
     pub set_box_forbidden: bool,
+    pub just_box: Option<std::rc::Rc<crate::node::BoxNode>>,
+    pub lr_save: Vec<u8>,
+    pub breaker: Box<crate::linebreak::Breaker>,
 }
 
 #[derive(Clone, Debug)]

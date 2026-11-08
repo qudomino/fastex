@@ -73,3 +73,38 @@ fn boundary_character_kerns_and_language_whatsits_in_ec_fonts() {
 fn accents_italic_corrections_and_font_dimen_spaces() {
     check("font3");
 }
+
+#[test]
+fn line_breaking_passes_looseness_shapes_and_tracing() {
+    check("break1");
+}
+
+#[test]
+fn last_line_fit_penalty_arrays_line_dimens_migration_and_shrinkage() {
+    check("break2");
+}
+
+#[test]
+fn showhyphens_with_plain_patterns_and_uchyph() {
+    check("hyph1");
+}
+
+#[test]
+fn ligature_reconstitution_around_hyphens_and_hyphen_chars() {
+    check("hyph2");
+}
+
+#[test]
+fn patterns_are_too_late_after_the_first_hyphenation_pass() {
+    check("hyph3");
+}
+
+#[test]
+fn plain_tex_paragraphs_and_show_lists() {
+    check("plain1");
+}
+
+#[test]
+fn generated_paragraphs_across_fonts_widths_and_tolerances() {
+    check("stress1");
+}

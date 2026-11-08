@@ -1,0 +1,950 @@
+(./hyph2.tex (/usr/local/texlive/2025/texmf-dist/tex/plain/base/plain.tex
+Preloading the plain format: codes, registers,
+\maxdimen=\dimen10
+\hideskip=\skip10
+\centering=\skip11
+\p@=\dimen11
+\z@=\dimen12
+\z@skip=\skip12
+\voidb@x=\box10
+ parameters,
+\smallskipamount=\skip13
+\medskipamount=\skip14
+\bigskipamount=\skip15
+\normalbaselineskip=\skip16
+\normallineskip=\skip17
+\normallineskiplimit=\dimen13
+\jot=\dimen14
+\interdisplaylinepenalty=\count23
+\interfootnotelinepenalty=\count24
+ fonts, more fonts,
+\itfam=\fam4
+\slfam=\fam5
+\bffam=\fam6
+\ttfam=\fam7
+
+macros,
+\strutbox=\box11
+\mscount=\count25
+\tabs=\box12
+\tabsyet=\box13
+\tabsdone=\box14
+ math definitions,
+\rootbox=\box15
+\p@renwd=\dimen15
+ output routines,
+\headline=\toks10
+\footline=\toks11
+\footins=\insert254
+\topins=\insert253
+ hyphenation
+(/usr/local/texlive/2025/texmf-dist/tex/generic/hyphen/hyphen.tex))
+> \box0=
+\vbox(7.5+2.5)x16383.99998
+.\hbox(7.5+2.5)x16383.99998, glue set 1934.5484
+..\tenrm a
+..\tenrm ^^O (ligature ffl)
+..\tenrm i
+..\tenrm c
+..\tenrm t
+..\tenrm i
+..\tenrm o
+..\tenrm n
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm d
+..\tenrm i
+..\discretionary replacing 1
+...\tenrm f
+...\tenrm -
+..|\tenrm ^^L (ligature fi)
+..\tenrm ^^N (ligature ffi)
+..\discretionary
+...\tenrm -
+..\tenrm c
+..\tenrm u
+..\tenrm l
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm e
+..\discretionary replacing 1
+...\tenrm f
+...\tenrm -
+..|\tenrm ^^M (ligature fl)
+..\tenrm ^^O (ligature ffl)
+..\tenrm o
+..\discretionary
+...\tenrm -
+..\tenrm r
+..\tenrm e
+..\tenrm s
+..\discretionary
+...\tenrm -
+..\tenrm c
+..\tenrm e
+..\tenrm n
+..\tenrm c
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm \ (ligature ``)
+..\tenrm o
+..\discretionary replacing 1
+...\tenrm f
+...\tenrm -
+..|\tenrm ^^L (ligature fi)
+..\tenrm ^^N (ligature ffi)
+..\discretionary
+...\tenrm -
+..\tenrm c
+..\tenrm i
+..\tenrm a
+..\tenrm l
+..\tenrm l
+..\tenrm y
+..\tenrm " (ligature '')
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm (
+..\tenrm a
+..\discretionary replacing 1
+...\tenrm f
+...\tenrm -
+..|\tenrm ^^M (ligature fl)
+..\tenrm ^^O (ligature ffl)
+..\tenrm u
+..\discretionary
+...\tenrm -
+..\tenrm e
+..\tenrm n
+..\kern-0.27779
+..\tenrm t
+..\tenrm )
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm b
+..\tenrm a
+..\discretionary replacing 1
+...\tenrm f
+...\tenrm -
+..|\tenrm ^^M (ligature fl)
+..\tenrm ^^O (ligature ffl)
+..\tenrm i
+..\tenrm n
+..\tenrm g
+..\tenrm .
+..\penalty 10000
+..\glue(\parfillskip) 0.0
+..\glue(\rightskip) 0.0
+
+! OK.
+\test ...ness =10000 \noindent #1\par }\showbox 0 
+                                                  
+l.6 ...scence ``officially'' (affluent) baffling.}
+                                                  
+
+> \box0=
+\vbox(6.94444+1.94444)x16383.99998
+.\hbox(6.94444+1.94444)x16383.99998, glue set 2104.7382
+..\tenit a
+..\tenit ^^O (ligature ffl)
+..\tenit i
+..\tenit c
+..\tenit t
+..\tenit i
+..\tenit o
+..\tenit n
+..\glue 3.57774 plus 1.53333 minus 1.0222
+..\tenit d
+..\tenit i
+..\discretionary replacing 1
+...\tenit f
+...\tenit -
+..|\tenit ^^L (ligature fi)
+..\tenit ^^N (ligature ffi)
+..\discretionary
+...\tenit -
+..\tenit c
+..\tenit u
+..\tenit l
+..\tenit t
+..\glue 3.57774 plus 1.53333 minus 1.0222
+..\tenit e
+..\discretionary replacing 1
+...\tenit f
+...\tenit -
+..|\tenit ^^M (ligature fl)
+..\tenit ^^O (ligature ffl)
+..\tenit o
+..\discretionary
+...\tenit -
+..\tenit r
+..\kern-0.51112
+..\tenit e
+..\tenit s
+..\discretionary
+...\tenit -
+..\tenit c
+..\kern-0.51112
+..\tenit e
+..\tenit n
+..\tenit c
+..\kern-0.51112
+..\tenit e
+..\glue 3.57774 plus 1.53333 minus 1.0222
+..\tenit o
+..\discretionary replacing 1
+...\tenit f
+...\tenit -
+..|\tenit ^^L (ligature fi)
+..\tenit ^^N (ligature ffi)
+..\discretionary
+...\tenit -
+..\tenit c
+..\tenit i
+..\tenit a
+..\tenit l
+..\kern0.51111
+..\tenit l
+..\tenit y
+..\glue 3.57774 plus 1.53333 minus 1.0222
+..\tenit a
+..\discretionary replacing 1
+...\tenit f
+...\tenit -
+..|\tenit ^^M (ligature fl)
+..\tenit ^^O (ligature ffl)
+..\tenit u
+..\discretionary
+...\tenit -
+..\tenit e
+..\tenit n
+..\tenit t
+..\glue 3.57774 plus 1.53333 minus 1.0222
+..\tenit w
+..\tenit a
+..\discretionary replacing 1
+...\tenit f
+...\tenit -
+..|\tenit ^^M (ligature fl)
+..\tenit ^^O (ligature ffl)
+..\tenit i
+..\tenit n
+..\tenit g
+..\penalty 10000
+..\glue(\parfillskip) 0.0
+..\glue(\rightskip) 0.0
+
+! OK.
+\test ...ness =10000 \noindent #1\par }\showbox 0 
+                                                  
+l.7 ...efflorescence officially affluent waffling}
+                                                  
+
+> \box0=
+\vbox(6.94444+1.94444)x16383.99998
+.\hbox(6.94444+1.94444)x16383.99998, glue set 9763.79274
+..\tenrm h
+..\kern-0.27779
+..\tenrm y
+..\tenrm p
+..\tenrm h
+..\tenrm e
+..\tenrm n
+..\tenrm a
+..\tenrm t
+..\tenrm i
+..\tenrm o
+..\tenrm n
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm h
+..\kern-0.27779
+..\tenrm y
+..\discretionary
+...\tenrm -
+..\tenrm p
+..\tenrm h
+..\tenrm e
+..\tenrm n
+..\discretionary
+...\tenrm -
+..\tenrm a
+..\tenrm t
+..\tenrm i
+..\tenrm o
+..\tenrm n
+..\penalty 10000
+..\glue(\parfillskip) 0.0
+..\glue(\rightskip) 0.0
+
+! OK.
+\test ...ness =10000 \noindent #1\par }\showbox 0 
+                                                  
+l.8 ...1 hyphenation \lefthyphenmin=4 hyphenation}
+                                                  
+
+> \box0=
+\vbox(6.94444+1.94444)x16383.99998
+.\hbox(6.94444+1.94444)x16383.99998
+..\tenrm h
+..\kern-0.27779
+..\tenrm y
+..\tenrm p
+..\tenrm h
+..\tenrm e
+..\tenrm n
+..\tenrm a
+..\tenrm t
+..\tenrm i
+..\tenrm o
+..\tenrm n
+..\penalty 10000
+..\glue(\parfillskip) 0.0
+..\glue(\rightskip) 0.0
+
+! OK.
+\test ...ness =10000 \noindent #1\par }\showbox 0 
+                                                  
+l.9 ...tenrm=-1 hyphenation \hyphenchar\tenrm=`- }
+                                                  
+
+> \box0=
+\vbox(6.94444+1.94444)x16383.99998
+.\hbox(6.94444+1.94444)x16383.99998
+..\tenrm h
+..\kern-0.27779
+..\tenrm y
+..\tenrm p
+..\tenrm h
+..\tenrm e
+..\tenrm n
+..\tenrm a
+..\tenrm t
+..\tenrm i
+..\tenrm o
+..\tenrm n
+..\penalty 10000
+..\glue(\parfillskip) 0.0
+..\glue(\rightskip) 0.0
+
+! OK.
+\test ...ness =10000 \noindent #1\par }\showbox 0 
+                                                  
+l.10 ...enrm=`A hyphenation \hyphenchar\tenrm=`- }
+                                                  
+
+> \box0=
+\vbox(6.94444+1.94444)x16383.99998
+.\hbox(6.94444+1.94444)x16383.99998, glue set 3242.35306
+..\tenrm h
+..\kern-0.27779
+..\tenrm y
+..\tenrm p
+..\tenrm h
+..\tenrm e
+..\tenrm n
+..\discretionary
+...\tenrm -
+..\tenrm a
+..\tenrm t
+..\tenrm i
+..\tenrm o
+..\tenrm n
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm p
+..\tenrm r
+..\tenrm o
+..\discretionary replacing 3
+...\tenrm c
+...\tenrm -
+..|\tenrm k
+..\tenrm c
+..\kern-0.27779
+..\tenrm k
+..\tenrm e
+..\tenrm s
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm m
+..\tenrm a
+..\tenrm n
+..\kern 1.0
+..\tenrm u
+..\tenrm s
+..\tenrm c
+..\tenrm r
+..\tenrm i
+..\tenrm p
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm o
+..\discretionary replacing 1
+...\tenrm f
+...\tenrm -
+..|\tenrm ^^L (ligature fi)
+..\tenrm ^^N (ligature ffi)
+..\tenrm c
+..\tenrm e
+..\penalty 10000
+..\glue(\parfillskip) 0.0
+..\glue(\rightskip) 0.0
+
+! OK.
+\test ...ness =10000 \noindent #1\par }\showbox 0 
+                                                  
+l.11 ...{c-}{k}{ck}ess man\kern1pt uscript office}
+                                                  
+
+> \box0=
+\vbox(6.94444+1.94444)x16383.99998
+.\hbox(6.94444+1.94444)x16383.99998, glue set 9763.79274
+..\setlanguage1 (hyphenmin 2,3)
+..\tenrm h
+..\kern-0.27779
+..\tenrm y
+..\tenrm p
+..\tenrm h
+..\tenrm e
+..\tenrm n
+..\tenrm a
+..\tenrm t
+..\tenrm i
+..\tenrm o
+..\tenrm n
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\setlanguage0 (hyphenmin 2,3)
+..\tenrm h
+..\kern-0.27779
+..\tenrm y
+..\discretionary
+...\tenrm -
+..\tenrm p
+..\tenrm h
+..\tenrm e
+..\tenrm n
+..\discretionary
+...\tenrm -
+..\tenrm a
+..\tenrm t
+..\tenrm i
+..\tenrm o
+..\tenrm n
+..\penalty 10000
+..\glue(\parfillskip) 0.0
+..\glue(\rightskip) 0.0
+
+! OK.
+\test ...ness =10000 \noindent #1\par }\showbox 0 
+                                                  
+l.12 ...age=1 hyphenation \language=0 hyphenation}
+                                                  
+
+> \box0=
+\vbox(6.8872+1.94397)x16383.99998
+.\hbox(6.8872+1.94397)x16383.99998, glue set 1932.58345
+..\ecrm a
+..\ecrm ^^_ (ligature ffl)
+..\ecrm i
+..\ecrm c
+..\ecrm t
+..\ecrm i
+..\ecrm o
+..\ecrm n
+..\glue 3.33252 plus 1.66626 minus 1.11084
+..\ecrm d
+..\ecrm i
+..\discretionary replacing 1
+...\ecrm f
+...\ecrm -
+..|\ecrm ^^\ (ligature fi)
+..\ecrm ^^^ (ligature ffi)
+..\discretionary
+...\ecrm -
+..\ecrm c
+..\ecrm u
+..\ecrm l
+..\ecrm t
+..\glue 3.33252 plus 1.66626 minus 1.11084
+..\ecrm e
+..\discretionary replacing 1
+...\ecrm f
+...\ecrm -
+..|\ecrm ^^] (ligature fl)
+..\ecrm ^^_ (ligature ffl)
+..\ecrm o
+..\discretionary
+...\ecrm -
+..\ecrm r
+..\ecrm e
+..\ecrm s
+..\discretionary
+...\ecrm -
+..\ecrm c
+..\ecrm e
+..\ecrm n
+..\ecrm c
+..\ecrm e
+..\glue 3.33252 plus 1.66626 minus 1.11084
+..\ecrm ^^P (ligature ``)
+..\ecrm o
+..\discretionary replacing 1
+...\ecrm f
+...\ecrm -
+..|\ecrm ^^\ (ligature fi)
+..\ecrm ^^^ (ligature ffi)
+..\discretionary
+...\ecrm -
+..\ecrm c
+..\ecrm i
+..\ecrm a
+..\ecrm l
+..\ecrm l
+..\ecrm y
+..\ecrm ^^Q (ligature '')
+..\kern0.83313
+..\glue 3.33252 plus 1.66626 minus 1.11084
+..\ecrm w
+..\kern-0.27771
+..\ecrm a
+..\discretionary replacing 1
+...\ecrm f
+...\ecrm -
+..|\ecrm ^^] (ligature fl)
+..\ecrm ^^_ (ligature ffl)
+..\ecrm i
+..\ecrm n
+..\ecrm g
+..\glue 3.33252 plus 1.66626 minus 1.11084
+..\ecrm T
+..\ecrm h
+..\kern-0.27771
+..\ecrm y
+..\ecrm -
+..\discretionary
+..\ecrm p
+..\ecrm h
+..\ecrm e
+..\ecrm n
+..\ecrm a
+..\ecrm t
+..\ecrm i
+..\ecrm o
+..\ecrm n
+..\penalty 10000
+..\glue(\parfillskip) 0.0
+..\glue(\rightskip) 0.0
+
+! OK.
+\test ...ness =10000 \noindent #1\par }\showbox 0 
+                                                  
+l.14 ...nce ``officially'' waffling Thy-phenation}
+                                                  
+
+> \box0=
+\vbox(6.10962+2.22168)x16383.99998
+.\hbox(6.10962+2.22168)x16383.99998
+..\ectt a
+..\ectt f
+..\ectt f
+..\ectt l
+..\ectt i
+..\ectt c
+..\ectt t
+..\ectt i
+..\ectt o
+..\ectt n
+..\glue 5.24872
+..\ectt d
+..\ectt i
+..\ectt f
+..\discretionary
+...\ectt -
+..\ectt f
+..\ectt i
+..\discretionary
+...\ectt -
+..\ectt c
+..\ectt u
+..\ectt l
+..\ectt t
+..\glue 5.24872
+..\ectt e
+..\ectt f
+..\discretionary
+...\ectt -
+..\ectt f
+..\ectt l
+..\ectt o
+..\discretionary
+...\ectt -
+..\ectt r
+..\ectt e
+..\ectt s
+..\discretionary
+...\ectt -
+..\ectt c
+..\ectt e
+..\ectt n
+..\ectt c
+..\ectt e
+..\glue 5.24872
+..\ectt ^^P (ligature ``)
+..\ectt o
+..\ectt f
+..\discretionary
+...\ectt -
+..\ectt f
+..\ectt i
+..\discretionary
+...\ectt -
+..\ectt c
+..\ectt i
+..\ectt a
+..\ectt l
+..\ectt l
+..\ectt y
+..\ectt ^^Q (ligature '')
+..\penalty 10000
+..\glue(\parfillskip) 0.0
+..\glue(\rightskip) 0.0
+
+! OK.
+\test ...ness =10000 \noindent #1\par }\showbox 0 
+                                                  
+l.16 ...on difficult efflorescence ``officially''}
+                                                  
+
+> \box0=
+\vbox(6.94444+1.94444)x16383.99998
+.\hbox(6.94444+1.94444)x16383.99998, glue set 4877.09636
+..\tenrm m
+..\tenrm a
+..\tenrm n
+..\kern-0.27779
+..\tenrm u
+..\tenrm s
+..\tenrm c
+..\tenrm r
+..\tenrm i
+..\tenrm p
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm o
+..\discretionary replacing 1
+...\tenrm f
+...\tenrm -
+..|\tenrm ^^L (ligature fi)
+..\tenrm ^^N (ligature ffi)
+..\tenrm c
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm M
+..\tenrm a
+..\discretionary
+...\tenrm -
+..\tenrm n
+..\kern-0.27779
+..\tenrm u
+..\discretionary
+...\tenrm -
+..\tenrm s
+..\tenrm c
+..\tenrm r
+..\tenrm i
+..\tenrm p
+..\tenrm t
+..\penalty 10000
+..\glue(\parfillskip) 0.0
+..\glue(\rightskip) 0.0
+
+! OK.
+\test ...ness =10000 \noindent #1\par }\showbox 0 
+                                                  
+l.18 \test{manuscript office Manuscript}
+                                        
+
+@firstpass
+@secondpass
+[]\tenrm The dif-fi-cult ef-flo-
+@\discretionary via @@0 b=12 p=50 d=2984
+@@1: line 1.2- t=2984 -> @@0
+res-cence of af-flu-ent of-fi
+@\discretionary via @@1 b=11 p=50 d=12941
+@@2: line 2.2- t=15925 -> @@1
+-
+@\discretionary via @@1 b=63 p=50 d=17829
+@@3: line 2.3- t=20813 -> @@1
+cials is a baf-fling hy-
+@\discretionary via @@2 b=27 p=50 d=13869
+@\discretionary via @@3 b=325 p=50 d=134725
+@@4: line 3.1- t=29794 -> @@2
+phen-ation prob-lem for 
+@ via @@4 b=39 p=0 d=2401
+@@5: line 4.1 t=32195 -> @@4
+ty-pog-ra-phers and their 
+@ via @@5 b=1 p=0 d=121
+@@6: line 5.2 t=32316 -> @@5
+math-e-mat-i-cal con-struc-
+@\discretionary via @@6 b=* p=50 d=*
+@@7: line 6.3- t=32316 -> @@6
+tions. 
+@\par via @@7 b=0 p=-10000 d=*
+@@8: line 7.2- t=32316 -> @@7
+
+
+Overfull \hbox (1.7502pt too wide) in paragraph at lines 20--21
+\tenrm math-e-mat-i-cal con-struc-|
+
+\hbox(6.94444+0.0)x100.0, glue set - 1.0
+.\tenrm m
+.\tenrm a
+.\tenrm t
+.\tenrm h
+.\discretionary
+..\tenrm -
+.\tenrm e
+.\discretionary
+..\tenrm -
+.\tenrm m
+.\tenrm a
+.\tenrm t
+.\discretionary
+..\tenrm -
+.\tenrm i
+.\discretionary
+..\tenrm -
+.\tenrm c
+.\tenrm a
+.\tenrm l
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm c
+.\tenrm o
+.\tenrm n
+.\discretionary
+..\tenrm -
+.\tenrm s
+.\tenrm t
+.\tenrm r
+.\tenrm u
+.\tenrm c
+.\discretionary
+.\tenrm -
+.\glue(\rightskip) 0.0
+.\rule(*+*)x5.0
+
+> \box0=
+\vbox(78.94444+0.0)x100.0
+.\hbox(6.94444+0.0)x100.0, glue set 0.49997
+..\hbox(0.0+0.0)x20.0
+..\tenrm T
+..\tenrm h
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm d
+..\tenrm i
+..\discretionary replacing 1
+...\tenrm f
+...\tenrm -
+..|\tenrm ^^L (ligature fi)
+..\tenrm ^^N (ligature ffi)
+..\discretionary
+...\tenrm -
+..\tenrm c
+..\tenrm u
+..\tenrm l
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm e
+..\discretionary replacing 1
+...\tenrm f
+...\tenrm -
+..|\tenrm ^^M (ligature fl)
+..\tenrm ^^O (ligature ffl)
+..\tenrm o
+..\discretionary
+..\tenrm -
+..\glue(\rightskip) 0.0
+.\penalty 250
+.\glue(\baselineskip) 5.05556
+.\hbox(6.94444+0.0)x100.0, glue set 0.4833
+..\tenrm r
+..\tenrm e
+..\tenrm s
+..\discretionary
+...\tenrm -
+..\tenrm c
+..\tenrm e
+..\tenrm n
+..\tenrm c
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm o
+..\tenrm f
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\discretionary replacing 1
+...\tenrm f
+...\tenrm -
+..|\tenrm ^^M (ligature fl)
+..\tenrm ^^O (ligature ffl)
+..\tenrm u
+..\discretionary
+...\tenrm -
+..\tenrm e
+..\tenrm n
+..\kern-0.27779
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm o
+..\discretionary
+..\tenrm f
+..\tenrm -
+..\glue(\rightskip) 0.0
+.\penalty 100
+.\glue(\baselineskip) 5.05556
+.\hbox(6.94444+1.94444)x100.0, glue set 0.64998
+..\tenrm ^^L (ligature fi)
+..\discretionary
+...\tenrm -
+..\tenrm c
+..\tenrm i
+..\tenrm a
+..\tenrm l
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm i
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm b
+..\tenrm a
+..\discretionary replacing 1
+...\tenrm f
+...\tenrm -
+..|\tenrm ^^M (ligature fl)
+..\tenrm ^^O (ligature ffl)
+..\tenrm i
+..\tenrm n
+..\tenrm g
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm h
+..\kern-0.27779
+..\tenrm y
+..\discretionary
+..\tenrm -
+..\glue(\rightskip) 0.0
+.\penalty 100
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x100.0, glue set 0.73326
+..\tenrm p
+..\tenrm h
+..\tenrm e
+..\tenrm n
+..\discretionary
+...\tenrm -
+..\tenrm a
+..\tenrm t
+..\tenrm i
+..\tenrm o
+..\tenrm n
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm p
+..\tenrm r
+..\tenrm o
+..\tenrm b
+..\discretionary
+...\tenrm -
+..\tenrm l
+..\tenrm e
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm f
+..\tenrm o
+..\tenrm r
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x100.0, glue set - 0.18759
+..\tenrm t
+..\kern-0.27779
+..\tenrm y
+..\discretionary
+...\tenrm -
+..\tenrm p
+..\kern0.27779
+..\tenrm o
+..\tenrm g
+..\discretionary
+...\tenrm -
+..\tenrm r
+..\tenrm a
+..\discretionary
+...\tenrm -
+..\tenrm p
+..\tenrm h
+..\tenrm e
+..\tenrm r
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\tenrm n
+..\tenrm d
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm t
+..\tenrm h
+..\tenrm e
+..\tenrm i
+..\tenrm r
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+0.0)x100.0, glue set - 1.0
+..\tenrm m
+..\tenrm a
+..\tenrm t
+..\tenrm h
+..\discretionary
+...\tenrm -
+..\tenrm e
+..\discretionary
+...\tenrm -
+..\tenrm m
+..\tenrm a
+..\tenrm t
+..\discretionary
+...\tenrm -
+..\tenrm i
+..\discretionary
+...\tenrm -
+..\tenrm c
+..\tenrm a
+..\tenrm l
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm c
+..\tenrm o
+..\tenrm n
+..\discretionary
+...\tenrm -
+..\tenrm s
+..\tenrm t
+..\tenrm r
+..\tenrm u
+..\tenrm c
+..\discretionary
+..\tenrm -
+..\glue(\rightskip) 0.0
+..\rule(*+*)x5.0
+.\penalty 250
+.\glue(\baselineskip) 5.32141
+.\hbox(6.67859+0.0)x100.0, glue set 76.0555fil
+..\tenrm t
+..\tenrm i
+..\tenrm o
+..\tenrm n
+..\tenrm s
+..\tenrm .
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+
+! OK.
+l.22 \showbox0
+              
+
+ )
+No pages of output.

@@ -1,0 +1,3002 @@
+(./break1.tex
+@firstpass
+[]\tenrm Lorem ipsum dolor sit amet, consectetur 
+@ via @@0 b=69 p=0 d=6241
+@@1: line 1.1 t=6241 -> @@0
+@secondpass
+[]\tenrm Lorem ipsum dolor sit amet, consectetur 
+@ via @@0 b=69 p=0 d=6241
+@@1: line 1.1 t=6241 -> @@0
+adipiscing elit, sed do eiusmod tempor incididunt 
+@ via @@1 b=* p=0 d=*
+@@2: line 2.3 t=6241 -> @@1
+ut labore et dolore magna aliqua. Ut enim 
+@ via @@2 b=198 p=0 d=53264
+@@3: line 3.0 t=59505 -> @@2
+ad 
+@ via @@2 b=0 p=0 d=100
+@@4: line 3.2 t=6341 -> @@2
+minim veniam, quis nostrud exercitation 
+@ via @@3 b=114 p=0 d=15376
+@@5: line 4.0 t=74881 -> @@3
+ullamco laboris nisi ut aliquip ex ea commodo 
+@ via @@5 b=1 p=0 d=10121
+@@6: line 5.2 t=85002 -> @@5
+consequat. 
+@\par via @@6 b=0 p=-10000 d=*
+@@7: line 6.2- t=85002 -> @@6
+
+
+Overfull \hbox (9.36153pt too wide) in paragraph at lines 11--14
+\tenrm adipiscing elit, sed do eiusmod tempor incididunt
+
+\hbox(6.94444+1.94444)x200.0, glue set - 1.0
+.\tenrm a
+.\tenrm d
+.\tenrm i
+.\tenrm p
+.\tenrm i
+.\tenrm s
+.\tenrm c
+.\tenrm i
+.\tenrm n
+.\tenrm g
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm e
+.\tenrm l
+.\tenrm i
+.\tenrm t
+.\tenrm ,
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm s
+.\tenrm e
+.\tenrm d
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm d
+.\tenrm o
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm e
+.\tenrm i
+.\tenrm u
+.\tenrm s
+.\tenrm m
+.\tenrm o
+.\kern0.27779
+.\tenrm d
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm t
+.\tenrm e
+.\tenrm m
+.\tenrm p
+.\kern0.27779
+.\tenrm o
+.\tenrm r
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm i
+.\tenrm n
+.\tenrm c
+.\tenrm i
+.\tenrm d
+.\tenrm i
+.\tenrm d
+.\tenrm u
+.\tenrm n
+.\kern-0.27779
+.\tenrm t
+.\glue(\rightskip) 0.0
+
+> \box1=
+\vbox(68.88889+0.0)x200.0
+.\hbox(6.94444+1.94444)x200.0, glue set 0.88664
+..\hbox(0.0+0.0)x15.0
+..\tenrm L
+..\tenrm o
+..\tenrm r
+..\tenrm e
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm i
+..\tenrm p
+..\tenrm s
+..\tenrm u
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm d
+..\tenrm o
+..\tenrm l
+..\tenrm o
+..\tenrm r
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm s
+..\tenrm i
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\tenrm m
+..\tenrm e
+..\tenrm t
+..\tenrm ,
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm c
+..\tenrm o
+..\tenrm n
+..\tenrm s
+..\tenrm e
+..\tenrm c
+..\tenrm t
+..\tenrm e
+..\tenrm t
+..\tenrm u
+..\tenrm r
+..\glue(\rightskip) 0.0
+.\penalty 150
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x200.0, glue set - 1.0
+..\tenrm a
+..\tenrm d
+..\tenrm i
+..\tenrm p
+..\tenrm i
+..\tenrm s
+..\tenrm c
+..\tenrm i
+..\tenrm n
+..\tenrm g
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm e
+..\tenrm l
+..\tenrm i
+..\tenrm t
+..\tenrm ,
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm s
+..\tenrm e
+..\tenrm d
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm d
+..\tenrm o
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm e
+..\tenrm i
+..\tenrm u
+..\tenrm s
+..\tenrm m
+..\tenrm o
+..\kern0.27779
+..\tenrm d
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm t
+..\tenrm e
+..\tenrm m
+..\tenrm p
+..\kern0.27779
+..\tenrm o
+..\tenrm r
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm i
+..\tenrm n
+..\tenrm c
+..\tenrm i
+..\tenrm d
+..\tenrm i
+..\tenrm d
+..\tenrm u
+..\tenrm n
+..\kern-0.27779
+..\tenrm t
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x200.0, glue set 1.25713
+..\tenrm u
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm l
+..\tenrm a
+..\tenrm b
+..\kern0.27779
+..\tenrm o
+..\tenrm r
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm e
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm d
+..\tenrm o
+..\tenrm l
+..\tenrm o
+..\tenrm r
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm m
+..\tenrm a
+..\tenrm g
+..\tenrm n
+..\tenrm a
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\tenrm l
+..\tenrm i
+..\tenrm q
+..\tenrm u
+..\tenrm a
+..\tenrm .
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm U
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm e
+..\tenrm n
+..\tenrm i
+..\tenrm m
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x200.0, glue set 1.04663
+..\tenrm a
+..\tenrm d
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm m
+..\tenrm i
+..\tenrm n
+..\tenrm i
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm v
+..\kern-0.27779
+..\tenrm e
+..\tenrm n
+..\tenrm i
+..\tenrm a
+..\tenrm m
+..\tenrm ,
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm q
+..\tenrm u
+..\tenrm i
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm n
+..\tenrm o
+..\tenrm s
+..\tenrm t
+..\tenrm r
+..\tenrm u
+..\tenrm d
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm e
+..\tenrm x
+..\tenrm e
+..\tenrm r
+..\tenrm c
+..\tenrm i
+..\tenrm t
+..\tenrm a
+..\tenrm t
+..\tenrm i
+..\tenrm o
+..\tenrm n
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x200.0, glue set - 0.2322
+..\tenrm u
+..\tenrm l
+..\tenrm l
+..\tenrm a
+..\tenrm m
+..\tenrm c
+..\tenrm o
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm l
+..\tenrm a
+..\tenrm b
+..\kern0.27779
+..\tenrm o
+..\tenrm r
+..\tenrm i
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm n
+..\tenrm i
+..\tenrm s
+..\tenrm i
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm u
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\tenrm l
+..\tenrm i
+..\tenrm q
+..\tenrm u
+..\tenrm i
+..\tenrm p
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm e
+..\tenrm x
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm e
+..\tenrm a
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm c
+..\tenrm o
+..\tenrm m
+..\tenrm m
+..\tenrm o
+..\kern0.27779
+..\tenrm d
+..\tenrm o
+..\glue(\rightskip) 0.0
+.\penalty 150
+.\glue(\baselineskip) 3.90477
+.\hbox(6.15079+1.94444)x200.0, glue set 154.11102fil
+..\tenrm c
+..\tenrm o
+..\tenrm n
+..\tenrm s
+..\tenrm e
+..\tenrm q
+..\tenrm u
+..\tenrm a
+..\tenrm t
+..\tenrm .
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+
+! OK.
+l.15 \showbox1
+              
+@firstpass
+@secondpass
+[]\tenrm Duis aute irure dolor in reprehenderit 
+@ via @@0 b=* p=0 d=*
+@@1: line 1.3 t=0 -> @@0
+in voluptate velit esse cillum dolore 
+@ via @@1 b=78 p=0 d=7744
+@@2: line 2.3 t=7744 -> @@1
+eu fugiat nulla pariatur. Excepteur 
+@ via @@2 b=23 p=0 d=1089
+@@3: line 3.3 t=8833 -> @@2
+sint occaecat cupidatat non proident, 
+@ via @@3 b=* p=0 d=*
+@@4: line 4.3 t=8833 -> @@3
+sunt in culpa qui officia deserunt 
+@ via @@4 b=54 p=0 d=14096
+@@5: line 5.1 t=22929 -> @@4
+mollit anim id est laborum. 
+@\par via @@5 b=0 p=-10000 d=*
+@@6: line 6.2- t=22929 -> @@5
+
+
+Overfull \hbox (24.52803pt too wide) in paragraph at lines 16--18
+[]\tenrm Duis aute irure dolor in reprehenderit
+
+\hbox(6.94444+1.94444)x150.0, glue set - 1.0
+.\hbox(0.0+0.0)x15.0
+.\tenrm D
+.\tenrm u
+.\tenrm i
+.\tenrm s
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm a
+.\tenrm u
+.\tenrm t
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm i
+.\tenrm r
+.\tenrm u
+.\tenrm r
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm d
+.\tenrm o
+.\tenrm l
+.\tenrm o
+.\tenrm r
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm i
+.\tenrm n
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm r
+.\tenrm e
+.\tenrm p
+.\tenrm r
+.\tenrm e
+.\tenrm h
+.\tenrm e
+.\tenrm n
+.\tenrm d
+.\tenrm e
+.\tenrm r
+.\tenrm i
+.\tenrm t
+.\glue(\rightskip) 0.0
+
+
+Overfull \hbox (8.69475pt too wide) in paragraph at lines 16--18
+\tenrm sint occaecat cupidatat non proident,
+
+\hbox(6.94444+1.94444)x150.0, glue set - 1.0
+.\tenrm s
+.\tenrm i
+.\tenrm n
+.\kern-0.27779
+.\tenrm t
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm o
+.\kern0.27779
+.\tenrm c
+.\tenrm c
+.\tenrm a
+.\tenrm e
+.\tenrm c
+.\tenrm a
+.\tenrm t
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm c
+.\tenrm u
+.\tenrm p
+.\tenrm i
+.\tenrm d
+.\tenrm a
+.\tenrm t
+.\tenrm a
+.\tenrm t
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm n
+.\tenrm o
+.\tenrm n
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm p
+.\tenrm r
+.\tenrm o
+.\tenrm i
+.\tenrm d
+.\tenrm e
+.\tenrm n
+.\kern-0.27779
+.\tenrm t
+.\tenrm ,
+.\glue(\rightskip) 0.0
+
+@firstpass
+@secondpass
+[]\tenrm Duis aute irure dolor in reprehenderit 
+@ via @@0 b=* p=0 d=*
+@@1: line 1.3 t=0 -> @@0
+in voluptate velit esse cillum dolore 
+@ via @@1 b=78 p=0 d=7744
+@@2: line 2.3 t=7744 -> @@1
+eu fugiat nulla pariatur. 
+@\par via @@2 b=0 p=-10000 d=*
+@@3: line 3.2- t=7744 -> @@2
+
+
+Overfull \hbox (24.52803pt too wide) in paragraph at lines 19--20
+[]\tenrm Duis aute irure dolor in reprehenderit
+
+\hbox(6.94444+1.94444)x150.0, glue set - 1.0
+.\hbox(0.0+0.0)x15.0
+.\tenrm D
+.\tenrm u
+.\tenrm i
+.\tenrm s
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm a
+.\tenrm u
+.\tenrm t
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm i
+.\tenrm r
+.\tenrm u
+.\tenrm r
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm d
+.\tenrm o
+.\tenrm l
+.\tenrm o
+.\tenrm r
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm i
+.\tenrm n
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm r
+.\tenrm e
+.\tenrm p
+.\tenrm r
+.\tenrm e
+.\tenrm h
+.\tenrm e
+.\tenrm n
+.\tenrm d
+.\tenrm e
+.\tenrm r
+.\tenrm i
+.\tenrm t
+.\glue(\rightskip) 0.0
+
+@firstpass
+@secondpass
+[]\tenrm Duis aute irure dolor in reprehenderit 
+@ via @@0 b=* p=0 d=*
+@@1: line 1.3 t=0 -> @@0
+in voluptate velit esse cillum dolore 
+@ via @@1 b=78 p=0 d=7744
+@@2: line 2.3 t=7744 -> @@1
+eu fugiat nulla pariatur. 
+@\par via @@2 b=0 p=-10000 d=*
+@@3: line 3.2- t=7744 -> @@2
+
+
+Overfull \hbox (24.52803pt too wide) in paragraph at lines 21--22
+[]\tenrm Duis aute irure dolor in reprehenderit
+
+\hbox(6.94444+1.94444)x150.0, glue set - 1.0
+.\hbox(0.0+0.0)x15.0
+.\tenrm D
+.\tenrm u
+.\tenrm i
+.\tenrm s
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm a
+.\tenrm u
+.\tenrm t
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm i
+.\tenrm r
+.\tenrm u
+.\tenrm r
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm d
+.\tenrm o
+.\tenrm l
+.\tenrm o
+.\tenrm r
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm i
+.\tenrm n
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm r
+.\tenrm e
+.\tenrm p
+.\tenrm r
+.\tenrm e
+.\tenrm h
+.\tenrm e
+.\tenrm n
+.\tenrm d
+.\tenrm e
+.\tenrm r
+.\tenrm i
+.\tenrm t
+.\glue(\rightskip) 0.0
+
+
+### internal vertical mode entered at line 16
+\hbox(6.94444+1.94444)x150.0, glue set - 1.0
+.\hbox(0.0+0.0)x15.0
+.\tenrm D
+.\tenrm u
+.\tenrm i
+.\tenrm s
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm a
+.\tenrm u
+.\tenrm t
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm i
+.\tenrm r
+.\tenrm u
+.\tenrm r
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm d
+.\tenrm o
+.\tenrm l
+.\tenrm o
+.\tenrm r
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm i
+.\tenrm n
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm r
+.\tenrm e
+.\tenrm p
+.\tenrm r
+.\tenrm e
+.\tenrm h
+.\tenrm e
+.\tenrm n
+.\tenrm d
+.\tenrm e
+.\tenrm r
+.\tenrm i
+.\tenrm t
+.\glue(\rightskip) 0.0
+\penalty 150
+\glue(\baselineskip) 3.11111
+\hbox(6.94444+1.94444)x150.0, glue set - 0.92505
+.\tenrm i
+.\tenrm n
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm v
+.\kern-0.27779
+.\tenrm o
+.\tenrm l
+.\tenrm u
+.\tenrm p
+.\tenrm t
+.\tenrm a
+.\tenrm t
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm v
+.\kern-0.27779
+.\tenrm e
+.\tenrm l
+.\tenrm i
+.\tenrm t
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm e
+.\tenrm s
+.\tenrm s
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm c
+.\tenrm i
+.\tenrm l
+.\tenrm l
+.\tenrm u
+.\tenrm m
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm d
+.\tenrm o
+.\tenrm l
+.\tenrm o
+.\tenrm r
+.\tenrm e
+.\glue(\rightskip) 0.0
+\glue(\baselineskip) 3.11111
+\hbox(6.94444+1.94444)x150.0, glue set - 0.61258
+.\tenrm e
+.\tenrm u
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm f
+.\tenrm u
+.\tenrm g
+.\tenrm i
+.\tenrm a
+.\tenrm t
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm n
+.\kern-0.27779
+.\tenrm u
+.\tenrm l
+.\tenrm l
+.\tenrm a
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm p
+.\tenrm a
+.\tenrm r
+.\tenrm i
+.\tenrm a
+.\tenrm t
+.\tenrm u
+.\tenrm r
+.\tenrm .
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm E
+.\tenrm x
+.\tenrm c
+.\tenrm e
+.\tenrm p
+.\tenrm t
+.\tenrm e
+.\tenrm u
+.\tenrm r
+.\glue(\rightskip) 0.0
+\glue(\baselineskip) 3.11111
+\hbox(6.94444+1.94444)x150.0, glue set - 1.0
+.\tenrm s
+.\tenrm i
+.\tenrm n
+.\kern-0.27779
+.\tenrm t
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm o
+.\kern0.27779
+.\tenrm c
+.\tenrm c
+.\tenrm a
+.\tenrm e
+.\tenrm c
+.\tenrm a
+.\tenrm t
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm c
+.\tenrm u
+.\tenrm p
+.\tenrm i
+.\tenrm d
+.\tenrm a
+.\tenrm t
+.\tenrm a
+.\tenrm t
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm n
+.\tenrm o
+.\tenrm n
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm p
+.\tenrm r
+.\tenrm o
+.\tenrm i
+.\tenrm d
+.\tenrm e
+.\tenrm n
+.\kern-0.27779
+.\tenrm t
+.\tenrm ,
+.\glue(\rightskip) 0.0
+\glue(\baselineskip) 3.11111
+\hbox(6.94444+1.94444)x150.0, glue set 0.81664
+.\tenrm s
+.\tenrm u
+.\tenrm n
+.\kern-0.27779
+.\tenrm t
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm i
+.\tenrm n
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm c
+.\tenrm u
+.\tenrm l
+.\tenrm p
+.\tenrm a
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm q
+.\tenrm u
+.\tenrm i
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm o
+.\tenrm ^^N (ligature ffi)
+.\tenrm c
+.\tenrm i
+.\tenrm a
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm d
+.\tenrm e
+.\tenrm s
+.\tenrm e
+.\tenrm r
+.\tenrm u
+.\tenrm n
+.\kern-0.27779
+.\tenrm t
+.\glue(\rightskip) 0.0
+\penalty 150
+\glue(\baselineskip) 3.11111
+\hbox(6.94444+0.0)x150.0, glue set 29.63861fil
+.\tenrm m
+.\tenrm o
+.\tenrm l
+.\tenrm l
+.\tenrm i
+.\tenrm t
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm a
+.\tenrm n
+.\tenrm i
+.\tenrm m
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm i
+.\tenrm d
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm e
+.\tenrm s
+.\tenrm t
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm l
+.\tenrm a
+.\tenrm b
+.\kern0.27779
+.\tenrm o
+.\tenrm r
+.\tenrm u
+.\tenrm m
+.\tenrm .
+.\penalty 10000
+.\glue(\parfillskip) 0.0 plus 1.0fil
+.\glue(\rightskip) 0.0
+\glue(\parskip) 0.0 plus 1.0
+\glue(\baselineskip) 5.05556
+\hbox(6.94444+1.94444)x150.0, glue set - 1.0
+.\hbox(0.0+0.0)x15.0
+.\tenrm D
+.\tenrm u
+.\tenrm i
+.\tenrm s
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm a
+.\tenrm u
+.\tenrm t
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm i
+.\tenrm r
+.\tenrm u
+.\tenrm r
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm d
+.\tenrm o
+.\tenrm l
+.\tenrm o
+.\tenrm r
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm i
+.\tenrm n
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm r
+.\tenrm e
+.\tenrm p
+.\tenrm r
+.\tenrm e
+.\tenrm h
+.\tenrm e
+.\tenrm n
+.\tenrm d
+.\tenrm e
+.\tenrm r
+.\tenrm i
+.\tenrm t
+.\glue(\rightskip) 0.0
+\penalty 150
+\glue(\baselineskip) 3.11111
+\hbox(6.94444+1.94444)x150.0, glue set - 0.92505
+.\tenrm i
+.\tenrm n
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm v
+.\kern-0.27779
+.\tenrm o
+.\tenrm l
+.\tenrm u
+.\tenrm p
+.\tenrm t
+.\tenrm a
+.\tenrm t
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm v
+.\kern-0.27779
+.\tenrm e
+.\tenrm l
+.\tenrm i
+.\tenrm t
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm e
+.\tenrm s
+.\tenrm s
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm c
+.\tenrm i
+.\tenrm l
+.\tenrm l
+.\tenrm u
+.\tenrm m
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm d
+.\tenrm o
+.\tenrm l
+.\tenrm o
+.\tenrm r
+.\tenrm e
+.\glue(\rightskip) 0.0
+\penalty 150
+\glue(\baselineskip) 3.11111
+\hbox(6.94444+1.94444)x150.0, glue set 44.9442fil
+.\tenrm e
+.\tenrm u
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm f
+.\tenrm u
+.\tenrm g
+.\tenrm i
+.\tenrm a
+.\tenrm t
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm n
+.\kern-0.27779
+.\tenrm u
+.\tenrm l
+.\tenrm l
+.\tenrm a
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm p
+.\tenrm a
+.\tenrm r
+.\tenrm i
+.\tenrm a
+.\tenrm t
+.\tenrm u
+.\tenrm r
+.\tenrm .
+.\penalty 10000
+.\glue(\parfillskip) 0.0 plus 1.0fil
+.\glue(\rightskip) 0.0
+\glue(\parskip) 0.0 plus 1.0
+\glue(\baselineskip) 3.11111
+\hbox(6.94444+1.94444)x150.0, glue set - 1.0
+.\hbox(0.0+0.0)x15.0
+.\tenrm D
+.\tenrm u
+.\tenrm i
+.\tenrm s
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm a
+.\tenrm u
+.\tenrm t
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm i
+.\tenrm r
+.\tenrm u
+.\tenrm r
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm d
+.\tenrm o
+.\tenrm l
+.\tenrm o
+.\tenrm r
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm i
+.\tenrm n
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm r
+.\tenrm e
+.\tenrm p
+.\tenrm r
+.\tenrm e
+.\tenrm h
+.\tenrm e
+.\tenrm n
+.\tenrm d
+.\tenrm e
+.\tenrm r
+.\tenrm i
+.\tenrm t
+.\glue(\rightskip) 0.0
+\penalty 150
+\glue(\baselineskip) 3.11111
+\hbox(6.94444+1.94444)x150.0, glue set - 0.92505
+.\tenrm i
+.\tenrm n
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm v
+.\kern-0.27779
+.\tenrm o
+.\tenrm l
+.\tenrm u
+.\tenrm p
+.\tenrm t
+.\tenrm a
+.\tenrm t
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm v
+.\kern-0.27779
+.\tenrm e
+.\tenrm l
+.\tenrm i
+.\tenrm t
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm e
+.\tenrm s
+.\tenrm s
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm c
+.\tenrm i
+.\tenrm l
+.\tenrm l
+.\tenrm u
+.\tenrm m
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm d
+.\tenrm o
+.\tenrm l
+.\tenrm o
+.\tenrm r
+.\tenrm e
+.\glue(\rightskip) 0.0
+\penalty 150
+\glue(\baselineskip) 3.11111
+\hbox(6.94444+1.94444)x150.0, glue set 44.9442fil
+.\tenrm e
+.\tenrm u
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm f
+.\tenrm u
+.\tenrm g
+.\tenrm i
+.\tenrm a
+.\tenrm t
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm n
+.\kern-0.27779
+.\tenrm u
+.\tenrm l
+.\tenrm l
+.\tenrm a
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm p
+.\tenrm a
+.\tenrm r
+.\tenrm i
+.\tenrm a
+.\tenrm t
+.\tenrm u
+.\tenrm r
+.\tenrm .
+.\penalty 10000
+.\glue(\parfillskip) 0.0 plus 1.0fil
+.\glue(\rightskip) 0.0
+prevdepth 1.94444, prevgraf 3 lines
+### vertical mode entered at line 0
+prevdepth ignored
+
+! OK.
+l.23 \showlists
+               }
+> \box1=
+\vbox(140.88889+0.0)x150.0
+.\hbox(6.94444+1.94444)x150.0, glue set - 1.0
+..\hbox(0.0+0.0)x15.0
+..\tenrm D
+..\tenrm u
+..\tenrm i
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\tenrm u
+..\tenrm t
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm i
+..\tenrm r
+..\tenrm u
+..\tenrm r
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm d
+..\tenrm o
+..\tenrm l
+..\tenrm o
+..\tenrm r
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm i
+..\tenrm n
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm r
+..\tenrm e
+..\tenrm p
+..\tenrm r
+..\tenrm e
+..\tenrm h
+..\tenrm e
+..\tenrm n
+..\tenrm d
+..\tenrm e
+..\tenrm r
+..\tenrm i
+..\tenrm t
+..\glue(\rightskip) 0.0
+.\penalty 150
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x150.0, glue set - 0.92505
+..\tenrm i
+..\tenrm n
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm v
+..\kern-0.27779
+..\tenrm o
+..\tenrm l
+..\tenrm u
+..\tenrm p
+..\tenrm t
+..\tenrm a
+..\tenrm t
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm v
+..\kern-0.27779
+..\tenrm e
+..\tenrm l
+..\tenrm i
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm e
+..\tenrm s
+..\tenrm s
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm c
+..\tenrm i
+..\tenrm l
+..\tenrm l
+..\tenrm u
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm d
+..\tenrm o
+..\tenrm l
+..\tenrm o
+..\tenrm r
+..\tenrm e
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x150.0, glue set - 0.61258
+..\tenrm e
+..\tenrm u
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm f
+..\tenrm u
+..\tenrm g
+..\tenrm i
+..\tenrm a
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm n
+..\kern-0.27779
+..\tenrm u
+..\tenrm l
+..\tenrm l
+..\tenrm a
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm p
+..\tenrm a
+..\tenrm r
+..\tenrm i
+..\tenrm a
+..\tenrm t
+..\tenrm u
+..\tenrm r
+..\tenrm .
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm E
+..\tenrm x
+..\tenrm c
+..\tenrm e
+..\tenrm p
+..\tenrm t
+..\tenrm e
+..\tenrm u
+..\tenrm r
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x150.0, glue set - 1.0
+..\tenrm s
+..\tenrm i
+..\tenrm n
+..\kern-0.27779
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm o
+..\kern0.27779
+..\tenrm c
+..\tenrm c
+..\tenrm a
+..\tenrm e
+..\tenrm c
+..\tenrm a
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm c
+..\tenrm u
+..\tenrm p
+..\tenrm i
+..\tenrm d
+..\tenrm a
+..\tenrm t
+..\tenrm a
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm n
+..\tenrm o
+..\tenrm n
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm p
+..\tenrm r
+..\tenrm o
+..\tenrm i
+..\tenrm d
+..\tenrm e
+..\tenrm n
+..\kern-0.27779
+..\tenrm t
+..\tenrm ,
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x150.0, glue set 0.81664
+..\tenrm s
+..\tenrm u
+..\tenrm n
+..\kern-0.27779
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm i
+..\tenrm n
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm c
+..\tenrm u
+..\tenrm l
+..\tenrm p
+..\tenrm a
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm q
+..\tenrm u
+..\tenrm i
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm o
+..\tenrm ^^N (ligature ffi)
+..\tenrm c
+..\tenrm i
+..\tenrm a
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm d
+..\tenrm e
+..\tenrm s
+..\tenrm e
+..\tenrm r
+..\tenrm u
+..\tenrm n
+..\kern-0.27779
+..\tenrm t
+..\glue(\rightskip) 0.0
+.\penalty 150
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+0.0)x150.0, glue set 29.63861fil
+..\tenrm m
+..\tenrm o
+..\tenrm l
+..\tenrm l
+..\tenrm i
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\tenrm n
+..\tenrm i
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm i
+..\tenrm d
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm e
+..\tenrm s
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm l
+..\tenrm a
+..\tenrm b
+..\kern0.27779
+..\tenrm o
+..\tenrm r
+..\tenrm u
+..\tenrm m
+..\tenrm .
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\glue(\parskip) 0.0 plus 1.0
+.\glue(\baselineskip) 5.05556
+.\hbox(6.94444+1.94444)x150.0, glue set - 1.0
+..\hbox(0.0+0.0)x15.0
+..\tenrm D
+..\tenrm u
+..\tenrm i
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\tenrm u
+..\tenrm t
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm i
+..\tenrm r
+..\tenrm u
+..\tenrm r
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm d
+..\tenrm o
+..\tenrm l
+..\tenrm o
+..\tenrm r
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm i
+..\tenrm n
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm r
+..\tenrm e
+..\tenrm p
+..\tenrm r
+..\tenrm e
+..\tenrm h
+..\tenrm e
+..\tenrm n
+..\tenrm d
+..\tenrm e
+..\tenrm r
+..\tenrm i
+..\tenrm t
+..\glue(\rightskip) 0.0
+.\penalty 150
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x150.0, glue set - 0.92505
+..\tenrm i
+..\tenrm n
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm v
+..\kern-0.27779
+..\tenrm o
+..\tenrm l
+..\tenrm u
+..\tenrm p
+..\tenrm t
+..\tenrm a
+..\tenrm t
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm v
+..\kern-0.27779
+..\tenrm e
+..\tenrm l
+..\tenrm i
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm e
+..\tenrm s
+..\tenrm s
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm c
+..\tenrm i
+..\tenrm l
+..\tenrm l
+..\tenrm u
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm d
+..\tenrm o
+..\tenrm l
+..\tenrm o
+..\tenrm r
+..\tenrm e
+..\glue(\rightskip) 0.0
+.\penalty 150
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x150.0, glue set 44.9442fil
+..\tenrm e
+..\tenrm u
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm f
+..\tenrm u
+..\tenrm g
+..\tenrm i
+..\tenrm a
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm n
+..\kern-0.27779
+..\tenrm u
+..\tenrm l
+..\tenrm l
+..\tenrm a
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm p
+..\tenrm a
+..\tenrm r
+..\tenrm i
+..\tenrm a
+..\tenrm t
+..\tenrm u
+..\tenrm r
+..\tenrm .
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\glue(\parskip) 0.0 plus 1.0
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x150.0, glue set - 1.0
+..\hbox(0.0+0.0)x15.0
+..\tenrm D
+..\tenrm u
+..\tenrm i
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\tenrm u
+..\tenrm t
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm i
+..\tenrm r
+..\tenrm u
+..\tenrm r
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm d
+..\tenrm o
+..\tenrm l
+..\tenrm o
+..\tenrm r
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm i
+..\tenrm n
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm r
+..\tenrm e
+..\tenrm p
+..\tenrm r
+..\tenrm e
+..\tenrm h
+..\tenrm e
+..\tenrm n
+..\tenrm d
+..\tenrm e
+..\tenrm r
+..\tenrm i
+..\tenrm t
+..\glue(\rightskip) 0.0
+.\penalty 150
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x150.0, glue set - 0.92505
+..\tenrm i
+..\tenrm n
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm v
+..\kern-0.27779
+..\tenrm o
+..\tenrm l
+..\tenrm u
+..\tenrm p
+..\tenrm t
+..\tenrm a
+..\tenrm t
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm v
+..\kern-0.27779
+..\tenrm e
+..\tenrm l
+..\tenrm i
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm e
+..\tenrm s
+..\tenrm s
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm c
+..\tenrm i
+..\tenrm l
+..\tenrm l
+..\tenrm u
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm d
+..\tenrm o
+..\tenrm l
+..\tenrm o
+..\tenrm r
+..\tenrm e
+..\glue(\rightskip) 0.0
+.\penalty 150
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x150.0, glue set 44.9442fil
+..\tenrm e
+..\tenrm u
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm f
+..\tenrm u
+..\tenrm g
+..\tenrm i
+..\tenrm a
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm n
+..\kern-0.27779
+..\tenrm u
+..\tenrm l
+..\tenrm l
+..\tenrm a
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm p
+..\tenrm a
+..\tenrm r
+..\tenrm i
+..\tenrm a
+..\tenrm t
+..\tenrm u
+..\tenrm r
+..\tenrm .
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+
+! OK.
+l.24 \showbox1
+              
+[]\tenrm Sed ut perspiciatis unde 
+@ via @@0 b=* p=0 d=*
+@@1: line 1.3 t=0 -> @@0
+omnis iste natus error 
+@ via @@1 b=59 p=0 d=14761
+@@2: line 2.1 t=14761 -> @@1
+sit voluptatem accusantium 
+@ via @@2 b=8 p=0 d=324
+@@3: line 3.2 t=15085 -> @@2
+doloremque laudantium, totam 
+@ via @@3 b=* p=0 d=*
+@@4: line 4.3 t=15085 -> @@3
+rem aperiam. 
+@\par via @@4 b=0 p=-10000 d=*
+@@5: line 5.2- t=15085 -> @@4
+
+
+Overfull \hbox (17.08351pt too wide) in paragraph at lines 26--27
+[]\tenrm Sed ut perspiciatis unde
+
+\hbox(6.94444+1.94444)x100.0, glue set - 1.0
+.\hbox(0.0+0.0)x15.0
+.\tenrm S
+.\tenrm e
+.\tenrm d
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm u
+.\tenrm t
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm p
+.\kern0.27779
+.\tenrm e
+.\tenrm r
+.\tenrm s
+.\tenrm p
+.\tenrm i
+.\tenrm c
+.\tenrm i
+.\tenrm a
+.\tenrm t
+.\tenrm i
+.\tenrm s
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm u
+.\tenrm n
+.\tenrm d
+.\tenrm e
+.\glue(\rightskip) 0.0
+
+
+Overfull \hbox (13.36143pt too wide) in paragraph at lines 26--27
+\tenrm doloremque laudantium, totam
+
+\hbox(6.94444+1.94444)x120.0, glue set - 1.0
+.\tenrm d
+.\tenrm o
+.\tenrm l
+.\tenrm o
+.\tenrm r
+.\tenrm e
+.\tenrm m
+.\tenrm q
+.\tenrm u
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm l
+.\tenrm a
+.\tenrm u
+.\tenrm d
+.\tenrm a
+.\tenrm n
+.\kern-0.27779
+.\tenrm t
+.\tenrm i
+.\tenrm u
+.\tenrm m
+.\tenrm ,
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm t
+.\tenrm o
+.\tenrm t
+.\tenrm a
+.\tenrm m
+.\glue(\rightskip) 0.0
+
+[]\tenrm Sed ut perspiciatis unde 
+@ via @@0 b=0 p=0 d=100
+@@1: line 1.2 t=100 -> @@0
+omnis iste natus error 
+@ via @@1 b=59 p=0 d=4761
+@@2: line 2.1 t=4861 -> @@1
+sit voluptatem accusantium 
+@ via @@2 b=* p=0 d=*
+@@3: line 3.3 t=4861 -> @@2
+doloremque laudantium, 
+@ via @@3 b=* p=0 d=*
+@@4: line 4.3 t=4861 -> @@3
+totam rem aperiam. 
+@\par via @@4 b=0 p=-10000 d=*
+@@5: line 5.2- t=4861 -> @@4
+
+
+Overfull \hbox (18.72247pt too wide) in paragraph at lines 28--29
+\tenrm sit voluptatem accusantium
+
+\hbox(6.94444+1.94444)x100.0, glue set - 1.0
+.\tenrm s
+.\tenrm i
+.\tenrm t
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm v
+.\kern-0.27779
+.\tenrm o
+.\tenrm l
+.\tenrm u
+.\tenrm p
+.\tenrm t
+.\tenrm a
+.\tenrm t
+.\tenrm e
+.\tenrm m
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm a
+.\tenrm c
+.\tenrm c
+.\tenrm u
+.\tenrm s
+.\tenrm a
+.\tenrm n
+.\kern-0.27779
+.\tenrm t
+.\tenrm i
+.\tenrm u
+.\tenrm m
+.\glue(\rightskip) 0.0
+
+
+Overfull \hbox (5.02803pt too wide) in paragraph at lines 28--29
+\tenrm doloremque laudantium,
+
+\hbox(6.94444+1.94444)x100.0, glue set - 1.0
+.\tenrm d
+.\tenrm o
+.\tenrm l
+.\tenrm o
+.\tenrm r
+.\tenrm e
+.\tenrm m
+.\tenrm q
+.\tenrm u
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm l
+.\tenrm a
+.\tenrm u
+.\tenrm d
+.\tenrm a
+.\tenrm n
+.\kern-0.27779
+.\tenrm t
+.\tenrm i
+.\tenrm u
+.\tenrm m
+.\tenrm ,
+.\glue(\rightskip) 0.0
+
+[]\tenrm Sed ut perspiciatis unde 
+@ via @@0 b=* p=0 d=*
+@@1: line 1.3 t=0 -> @@0
+omnis iste natus error 
+@ via @@1 b=* p=0 d=*
+@@2: line 2.3 t=0 -> @@1
+sit voluptatem accusantium doloremque 
+@ via @@2 b=* p=0 d=*
+@@3: line 3.3 t=0 -> @@2
+laudantium, totam rem aperiam. 
+@\par via @@3 b=* p=-10000 d=*
+@@4: line 4.3- t=0 -> @@3
+
+
+Overfull \hbox (17.08351pt too wide) in paragraph at lines 30--31
+[]\tenrm Sed ut perspiciatis unde
+
+\hbox(6.94444+1.94444)x100.0, glue set - 1.0
+.\hbox(0.0+0.0)x15.0
+.\tenrm S
+.\tenrm e
+.\tenrm d
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm u
+.\tenrm t
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm p
+.\kern0.27779
+.\tenrm e
+.\tenrm r
+.\tenrm s
+.\tenrm p
+.\tenrm i
+.\tenrm c
+.\tenrm i
+.\tenrm a
+.\tenrm t
+.\tenrm i
+.\tenrm s
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm u
+.\tenrm n
+.\tenrm d
+.\tenrm e
+.\glue(\rightskip) 0.0
+
+
+Overfull \hbox (2.47237pt too wide) in paragraph at lines 30--31
+\tenrm omnis iste natus error
+
+\hbox(6.67859+0.0)x90.0, glue set - 1.0
+.\tenrm o
+.\tenrm m
+.\tenrm n
+.\tenrm i
+.\tenrm s
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm i
+.\tenrm s
+.\tenrm t
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm n
+.\tenrm a
+.\tenrm t
+.\tenrm u
+.\tenrm s
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm e
+.\tenrm r
+.\tenrm r
+.\tenrm o
+.\tenrm r
+.\glue(\rightskip) 0.0
+
+
+Overfull \hbox (31.25035pt too wide) in paragraph at lines 30--31
+\tenrm sit voluptatem accusantium doloremque
+
+\hbox(6.94444+1.94444)x140.0, glue set - 1.0
+.\tenrm s
+.\tenrm i
+.\tenrm t
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm v
+.\kern-0.27779
+.\tenrm o
+.\tenrm l
+.\tenrm u
+.\tenrm p
+.\tenrm t
+.\tenrm a
+.\tenrm t
+.\tenrm e
+.\tenrm m
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm a
+.\tenrm c
+.\tenrm c
+.\tenrm u
+.\tenrm s
+.\tenrm a
+.\tenrm n
+.\kern-0.27779
+.\tenrm t
+.\tenrm i
+.\tenrm u
+.\tenrm m
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm d
+.\tenrm o
+.\tenrm l
+.\tenrm o
+.\tenrm r
+.\tenrm e
+.\tenrm m
+.\tenrm q
+.\tenrm u
+.\tenrm e
+.\glue(\rightskip) 0.0
+
+[]\tenrm Nemo enim ipsam 
+@ via @@0 b=11 p=0 d=441
+@@1: line 1.2 t=441 -> @@0
+voluptatem quia voluptas 
+@ via @@1 b=0 p=0 d=100
+@@2: line 2.2 t=541 -> @@1
+sit aspernatur aut 
+@ via @@2 b=54 p=0 d=4096
+@@3: line 3.1 t=4637 -> @@2
+odit 
+@ via @@2 b=4 p=0 d=196
+@@4: line 3.2 t=737 -> @@2
+aut 
+@ via @@2 b=15 p=0 d=625
+@@5: line 3.3 t=1166 -> @@2
+fugit, sed 
+@ via @@3 b=48 p=0 d=3364
+@@6: line 4.1 t=8001 -> @@3
+quia 
+@ via @@3 b=3 p=0 d=169
+@ via @@4 b=43 p=0 d=2809
+@@7: line 4.1 t=3546 -> @@4
+@@8: line 4.2 t=4806 -> @@3
+consequuntur 
+@ via @@6 b=53 p=0 d=3969
+@@9: line 5.1 t=11970 -> @@6
+magni. 
+@\par via @@6 b=0 p=-10000 d=100
+@\par via @@7 b=0 p=-10000 d=100
+@\par via @@8 b=0 p=-10000 d=100
+@\par via @@9 b=0 p=-10000 d=100
+@@10: line 5.2- t=3646 -> @@7
+
+> \box1=
+\vbox(224.88889+0.0)x160.0
+.\hbox(6.94444+1.94444)x100.0, glue set - 1.0, shifted 20.0
+..\hbox(0.0+0.0)x15.0
+..\tenrm S
+..\tenrm e
+..\tenrm d
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm u
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm p
+..\kern0.27779
+..\tenrm e
+..\tenrm r
+..\tenrm s
+..\tenrm p
+..\tenrm i
+..\tenrm c
+..\tenrm i
+..\tenrm a
+..\tenrm t
+..\tenrm i
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm u
+..\tenrm n
+..\tenrm d
+..\tenrm e
+..\glue(\rightskip) 0.0
+.\penalty 150
+.\glue(\baselineskip) 3.37697
+.\hbox(6.67859+0.0)x100.0, glue set 0.83887, shifted 20.0
+..\tenrm o
+..\tenrm m
+..\tenrm n
+..\tenrm i
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm i
+..\tenrm s
+..\tenrm t
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm n
+..\tenrm a
+..\tenrm t
+..\tenrm u
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm e
+..\tenrm r
+..\tenrm r
+..\tenrm o
+..\tenrm r
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 5.05556
+.\hbox(6.94444+1.94444)x120.0, glue set - 0.42511
+..\tenrm s
+..\tenrm i
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm v
+..\kern-0.27779
+..\tenrm o
+..\tenrm l
+..\tenrm u
+..\tenrm p
+..\tenrm t
+..\tenrm a
+..\tenrm t
+..\tenrm e
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\tenrm c
+..\tenrm c
+..\tenrm u
+..\tenrm s
+..\tenrm a
+..\tenrm n
+..\kern-0.27779
+..\tenrm t
+..\tenrm i
+..\tenrm u
+..\tenrm m
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x120.0, glue set - 1.0
+..\tenrm d
+..\tenrm o
+..\tenrm l
+..\tenrm o
+..\tenrm r
+..\tenrm e
+..\tenrm m
+..\tenrm q
+..\tenrm u
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm l
+..\tenrm a
+..\tenrm u
+..\tenrm d
+..\tenrm a
+..\tenrm n
+..\kern-0.27779
+..\tenrm t
+..\tenrm i
+..\tenrm u
+..\tenrm m
+..\tenrm ,
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm t
+..\tenrm o
+..\tenrm t
+..\tenrm a
+..\tenrm m
+..\glue(\rightskip) 0.0
+.\penalty 150
+.\glue(\baselineskip) 3.37697
+.\hbox(6.67859+1.94444)x120.0, glue set 61.88876fil
+..\tenrm r
+..\tenrm e
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\tenrm p
+..\kern0.27779
+..\tenrm e
+..\tenrm r
+..\tenrm i
+..\tenrm a
+..\tenrm m
+..\tenrm .
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\glue(\parskip) 0.0 plus 1.0
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x120.0, glue set - 0.12506
+..\hbox(0.0+0.0)x15.0
+..\tenrm S
+..\tenrm e
+..\tenrm d
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm u
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm p
+..\kern0.27779
+..\tenrm e
+..\tenrm r
+..\tenrm s
+..\tenrm p
+..\tenrm i
+..\tenrm c
+..\tenrm i
+..\tenrm a
+..\tenrm t
+..\tenrm i
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm u
+..\tenrm n
+..\tenrm d
+..\tenrm e
+..\glue(\rightskip) 0.0
+.\penalty 150
+.\glue(\baselineskip) 3.37697
+.\hbox(6.67859+0.0)x100.0, glue set 0.83887
+..\tenrm o
+..\tenrm m
+..\tenrm n
+..\tenrm i
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm i
+..\tenrm s
+..\tenrm t
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm n
+..\tenrm a
+..\tenrm t
+..\tenrm u
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm e
+..\tenrm r
+..\tenrm r
+..\tenrm o
+..\tenrm r
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 5.05556
+.\hbox(6.94444+1.94444)x100.0, glue set - 1.0
+..\tenrm s
+..\tenrm i
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm v
+..\kern-0.27779
+..\tenrm o
+..\tenrm l
+..\tenrm u
+..\tenrm p
+..\tenrm t
+..\tenrm a
+..\tenrm t
+..\tenrm e
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\tenrm c
+..\tenrm c
+..\tenrm u
+..\tenrm s
+..\tenrm a
+..\tenrm n
+..\kern-0.27779
+..\tenrm t
+..\tenrm i
+..\tenrm u
+..\tenrm m
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x100.0, glue set - 1.0
+..\tenrm d
+..\tenrm o
+..\tenrm l
+..\tenrm o
+..\tenrm r
+..\tenrm e
+..\tenrm m
+..\tenrm q
+..\tenrm u
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm l
+..\tenrm a
+..\tenrm u
+..\tenrm d
+..\tenrm a
+..\tenrm n
+..\kern-0.27779
+..\tenrm t
+..\tenrm i
+..\tenrm u
+..\tenrm m
+..\tenrm ,
+..\glue(\rightskip) 0.0
+.\penalty 150
+.\glue(\baselineskip) 3.37697
+.\hbox(6.67859+1.94444)x100.0, glue set 12.44424fil
+..\tenrm t
+..\tenrm o
+..\tenrm t
+..\tenrm a
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm r
+..\tenrm e
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\tenrm p
+..\kern0.27779
+..\tenrm e
+..\tenrm r
+..\tenrm i
+..\tenrm a
+..\tenrm m
+..\tenrm .
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\glue(\parskip) 0.0 plus 1.0
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x100.0, glue set - 1.0
+..\hbox(0.0+0.0)x15.0
+..\tenrm S
+..\tenrm e
+..\tenrm d
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm u
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm p
+..\kern0.27779
+..\tenrm e
+..\tenrm r
+..\tenrm s
+..\tenrm p
+..\tenrm i
+..\tenrm c
+..\tenrm i
+..\tenrm a
+..\tenrm t
+..\tenrm i
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm u
+..\tenrm n
+..\tenrm d
+..\tenrm e
+..\glue(\rightskip) 0.0
+.\penalty 150
+.\glue(\baselineskip) 3.37697
+.\hbox(6.67859+0.0)x90.0, glue set - 1.0, shifted 10.0
+..\tenrm o
+..\tenrm m
+..\tenrm n
+..\tenrm i
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm i
+..\tenrm s
+..\tenrm t
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm n
+..\tenrm a
+..\tenrm t
+..\tenrm u
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm e
+..\tenrm r
+..\tenrm r
+..\tenrm o
+..\tenrm r
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 5.05556
+.\hbox(6.94444+1.94444)x140.0, glue set - 1.0, shifted 20.0
+..\tenrm s
+..\tenrm i
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm v
+..\kern-0.27779
+..\tenrm o
+..\tenrm l
+..\tenrm u
+..\tenrm p
+..\tenrm t
+..\tenrm a
+..\tenrm t
+..\tenrm e
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\tenrm c
+..\tenrm c
+..\tenrm u
+..\tenrm s
+..\tenrm a
+..\tenrm n
+..\kern-0.27779
+..\tenrm t
+..\tenrm i
+..\tenrm u
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm d
+..\tenrm o
+..\tenrm l
+..\tenrm o
+..\tenrm r
+..\tenrm e
+..\tenrm m
+..\tenrm q
+..\tenrm u
+..\tenrm e
+..\glue(\rightskip) 0.0
+.\penalty 150
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x140.0, glue set - 1.0, shifted 20.0
+..\tenrm l
+..\tenrm a
+..\tenrm u
+..\tenrm d
+..\tenrm a
+..\tenrm n
+..\kern-0.27779
+..\tenrm t
+..\tenrm i
+..\tenrm u
+..\tenrm m
+..\tenrm ,
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm t
+..\tenrm o
+..\tenrm t
+..\tenrm a
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm r
+..\tenrm e
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\tenrm p
+..\kern0.27779
+..\tenrm e
+..\tenrm r
+..\tenrm i
+..\tenrm a
+..\tenrm m
+..\tenrm .
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\glue(\parskip) 0.0 plus 1.0
+.\glue(\baselineskip) 3.22224
+.\hbox(6.83331+1.94444)x120.0, glue set 0.4812
+..\glue(\leftskip) 5.0 plus 1.0
+..\hbox(0.0+0.0)x15.0
+..\tenrm N
+..\tenrm e
+..\tenrm m
+..\tenrm o
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm e
+..\tenrm n
+..\tenrm i
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm i
+..\tenrm p
+..\tenrm s
+..\tenrm a
+..\tenrm m
+..\glue(\rightskip) 0.0 plus 40.0
+.\penalty 150
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x120.0, glue set 0.0802
+..\glue(\leftskip) 5.0 plus 1.0
+..\tenrm v
+..\kern-0.27779
+..\tenrm o
+..\tenrm l
+..\tenrm u
+..\tenrm p
+..\tenrm t
+..\tenrm a
+..\tenrm t
+..\tenrm e
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm q
+..\tenrm u
+..\tenrm i
+..\tenrm a
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm v
+..\kern-0.27779
+..\tenrm o
+..\tenrm l
+..\tenrm u
+..\tenrm p
+..\tenrm t
+..\tenrm a
+..\tenrm s
+..\glue(\rightskip) 0.0 plus 40.0
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x120.0, glue set 0.33453
+..\glue(\leftskip) 5.0 plus 1.0
+..\tenrm s
+..\tenrm i
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\tenrm s
+..\tenrm p
+..\kern0.27779
+..\tenrm e
+..\tenrm r
+..\tenrm n
+..\tenrm a
+..\tenrm t
+..\tenrm u
+..\tenrm r
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\tenrm u
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm o
+..\kern0.27779
+..\tenrm d
+..\tenrm i
+..\tenrm t
+..\glue(\rightskip) 0.0 plus 40.0
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x120.0, glue set 0.75966
+..\glue(\leftskip) 5.0 plus 1.0
+..\tenrm a
+..\tenrm u
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm f
+..\tenrm u
+..\tenrm g
+..\tenrm i
+..\tenrm t
+..\tenrm ,
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm s
+..\tenrm e
+..\tenrm d
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm q
+..\tenrm u
+..\tenrm i
+..\tenrm a
+..\glue(\rightskip) 0.0 plus 40.0
+.\penalty 150
+.\glue(\baselineskip) 3.37697
+.\hbox(6.67859+1.94444)x120.0, glue set 23.80536fil
+..\glue(\leftskip) 5.0 plus 1.0
+..\tenrm c
+..\tenrm o
+..\tenrm n
+..\tenrm s
+..\tenrm e
+..\tenrm q
+..\tenrm u
+..\tenrm u
+..\tenrm n
+..\kern-0.27779
+..\tenrm t
+..\tenrm u
+..\tenrm r
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm m
+..\tenrm a
+..\tenrm g
+..\tenrm n
+..\tenrm i
+..\tenrm .
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0 plus 40.0
+
+! OK.
+l.34 \showbox1
+              
+@firstpass
+@secondpass
+@emergencypass
+[]\tenrm Neque porro 
+@ via @@0 b=* p=0 d=*
+@@1: line 1.3 t=0 -> @@0
+quisquam est, 
+@ via @@1 b=0 p=0 d=100
+@@2: line 2.2 t=100 -> @@1
+qui dolorem 
+@ via @@2 b=32 p=0 d=1764
+@@3: line 3.1 t=1864 -> @@2
+ipsum quia dolor 
+@ via @@3 b=* p=0 d=*
+@@4: line 4.3 t=1864 -> @@3
+sit amet. 
+@\par via @@4 b=0 p=-10000 d=*
+@@5: line 5.2- t=1864 -> @@4
+
+
+Overfull \hbox (8.1112pt too wide) in paragraph at lines 36--36
+[]\tenrm Neque porro
+
+\hbox(6.83331+1.94444)x60.0, glue set - 1.0
+.\hbox(0.0+0.0)x15.0
+.\tenrm N
+.\tenrm e
+.\tenrm q
+.\tenrm u
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm p
+.\kern0.27779
+.\tenrm o
+.\tenrm r
+.\tenrm r
+.\tenrm o
+.\glue(\rightskip) 0.0
+
+
+Underfull \hbox (badness 10000) in paragraph at lines 36--36
+\tenrm qui dolorem
+
+\hbox(6.94444+1.94444)x60.0, glue set 4.81664
+.\tenrm q
+.\tenrm u
+.\tenrm i
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm d
+.\tenrm o
+.\tenrm l
+.\tenrm o
+.\tenrm r
+.\tenrm e
+.\tenrm m
+.\glue(\rightskip) 0.0
+
+
+Overfull \hbox (11.47238pt too wide) in paragraph at lines 36--36
+\tenrm ipsum quia dolor
+
+\hbox(6.94444+1.94444)x60.0, glue set - 1.0
+.\tenrm i
+.\tenrm p
+.\tenrm s
+.\tenrm u
+.\tenrm m
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm q
+.\tenrm u
+.\tenrm i
+.\tenrm a
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm d
+.\tenrm o
+.\tenrm l
+.\tenrm o
+.\tenrm r
+.\glue(\rightskip) 0.0
+
+@firstpass
+@secondpass
+[]\tenrm Neque porro 
+@ via @@0 b=* p=0 d=*
+@@1: line 1.3 t=0 -> @@0
+quisquam est, 
+@ via @@1 b=0 p=0 d=100
+@@2: line 2.2 t=100 -> @@1
+qui dolorem ipsum 
+@ via @@2 b=* p=0 d=*
+@@3: line 3.3 t=100 -> @@2
+quia. 
+@\par via @@3 b=0 p=-10000 d=*
+@@4: line 4.2- t=100 -> @@3
+
+
+Overfull \hbox (8.1112pt too wide) in paragraph at lines 37--37
+[]\tenrm Neque porro
+
+\hbox(6.83331+1.94444)x60.0, glue set - 1.0
+.\hbox(0.0+0.0)x15.0
+.\tenrm N
+.\tenrm e
+.\tenrm q
+.\tenrm u
+.\tenrm e
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm p
+.\kern0.27779
+.\tenrm o
+.\tenrm r
+.\tenrm r
+.\tenrm o
+.\glue(\rightskip) 0.0
+
+
+Overfull \hbox (19.25017pt too wide) in paragraph at lines 37--37
+\tenrm qui dolorem ipsum
+
+\hbox(6.94444+1.94444)x60.0, glue set - 1.0
+.\tenrm q
+.\tenrm u
+.\tenrm i
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm d
+.\tenrm o
+.\tenrm l
+.\tenrm o
+.\tenrm r
+.\tenrm e
+.\tenrm m
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm i
+.\tenrm p
+.\tenrm s
+.\tenrm u
+.\tenrm m
+.\glue(\rightskip) 0.0
+
+> \box1=
+\vbox(104.77776+0.0)x60.0
+.\hbox(6.83331+1.94444)x60.0, glue set - 1.0
+..\hbox(0.0+0.0)x15.0
+..\tenrm N
+..\tenrm e
+..\tenrm q
+..\tenrm u
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm p
+..\kern0.27779
+..\tenrm o
+..\tenrm r
+..\tenrm r
+..\tenrm o
+..\glue(\rightskip) 0.0
+.\penalty 150
+.\glue(\baselineskip) 3.37697
+.\hbox(6.67859+1.94444)x60.0, glue set - 0.1001
+..\tenrm q
+..\tenrm u
+..\tenrm i
+..\tenrm s
+..\tenrm q
+..\tenrm u
+..\tenrm a
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm e
+..\tenrm s
+..\tenrm t
+..\tenrm ,
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x60.0, glue set 4.81664
+..\tenrm q
+..\tenrm u
+..\tenrm i
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm d
+..\tenrm o
+..\tenrm l
+..\tenrm o
+..\tenrm r
+..\tenrm e
+..\tenrm m
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x60.0, glue set - 1.0
+..\tenrm i
+..\tenrm p
+..\tenrm s
+..\tenrm u
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm q
+..\tenrm u
+..\tenrm i
+..\tenrm a
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm d
+..\tenrm o
+..\tenrm l
+..\tenrm o
+..\tenrm r
+..\glue(\rightskip) 0.0
+.\penalty 150
+.\glue(\baselineskip) 3.37697
+.\hbox(6.67859+0.0)x60.0, glue set 21.61104fil
+..\tenrm s
+..\tenrm i
+..\tenrm t
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\tenrm m
+..\tenrm e
+..\tenrm t
+..\tenrm .
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+.\glue(\parskip) 0.0 plus 1.0
+.\glue(\baselineskip) 5.16669
+.\hbox(6.83331+1.94444)x60.0, glue set - 1.0
+..\hbox(0.0+0.0)x15.0
+..\tenrm N
+..\tenrm e
+..\tenrm q
+..\tenrm u
+..\tenrm e
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm p
+..\kern0.27779
+..\tenrm o
+..\tenrm r
+..\tenrm r
+..\tenrm o
+..\glue(\rightskip) 0.0
+.\penalty 150
+.\glue(\baselineskip) 3.37697
+.\hbox(6.67859+1.94444)x60.0, glue set - 0.1001
+..\tenrm q
+..\tenrm u
+..\tenrm i
+..\tenrm s
+..\tenrm q
+..\tenrm u
+..\tenrm a
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm e
+..\tenrm s
+..\tenrm t
+..\tenrm ,
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x60.0, glue set - 1.0
+..\tenrm q
+..\tenrm u
+..\tenrm i
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm d
+..\tenrm o
+..\tenrm l
+..\tenrm o
+..\tenrm r
+..\tenrm e
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm i
+..\tenrm p
+..\tenrm s
+..\tenrm u
+..\tenrm m
+..\glue(\rightskip) 0.0
+.\penalty 150
+.\glue(\baselineskip) 3.37697
+.\hbox(6.67859+1.94444)x60.0, glue set 38.61105fil
+..\tenrm q
+..\tenrm u
+..\tenrm i
+..\tenrm a
+..\tenrm .
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+
+! OK.
+l.38 \showbox1
+              
+@firstpass
+[]\tenrm Ut~enim 
+@ via @@0 b=10000 p=0 d=100010000
+@@1: line 1.0 t=100010000 -> @@0
+ad 
+@ via @@0 b=10000 p=0 d=100010000
+@ via @@1 b=10000 p=0 d=100000000
+@@2: line 1.0 t=100010000 -> @@0
+minima 
+@ via @@1 b=10000 p=0 d=100000000
+@ via @@2 b=10000 p=0 d=100000000
+@@3: line 2.0 t=200010000 -> @@2
+veniam
+@\penalty via @@1 b=10000 p=-10000 d=100000000
+@\penalty via @@2 b=10000 p=-10000 d=100000000
+@\penalty via @@3 b=10000 p=-10000 d=100000000
+@@4: line 2.0 t=200010000 -> @@2
+quis 
+@ via @@4 b=10000 p=0 d=100000000
+@@5: line 3.0 t=300010000 -> @@4
+nostrum 
+@ via @@4 b=10000 p=0 d=100000000
+@ via @@5 b=10000 p=0 d=100000000
+@@6: line 3.0 t=300010000 -> @@4
+exercitationem
+@\penalty via @@6 b=10000 p=-10000 d=100000000
+@@7: line 4.0 t=400010000 -> @@6
+ullam
+@\discretionary via @@7 b=10000 p=50 d=100002500
+@@8: line 5.0- t=500012500 -> @@7
+corporis 
+@ via @@7 b=10000 p=0 d=100000000
+@ via @@8 b=10000 p=0 d=100000000
+@@9: line 5.0 t=500010000 -> @@7
+sus-c
+@\discretionary via @@7 b=10000 p=50 d=100002500
+@\discretionary via @@8 b=10000 p=50 d=100012500
+@\discretionary via @@9 b=10000 p=50 d=100002500
+@@10: line 5.0- t=500012500 -> @@7
+ipit 
+@ via @@7 b=1960 p=0 d=3880900
+@ via @@8 b=10000 p=0 d=100000000
+@ via @@9 b=10000 p=0 d=100000000
+@ via @@10 b=10000 p=0 d=100000000
+@@11: line 5.0 t=403890900 -> @@7
+laboriosam 
+@ via @@9 b=10000 p=0 d=100000000
+@ via @@10 b=10000 p=0 d=100000000
+@ via @@11 b=10000 p=0 d=100000000
+@@12: line 6.0 t=503890900 -> @@11
+co-op 
+@\par via @@10 b=0 p=-10000 d=15100
+@\par via @@11 b=0 p=-10000 d=10100
+@\par via @@12 b=0 p=-10000 d=10100
+@@13: line 6.2- t=403901000 -> @@11
+
+
+Underfull \hbox (badness 10000) in paragraph at lines 40--41
+[]\tenrm Ut~enim ad
+
+\hbox(6.94444+0.0)x100.0, glue set 20.16672
+.\hbox(0.0+0.0)x15.0
+.\tenrm U
+.\tenrm t
+.\tenrm ~
+.\tenrm e
+.\tenrm n
+.\tenrm i
+.\tenrm m
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm a
+.\tenrm d
+.\glue(\rightskip) 0.0
+
+
+Underfull \hbox (badness 10000) in paragraph at lines 40--41
+\tenrm minima veniam
+
+\hbox(6.67859+0.0)x100.0, glue set 19.66669
+.\tenrm m
+.\tenrm i
+.\tenrm n
+.\tenrm i
+.\tenrm m
+.\tenrm a
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm v
+.\kern-0.27779
+.\tenrm e
+.\tenrm n
+.\tenrm i
+.\tenrm a
+.\tenrm m
+.\penalty -10000
+.\glue(\rightskip) 0.0
+
+
+Underfull \hbox (badness 10000) in paragraph at lines 40--41
+\tenrm quis nostrum
+
+\hbox(6.67859+1.94444)x100.0, glue set 25.75009
+.\tenrm q
+.\tenrm u
+.\tenrm i
+.\tenrm s
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm n
+.\tenrm o
+.\tenrm s
+.\tenrm t
+.\tenrm r
+.\tenrm u
+.\tenrm m
+.\glue(\rightskip) 0.0
+
+
+Underfull \hbox (badness 10000) in paragraph at lines 40--41
+\tenrm exercitationem
+
+\hbox(6.67859+0.0)x100.0
+.\tenrm e
+.\tenrm x
+.\tenrm e
+.\tenrm r
+.\tenrm c
+.\tenrm i
+.\tenrm t
+.\tenrm a
+.\tenrm t
+.\tenrm i
+.\tenrm o
+.\tenrm n
+.\tenrm e
+.\tenrm m
+.\penalty -10000
+.\glue(\rightskip) 0.0
+
+
+Underfull \hbox (badness 1960) in paragraph at lines 40--41
+\tenrm ullam
+corporis sus-cipit
+
+\hbox(6.94444+1.94444)x100.0, glue set 2.69989
+.\tenrm u
+.\tenrm l
+.\tenrm l
+.\tenrm a
+.\tenrm m
+.\discretionary
+..\tenrm 
+
+.\tenrm c
+.\tenrm o
+.\tenrm r
+.\tenrm p
+.\kern0.27779
+.\tenrm o
+.\tenrm r
+.\tenrm i
+.\tenrm s
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm s
+.\tenrm u
+.\discretionary replacing 2
+..\tenrm s
+..\tenrm -
+.|\tenrm c
+.\tenrm s
+.\tenrm c
+.\tenrm i
+.\tenrm p
+.\tenrm i
+.\tenrm t
+.\glue(\rightskip) 0.0
+
+> \box1=
+\vbox(68.88889+0.0)x100.0
+.\hbox(6.94444+0.0)x100.0, glue set 20.16672
+..\hbox(0.0+0.0)x15.0
+..\tenrm U
+..\tenrm t
+..\tenrm ~
+..\tenrm e
+..\tenrm n
+..\tenrm i
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\tenrm d
+..\glue(\rightskip) 0.0
+.\penalty 150
+.\glue(\baselineskip) 5.32141
+.\hbox(6.67859+0.0)x100.0, glue set 19.66669
+..\tenrm m
+..\tenrm i
+..\tenrm n
+..\tenrm i
+..\tenrm m
+..\tenrm a
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm v
+..\kern-0.27779
+..\tenrm e
+..\tenrm n
+..\tenrm i
+..\tenrm a
+..\tenrm m
+..\penalty -10000
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 5.32141
+.\hbox(6.67859+1.94444)x100.0, glue set 25.75009
+..\tenrm q
+..\tenrm u
+..\tenrm i
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm n
+..\tenrm o
+..\tenrm s
+..\tenrm t
+..\tenrm r
+..\tenrm u
+..\tenrm m
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 3.37697
+.\hbox(6.67859+0.0)x100.0
+..\tenrm e
+..\tenrm x
+..\tenrm e
+..\tenrm r
+..\tenrm c
+..\tenrm i
+..\tenrm t
+..\tenrm a
+..\tenrm t
+..\tenrm i
+..\tenrm o
+..\tenrm n
+..\tenrm e
+..\tenrm m
+..\penalty -10000
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 5.05556
+.\hbox(6.94444+1.94444)x100.0, glue set 2.69989
+..\tenrm u
+..\tenrm l
+..\tenrm l
+..\tenrm a
+..\tenrm m
+..\discretionary
+...\tenrm 
+
+..\tenrm c
+..\tenrm o
+..\tenrm r
+..\tenrm p
+..\kern0.27779
+..\tenrm o
+..\tenrm r
+..\tenrm i
+..\tenrm s
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm s
+..\tenrm u
+..\discretionary replacing 2
+...\tenrm s
+...\tenrm -
+..|\tenrm c
+..\tenrm s
+..\tenrm c
+..\tenrm i
+..\tenrm p
+..\tenrm i
+..\tenrm t
+..\glue(\rightskip) 0.0
+.\penalty 150
+.\glue(\baselineskip) 3.11111
+.\hbox(6.94444+1.94444)x100.0, glue set 25.74983fil
+..\tenrm l
+..\tenrm a
+..\tenrm b
+..\kern0.27779
+..\tenrm o
+..\tenrm r
+..\tenrm i
+..\tenrm o
+..\tenrm s
+..\tenrm a
+..\tenrm m
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm c
+..\tenrm o
+..\tenrm -
+..\tenrm o
+..\tenrm p
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+
+! OK.
+l.42 \showbox1
+              
+ )
+(see the transcript file for additional information)
+No pages of output.
+Transcript written on break1.log.

@@ -1,0 +1,285 @@
+(./hyph3.tex
+@firstpass
+@secondpass
+[]\tenrm ab 
+@ via @@0 b=10000 p=0 d=100000000
+@@1: line 1.0 t=100000000 -> @@0
+a-
+@\discretionary via @@0 b=10000 p=0 d=100000000
+@\discretionary via @@1 b=10000 p=0 d=100000000
+@@2: line 1.0- t=100000000 -> @@0
+ba-
+@\discretionary via @@0 b=10000 p=0 d=100000000
+@\discretionary via @@1 b=10000 p=0 d=100000000
+@\discretionary via @@2 b=10000 p=0 d=100000000
+@@3: line 1.0- t=100000000 -> @@0
+b 
+@ via @@0 b=10000 p=0 d=100000000
+@ via @@1 b=10000 p=0 d=100000000
+@ via @@2 b=10000 p=0 d=100000000
+@ via @@3 b=10000 p=0 d=100000000
+@@4: line 1.0 t=100000000 -> @@0
+c-
+@\discretionary via @@0 b=158 p=0 d=24964
+@\discretionary via @@1 b=10000 p=0 d=100000000
+@\discretionary via @@2 b=10000 p=0 d=100000000
+@\discretionary via @@3 b=10000 p=0 d=100000000
+@\discretionary via @@4 b=10000 p=0 d=100000000
+@@5: line 1.0- t=24964 -> @@0
+dc-
+@\discretionary via @@1 b=10000 p=0 d=100000000
+@\discretionary via @@2 b=10000 p=0 d=100000000
+@\discretionary via @@3 b=10000 p=0 d=100000000
+@\discretionary via @@4 b=10000 p=0 d=100000000
+@\discretionary via @@5 b=10000 p=0 d=100000000
+@@6: line 2.0- t=100024964 -> @@5
+d 
+@ via @@1 b=3690 p=0 d=13616100
+@ via @@2 b=10000 p=0 d=100000000
+@ via @@3 b=10000 p=0 d=100000000
+@ via @@4 b=10000 p=0 d=100000000
+@ via @@5 b=10000 p=0 d=100000000
+@ via @@6 b=10000 p=0 d=100000000
+@@7: line 2.0 t=100024964 -> @@5
+[] 
+@ via @@1 b=29 p=0 d=841
+@ via @@2 b=1014 p=0 d=1028196
+@ via @@3 b=10000 p=0 d=100000000
+@ via @@4 b=10000 p=0 d=100000000
+@ via @@5 b=10000 p=0 d=100000000
+@ via @@6 b=10000 p=0 d=100000000
+@ via @@7 b=10000 p=0 d=100000000
+@@8: line 2.1 t=100000841 -> @@1
+aaa 
+@ via @@3 b=0 p=0 d=0
+@ via @@4 b=1558 p=0 d=2427364
+@ via @@5 b=5622 p=0 d=31606884
+@ via @@6 b=10000 p=0 d=100000000
+@ via @@7 b=10000 p=0 d=100000000
+@ via @@8 b=10000 p=0 d=100000000
+@@9: line 2.0 t=31631848 -> @@5
+a-
+@\discretionary via @@5 b=1 p=0 d=1
+@\discretionary via @@6 b=1097 p=0 d=1203409
+@\discretionary via @@7 b=10000 p=0 d=100000000
+@\discretionary via @@8 b=10000 p=0 d=100000000
+@\discretionary via @@9 b=10000 p=0 d=100000000
+@@10: line 2.2- t=24965 -> @@5
+bc-
+@\discretionary via @@6 b=0 p=0 d=0
+@\discretionary via @@7 b=2478 p=0 d=6140484
+@\discretionary via @@8 b=10000 p=0 d=100000000
+@\discretionary via @@9 b=10000 p=0 d=100000000
+@\discretionary via @@10 b=10000 p=0 d=100000000
+@@11: line 3.2- t=100024964 -> @@6
+d 
+@\par via @@6 b=7 p=-10000 d=49
+@\par via @@7 b=0 p=-10000 d=0
+@\par via @@8 b=0 p=-10000 d=0
+@\par via @@9 b=0 p=-10000 d=0
+@\par via @@10 b=0 p=-10000 d=0
+@\par via @@11 b=0 p=-10000 d=0
+@@12: line 3.2- t=24965 -> @@10
+
+
+Underfull \hbox (badness 158) in paragraph at lines 7--7
+[]\tenrm ab a-ba-b c-
+
+\hbox(6.94444+0.0)x50.0, glue set 1.16666
+.\hbox(0.0+0.0)x0.0
+.\tenrm a
+.\tenrm b
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm a
+.\discretionary
+..\tenrm -
+.\tenrm b
+.\tenrm a
+.\discretionary
+..\tenrm -
+.\tenrm b
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm c
+.\discretionary
+.\tenrm -
+.\glue(\rightskip) 0.0
+
+
+Loose \hbox (badness 1) in paragraph at lines 7--7
+\tenrm dc-d [] aaa a-
+
+\hbox(6.94444+0.0)x50.0, glue set 0.22221
+.\tenrm d
+.\tenrm c
+.\discretionary
+..\tenrm -
+.\tenrm d
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\hbox(0.0+0.0)x0.0
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm a
+.\tenrm a
+.\tenrm a
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm a
+.\discretionary
+.\tenrm -
+.\glue(\rightskip) 0.0
+
+! Too late for \patterns.
+l.8 \patterns
+             {b1c}
+All patterns must be given before typesetting begins.
+
+> \box1=
+\vbox(20.83333+0.0)x50.0
+.\hbox(6.94444+0.0)x50.0, glue set 1.16666
+..\hbox(0.0+0.0)x0.0
+..\tenrm a
+..\tenrm b
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\discretionary
+...\tenrm -
+..\tenrm b
+..\tenrm a
+..\discretionary
+...\tenrm -
+..\tenrm b
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm c
+..\discretionary
+..\tenrm -
+..\glue(\rightskip) 0.0
+.\glue(\lineskip) 0.0
+.\hbox(6.94444+0.0)x50.0, glue set 0.22221
+..\tenrm d
+..\tenrm c
+..\discretionary
+...\tenrm -
+..\tenrm d
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\hbox(0.0+0.0)x0.0
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\tenrm a
+..\tenrm a
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\discretionary
+..\tenrm -
+..\glue(\rightskip) 0.0
+.\glue(\lineskip) 0.0
+.\hbox(6.94444+0.0)x50.0, glue set 34.16663fil
+..\tenrm b
+..\kern0.27779
+..\tenrm c
+..\discretionary
+...\tenrm -
+..\tenrm d
+..\penalty 10000
+..\glue(\parfillskip) 0.0 plus 1.0fil
+..\glue(\rightskip) 0.0
+
+! OK.
+l.9 \showbox1
+             
+
+
+Underfull \hbox (badness 158) in paragraph at lines 10--10
+[]\tenrm Abab a-ba-b
+
+\hbox(6.94444+0.0)x50.0, glue set 1.1666
+.\hbox(0.0+0.0)x0.0
+.\tenrm A
+.\tenrm b
+.\tenrm a
+.\tenrm b
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm a
+.\discretionary
+..\tenrm -
+.\tenrm b
+.\tenrm a
+.\discretionary
+..\tenrm -
+.\tenrm b
+.\penalty 10000
+.\glue(\parfillskip) 0.0
+.\glue(\rightskip) 0.0
+
+> \box1=
+\vbox(6.94444+0.0)x50.0
+.\hbox(6.94444+0.0)x50.0, glue set 1.1666
+..\hbox(0.0+0.0)x0.0
+..\tenrm A
+..\tenrm b
+..\tenrm a
+..\tenrm b
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\discretionary
+...\tenrm -
+..\tenrm b
+..\tenrm a
+..\discretionary
+...\tenrm -
+..\tenrm b
+..\penalty 10000
+..\glue(\parfillskip) 0.0
+..\glue(\rightskip) 0.0
+
+! OK.
+l.11 \showbox1
+              
+
+
+Underfull \hbox (badness 158) in paragraph at lines 12--12
+[]\tenrm Abab a-ba-b
+
+\hbox(6.94444+0.0)x50.0, glue set 1.1666
+.\hbox(0.0+0.0)x0.0
+.\tenrm A
+.\tenrm b
+.\tenrm a
+.\tenrm b
+.\glue 3.33333 plus 1.66666 minus 1.11111
+.\tenrm a
+.\discretionary
+..\tenrm -
+.\tenrm b
+.\tenrm a
+.\discretionary
+..\tenrm -
+.\tenrm b
+.\penalty 10000
+.\glue(\parfillskip) 0.0
+.\glue(\rightskip) 0.0
+
+> \box1=
+\vbox(6.94444+0.0)x50.0
+.\hbox(6.94444+0.0)x50.0, glue set 1.1666
+..\hbox(0.0+0.0)x0.0
+..\tenrm A
+..\tenrm b
+..\tenrm a
+..\tenrm b
+..\glue 3.33333 plus 1.66666 minus 1.11111
+..\tenrm a
+..\discretionary
+...\tenrm -
+..\tenrm b
+..\tenrm a
+..\discretionary
+...\tenrm -
+..\tenrm b
+..\penalty 10000
+..\glue(\parfillskip) 0.0
+..\glue(\rightskip) 0.0
+
+! OK.
+l.13 \showbox1
+              
+
+ )
+No pages of output.

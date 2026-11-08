@@ -8,6 +8,10 @@ use crate::node::*;
 use crate::state::{Glue, Loc};
 use std::rc::Rc;
 
+pub fn end_lr_type(subtype: u8) -> u8 {
+    codes::L_CODE as u8 * (subtype / codes::L_CODE as u8) + codes::END_M_CODE as u8
+}
+
 pub const INF_BAD: i32 = 10000;
 pub const DEFAULT_RULE: i32 = 26214;
 

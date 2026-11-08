@@ -1,0 +1,43 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\^=7
+\tracingonline=1 \showboxdepth=100 \showboxbreadth=100
+\font\tenrm=cmr10 \tenrm
+\baselineskip=12pt \lineskip=1pt \lineskiplimit=0pt \parskip=0pt plus 1pt
+\hsize=200pt \parfillskip=0pt plus 1fil \parindent=15pt
+\pretolerance=100 \tolerance=200 \linepenalty=10 \hyphenpenalty=50
+\exhyphenpenalty=50 \adjdemerits=10000 \doublehyphendemerits=10000
+\finalhyphendemerits=5000 \clubpenalty=150 \widowpenalty=150
+\interlinepenalty=0 \brokenpenalty=100 \hbadness=1000 \hfuzz=0.1pt
+\tracingparagraphs=1
+\setbox1\vbox{Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do
+eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim
+veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea
+commodo consequat.\par}
+\showbox1
+\setbox1\vbox{\hsize=150pt Duis aute irure dolor in reprehenderit in voluptate velit
+esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat
+non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.\par
+\looseness=1 Duis aute irure dolor in reprehenderit in voluptate velit
+esse cillum dolore eu fugiat nulla pariatur.\par
+\looseness=-1 Duis aute irure dolor in reprehenderit in voluptate velit
+esse cillum dolore eu fugiat nulla pariatur.\par
+\showlists}
+\showbox1
+\setbox1\vbox{\hsize=120pt \pretolerance=-1 \tolerance=100
+\hangindent=20pt \hangafter=-2 Sed ut perspiciatis unde omnis iste natus error
+sit voluptatem accusantium doloremque laudantium, totam rem aperiam.\par
+\hangindent=-20pt \hangafter=1 Sed ut perspiciatis unde omnis iste natus error
+sit voluptatem accusantium doloremque laudantium, totam rem aperiam.\par
+\parshape 3 0pt 100pt 10pt 90pt 20pt 140pt Sed ut perspiciatis unde omnis iste
+natus error sit voluptatem accusantium doloremque laudantium, totam rem aperiam.\par
+\leftskip=5pt plus 1pt \rightskip=0pt plus 40pt Nemo enim ipsam voluptatem quia
+voluptas sit aspernatur aut odit aut fugit, sed quia consequuntur magni.\par}
+\showbox1
+\setbox1\vbox{\hsize=60pt \tolerance=100 \emergencystretch=10pt
+Neque porro quisquam est, qui dolorem ipsum quia dolor sit amet.\par
+\emergencystretch=0pt Neque porro quisquam est, qui dolorem ipsum quia.\par}
+\showbox1
+\setbox1\vbox{\hsize=100pt \pretolerance=10000
+Ut~enim ad minima veniam\penalty-10000 quis nostrum exercitationem\penalty-10000
+ullam\-corporis su\discretionary{s-}{c}{sc}ipit laboriosam co-op\par}
+\showbox1
+\end

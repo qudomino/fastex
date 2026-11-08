@@ -1,0 +1,14 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\^=7
+\tracingonline=1 \showboxdepth=100 \showboxbreadth=100
+\font\tenrm=cmr10 \tenrm \hyphenchar\tenrm=`-
+\lccode`a=`a \lccode`b=`b \lccode`c=`c \lccode`d=`d \lccode`A=`a
+\patterns{a1b c1d}
+\setbox1\vbox{\hsize=50pt \parfillskip=0pt plus 1fil \tracingparagraphs=1
+ab abab cdcd \hbox{} aaa abcd\par}
+\patterns{b1c}
+\showbox1
+\setbox1\vbox{\hsize=50pt \pretolerance=-1 \uchyph=0 Abab abab\par}
+\showbox1
+\setbox1\vbox{\hsize=50pt \pretolerance=-1 \uchyph=1 Abab abab\par}
+\showbox1
+\end

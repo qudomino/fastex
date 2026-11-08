@@ -1,0 +1,43 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\^=7
+\tracingonline=1 \showboxdepth=100 \showboxbreadth=100
+\font\tenrm=cmr10 \tenrm \hyphenchar\tenrm=`-
+\baselineskip=12pt \lineskip=1pt \lineskiplimit=0pt
+\hsize=150pt \parfillskip=0pt plus 1fil \parindent=10pt
+\pretolerance=-1 \tolerance=1000 \linepenalty=10 \adjdemerits=10000
+\tracingparagraphs=1 \hbadness=10000
+\def\text{Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do
+eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad
+minim veniam, quis nostrud exercitation.}
+\setbox1\vbox{\lastlinefit=500 \text\par
+\lastlinefit=1000 \text\par
+\lastlinefit=1000 \parfillskip=0pt plus 20pt \text\par
+\lastlinefit=200 \leftskip=0pt plus 1fil \text\par}
+\showbox1
+\setbox1\vbox{\interlinepenalties=3 101 102 103 \clubpenalties=2 1000 2000
+\widowpenalties=4 1 2 3 4 \brokenpenalty=7 \text\par
+\clubpenalty=55 \widowpenalty=66 \interlinepenalty=3 \text\par
+\displaywidowpenalties=1 9 \text\par
+\showlists}
+\showbox1
+\setbox1\vbox{\pdfeachlineheight=8pt \pdfeachlinedepth=3pt \pdffirstlineheight=20pt
+\pdflastlinedepth=10pt \text\par \pdfeachlineheight=-1000pt \text\par
+\pdffirstlineheight=\pdfignoreddimen \pdflastlinedepth=\pdfignoreddimen
+Ut enim\vadjust{\kern1pt}\vadjust pre{\kern2pt}\mark{m}\insert100{\kern3pt} ad minim
+veniam, quis nostrud exercitation ullamco\vadjust{\kern4pt} laboris nisi ut
+aliquip ex ea commodo consequat.\par
+\showlists}
+\showbox1
+\setbox1\vbox{\hskip 0pt minus 1fil Lorem ipsum \hskip 3pt minus 2fill dolor\par
+\leftskip=0pt minus 1fil \rightskip=0pt minus 1fill \text\par \showthe\leftskip}
+\showbox1
+\setbox1\vbox{\hsize=40pt \parindent=0pt \tolerance=100 Ut enim ad minim veniam\par
+\pretolerance=100 \tolerance=-1 Ut enim ad minim veniam\par
+xxxxxxxxxxxxxxxxxxxxxxxx\par
+\penalty-10000\par a\penalty-10000\par a\hskip 1pt\par
+\hbox{}\par a\kern3pt\hskip3pt b\kern 3pt\penalty0\kern4pt\hskip 3pt\kern2pt c\par}
+\showbox1
+\setbox1\vbox{\prevgraf=2 \parshape 4 1pt 50pt 2pt 60pt 3pt 70pt 4pt 80pt
+\text\par \showthe\prevgraf
+\hangindent=30pt \hangafter=-3 \prevgraf=1 \text\par \showthe\prevgraf}
+\showbox1
+\end

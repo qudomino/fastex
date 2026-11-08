@@ -1,0 +1,19 @@
+(./hyph1.tex (/usr/local/texlive/2025/texmf-dist/tex/plain/base/plain.tex
+Preloading the plain format: codes, registers, parameters, fonts, more fonts,
+macros, math definitions, output routines, hyphenation
+(/usr/local/texlive/2025/texmf-dist/tex/generic/hyphen/hyphen.tex))
+Underfull \hbox (badness 10000) in paragraph at lines 4--4
+[] \tenrm af-flic-tion dif-fi-cult ef-flo-res-cence hy-phen-ation tab-u-la-tion
+
+
+\hbox(6.94444+1.94444)x16383.99998, glue set 1934.88174 []
+
+
+Underfull \hbox (badness 10000) in paragraph at lines 5--5
+[] \tenrm Hyphenation HYPHENATION Hyphenation hy-phen-ation
+
+\hbox(6.94444+1.94444)x16383.99998, glue set 2416.84814 []
+
+ )
+No pages of output.
+Transcript written on hyph1.log.
