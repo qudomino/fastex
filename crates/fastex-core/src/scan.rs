@@ -1558,6 +1558,25 @@ impl Engine {
                     self.open_log_file();
                 }
             }
+            codes::PDF_FILE_DUMP_CODE => {
+                let s = self.scanner_status;
+                let w = self.warning_index;
+                let saved = std::mem::take(&mut self.def_buf);
+                let offset = self.scan_dump_bound("offset", "Bad file offset", "A file offset must be between 0 and 2^{31}-1,")?;
+                let length = self.scan_dump_bound("length", "Bad dump length", "A dump length must be between 0 and 2^{31}-1,")?;
+                let arg = self.scan_pdf_ext_string()?;
+                self.def_buf = saved;
+                self.warning_index = w;
+                self.scanner_status = s;
+                let name: String = arg.iter().filter_map(|&c| char::from_u32(c)).collect();
+                let data = if length == 0 { None } else { self.fs.find(&name).and_then(|f| self.fs.read(&f)) };
+                let data = data.unwrap_or_else(|| std::rc::Rc::from(&[][..]));
+                let start = (offset as usize).min(data.len());
+                let end = start.saturating_add(length as usize).min(data.len());
+                let bytes = &data[start..end];
+                let hex: Vec<u32> = bytes.iter().flat_map(|b| format!("{b:02X}").into_bytes()).map(u32::from).collect();
+                return self.ins_list(Self::str_toks(&hex));
+            }
             _ => {}
         }
         let ns = self.begin_new_string();
@@ -1615,6 +1634,21 @@ impl Engine {
         }
         let s = self.end_new_string(ns);
         self.ins_list(Self::str_toks(&s))
+    }
+
+    fn scan_dump_bound(&mut self, keyword: &str, err: &str, help: &'static str) -> R<i32> {
+        self.cur_val = 0;
+        if self.scan_keyword(keyword)? {
+            self.scan_int()?;
+            if self.cur_val < 0 {
+                self.print_err(err);
+                self.help(&[help, "I changed this one to zero."]);
+                let v = self.cur_val;
+                self.int_error(v)?;
+                self.cur_val = 0;
+            }
+        }
+        Ok(self.cur_val)
     }
 
     pub fn scan_pdf_ext_toks(&mut self) -> R<(Vec<Token>, usize)> {
