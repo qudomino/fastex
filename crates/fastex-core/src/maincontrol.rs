@@ -1309,10 +1309,7 @@ impl Engine {
             self.out.selector = Selector::TERM_AND_LOG;
         }
         if c == 1 {
-            self.print_nl("Beginning to dump on file ");
-            let j = self.job_name.clone().unwrap_or_default();
-            self.slow_print(&j);
-            self.print_raw(".fmt");
+            self.store_fmt_file()?;
         }
         Ok(())
     }

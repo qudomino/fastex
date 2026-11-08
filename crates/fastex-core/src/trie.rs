@@ -166,6 +166,14 @@ impl Hyphenation {
         self.hyph_count
     }
 
+    /// What `\dump` reports about the packed trie: its length, its number of
+    /// hyphenation ops, and the ops of each language that has any, highest first.
+    pub fn packed_statistics(&self) -> (usize, usize, Vec<(usize, u16)>) {
+        let packed = self.packed.as_ref().expect("the trie is packed before its statistics are read");
+        let per_language = (0..ALPHABET).rev().map(|l| (l, self.trie_used.get(l))).filter(|&(_, n)| n > 0).collect();
+        (packed.trie_max, packed.op_count, per_language)
+    }
+
     pub fn pattern_nodes(&self) -> usize {
         self.trie_c.len() - 1
     }

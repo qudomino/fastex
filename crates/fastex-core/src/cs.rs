@@ -204,6 +204,10 @@ impl Interner {
         self.names.len()
     }
 
+    pub fn multiletter_count(&self) -> usize {
+        self.multi.len()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.names.is_empty()
     }
