@@ -670,8 +670,7 @@ impl Engine {
                 let n = self.cur_chr;
                 self.scan_font_ident()?;
                 let f = self.cur_val as usize;
-                if n == codes::NO_LIG_CODE {
-                } else if n < codes::LP_CODE_BASE {
+                if n != codes::NO_LIG_CODE && n < codes::LP_CODE_BASE {
                     self.scan_optional_equals()?;
                     self.scan_int()?;
                     if n == 0 {
@@ -680,17 +679,12 @@ impl Engine {
                         self.set_skew_char(f, self.cur_val);
                     }
                 } else {
-                    self.scan_char_num()?;
-                    self.scan_optional_equals()?;
-                    self.scan_int()?;
+                    self.assign_font_int(n, f)?;
                 }
             }
             Cmd::DEF_FONT => self.new_font(global(a))?,
-            Cmd::LETTERSPACE_FONT | Cmd::PDF_COPY_FONT => {
-                self.print_err("This pdfTeX font command is not supported yet");
-                self.help(&["fastex does not implement \\letterspacefont or \\pdfcopyfont yet."]);
-                self.error()?;
-            }
+            Cmd::LETTERSPACE_FONT => self.new_letterspaced_font(global(a))?,
+            Cmd::PDF_COPY_FONT => self.make_font_copy(global(a))?,
             Cmd::SET_INTERACTION => self.new_interaction(),
             _ => return Err(self.confusion("prefix")),
         }
@@ -1255,6 +1249,7 @@ impl Engine {
                 self.start_time = std::time::Instant::now();
                 return Ok(());
             }
+            codes::PDF_FONT_EXPAND_CODE => return self.read_expand_font(),
             _ => {}
         }
         self.pdftex_extension()

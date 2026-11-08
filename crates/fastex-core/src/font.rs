@@ -4,7 +4,7 @@ use crate::codes;
 use crate::cs::{CsName, Frozen};
 use crate::engine::{Engine, R};
 use crate::hash::{H128, h2};
-use crate::state::{FontDefaults, Glue, LEVEL_ONE, Loc, Meaning};
+use crate::state::{FontDefaults, FontExpansionField, Glue, LEVEL_ONE, Loc, Meaning};
 use crate::tfm::{self, Fault, Metrics, Request};
 use crate::token::CsId;
 use std::rc::Rc;
@@ -37,6 +37,12 @@ pub struct Font {
     pub mem_base: usize,
     pub mem_words: usize,
     pub loaded_params: usize,
+    pub width_count: usize,
+    pub italic_count: usize,
+    pub param_font: usize,
+    pub char_info_of: usize,
+    pub loaded_tags: Option<Rc<[CharTag]>>,
+    pub letterspace_base: Option<usize>,
 }
 
 impl Font {
@@ -61,10 +67,16 @@ impl Font {
             mem_base: 0,
             mem_words: NULL_FONT_PARAMS,
             loaded_params: NULL_FONT_PARAMS,
+            width_count: 0,
+            italic_count: 0,
+            param_font: 0,
+            char_info_of: 0,
+            loaded_tags: None,
+            letterspace_base: None,
         }
     }
 
-    fn from_metrics(name: String, area: String, m: Metrics, mem_base: usize) -> Font {
+    fn from_metrics(name: String, area: String, m: Metrics, mem_base: usize, f: usize) -> Font {
         Font {
             name,
             area,
@@ -85,6 +97,12 @@ impl Font {
             mem_base,
             mem_words: m.words,
             loaded_params: m.params.len() - 1,
+            width_count: m.width_count,
+            italic_count: m.italic_count,
+            param_font: f,
+            char_info_of: f,
+            loaded_tags: None,
+            letterspace_base: None,
         }
     }
 
@@ -172,11 +190,11 @@ fn content_hash(data: &[u8], name: &str, area: &str, size: i32) -> H128 {
 
 impl Engine {
     pub fn font_dimen(&self, f: usize, n: usize) -> i32 {
-        self.st.eqtb.fonts[f].param(n)
+        self.st.eqtb.fonts[self.fonts[f].param_font].param(n)
     }
 
     pub fn font_param_count(&self, f: usize) -> usize {
-        self.st.eqtb.fonts[f].param_count.v as usize
+        self.st.eqtb.fonts[self.fonts[f].param_font].param_count.v as usize
     }
 
     pub fn set_font_dimen(&mut self, f: usize, n: usize, v: i32) {
@@ -216,13 +234,14 @@ impl Engine {
         for f in &mut self.fonts {
             f.glue = None;
         }
+        self.sync_removed_tags();
     }
 
-    fn font_ptr(&self) -> usize {
+    pub(crate) fn font_ptr(&self) -> usize {
         self.fonts.len() - 1
     }
 
-    fn fmem_ptr(&self) -> usize {
+    pub(crate) fn fmem_ptr(&self) -> usize {
         let f = self.font_ptr();
         let font = &self.fonts[f];
         font.mem_base + font.mem_words + (self.font_param_count(f) - font.loaded_params)
@@ -232,18 +251,7 @@ impl Engine {
         if self.job_name.is_none() {
             self.open_log_file();
         }
-        self.get_r_token_for_font()?;
-        let u = self.cur_cs.unwrap();
-        let t = match self.cs.name(u).clone() {
-            CsName::Multi(s) if s.is_empty() => "FONT".to_string(),
-            CsName::Multi(s) => s.to_string(),
-            CsName::Single(c) => char::from_u32(c).map(String::from).unwrap_or_default(),
-            CsName::Active(c) => format!("FONT{}", char::from_u32(c).unwrap_or('?')),
-            CsName::Frozen(_, s) => s.to_string(),
-            CsName::FontId(_, s) => s.to_string(),
-        };
-        self.define(Loc::Meaning(u), Meaning::Simple(Cmd::SET_FONT, 0), global);
-        self.scan_optional_equals()?;
+        let (u, t) = self.begin_font_definition(global)?;
         let FileName { area, name } = split_file_name(&self.scan_file_name()?);
         self.name_in_progress = true;
         let s: i32 = if self.scan_keyword("at")? {
@@ -277,6 +285,27 @@ impl Engine {
             Some(f) => f,
             None => self.read_font_info(u, &name, &area, s)?,
         };
+        self.finish_font_definition(u, t, f, global);
+        Ok(())
+    }
+
+    pub(crate) fn begin_font_definition(&mut self, global: bool) -> R<(CsId, String)> {
+        self.get_r_token_for_font()?;
+        let u = self.cur_cs.unwrap();
+        let t = match self.cs.name(u).clone() {
+            CsName::Multi(s) if s.is_empty() => "FONT".to_string(),
+            CsName::Multi(s) => s.to_string(),
+            CsName::Single(c) => char::from_u32(c).map(String::from).unwrap_or_default(),
+            CsName::Active(c) => format!("FONT{}", char::from_u32(c).unwrap_or('?')),
+            CsName::Frozen(_, s) => s.to_string(),
+            CsName::FontId(_, s) => s.to_string(),
+        };
+        self.define(Loc::Meaning(u), Meaning::Simple(Cmd::SET_FONT, 0), global);
+        self.scan_optional_equals()?;
+        Ok((u, t))
+    }
+
+    pub(crate) fn finish_font_definition(&mut self, u: CsId, t: String, f: usize, global: bool) {
         self.define(Loc::Meaning(u), Meaning::Simple(Cmd::SET_FONT, f as u32), global);
         let id = if f == 0 { self.frozen(Frozen::NullFont) } else { self.cs.font_id(f as u32, &t) };
         self.st.write(Loc::Meaning(id), Meaning::Simple(Cmd::SET_FONT, f as u32), LEVEL_ONE);
@@ -284,13 +313,15 @@ impl Engine {
             self.fonts[f].id_cs = Some(id);
         }
         self.st.write(Loc::FontIdText(f as u16), Rc::<str>::from(t), LEVEL_ONE);
-        Ok(())
     }
 
     fn already_loaded(&mut self, name: &str, area: &str, s: i32) -> Option<usize> {
         for f in 1..self.fonts.len() {
             let (size, dsize) = (self.fonts[f].size, self.fonts[f].dsize);
             if self.fonts[f].name != name || self.fonts[f].area != area {
+                continue;
+            }
+            if self.font_expansion(f, FontExpansionField::Step) != 0 {
                 continue;
             }
             if s > 0 {
@@ -408,7 +439,7 @@ impl Engine {
             id_text: "".into(),
         };
         let f = self.st.load_font(defaults, content);
-        self.fonts.push(Font::from_metrics(name.to_string(), area.to_string(), m, fmem_ptr));
+        self.fonts.push(Font::from_metrics(name.to_string(), area.to_string(), m, fmem_ptr, f));
         debug_assert_eq!(f + 1, self.fonts.len());
         Ok(f)
     }

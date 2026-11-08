@@ -16,6 +16,7 @@ pub mod group;
 pub mod hash;
 pub mod hmode;
 pub mod hyph;
+pub mod hz;
 pub mod image;
 mod pdfimage;
 pub mod input;

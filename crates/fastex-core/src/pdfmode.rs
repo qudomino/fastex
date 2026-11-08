@@ -1531,7 +1531,7 @@ impl Engine {
                         _ => s.cur_h += rule_wd,
                     }
                 }
-                Node::Kern { width, .. } => s.cur_h += width,
+                Node::Kern { width, .. } | Node::MarginKern { width, .. } => s.cur_h += width,
                 Node::Math { width, subtype } => {
                     if subtype % 2 == 1 {
                         if s.lr.last() == Some(&end_lr_type(*subtype)) {

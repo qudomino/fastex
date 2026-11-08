@@ -115,7 +115,7 @@ impl Engine {
                     d = d.max(ld);
                 }
             }
-            Node::Kern { width, .. } | Node::Math { width, .. } => x += width,
+            Node::Kern { width, .. } | Node::Math { width, .. } | Node::MarginKern { width, .. } => x += width,
             n @ Node::Whatsit(_) => {
                 if let Some((ww, wh, wd)) = crate::pdfwhatsit::whatsit_size(n) {
                     x += ww;
@@ -152,26 +152,7 @@ impl Engine {
         let w = if m == ADDITIONAL { x + w } else { w };
         let mut r = BoxNode::new(BoxKind::H, w, h, d, Vec::new());
         let mut list = list;
-        let texxet = self.int_par(codes::ETEX_STATE_BASE + codes::TEXXET_CODE) > 0;
-        let mut lr: Vec<u8> = Vec::new();
-        let mut lr_problems = 0;
-        if texxet {
-            lr.push(BEFORE);
-            for n in list.iter_mut() {
-                if let Node::Math { width, subtype } = *n {
-                    if subtype % 2 == 1 {
-                        if lr.last() == Some(&end_lr_type(subtype)) {
-                            lr.pop();
-                        } else {
-                            lr_problems += 1;
-                            *n = Node::Kern { width, subtype: EXPLICIT };
-                        }
-                    } else {
-                        lr.push(end_lr_type(subtype));
-                    }
-                }
-            }
-        }
+        let lr = self.hpack_lr_scan(&mut list);
         let x = w - x;
         let mut report = Report::None;
         if x == 0 {
@@ -235,29 +216,55 @@ impl Engine {
         if let Report::Pending = report {
             self.finish_hbox_report(&r);
         }
-        if texxet {
-            if lr.last() != Some(&BEFORE) {
-                let mut list = std::mem::take(&mut r.list);
-                while let Some(&top) = lr.last()
-                    && top != BEFORE
-                {
-                    list.push(Node::Math { width: 0, subtype: top });
-                    lr_problems += 10000;
-                    lr.pop();
+        self.hpack_lr_finish(&mut r, lr);
+        r
+    }
+
+    pub(crate) fn hpack_lr_scan(&mut self, list: &mut [Node]) -> Option<(Vec<u8>, i32)> {
+        if self.int_par(codes::ETEX_STATE_BASE + codes::TEXXET_CODE) <= 0 {
+            return None;
+        }
+        let mut lr = vec![BEFORE];
+        let mut problems = 0;
+        for n in list.iter_mut() {
+            if let Node::Math { width, subtype } = *n {
+                if subtype % 2 == 1 {
+                    if lr.last() == Some(&end_lr_type(subtype)) {
+                        lr.pop();
+                    } else {
+                        problems += 1;
+                        *n = Node::Kern { width, subtype: EXPLICIT };
+                    }
+                } else {
+                    lr.push(end_lr_type(subtype));
                 }
-                r.set_list(list);
-            }
-            if lr_problems > 0 {
-                self.print_ln();
-                self.print_nl("\\endL or \\endR problem (");
-                self.print_int(lr_problems / 10000);
-                self.print_raw(" missing, ");
-                self.print_int(lr_problems % 10000);
-                self.print_raw(" extra");
-                self.finish_hbox_report(&r);
             }
         }
-        r
+        Some((lr, problems))
+    }
+
+    pub(crate) fn hpack_lr_finish(&mut self, r: &mut BoxNode, lr: Option<(Vec<u8>, i32)>) {
+        let Some((mut lr, mut problems)) = lr else { return };
+        if lr.last() != Some(&BEFORE) {
+            let mut list = std::mem::take(&mut r.list);
+            while let Some(&top) = lr.last()
+                && top != BEFORE
+            {
+                list.push(Node::Math { width: 0, subtype: top });
+                problems += 10000;
+                lr.pop();
+            }
+            r.set_list(list);
+        }
+        if problems > 0 {
+            self.print_ln();
+            self.print_nl("\\endL or \\endR problem (");
+            self.print_int(problems / 10000);
+            self.print_raw(" missing, ");
+            self.print_int(problems % 10000);
+            self.print_raw(" extra");
+            self.finish_hbox_report(r);
+        }
     }
 
     fn finish_hbox_report(&mut self, r: &BoxNode) {

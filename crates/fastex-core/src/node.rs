@@ -44,6 +44,7 @@ pub const GLUE_NODE: i32 = 10;
 pub const KERN_NODE: i32 = 11;
 pub const PENALTY_NODE: i32 = 12;
 pub const UNSET_NODE: i32 = 13;
+pub const MARGIN_KERN_NODE: i32 = 40;
 
 #[derive(Clone, Debug)]
 pub enum Node {
@@ -59,6 +60,7 @@ pub enum Node {
     Math { width: i32, subtype: u8 },
     Glue(GlueNode),
     Kern { width: i32, subtype: u8 },
+    MarginKern { width: i32, side: u8, font: u32, c: u32 },
     Penalty(i32),
     Unset(Rc<UnsetNode>),
     Style(u8),
@@ -267,6 +269,7 @@ impl Node {
             Node::Math { .. } => MATH_NODE,
             Node::Glue(_) => GLUE_NODE,
             Node::Kern { .. } => KERN_NODE,
+            Node::MarginKern { .. } => MARGIN_KERN_NODE,
             Node::Penalty(_) => PENALTY_NODE,
             Node::Unset(_) => UNSET_NODE,
             Node::Style(_) => crate::codes::STYLE_NODE as i32,
@@ -388,6 +391,10 @@ fn node_hash(n: &Node, s: &mut Stream) {
             }
         }
         Node::Kern { width, subtype } => s.push(((*subtype as u64) << 32) | *width as u32 as u64),
+        Node::MarginKern { width, side, font, c } => {
+            s.push(((*side as u64) << 32) | *width as u32 as u64);
+            s.push(((*font as u64) << 32) | *c as u64);
+        }
         Node::Penalty(p) => s.push(*p as u32 as u64),
         Node::Unset(u) => {
             s.push(u.kind as u64);

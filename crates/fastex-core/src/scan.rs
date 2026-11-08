@@ -805,12 +805,7 @@ impl Engine {
                     self.cur_val = match m {
                         0 => self.hyphen_char(f),
                         1 => self.skew_char(f),
-                        _ => {
-                            if m != codes::NO_LIG_CODE {
-                                self.scan_char_num()?;
-                            }
-                            0
-                        }
+                        _ => self.fetch_font_int(m, f)?,
                     };
                     self.cur_val_level = INT_VAL;
                 }
@@ -1594,6 +1589,22 @@ impl Engine {
                 if self.job_name.is_none() {
                     self.open_log_file();
                 }
+            }
+            codes::LEFT_MARGIN_KERN_CODE | codes::RIGHT_MARGIN_KERN_CODE => {
+                self.scan_register_num()?;
+                let b = self.st.eqtb.boxes[self.cur_val as usize].v.clone();
+                let Some(b) = b.filter(|b| b.kind == crate::node::BoxKind::H) else {
+                    return Err(self.pdf_error("marginkern", "a non-empty hbox expected"));
+                };
+                let kern = crate::hz::margin_kern_of(&b.list, c == codes::LEFT_MARGIN_KERN_CODE);
+                let ns = self.begin_new_string();
+                match kern {
+                    Some(w) => self.print_scaled(w),
+                    None => self.print_char(b'0' as u32),
+                }
+                self.print_raw("pt");
+                let s = self.end_new_string(ns);
+                return self.ins_list(Self::str_toks(&s));
             }
             codes::PDF_FILE_DUMP_CODE => {
                 let s = self.scanner_status;

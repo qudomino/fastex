@@ -105,7 +105,7 @@ Every field of `Engine` is classified in the exhaustive destructuring at the top
 - `written` and `written_streams`, and the overlay entries `\closeout` added (`FileSystem::add_written` journals them; the host's `add_overlay` is input and is not journalled);
 - `dvi.bytes`, recovered from `dvi_file` once `\bye` has moved them there; `dvi_file`;
 - display pages and their errors; the DVI converter's `PageStream` is snapshot, shared while no page is converted;
-- `Engine::fonts` (`sync_fonts_with_state` truncates it to eqtb's font count and drops the cached interword glue);
+- `Engine::fonts` (`sync_fonts_with_state` truncates it to eqtb's font count, drops the cached interword glue, and re-derives the character tags that `\tagcode` and `\pdfnoligatures` removed from the journalled `TagRemoved` cells);
 - the hyphenation trie and exceptions (`Hyphenation::checkpoint` and `restore`, with their own undo log);
 - the interner, never truncated: ids are never reused, so a re-run gets the same ids for the same names;
 - `FileSystem` edits, never undone: they are input.

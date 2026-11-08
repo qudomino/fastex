@@ -357,6 +357,19 @@ impl Engine {
     }
 
     fn unpackage(&mut self) -> R<()> {
+        let start = self.cur_list.len();
+        self.unpackage_items()?;
+        let mut i = start;
+        while i < self.cur_list.len() {
+            if matches!(self.cur_list[i], Node::MarginKern { .. }) {
+                self.cur_list.remove(i);
+            }
+            i += 1;
+        }
+        Ok(())
+    }
+
+    fn unpackage_items(&mut self) -> R<()> {
         if self.cur_chr > codes::COPY_CODE {
             let d = if self.cur_chr == codes::LAST_BOX_CODE {
                 std::mem::take(&mut self.lists.page_discards)

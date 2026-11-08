@@ -325,7 +325,7 @@ impl Engine {
                         _ => self.dvi.cur_h += rule_wd,
                     }
                 }
-                Node::Kern { width, .. } => self.dvi.cur_h += width,
+                Node::Kern { width, .. } | Node::MarginKern { width, .. } => self.dvi.cur_h += width,
                 Node::Math { width, subtype } => {
                     if subtype % 2 == 1 {
                         if self.dvi.lr.last() == Some(&end_lr_type(*subtype)) {

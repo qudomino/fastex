@@ -208,7 +208,7 @@ impl Engine {
             Node::Ligature(l) => WidthItem::Visible(self.char_width(l.font, l.c)),
             Node::Box(b) => WidthItem::Visible(b.width),
             Node::Rule { width, .. } => WidthItem::Visible(*width),
-            Node::Kern { width, .. } => WidthItem::Kern(*width),
+            Node::Kern { width, .. } | Node::MarginKern { width, .. } => WidthItem::Kern(*width),
             Node::Math { width, subtype } => WidthItem::Math { width: *width, subtype: *subtype },
             Node::Glue(g) => WidthItem::Glue { spec: g.spec, leaders: g.subtype >= A_LEADERS },
             n @ Node::Whatsit(_) => match crate::pdfwhatsit::whatsit_size(n) {

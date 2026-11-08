@@ -96,7 +96,9 @@ impl Engine {
     }
 
     pub fn print_font_identifier(&mut self, f: u32) {
-        let (id, name) = (self.font_identifier_text(f), self.font_file_name(f));
+        let base = self.font_base_of_expansion(f);
+        let id = self.font_identifier_text(if base == NULL_FONT { f } else { base });
+        let name = self.font_file_name(f);
         let (size, dsize) = self.font_sizes(f);
         self.print_esc(&id);
         if self.int_par(codes::PDF_TRACING_FONTS_CODE) > 0 {
@@ -108,6 +110,16 @@ impl Engine {
                 self.print_raw("pt");
             }
             self.print_raw(")");
+        } else {
+            let ratio = self.font_expand_ratio(f);
+            if ratio != 0 {
+                self.print_raw(" (");
+                if ratio > 0 {
+                    self.print_char(b'+' as u32);
+                }
+                self.print_int(ratio);
+                self.print_raw(")");
+            }
         }
     }
 
@@ -191,6 +203,7 @@ impl Engine {
                     i += d.replace_count as usize;
                 }
                 Node::Kern { .. }
+                | Node::MarginKern { .. }
                 | Node::Penalty(_)
                 | Node::Style(_)
                 | Node::Choice(_)
@@ -314,6 +327,11 @@ impl Engine {
                     self.print_scaled(*width);
                     self.print_raw("mu");
                 }
+            }
+            Node::MarginKern { width, side, .. } => {
+                self.print_esc("kern");
+                self.print_scaled(*width);
+                self.print_raw(if *side == crate::hz::LEFT_SIDE { " (left margin)" } else { " (right margin)" });
             }
             Node::Math { width, subtype } => {
                 if *subtype > AFTER {
