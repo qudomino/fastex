@@ -7,7 +7,7 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use futures_util::StreamExt;
+use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -325,6 +325,43 @@ impl Preview {
             }
         }
         drawn
+    }
+
+    /// The middle of the first occurrence of `word` in the text layer of page
+    /// `index`, in sp from the page's top-left corner, placed as the client
+    /// stretches each text span over its width.
+    pub fn word_center(&self, index: usize, word: &str) -> Option<(i64, i64)> {
+        for (body, ox, oy) in self.resolved(index) {
+            for span in body["text"].as_array().unwrap() {
+                let text = span[3].as_str().unwrap();
+                let Some(at) = text.find(word) else { continue };
+                let chars = text.chars().count() as f64;
+                let before = text[..at].chars().count() as f64;
+                let middle = before + word.chars().count() as f64 / 2.0;
+                let x = ox.as_i64().unwrap() + span[0].as_i64().unwrap() + (span[4].as_f64().unwrap() * middle / chars) as i64;
+                let y = oy.as_i64().unwrap() + span[1].as_i64().unwrap() - span[2].as_i64().unwrap() / 3;
+                return Some((x, y));
+            }
+        }
+        None
+    }
+
+    /// Sends a source-map query and returns the reply that carries its id.
+    pub async fn query(&mut self, mut query: Value) -> Value {
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        query["id"] = json!(id);
+        self.socket.send(Message::Text(query.to_string().into())).await.unwrap();
+        loop {
+            let next = tokio::time::timeout(Duration::from_secs(10), self.socket.next())
+                .await
+                .expect("a reply within 10 s");
+            let Some(Ok(Message::Text(text))) = next else { panic!("socket closed early: {next:?}") };
+            let value: Value = serde_json::from_str(&text).unwrap();
+            if value["id"] == json!(id) || value["t"] == "error" {
+                return value;
+            }
+        }
     }
 
     /// The page's runs with their content, as the client would draw them.
