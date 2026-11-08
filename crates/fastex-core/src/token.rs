@@ -87,6 +87,9 @@ impl PartialEq for TokList {
 }
 
 pub fn hash_tokens(toks: &[Token]) -> H128 {
+    if cfg!(feature = "no-journal") {
+        return H128::default();
+    }
     let mut s = Stream::new(Domain::Tokens);
     for t in toks {
         s.push(t.0 as u64);
@@ -122,6 +125,9 @@ pub struct Macro {
 
 impl Macro {
     pub fn new(toks: Vec<Token>, body_start: usize, flags: MacroFlags) -> Macro {
+        if cfg!(feature = "no-journal") {
+            return Macro { toks: toks.into(), body_start: body_start as u32, flags, hash: H128::default() };
+        }
         let mut s = Stream::new(Domain::Macro);
         s.push(flags.0 as u64);
         for t in &toks {

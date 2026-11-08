@@ -40,13 +40,17 @@ pub struct SaveStack {
 
 impl SaveStack {
     pub fn push(&mut self, e: SaveEntry) {
-        self.hash ^= e.hash(self.entries.len());
+        if !cfg!(feature = "no-journal") {
+            self.hash ^= e.hash(self.entries.len());
+        }
         self.entries.push(e);
     }
 
     pub fn pop(&mut self) -> Option<SaveEntry> {
         let e = self.entries.pop()?;
-        self.hash ^= e.hash(self.entries.len());
+        if !cfg!(feature = "no-journal") {
+            self.hash ^= e.hash(self.entries.len());
+        }
         Some(e)
     }
 

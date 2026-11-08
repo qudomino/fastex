@@ -762,7 +762,7 @@ impl State {
     where
         Slots: Slot<T>,
     {
-        if !self.journaling {
+        if cfg!(feature = "no-journal") || !self.journaling {
             let c = <Slots as Slot<T>>::cell(&mut self.eqtb, loc);
             c.v = v;
             c.level = level;
@@ -789,6 +789,10 @@ impl State {
     }
 
     pub fn restore(&mut self, cp: &Checkpoint) {
+        assert!(
+            !cfg!(feature = "no-journal") && self.journaling,
+            "restoring a checkpoint needs the undo journal, which is off (runtime switch or the no-journal feature)"
+        );
         while self.journal.len() > cp.journal_len {
             let JournalEntry { loc, old, level } = self.journal.pop().unwrap();
             if loc.font().is_none_or(|f| f < cp.fonts) {
@@ -878,7 +882,7 @@ impl State {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "no-journal")))]
 mod tests {
     use super::*;
 

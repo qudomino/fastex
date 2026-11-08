@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+no-journal = []
 
 [dependencies]
 fastex-kpse.workspace = true
