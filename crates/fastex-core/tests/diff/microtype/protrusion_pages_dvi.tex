@@ -1,0 +1,20 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\tracingonline=1 \showboxdepth=100 \showboxbreadth=100
+\font\rm=cmr10 \font\it=cmti10 \rm
+\rpcode\rm`.=700 \rpcode\rm`,=500 \rpcode\rm`-=700 \rpcode\rm`'=500 \lpcode\rm``=500 \lpcode\rm`A=50 \lpcode\rm`T=70
+\rpcode\it`.=600 \lpcode\it`W=100
+\hsize=180pt \vsize=80pt \maxdepth=2pt \topskip=10pt \baselineskip=12pt \parindent=12pt
+\parfillskip=0pt plus 1fil \tolerance=3000 \hbadness=10000 \vbadness=10000
+\pdfprotrudechars=2 \pdfadjustspacing=2 \tracingparagraphs=1 \tracingoutput=1
+\output={\shipout\box255 \advance\count0 by 1}
+To begin with, a paragraph whose lines end in punctuation, like this one, or
+like ``that''. Another sentence follows, with commas, hyphens-like-these, and a
+final period.\par
+{\it Within italics, Words wander. They end.\par}
+\noindent A line that starts with A and ends with dots... All of it. Then more,
+and more, and more, until the paragraph is long enough to fill a page or two.\par
+\pdfprotrudechars=1
+To begin with, a paragraph whose lines end in punctuation, like this one, or
+like ``that''. Another sentence follows, with commas, and a final period.\par
+\setbox1\vbox{\unvcopy255}
+\end

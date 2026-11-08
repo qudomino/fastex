@@ -1,0 +1,27 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\tracingonline=1 \showboxdepth=100 \showboxbreadth=100
+\font\rm=cmr10 \rm
+\knbccode\rm`!=100 \knbccode\rm`f=50 \knaccode\rm``=200 \knaccode\rm`i=-50
+\knbscode\rm`.=300 \stbscode\rm`.=200 \shbscode\rm`,=-100 \knbscode\rm`f=20
+\message{\the\knbccode\rm`!,\the\knaccode\rm`i,\the\knbscode\rm`.,\the\stbscode\rm`.,\the\shbscode\rm`,}
+\setbox0\hbox{Hi! ``office'' fifi. a, b. off fi}\showbox0
+\pdfprependkern=1 \pdfappendkern=1
+\setbox0\hbox{Hi! ``office'' fifi. a, b. off fi\-x ffi-x}\showbox0
+\pdfadjustinterwordglue=1
+\setbox0\hbox{Hi! ``office'' fifi. a, b. off \ x}\showbox0
+\pdfprependkern=0 \pdfappendkern=0
+\setbox0\hbox{a. b, c\ d off e}\showbox0
+\letterspacefont\ls\rm 100 \message{\fontname\ls}
+\setbox0\hbox{\ls office AVA}\showbox0
+\letterspacefont\lsn\rm -50 nolig \message{\fontname\lsn,\the\pdfnoligatures\lsn,\the\pdfnoligatures\rm}
+\setbox0\hbox{\lsn office}\showbox0
+\pdfcopyfont\cp\rm \message{\fontname\cp,\the\fontdimen6\cp}
+\pdfnoligatures\cp \message{\the\pdfnoligatures\cp,\the\pdfnoligatures\rm}
+\setbox0\hbox{\cp office \rm office}\showbox0
+\message{\the\tagcode\rm`f,\the\tagcode\rm`A,\the\tagcode\rm 300}
+\font\ex=cmex10 \message{\the\tagcode\ex 0,\the\tagcode\ex"10}
+\tagcode\rm`f=-1 \message{\the\tagcode\rm`f}
+\setbox0\hbox{office}\showbox0
+\tracingassigns1 {\letterspacefont\x\rm 10 \pdfcopyfont\y\rm}\tracingassigns0
+\shipout\hbox{\ls AV\lsn ff}
+\end

@@ -1,0 +1,27 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\tracingonline=1 \showboxdepth=100 \showboxbreadth=100
+\font\rm=cmr10 \font\bf=cmbx10 \rm
+\pdffontexpand\rm 20 20 5 autoexpand
+\pdffontexpand\bf 20 20 5 autoexpand
+\efcode\rm`o=500 \efcode\rm`i=0 \efcode\rm`f=700
+\rpcode\rm`.=700 \rpcode\rm`,=500 \rpcode\rm`-=700 \lpcode\rm``=500 \lpcode\rm`T=50 \rpcode\rm`y=30
+\rpcode\bf`.=600
+\hsize=150pt \parindent=10pt \parfillskip=0pt plus 1fil \tolerance=2000 \pretolerance=-1
+\baselineskip=12pt \hbadness=10000
+\pdfadjustspacing=2 \pdfprotrudechars=2 \tracingparagraphs=1
+\setbox0\vbox{To find a fine office, Avery took the ferry. The fifty officers
+waved, and a {\bf bold} offer---``Try it,'' they said---was made, quietly.
+Coffee-houses in Vienna. Tiny type, yes.\par
+\leftskip=5pt \rightskip=0pt plus 10pt
+Another paragraph for the officers of the fleet, with diff\discretionary{-}{}{}icult
+words and \hbox{boxed} items, finally.\par}
+\showbox0
+\pdfadjustspacing=1 \pdfprotrudechars=1 \tracingparagraphs=0
+\setbox1\vbox{\hsize=120pt To find a fine office, Avery took the ferry. The fifty officers
+waved, and a {\bf bold} offer was made, quietly. Tiny type, yes, and more text here.\par}
+\showbox1
+\setbox2\hbox{\unhcopy1}
+\setbox3\vbox{\unvcopy1 \global\setbox4\lastbox}
+\message{[\leftmarginkern4][\rightmarginkern4]}
+\setbox5\hbox{\unhcopy4}\showbox5
+\end

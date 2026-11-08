@@ -1,0 +1,18 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\tracingonline=1 \showboxdepth=100 \showboxbreadth=100
+\font\rm=cmr10 \rm
+\pdffontexpand\rm 30 20 10 autoexpand
+\efcode\rm`a=1000 \efcode\rm`e=500
+\message{\the\efcode\rm`a,\the\efcode\rm`b,\the\lpcode\rm`a,\the\tagcode\rm`f,\the\pdfnoligatures\rm}
+\rpcode\rm`.=700 \lpcode\rm`A=100
+\hsize=100pt \parfillskip=0pt plus 1fil \tolerance=10000
+\pdfadjustspacing=2 \pdfprotrudechars=2 \tracingparagraphs=1
+\setbox0\vbox{A banana and a pea. Have some tea at dawn.\par}
+\showbox0
+\setbox1\hbox to 60pt{aaa eee.}\showbox1
+\pdfadjustspacing=1
+\setbox0\vbox{A banana and a pea. Have some tea at dawn.\par}
+\showbox0
+\setbox2\hbox{\copy0}
+\message{[\leftmarginkern0][\rightmarginkern0]}
+\end
