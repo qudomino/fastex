@@ -1,4 +1,4 @@
-use crate::hash::{H128, Stream};
+use crate::hash::{Domain, H128, Stream, variant_key};
 use crate::token::CsId;
 use rustc_hash::FxHashMap;
 
@@ -29,7 +29,7 @@ pub enum Frozen {
 }
 
 const FROZEN: &[(Frozen, &str)] = &[
-    (Frozen::Protection, "inaccessible "),
+    (Frozen::Protection, "inaccessible"),
     (Frozen::Cr, "cr"),
     (Frozen::EndGroup, "endgroup"),
     (Frozen::Right, "right"),
@@ -195,26 +195,12 @@ impl Interner {
 }
 
 fn name_hash(name: &CsName) -> u64 {
-    let mut s = Stream::new(0x6373);
+    let mut s = Stream::new(Domain::CsName);
+    s.push(variant_key(name));
     match name {
-        CsName::Active(c) => {
-            s.push(1);
-            s.push(*c as u64)
-        }
-        CsName::Single(c) => {
-            s.push(2);
-            s.push(*c as u64)
-        }
-        CsName::Multi(n) => {
-            s.push(3);
-            for c in n.chars() {
-                s.push(c as u64)
-            }
-        }
-        CsName::Frozen(f, _) => {
-            s.push(4);
-            s.push(*f as u64)
-        }
+        CsName::Active(c) | CsName::Single(c) => s.push(*c as u64),
+        CsName::Multi(n) => n.chars().for_each(|c| s.push(c as u64)),
+        CsName::Frozen(f, _) => s.push(*f as u64),
     }
     let H128(a, _) = s.finish();
     a

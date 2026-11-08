@@ -3,6 +3,8 @@ use crate::codes::{DIMEN_PARS, GLUE_PARS, INT_PARS};
 use crate::hash::{H128, h2, h3};
 use crate::node::BoxRef;
 use crate::token::{CsId, Macro, TokList};
+use rustc_hash::FxHasher;
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 pub type Level = u16;
@@ -161,7 +163,7 @@ impl Val for Option<ParShape> {
         match self {
             None => 0,
             Some(p) => {
-                let mut s = crate::hash::Stream::new(0x7368);
+                let mut s = crate::hash::Stream::new(crate::hash::Domain::ParShape);
                 for &x in p.0.iter() {
                     s.push(x as u32 as u64);
                 }
@@ -287,30 +289,9 @@ pub enum Loc {
 impl Loc {
     #[inline]
     pub fn key(self) -> u64 {
-        let (tag, i): (u64, u64) = match self {
-            Loc::Meaning(c) => (1, c.0 as u64),
-            Loc::IntPar(i) => (2, i as u64),
-            Loc::DimenPar(i) => (3, i as u64),
-            Loc::GluePar(i) => (4, i as u64),
-            Loc::ToksPar(i) => (5, i as u64),
-            Loc::Count(i) => (6, i as u64),
-            Loc::Dimen(i) => (7, i as u64),
-            Loc::Skip(i) => (8, i as u64),
-            Loc::MuSkip(i) => (9, i as u64),
-            Loc::Toks(i) => (10, i as u64),
-            Loc::Box(i) => (11, i as u64),
-            Loc::Cat(c) => (12, c as u64),
-            Loc::Lc(c) => (13, c as u64),
-            Loc::Uc(c) => (14, c as u64),
-            Loc::Sf(c) => (15, c as u64),
-            Loc::Math(c) => (16, c as u64),
-            Loc::Del(c) => (17, c as u64),
-            Loc::CurFont => (18, 0),
-            Loc::MathFont(i) => (19, i as u64),
-            Loc::ParShape => (20, 0),
-            Loc::EtexPen(i) => (21, i as u64),
-        };
-        (tag << 32) | i
+        let mut h = FxHasher::default();
+        self.hash(&mut h);
+        h.finish()
     }
 }
 
@@ -340,44 +321,51 @@ pub struct Eqtb {
     pub etex_pens: Vec<Cell<Option<ParShape>>>,
 }
 
-fn is_ascii_letter(c: u32) -> bool {
-    (b'A' as u32..=b'Z' as u32).contains(&c) || (b'a' as u32..=b'z' as u32).contains(&c)
+fn ascii(c: u32) -> Option<u8> {
+    u8::try_from(c).ok().filter(u8::is_ascii)
 }
 
 fn default_cat(c: u32) -> i32 {
-    match c {
-        13 => 5,
-        32 => 10,
-        92 => 0,
-        37 => 14,
-        127 => 15,
-        0 => 9,
-        c if is_ascii_letter(c) => 11,
-        _ => 12,
-    }
+    use crate::codes::{CARRIAGE_RETURN, INVALID_CODE, NULL_CODE};
+    let cmd = match c {
+        CARRIAGE_RETURN => Cmd::CAR_RET,
+        NULL_CODE => Cmd::IGNORE,
+        INVALID_CODE => Cmd::INVALID_CHAR,
+        _ => match ascii(c) {
+            Some(b' ') => Cmd::SPACER,
+            Some(b'\\') => Cmd::ESCAPE,
+            Some(b'%') => Cmd::COMMENT,
+            Some(a) if a.is_ascii_alphabetic() => Cmd::LETTER,
+            _ => Cmd::OTHER_CHAR,
+        },
+    };
+    cmd.0 as i32
 }
 
 fn default_lc(c: u32) -> i32 {
-    if is_ascii_letter(c) { (c | 0x20) as i32 } else { 0 }
+    ascii(c).filter(u8::is_ascii_alphabetic).map_or(0, |a| a.to_ascii_lowercase() as i32)
 }
 
 fn default_uc(c: u32) -> i32 {
-    if is_ascii_letter(c) { (c & !0x20) as i32 } else { 0 }
+    ascii(c).filter(u8::is_ascii_alphabetic).map_or(0, |a| a.to_ascii_uppercase() as i32)
 }
+
+pub const SF_NORMAL: i32 = 1000;
+pub const SF_UPPERCASE: i32 = 999;
 
 fn default_sf(c: u32) -> i32 {
-    if (b'A' as u32..=b'Z' as u32).contains(&c) { 999 } else { 1000 }
+    if ascii(c).is_some_and(|a| a.is_ascii_uppercase()) { SF_UPPERCASE } else { SF_NORMAL }
 }
 
+pub const MATH_FAMILY_UNIT: i32 = 0x100;
+const LETTER_FAMILY: i32 = 1;
+
 fn default_math(c: u32) -> i32 {
-    if c > 255 {
-        c as i32
-    } else if (b'0' as u32..=b'9' as u32).contains(&c) {
-        (c + 0x7000) as i32
-    } else if is_ascii_letter(c) {
-        (c + 0x7100) as i32
-    } else {
-        c as i32
+    use crate::codes::VAR_CODE;
+    match ascii(c) {
+        Some(a) if a.is_ascii_digit() => VAR_CODE as i32 + c as i32,
+        Some(a) if a.is_ascii_alphabetic() => VAR_CODE as i32 + LETTER_FAMILY * MATH_FAMILY_UNIT + c as i32,
+        _ => c as i32,
     }
 }
 

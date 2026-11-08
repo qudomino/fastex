@@ -1,5 +1,5 @@
 use crate::cmd::Cmd;
-use crate::hash::{H128, Stream};
+use crate::hash::{Domain, H128, Stream};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -87,7 +87,7 @@ impl PartialEq for TokList {
 }
 
 pub fn hash_tokens(toks: &[Token]) -> H128 {
-    let mut s = Stream::new(0x746f6b73);
+    let mut s = Stream::new(Domain::Tokens);
     for t in toks {
         s.push(t.0 as u64);
     }
@@ -122,7 +122,8 @@ pub struct Macro {
 
 impl Macro {
     pub fn new(toks: Vec<Token>, body_start: usize, flags: MacroFlags) -> Macro {
-        let mut s = Stream::new(0x6d616372 ^ flags.0 as u64);
+        let mut s = Stream::new(Domain::Macro);
+        s.push(flags.0 as u64);
         for t in &toks {
             s.push(t.0 as u64);
         }

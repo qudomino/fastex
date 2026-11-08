@@ -1,4 +1,4 @@
-use crate::hash::{H128, Stream};
+use crate::hash::{Domain, H128, Stream, variant_key};
 use crate::state::Glue;
 use std::rc::Rc;
 
@@ -55,7 +55,8 @@ impl BoxNode {
     }
 
     pub fn rehash(&mut self) {
-        let mut s = Stream::new(0x626f78 + self.kind as u64);
+        let mut s = Stream::new(Domain::Box);
+        s.push(self.kind as u64);
         for x in [self.width, self.height, self.depth, self.shift] {
             s.push(x as u32 as u64);
         }
@@ -69,34 +70,26 @@ impl BoxNode {
 }
 
 fn node_hash(n: &Node) -> u64 {
-    let mut s = Stream::new(0x6e6f6465);
+    let mut s = Stream::new(Domain::Node);
+    s.push(variant_key(n));
     match n {
         Node::Char { font, c } => {
-            s.push(1);
-            s.push(((*font as u64) << 32) | *c as u64);
+            s.push(*font as u64);
+            s.push(*c as u64);
         }
-        Node::Rule { width, height, depth } => {
-            s.push(2);
-            for x in [width, height, depth] {
-                s.push(*x as u32 as u64);
-            }
-        }
+        Node::Rule { width, height, depth } => [width, height, depth].iter().for_each(|x| s.push(**x as u32 as u64)),
         Node::Glue { glue, subtype } => {
-            s.push(3);
             s.push(glue.hash64());
             s.push(*subtype as u64);
         }
         Node::Kern { width, subtype } => {
-            s.push(4);
-            s.push(((*subtype as u64) << 32) | *width as u32 as u64);
+            s.push(*width as u32 as u64);
+            s.push(*subtype as u64);
         }
-        Node::Penalty(p) => {
-            s.push(5);
-            s.push(*p as u32 as u64);
-        }
+        Node::Penalty(p) => s.push(*p as u32 as u64),
         Node::Box(b) => {
-            s.push(6);
-            s.push(b.hash.0 ^ b.hash.1);
+            s.push(b.hash.0);
+            s.push(b.hash.1);
         }
     }
     s.finish().0
