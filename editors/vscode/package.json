@@ -1,0 +1,84 @@
+{
+  "name": "fastex-preview",
+  "displayName": "fastex Preview",
+  "description": "Live preview of unsaved LaTeX and plain TeX buffers, rendered by fastex.",
+  "version": "0.1.0",
+  "publisher": "fastex",
+  "license": "MIT OR Apache-2.0",
+  "private": true,
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onLanguage:latex",
+    "onLanguage:tex"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "fastex.openPreview",
+        "title": "Open Preview to the Side",
+        "category": "fastex",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "fastex.restartServer",
+        "title": "Restart Server",
+        "category": "fastex"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "fastex.openPreview",
+          "when": "editorLangId == latex || editorLangId == tex",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "fastex",
+      "properties": {
+        "fastex.path": {
+          "type": "string",
+          "default": "fastex",
+          "description": "The fastex executable; a bare name is looked up on PATH."
+        },
+        "fastex.debounceMs": {
+          "type": "number",
+          "default": 80,
+          "minimum": 0,
+          "description": "How long the buffers must stay unchanged before the preview rebuilds."
+        },
+        "fastex.main": {
+          "type": "string",
+          "default": "",
+          "description": "The root document, absolute or relative to the first workspace folder. Empty infers it from `% !TEX root` lines and \\documentclass."
+        },
+        "fastex.port": {
+          "type": "number",
+          "default": 0,
+          "description": "Port for the preview server; 0 picks a free one."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "watch": "tsc -watch -p .",
+    "package": "vsce package --skip-license --allow-missing-repository"
+  },
+  "dependencies": {
+    "vscode-languageclient": "10.1.2"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.0",
+    "@types/vscode": "1.91.0",
+    "@vscode/vsce": "^3.6.0",
+    "typescript": "5.9.3"
+  }
+}
