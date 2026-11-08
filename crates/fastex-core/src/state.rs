@@ -267,6 +267,18 @@ impl<T: Clone> CharTable<T> {
         }
     }
 
+    fn peek_cell(&self, c: u32) -> Option<&Cell<T>> {
+        self.pages[(c as usize) / PAGE].as_ref().map(|p| &p[(c as usize) % PAGE])
+    }
+
+    fn allocated(&self) -> impl Iterator<Item = u32> + '_ {
+        self.pages
+            .iter()
+            .enumerate()
+            .filter(|(_, page)| page.is_some())
+            .flat_map(|(p, _)| (0..PAGE).map(move |i| (p * PAGE + i) as u32))
+    }
+
     #[inline]
     fn cell_mut(&mut self, c: u32) -> &mut Cell<T> {
         &mut self.page_mut((c as usize) / PAGE)[(c as usize) % PAGE]
@@ -567,6 +579,7 @@ impl Eqtb {
 
 pub trait Slot<T> {
     fn cell(eqtb: &mut Eqtb, loc: Loc) -> &mut Cell<T>;
+    fn peek(eqtb: &Eqtb, loc: Loc) -> Option<&Cell<T>>;
     fn default_of(eqtb: &Eqtb, loc: Loc) -> (T, Level);
 }
 
@@ -591,6 +604,27 @@ impl Slot<i32> for Slots {
             Loc::FontParams(f) => &mut e.fonts[f as usize].param_count,
             Loc::HyphenChar(f) => &mut e.fonts[f as usize].hyphen_char,
             Loc::SkewChar(f) => &mut e.fonts[f as usize].skew_char,
+            _ => unreachable!("{loc:?} does not hold an integer"),
+        }
+    }
+    fn peek(e: &Eqtb, loc: Loc) -> Option<&Cell<i32>> {
+        match loc {
+            Loc::IntPar(i) => e.int_pars.get(i as usize),
+            Loc::DimenPar(i) => e.dimen_pars.get(i as usize),
+            Loc::Count(i) => e.counts.get(i as usize),
+            Loc::Dimen(i) => e.dimens.get(i as usize),
+            Loc::Cat(c) => e.cat.peek_cell(c),
+            Loc::Lc(c) => e.lc.peek_cell(c),
+            Loc::Uc(c) => e.uc.peek_cell(c),
+            Loc::Sf(c) => e.sf.peek_cell(c),
+            Loc::Math(c) => e.math.peek_cell(c),
+            Loc::Del(c) => e.del.peek_cell(c),
+            Loc::CurFont => Some(&e.cur_font),
+            Loc::MathFont(i) => e.math_fonts.get(i as usize),
+            Loc::FontDimen(f, n) => e.fonts[f as usize].params.get(n as usize),
+            Loc::FontParams(f) => Some(&e.fonts[f as usize].param_count),
+            Loc::HyphenChar(f) => Some(&e.fonts[f as usize].hyphen_char),
+            Loc::SkewChar(f) => Some(&e.fonts[f as usize].skew_char),
             _ => unreachable!("{loc:?} does not hold an integer"),
         }
     }
@@ -623,6 +657,14 @@ impl Slot<Glue> for Slots {
             _ => unreachable!("{loc:?} does not hold glue"),
         }
     }
+    fn peek(e: &Eqtb, loc: Loc) -> Option<&Cell<Glue>> {
+        match loc {
+            Loc::GluePar(i) => e.glue_pars.get(i as usize),
+            Loc::Skip(i) => e.skips.get(i as usize),
+            Loc::MuSkip(i) => e.muskips.get(i as usize),
+            _ => unreachable!("{loc:?} does not hold glue"),
+        }
+    }
     fn default_of(_: &Eqtb, _: Loc) -> (Glue, Level) {
         (Glue::ZERO, LEVEL_ONE)
     }
@@ -635,6 +677,12 @@ impl Slot<Meaning> for Slots {
                 e.ensure_cs(cs);
                 &mut e.meanings[cs.0 as usize]
             }
+            _ => unreachable!("{loc:?} does not hold a meaning"),
+        }
+    }
+    fn peek(e: &Eqtb, loc: Loc) -> Option<&Cell<Meaning>> {
+        match loc {
+            Loc::Meaning(cs) => e.meanings.get(cs.0 as usize),
             _ => unreachable!("{loc:?} does not hold a meaning"),
         }
     }
@@ -651,6 +699,13 @@ impl Slot<Option<TokList>> for Slots {
             _ => unreachable!("{loc:?} does not hold a token list"),
         }
     }
+    fn peek(e: &Eqtb, loc: Loc) -> Option<&Cell<Option<TokList>>> {
+        match loc {
+            Loc::ToksPar(i) => e.toks_pars.get(i as usize),
+            Loc::Toks(i) => e.toks.get(i as usize),
+            _ => unreachable!("{loc:?} does not hold a token list"),
+        }
+    }
     fn default_of(_: &Eqtb, _: Loc) -> (Option<TokList>, Level) {
         (None, LEVEL_ZERO)
     }
@@ -660,6 +715,12 @@ impl Slot<BoxRef> for Slots {
     fn cell(e: &mut Eqtb, loc: Loc) -> &mut Cell<BoxRef> {
         match loc {
             Loc::Box(i) => &mut e.boxes[i as usize],
+            _ => unreachable!("{loc:?} does not hold a box"),
+        }
+    }
+    fn peek(e: &Eqtb, loc: Loc) -> Option<&Cell<BoxRef>> {
+        match loc {
+            Loc::Box(i) => e.boxes.get(i as usize),
             _ => unreachable!("{loc:?} does not hold a box"),
         }
     }
@@ -676,6 +737,13 @@ impl Slot<Option<ParShape>> for Slots {
             _ => unreachable!("{loc:?} does not hold a shape"),
         }
     }
+    fn peek(e: &Eqtb, loc: Loc) -> Option<&Cell<Option<ParShape>>> {
+        match loc {
+            Loc::ParShape => Some(&e.par_shape),
+            Loc::EtexPen(i) => e.etex_pens.get(i as usize),
+            _ => unreachable!("{loc:?} does not hold a shape"),
+        }
+    }
     fn default_of(_: &Eqtb, _: Loc) -> (Option<ParShape>, Level) {
         (None, LEVEL_ONE)
     }
@@ -685,6 +753,12 @@ impl Slot<Rc<str>> for Slots {
     fn cell(e: &mut Eqtb, loc: Loc) -> &mut Cell<Rc<str>> {
         match loc {
             Loc::FontIdText(f) => &mut e.fonts[f as usize].id_text,
+            _ => unreachable!("{loc:?} does not hold a string"),
+        }
+    }
+    fn peek(e: &Eqtb, loc: Loc) -> Option<&Cell<Rc<str>>> {
+        match loc {
+            Loc::FontIdText(f) => Some(&e.fonts[f as usize].id_text),
             _ => unreachable!("{loc:?} does not hold a string"),
         }
     }
@@ -735,8 +809,16 @@ pub struct State {
     pub eqtb: Eqtb,
     journal: Vec<JournalEntry>,
     epoch: u32,
-    hash: H128,
+    segment: Option<Segment>,
+    font_contents: Vec<H128>,
     pub journaling: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Segment {
+    base_hash: H128,
+    journal_start: usize,
+    fonts_start: usize,
 }
 
 impl Default for State {
@@ -750,19 +832,127 @@ fn term(loc: Loc, vh: u64, level: Level) -> H128 {
     h3(loc.key(), vh, level as u64)
 }
 
+fn term_unless_default<T: Val>(eqtb: &Eqtb, loc: Loc, v: &T, level: Level) -> H128
+where
+    Slots: Slot<T>,
+{
+    let (dv, dl) = <Slots as Slot<T>>::default_of(eqtb, loc);
+    if v.same(&dv) && level == dl { H128::default() } else { term(loc, v.hash64(), level) }
+}
+
+fn cell_term<T: Val>(eqtb: &Eqtb, loc: Loc) -> H128
+where
+    Slots: Slot<T>,
+{
+    match <Slots as Slot<T>>::peek(eqtb, loc) {
+        Some(c) => term_unless_default(eqtb, loc, &c.v, c.level),
+        None => H128::default(),
+    }
+}
+
+fn current_term(eqtb: &Eqtb, loc: Loc) -> H128 {
+    match loc {
+        Loc::Meaning(_) => cell_term::<Meaning>(eqtb, loc),
+        Loc::GluePar(_) | Loc::Skip(_) | Loc::MuSkip(_) => cell_term::<Glue>(eqtb, loc),
+        Loc::ToksPar(_) | Loc::Toks(_) => cell_term::<Option<TokList>>(eqtb, loc),
+        Loc::Box(_) => cell_term::<BoxRef>(eqtb, loc),
+        Loc::ParShape | Loc::EtexPen(_) => cell_term::<Option<ParShape>>(eqtb, loc),
+        Loc::FontIdText(_) => cell_term::<Rc<str>>(eqtb, loc),
+        _ => cell_term::<i32>(eqtb, loc),
+    }
+}
+
+fn value_term(eqtb: &Eqtb, loc: Loc, v: &Value, level: Level) -> H128 {
+    match v {
+        Value::Int(x) => term_unless_default(eqtb, loc, x, level),
+        Value::Glue(x) => term_unless_default(eqtb, loc, x, level),
+        Value::Meaning(x) => term_unless_default(eqtb, loc, x, level),
+        Value::Toks(x) => term_unless_default(eqtb, loc, x, level),
+        Value::Box(x) => term_unless_default(eqtb, loc, x, level),
+        Value::Shape(x) => term_unless_default(eqtb, loc, x, level),
+        Value::Str(x) => term_unless_default(eqtb, loc, x, level),
+    }
+}
+
 const FONT_LOAD_KEY: u64 = 0x666f_6e74_6c6f_6164;
 
 fn font_load_term(f: usize, content: H128) -> H128 {
     h3(FONT_LOAD_KEY ^ content.0, f as u64, content.1)
 }
 
+impl Eqtb {
+    pub fn locations(&self) -> impl Iterator<Item = Loc> + '_ {
+        let registers = (0..REGISTERS as u16).flat_map(|i| {
+            [Loc::Count(i), Loc::Dimen(i), Loc::Skip(i), Loc::MuSkip(i), Loc::Toks(i), Loc::Box(i)]
+        });
+        let fonts = self.fonts.iter().enumerate().flat_map(|(f, cells)| {
+            let f = f as u16;
+            (0..cells.params.len() as u32)
+                .map(move |n| Loc::FontDimen(f, n))
+                .chain([Loc::FontParams(f), Loc::HyphenChar(f), Loc::SkewChar(f), Loc::FontIdText(f)])
+        });
+        (0..self.meanings.len() as u32)
+            .map(|i| Loc::Meaning(CsId(i)))
+            .chain((0..self.int_pars.len() as u16).map(Loc::IntPar))
+            .chain((0..self.dimen_pars.len() as u16).map(Loc::DimenPar))
+            .chain((0..self.glue_pars.len() as u16).map(Loc::GluePar))
+            .chain((0..self.toks_pars.len() as u16).map(Loc::ToksPar))
+            .chain(registers)
+            .chain(self.cat.allocated().map(Loc::Cat))
+            .chain(self.lc.allocated().map(Loc::Lc))
+            .chain(self.uc.allocated().map(Loc::Uc))
+            .chain(self.sf.allocated().map(Loc::Sf))
+            .chain(self.math.allocated().map(Loc::Math))
+            .chain(self.del.allocated().map(Loc::Del))
+            .chain([Loc::CurFont, Loc::ParShape])
+            .chain((0..MATH_FONTS as u16).map(Loc::MathFont))
+            .chain((0..ETEX_PENS as u16).map(Loc::EtexPen))
+            .chain(fonts)
+    }
+
+    pub fn location_term(&self, loc: Loc) -> H128 {
+        current_term(self, loc)
+    }
+}
+
 impl State {
     pub fn new() -> State {
-        State { eqtb: Eqtb::new(), journal: Vec::new(), epoch: 1, hash: H128::default(), journaling: true }
+        State {
+            eqtb: Eqtb::new(),
+            journal: Vec::new(),
+            epoch: 0,
+            segment: None,
+            font_contents: vec![H128::default()],
+            journaling: true,
+        }
+    }
+
+    pub fn full_hash(&self) -> H128 {
+        let cells = self.eqtb.locations().fold(H128::default(), |h, loc| h ^ current_term(&self.eqtb, loc));
+        let fonts = self.font_contents.iter().enumerate().skip(1);
+        fonts.fold(cells, |h, (f, &content)| h ^ font_load_term(f, content))
+    }
+
+    fn segment_delta(&self, seg: &Segment) -> H128 {
+        let mut h = H128::default();
+        for e in &self.journal[seg.journal_start..] {
+            h ^= value_term(&self.eqtb, e.loc, &e.old, e.level) ^ current_term(&self.eqtb, e.loc);
+        }
+        for f in seg.fonts_start.max(1)..self.font_contents.len() {
+            h ^= font_load_term(f, self.font_contents[f]);
+        }
+        h
     }
 
     pub fn hash(&self) -> H128 {
-        self.hash
+        match &self.segment {
+            Some(seg) if self.journaling && !cfg!(feature = "no-journal") => seg.base_hash ^ self.segment_delta(seg),
+            _ => self.full_hash(),
+        }
+    }
+
+    pub fn journal_started(&self) -> bool {
+        self.segment.is_some()
     }
 
     #[inline]
@@ -779,37 +969,34 @@ impl State {
         Slots: Slot<T>,
     {
         bump(Counter::Assignment);
-        if cfg!(feature = "no-journal") || !self.journaling {
-            let c = <Slots as Slot<T>>::cell(&mut self.eqtb, loc);
-            c.v = v;
-            c.level = level;
-            return;
-        }
-        let (dv, dl) = <Slots as Slot<T>>::default_of(&self.eqtb, loc);
         let epoch = self.epoch;
+        let journaling = !cfg!(feature = "no-journal") && self.journaling;
         let c = <Slots as Slot<T>>::cell(&mut self.eqtb, loc);
-        let old_t = if c.v.same(&dv) && c.level == dl { H128::default() } else { term(loc, c.v.hash64(), c.level) };
-        let new_t = if v.same(&dv) && level == dl { H128::default() } else { term(loc, v.hash64(), level) };
         let old = std::mem::replace(&mut c.v, v);
         let old_level = std::mem::replace(&mut c.level, level);
-        let first = c.epoch != epoch;
-        c.epoch = epoch;
-        self.hash ^= old_t ^ new_t;
-        if first {
+        if c.epoch != epoch && journaling {
+            c.epoch = epoch;
             bump(Counter::JournalPush);
             self.journal.push(JournalEntry { loc, old: old.wrap(), level: old_level });
         }
     }
 
     pub fn checkpoint(&mut self) -> Checkpoint {
+        let hash = self.hash();
+        let (journal_len, fonts) = (self.journal.len(), self.eqtb.fonts.len());
+        self.segment = Some(Segment { base_hash: hash, journal_start: journal_len, fonts_start: fonts });
         self.epoch += 1;
-        Checkpoint { journal_len: self.journal.len(), fonts: self.eqtb.fonts.len(), hash: self.hash }
+        Checkpoint { journal_len, fonts, hash }
     }
 
     pub fn restore(&mut self, cp: &Checkpoint) {
         assert!(
             !cfg!(feature = "no-journal") && self.journaling,
             "restoring a checkpoint needs the undo journal, which is off (runtime switch or the no-journal feature)"
+        );
+        assert!(
+            cp.journal_len <= self.journal.len(),
+            "this checkpoint lies after the journal's end: restoring an earlier checkpoint invalidated it"
         );
         while self.journal.len() > cp.journal_len {
             let JournalEntry { loc, old, level } = self.journal.pop().unwrap();
@@ -818,8 +1005,9 @@ impl State {
             }
         }
         self.eqtb.fonts.truncate(cp.fonts);
+        self.font_contents.truncate(cp.fonts);
         self.epoch += 1;
-        self.hash = cp.hash;
+        self.segment = Some(Segment { base_hash: cp.hash, journal_start: cp.journal_len, fonts_start: cp.fonts });
     }
 
     pub fn font_count(&self) -> usize {
@@ -829,9 +1017,7 @@ impl State {
     pub fn load_font(&mut self, loaded: FontDefaults, content: H128) -> usize {
         let f = self.eqtb.fonts.len();
         self.eqtb.fonts.push(FontCells::new(loaded));
-        if self.journaling {
-            self.hash ^= font_load_term(f, content);
-        }
+        self.font_contents.push(content);
         f
     }
 
