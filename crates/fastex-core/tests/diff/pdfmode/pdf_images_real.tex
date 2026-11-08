@@ -1,0 +1,16 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\pdfoutput=1 \pdfminorversion=7
+\def\show#1#2{\pdfximage #1{#2}\setbox0\hbox{\pdfrefximage\pdflastximage}%
+  \message{[#2 #1: \the\pdflastximagepages\space pages, \the\wd0 x \the\ht0+\the\dp0]}}
+\def\space{ }
+\show{}{context-version.pdf}
+\show{page 1 mediabox}{context-version.pdf}
+\show{artbox}{euromoney-20cent.pdf}
+\show{trimbox}{euromoney-20cent.pdf}
+\show{width 2cm cropbox}{EuropeFlagCMYK.pdf}
+\show{bleedbox}{lion-msc-logo.pdf}
+\show{height 1cm}{sapienzalogo.pdf}
+\show{}{nchairxheader.pdf}
+\message{\pdfximagebbox\pdflastximage1 \pdfximagebbox\pdflastximage2 \pdfximagebbox\pdflastximage3 \pdfximagebbox\pdflastximage4}
+\shipout\hbox{\pdfrefximage1 \pdfrefximage3 \pdfrefximage5 \pdfrefximage6 \pdfrefximage7 \pdfrefximage8}
+\end
