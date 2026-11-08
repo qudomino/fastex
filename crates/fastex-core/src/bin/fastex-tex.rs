@@ -5,7 +5,19 @@ use fastex_core::terminal::{Terminal, requested_format};
 use std::io::{Read, Write};
 use std::process::ExitCode;
 
+const ENGINE_STACK: usize = 256 << 20;
+
 fn main() -> ExitCode {
+    std::thread::Builder::new()
+        .name("fastex-engine".to_string())
+        .stack_size(ENGINE_STACK)
+        .spawn(run_tex)
+        .expect("the engine thread starts")
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+fn run_tex() -> ExitCode {
     let mut interaction = Interaction::ErrorStop;
     let mut words: Vec<String> = Vec::new();
     let mut journaling = true;
