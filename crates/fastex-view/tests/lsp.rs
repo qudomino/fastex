@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -204,11 +205,16 @@ fn insert(line: u32, character: u32, text: &str) -> Value {
 type Socket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
+/// Mirrors what the viewer holds: page messages refer to runs by hash, and only the
+/// runs the client lacks come with a page, in its `defs`.
 struct Preview {
     socket: Socket,
     generation: u64,
     pages: Vec<String>,
     page_messages: usize,
+    page_store: HashMap<String, Value>,
+    runs: HashMap<String, Value>,
+    sent: Vec<Value>,
 }
 
 impl Preview {
@@ -222,11 +228,15 @@ impl Preview {
             generation: 0,
             pages: Vec::new(),
             page_messages: 0,
+            page_store: HashMap::new(),
+            runs: HashMap::new(),
+            sent: Vec::new(),
         }
     }
 
     /// Waits for the next build to reach the viewer and returns its `doc` message.
     async fn next_build(&mut self) -> Value {
+        self.sent.clear();
         loop {
             let next = tokio::time::timeout(Duration::from_secs(60), self.socket.next())
                 .await
@@ -237,18 +247,57 @@ impl Preview {
             let value: Value = serde_json::from_str(&text).unwrap();
             if value["t"] == "page" {
                 self.page_messages += 1;
+                for (key, body) in value["defs"].as_object().unwrap() {
+                    self.runs.insert(key.clone(), body.clone());
+                }
+                for run in value["runs"].as_array().unwrap() {
+                    let key = run[0].as_str().unwrap();
+                    assert!(
+                        self.runs.contains_key(key),
+                        "page uses run {key} it never sent"
+                    );
+                }
+                self.page_store
+                    .insert(value["hash"].as_str().unwrap().to_string(), value.clone());
+                self.sent.push(value.clone());
             }
-            if value["t"] == "doc" && value["gen"].as_u64().unwrap() > self.generation {
-                self.generation = value["gen"].as_u64().unwrap();
+            if value["t"] == "doc" {
                 self.pages = value["pages"]
                     .as_array()
                     .unwrap()
                     .iter()
                     .map(|h| h.as_str().unwrap().to_string())
                     .collect();
-                return value;
+                self.page_store.retain(|h, _| self.pages.contains(h));
+                let used: HashSet<String> = self
+                    .page_store
+                    .values()
+                    .flat_map(|p| p["runs"].as_array().unwrap().iter())
+                    .map(|r| r[0].as_str().unwrap().to_string())
+                    .collect();
+                self.runs.retain(|k, _| used.contains(k));
+                if value["gen"].as_u64().unwrap() > self.generation {
+                    self.generation = value["gen"].as_u64().unwrap();
+                    return value;
+                }
             }
         }
+    }
+
+    /// The page's runs with their content, as the client would draw them.
+    fn resolved(&self, index: usize) -> Vec<(Value, Value, Value)> {
+        self.page_store[&self.pages[index]]["runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                (
+                    self.runs[r[0].as_str().unwrap()].clone(),
+                    r[1].clone(),
+                    r[2].clone(),
+                )
+            })
+            .collect()
     }
 }
 
@@ -384,6 +433,86 @@ VERSION
         built, 2,
         "only the opening and the latest edit finish building"
     );
+    server.shutdown();
+}
+
+fn distinct_runs(page: &Value) -> usize {
+    page["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r[0].as_str().unwrap())
+        .collect::<HashSet<_>>()
+        .len()
+}
+
+fn paragraphs(marker: &str) -> String {
+    let mut text = String::from("\\documentclass{article}\n\\begin{document}\n");
+    for i in 0..8 {
+        let word = if i == 3 { marker } else { "steady" };
+        text.push_str(&format!(
+            "Paragraph {i} is {word} filler whose lines are set by \\TeX\\ in the usual way, long enough to wrap over several lines of the page so that edits can shift what follows it.\n\n"
+        ));
+    }
+    text.push_str("\\end{document}\n");
+    text
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn edits_arrive_as_run_diffs() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let main = root.join("runs.tex");
+    let text = paragraphs("steady");
+    std::fs::write(&main, &text).unwrap();
+    let (mut server, url) = Server::start(&root, json!({"debounceMs": 10}));
+    let mut preview = Preview::connect(&url).await;
+    server.open(&main, &text);
+    preview.next_build().await;
+    assert_eq!(preview.pages.len(), 1);
+    let first = preview.sent[0].clone();
+    let total = first["runs"].as_array().unwrap().len();
+    assert_eq!(
+        first["defs"].as_object().unwrap().len(),
+        distinct_runs(&first),
+        "the first page arrives whole"
+    );
+    assert!(total > 20, "one run per line: {total}");
+
+    let edits = [
+        ("a word that keeps the line count", paragraphs("sturdy")),
+        (
+            "a word that adds a line",
+            paragraphs("steady and, after this edit, noticeably longer and wordier"),
+        ),
+    ];
+    for (version, (what, edited)) in edits.into_iter().enumerate() {
+        server.change(&main, version as i32 + 2, json!([{"text": edited}]));
+        preview.next_build().await;
+        assert_eq!(preview.sent.len(), 1, "{what}: one page message");
+        let message = &preview.sent[0];
+        let runs = distinct_runs(message);
+        let defs = message["defs"].as_object().unwrap().len();
+        eprintln!("{what}: {defs} of {runs} distinct runs sent");
+        assert!(
+            defs * 4 < runs,
+            "{what}: a diff, not the whole page ({defs} of {runs} runs sent)"
+        );
+
+        let mut fresh = Preview::connect(&url).await;
+        fresh.next_build().await;
+        assert_eq!(fresh.pages, preview.pages);
+        assert_eq!(
+            fresh.sent[0]["defs"].as_object().unwrap().len(),
+            distinct_runs(&fresh.sent[0]),
+            "a new client gets every run"
+        );
+        assert_eq!(
+            preview.resolved(0),
+            fresh.resolved(0),
+            "{what}: the patched page equals a fresh one"
+        );
+    }
     server.shutdown();
 }
 

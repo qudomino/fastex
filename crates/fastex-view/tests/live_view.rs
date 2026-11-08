@@ -84,9 +84,11 @@ async fn pushes_only_changed_pages_after_an_edit() {
     let (_viewer, port) = start_viewer(&source, &out_dir);
 
     let html = reqwest_free_get(port, "/").await;
+    assert!(html.contains("client.js"), "client page is served");
+    let script = reqwest_free_get(port, "/client.js").await;
     assert!(
-        html.contains("<canvas") || html.contains("canvas"),
-        "client page is served"
+        script.contains("text/javascript") && script.contains("svgInk"),
+        "client script is served"
     );
 
     let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/ws"))
@@ -134,6 +136,12 @@ async fn pushes_only_changed_pages_after_an_edit() {
     let pages = of_type(&second, "page");
     assert_eq!(pages.len(), 1, "only the changed page is sent");
     assert_eq!(pages[0]["hash"], new_hashes[1]);
+    let sent_runs = pages[0]["defs"].as_object().unwrap().len();
+    let page_runs = pages[0]["runs"].as_array().unwrap().len();
+    assert!(
+        sent_runs < page_runs,
+        "only the edited line's run is sent: {sent_runs} of {page_runs}"
+    );
     let new_glyphs: Vec<&Value> = of_type(&second, "glyphs")
         .iter()
         .flat_map(|m| m["glyphs"].as_array().unwrap())

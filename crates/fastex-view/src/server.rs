@@ -1,6 +1,9 @@
 //! The live view: rebuilds on source changes and pushes pages to browsers over a
-//! WebSocket. Each connection tracks which fonts, glyph outlines and page hashes
-//! its client already holds, so a rebuild sends only what changed.
+//! WebSocket. A page is a list of placed runs (see [`fastex_display::runs`]), each
+//! named by the hash of its position-independent content. Each connection tracks
+//! which fonts, glyph outlines, runs and pages its client holds, so a rebuild sends
+//! only the runs that are new; a client keeps the DOM of every run it already shows
+//! and only moves it.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -16,6 +19,7 @@ use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::response::{Html, IntoResponse, Json};
 use axum::routing::get;
+use fastex_display::runs::{Run, runs};
 use fastex_display::{Color, FaceId, FontId, FontInstance, GlyphId, GlyphSource, ItemKind, Page};
 use fastex_dvi::Converter;
 use fastex_font::FontStore;
@@ -26,10 +30,13 @@ use tokio::sync::watch;
 use crate::engine::{Engine, Format, Output, RunResult};
 
 const CLIENT_HTML: &str = include_str!("client.html");
+const CLIENT_JS: &str = include_str!("client.js");
+const CANVAS_JS: &str = include_str!("canvas.js");
 
 struct PageEntry {
     hash: u64,
-    message: Arc<str>,
+    head: Arc<str>,
+    runs: Vec<u64>,
     fonts: Vec<FontId>,
     glyphs: Vec<(FaceId, GlyphId)>,
 }
@@ -44,6 +51,7 @@ pub struct Snapshot {
     pages: Vec<Arc<PageEntry>>,
     fonts: HashMap<FontId, FontInstance>,
     glyph_paths: HashMap<(FaceId, GlyphId), Arc<str>>,
+    run_bodies: HashMap<u64, Arc<str>>,
     tex_ms: f64,
     convert_ms: f64,
 }
@@ -63,6 +71,7 @@ impl Snapshot {
         self.pages = previous.pages.clone();
         self.fonts = previous.fonts.clone();
         self.glyph_paths = previous.glyph_paths.clone();
+        self.run_bodies = previous.run_bodies.clone();
     }
 }
 
@@ -79,40 +88,74 @@ fn css(color: Color) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }
 
-fn page_message(page: &Page, hash: u64) -> String {
-    let mut items = String::with_capacity(page.items.len() * 24);
-    for item in &page.items {
+fn run_body(page: &Page, run: &Run) -> String {
+    let (ox, oy) = run.origin;
+    let mut palette: Vec<Color> = Vec::new();
+    let mut colour = |color: Color| match palette.iter().position(|&c| c == color) {
+        Some(index) => index,
+        None => {
+            palette.push(color);
+            palette.len() - 1
+        }
+    };
+    let mut items = String::with_capacity(run.items.len() * 20);
+    for item in &page.items[run.items.clone()] {
         if !items.is_empty() {
             items.push(',');
         }
-        let c = item.color.0;
+        let c = colour(page.color(item.color));
         let _ = match item.kind {
             ItemKind::Glyph { font, glyph, x, y } => {
-                write!(items, "0,{},{},{x},{y},{c}", font.0, glyph.0)
+                write!(items, "0,{},{},{},{},{c}", font.0, glyph.0, x - ox, y - oy)
             }
             ItemKind::Rule {
                 x,
                 y,
                 width,
                 height,
-            } => write!(items, "1,{x},{y},{width},{height},{c}"),
+            } => write!(items, "1,{},{},{width},{height},{c}", x - ox, y - oy),
             ItemKind::Placeholder {
                 x,
                 y,
                 width,
                 height,
-            } => write!(items, "2,{x},{y},{width},{height},{c}"),
+            } => write!(items, "2,{},{},{width},{height},{c}", x - ox, y - oy),
         };
     }
-    let colors: Vec<String> = page.colors.iter().map(|&c| css(c)).collect();
+    let colors: Vec<String> = palette.into_iter().map(css).collect();
+    let text: Vec<serde_json::Value> = run
+        .text
+        .iter()
+        .map(|span| json!([span.dx, span.dy, span.size, span.text, span.width]))
+        .collect();
     format!(
-        r#"{{"t":"page","hash":"{}","w":{},"h":{},"bg":{},"colors":{},"items":[{items}]}}"#,
+        r#"{{"items":[{items}],"colors":{},"text":{}}}"#,
+        serde_json::to_string(&colors).unwrap(),
+        serde_json::Value::Array(text),
+    )
+}
+
+fn page_head(page: &Page, hash: u64, runs: &[Run]) -> String {
+    let mut placed = String::with_capacity(runs.len() * 40);
+    for run in runs {
+        if !placed.is_empty() {
+            placed.push(',');
+        }
+        let _ = write!(
+            placed,
+            r#"["{}",{},{}]"#,
+            hex(run.hash),
+            run.origin.0,
+            run.origin.1
+        );
+    }
+    format!(
+        r#"{{"t":"page","hash":"{}","w":{},"h":{},"bg":{},"runs":[{placed}]"#,
         hex(hash),
         page.width,
         page.height,
         page.background
             .map_or("null".to_string(), |c| format!("\"{}\"", css(c))),
-        serde_json::to_string(&colors).unwrap(),
     )
 }
 
@@ -123,6 +166,7 @@ pub struct Pages {
     store: FontStore,
     converter: Converter,
     path_cache: HashMap<(FaceId, GlyphId), Arc<str>>,
+    run_cache: HashMap<u64, Arc<str>>,
     page_cache: HashMap<u64, Arc<PageEntry>>,
     generation: u64,
 }
@@ -203,6 +247,7 @@ impl Pages {
         snapshot.ok = run.success && snapshot.errors.is_empty();
         snapshot.warnings = conversion.warnings;
         let mut page_cache = HashMap::new();
+        let mut run_cache = HashMap::new();
         for page in &conversion.document.pages {
             let hash = page.content_hash();
             let entry = match self.page_cache.get(&hash) {
@@ -218,14 +263,26 @@ impl Pages {
                             }
                         }
                     }
+                    let page_runs = runs(page, &self.store);
+                    for run in &page_runs {
+                        if !self.run_cache.contains_key(&run.hash) {
+                            self.run_cache.insert(run.hash, run_body(page, run).into());
+                        }
+                    }
                     Arc::new(PageEntry {
                         hash,
-                        message: page_message(page, hash).into(),
+                        head: page_head(page, hash, &page_runs).into(),
+                        runs: page_runs.iter().map(|r| r.hash).collect(),
                         fonts: fonts.into_iter().collect(),
                         glyphs: glyphs.into_iter().collect(),
                     })
                 }
             };
+            for &run in &entry.runs {
+                if let Some(body) = self.run_cache.get(&run) {
+                    run_cache.insert(run, body.clone());
+                }
+            }
             for &font in &entry.fonts {
                 if let Some(instance) = self.store.font(font) {
                     snapshot.fonts.insert(font, instance);
@@ -249,6 +306,8 @@ impl Pages {
             snapshot.pages.push(entry);
         }
         self.page_cache = page_cache;
+        snapshot.run_bodies = run_cache.clone();
+        self.run_cache = run_cache;
         snapshot.convert_ms = millis(convert_started.elapsed());
         eprintln!(
             "fastex: build {} — {} pages, TeX {:.0} ms, DVI→display list {:.1} ms{}",
@@ -308,6 +367,24 @@ async fn index() -> Html<&'static str> {
     Html(CLIENT_HTML)
 }
 
+fn javascript(source: &'static str) -> impl IntoResponse {
+    (
+        [(
+            axum::http::header::CONTENT_TYPE,
+            "text/javascript; charset=utf-8",
+        )],
+        source,
+    )
+}
+
+async fn client_js() -> impl IntoResponse {
+    javascript(CLIENT_JS)
+}
+
+async fn canvas_js() -> impl IntoResponse {
+    javascript(CANVAS_JS)
+}
+
 async fn status(
     State(snapshots): State<watch::Receiver<Arc<Snapshot>>>,
 ) -> Json<serde_json::Value> {
@@ -336,11 +413,14 @@ async fn websocket(
     ws.on_upgrade(move |socket| serve_client(socket, snapshots))
 }
 
+/// What one client holds. After each `doc` message both sides forget the pages
+/// that the document no longer lists and the runs those pages no longer use.
 #[derive(Default)]
 struct ClientState {
     fonts: HashSet<FontId>,
     glyphs: HashSet<(FaceId, GlyphId)>,
     pages: HashSet<u64>,
+    runs: HashSet<u64>,
 }
 
 impl ClientState {
@@ -383,11 +463,39 @@ impl ClientState {
         }
         for page in new_pages {
             if self.pages.insert(page.hash) {
-                messages.push(page.message.to_string());
+                messages.push(self.page_message(page, snapshot));
             }
         }
         messages.push(doc_value(snapshot).to_string());
+        self.pages = snapshot.pages.iter().map(|p| p.hash).collect();
+        self.runs = snapshot
+            .pages
+            .iter()
+            .flat_map(|p| p.runs.iter().copied())
+            .collect();
         messages
+    }
+
+    fn page_message(&mut self, page: &PageEntry, snapshot: &Snapshot) -> String {
+        let mut message = String::with_capacity(page.head.len() + 64);
+        message.push_str(&page.head);
+        message.push_str(r#","defs":{"#);
+        let mut first = true;
+        for &run in &page.runs {
+            if !self.runs.insert(run) {
+                continue;
+            }
+            let Some(body) = snapshot.run_bodies.get(&run) else {
+                continue;
+            };
+            if !first {
+                message.push(',');
+            }
+            first = false;
+            let _ = write!(message, r#""{}":{body}"#, hex(run));
+        }
+        message.push_str("}}");
+        message
     }
 }
 
@@ -473,6 +581,8 @@ pub async fn serve(
 ) -> Result<()> {
     let app = Router::new()
         .route("/", get(index))
+        .route("/client.js", get(client_js))
+        .route("/canvas.js", get(canvas_js))
         .route("/ws", get(websocket))
         .route("/status", get(status))
         .with_state(snapshots);
