@@ -725,6 +725,7 @@ impl Engine {
             self.print_char(b']' as u32);
         }
         self.dead_cycles = 0;
+        self.report_memory_usage();
         Ok(())
     }
 

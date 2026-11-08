@@ -113,7 +113,17 @@ impl Engine {
             self.print_char(b']' as u32);
         }
         self.dead_cycles = 0;
+        self.report_memory_usage();
         Ok(())
+    }
+
+    /// The `\tracingstats` report that ends a `\shipout`. fastex has no `mem` array
+    /// whose usage it could count, so the counts are 0.
+    pub(crate) fn report_memory_usage(&mut self) {
+        if self.int_par(codes::TRACING_STATS_CODE) > 1 {
+            self.print_nl("Memory usage before: 0&0; after: 0&0; still untouched: 0");
+            self.print_ln();
+        }
     }
 
     fn report_lr_problems(&mut self) {
