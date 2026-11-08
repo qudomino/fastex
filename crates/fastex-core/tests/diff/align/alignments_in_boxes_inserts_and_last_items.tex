@@ -1,0 +1,16 @@
+\input plain
+\tracingonline=1 \showboxdepth=100 \showboxbreadth=100
+\setbox1=\hbox{\vtop{\halign{#\cr a\cr b\cr}} $\vcenter{\halign{#\cr c\cr}}$ \vbox{\valign{#\cr\hbox{d}\cr}}}
+\showbox1
+\setbox2=\vbox{\hsize=3in Text\footnote*{\halign{#\cr note\cr}} more\insert100{\halign{#\cr ins\cr}}\par}
+\showbox2
+\setbox3=\vbox{\halign{#\cr\vadjust{\kern3pt}x\cr}\showthe\prevdepth}
+\showbox3
+\setbox4=\vbox{\prevdepth=-1000pt \halign{#\cr\vrule depth 3pt\cr\noalign{\showthe\prevdepth}y\cr}\showthe\prevdepth}
+\showbox4
+\setbox5=\hbox{\spacefactor=999 \valign{#\cr\vfil\cr}\showthe\spacefactor}
+\showbox5
+\setbox6=\vbox{\halign{#\cr\lastbox\unskip\unkern\unpenalty a\cr\noalign{\setbox0\lastbox \showbox0 \showthe\lastnodetype}}}
+\setbox7=\vbox{\halign{#\cr a\cr}\showthe\lastnodetype \setbox0\lastbox\showbox0}
+\setbox8=\vbox{\halign{#\cr\mark{a}x\cr}\showlists}
+\end

@@ -1,0 +1,7 @@
+%! xfail a \tabskip set to an explicit zero inside a preamble is a fresh glue spec in pdfTeX, not zero_glue; fastex's eqtb keeps glue values without identity, so short_display omits the space and \tracingassigns says reassigning
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\&=4
+\tracingonline1 \showboxdepth100 \showboxbreadth100
+\setbox1\vbox{\halign to 10pt{\tabskip0pt#\cr \vrule width 1pt\cr}}
+\tracingassigns1
+\setbox1\vbox{\halign{\tabskip0pt#\tabskip\skip3\cr \vrule width 1pt\cr}}
+\end
