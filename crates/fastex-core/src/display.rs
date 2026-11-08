@@ -85,7 +85,13 @@ impl Engine {
         let stream = d.stream.get_or_insert_with(|| {
             converter.stream(preamble_u32(bytes, 2), preamble_u32(bytes, 6), preamble_u32(bytes, 10))
         });
-        match converter.convert_page(stream, &mut d.store, &bytes[content]) {
+        let spans: Vec<_> = self
+            .spans
+            .shipped
+            .iter()
+            .filter_map(|&(offset, span)| Some((offset.checked_sub(content.start)?, span.id())))
+            .collect();
+        match converter.convert_page_with_spans(stream, &mut d.store, &bytes[content], &spans) {
             Ok(page) => d.pages.push(page),
             Err(e) => d.errors.push(format!("page {} could not be displayed: {e}", d.pages.len() + 1)),
         }

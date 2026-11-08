@@ -174,7 +174,7 @@ impl Engine {
         let mut i = 0;
         while i < list.len() {
             match &list[i] {
-                Node::Char { font, c } => self.short_display_char(*font, *c),
+                Node::Char { font, c, .. } => self.short_display_char(*font, *c),
                 Node::Box(_) | Node::Ins(_) | Node::Whatsit(_) | Node::Mark(_) | Node::Adjust(_) | Node::Unset(_) => {
                     self.print_raw("[]")
                 }
@@ -253,7 +253,7 @@ impl Engine {
 
     fn display_node(&mut self, node: &Node, dt: i32, bm: i32) {
         match node {
-            Node::Char { font, c } => self.print_font_and_char(*font, *c),
+            Node::Char { font, c, .. } => self.print_font_and_char(*font, *c),
             Node::Box(b) => {
                 self.print_esc(if b.kind == BoxKind::H { "h" } else { "v" });
                 self.print_box_dimensions(b.height, b.depth, b.width);
@@ -285,7 +285,7 @@ impl Engine {
                 }
                 self.node_list_display(&u.list, dt, bm);
             }
-            Node::Rule { width, height, depth } => {
+            Node::Rule { width, height, depth, .. } => {
                 self.print_esc("rule(");
                 self.print_rule_dimen(*height);
                 self.print_char(b'+' as u32);

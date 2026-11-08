@@ -118,12 +118,12 @@ impl Engine {
         (0..16).contains(&f).then_some(f as u8)
     }
 
-    fn math_char_field(&self, c: i32) -> MathField {
+    fn math_char_field(&mut self, c: i32) -> MathField {
         let fam = match self.cur_fam_in_range() {
             Some(f) if c >= codes::VAR_CODE as i32 => f,
             _ => ((c / 256) % 16) as u8,
         };
-        MathField::Char { fam, c: (c % 256) as u8 }
+        MathField::Char { fam, c: (c % 256) as u8, span: self.source_span() }
     }
 
     pub(crate) fn push_math(&mut self, c: u32) -> R<()> {
@@ -209,7 +209,7 @@ impl Engine {
 
     fn width_item(&self, n: &Node) -> WidthItem {
         match n {
-            Node::Char { font, c } => WidthItem::Visible(self.char_width(*font, *c)),
+            Node::Char { font, c, .. } => WidthItem::Visible(self.char_width(*font, *c)),
             Node::Ligature(l) => WidthItem::Visible(self.char_width(l.font, l.c)),
             Node::Box(b) => WidthItem::Visible(b.width),
             Node::Rule { width, .. } => WidthItem::Visible(*width),
@@ -470,10 +470,11 @@ impl Engine {
             return self.treat_cur_chr_as_active();
         }
         let mut p = Noad::new();
-        p.nucleus = MathField::Char { fam: ((c / 256) % 16) as u8, c: (c % 256) as u8 };
+        let span = self.source_span();
+        p.nucleus = MathField::Char { fam: ((c / 256) % 16) as u8, c: (c % 256) as u8, span };
         if c >= codes::VAR_CODE as i32 {
             if let Some(f) = self.cur_fam_in_range() {
-                p.nucleus = MathField::Char { fam: f, c: (c % 256) as u8 };
+                p.nucleus = MathField::Char { fam: f, c: (c % 256) as u8, span };
             }
             p.kind = ORD;
         } else {
@@ -540,7 +541,7 @@ impl Engine {
             ]);
             self.error()?;
         }
-        self.tail_append_noad(Noad { kind: ACCENT, accent: MathField::Char { fam: 0, c: 0 }, ..Noad::new() });
+        self.tail_append_noad(Noad { kind: ACCENT, accent: MathField::Char { fam: 0, c: 0, span: Span::NONE }, ..Noad::new() });
         self.scan_fifteen_bit_int()?;
         let a = self.math_char_field(self.cur_val);
         self.tail_noad_mut().accent = a;

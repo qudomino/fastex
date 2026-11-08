@@ -1,4 +1,5 @@
 use crate::hash::{Domain, H128, Stream};
+pub use crate::spans::Span;
 use crate::state::Glue;
 use crate::token::TokList;
 use std::rc::Rc;
@@ -48,9 +49,9 @@ pub const MARGIN_KERN_NODE: i32 = 40;
 
 #[derive(Clone, Debug)]
 pub enum Node {
-    Char { font: u32, c: u32 },
+    Char { font: u32, c: u32, span: Span },
     Box(Rc<BoxNode>),
-    Rule { width: i32, height: i32, depth: i32 },
+    Rule { width: i32, height: i32, depth: i32, span: Span },
     Ins(Rc<InsNode>),
     Mark(Rc<MarkNode>),
     Adjust(Rc<AdjustNode>),
@@ -200,6 +201,7 @@ pub struct LigatureNode {
     pub c: u32,
     pub subtype: u8,
     pub orig: Vec<u32>,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -284,7 +286,7 @@ impl Node {
     }
 
     pub fn new_rule() -> Node {
-        Node::Rule { width: NULL_FLAG, height: NULL_FLAG, depth: NULL_FLAG }
+        Node::Rule { width: NULL_FLAG, height: NULL_FLAG, depth: NULL_FLAG, span: Span::NONE }
     }
 
     pub fn kern(width: i32, subtype: u8) -> Node {
@@ -321,12 +323,12 @@ pub(crate) fn push_list(s: &mut Stream, list: &[Node]) {
 fn node_hash(n: &Node, s: &mut Stream) {
     s.push(n.node_type() as u32 as u64);
     match n {
-        Node::Char { font, c } => s.push(((*font as u64) << 32) | *c as u64),
+        Node::Char { font, c, .. } => s.push(((*font as u64) << 32) | *c as u64),
         Node::Box(b) => {
             s.push(b.hash.0);
             s.push(b.hash.1);
         }
-        Node::Rule { width, height, depth } => {
+        Node::Rule { width, height, depth, .. } => {
             for x in [width, height, depth] {
                 s.push(*x as u32 as u64);
             }

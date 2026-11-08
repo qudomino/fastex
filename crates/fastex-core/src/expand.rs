@@ -271,6 +271,7 @@ impl Engine {
     pub fn macro_call(&mut self) -> R<()> {
         self.check_interrupt()?;
         crate::stats::bump(crate::stats::Counter::MacroCall);
+        self.note_call_site();
         let save_scanner_status = self.scanner_status;
         let save_warning_index = self.warning_index;
         let cs = self.cur_cs.expect("macros are reached through a control sequence");

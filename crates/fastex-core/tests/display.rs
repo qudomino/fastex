@@ -35,8 +35,21 @@ fn display_pages_from_the_engine_equal_the_conversion_of_its_dvi() {
     assert!(shipped.len() > 1, "the document should span several pages, got {}", shipped.len());
     assert_eq!(shipped.len(), converted.document.pages.len());
     for (i, (a, b)) in shipped.iter().zip(&converted.document.pages).enumerate() {
-        assert_eq!(a, b, "page {} differs between the engine and the DVI conversion", i + 1);
+        let mut unspanned = a.clone();
+        unspanned.items.iter_mut().for_each(|item| item.span = None);
+        assert_eq!(&unspanned, b, "page {} differs between the engine and the DVI conversion", i + 1);
+        let spanned = a.items.iter().filter(|item| item.span.is_some()).count();
+        assert!(spanned * 10 >= a.items.len() * 9, "page {}: {spanned} of {} items have a span", i + 1, a.items.len());
     }
+    let table = engine.span_table();
+    let sources: Vec<_> = shipped.iter().flat_map(|p| &p.items).filter_map(|item| table.get(item.span?)).collect();
+    assert!(
+        sources.iter().all(|s| table.path(s.file).is_some_and(|f| f.ends_with("generated.tex"))),
+        "everything comes from the document, not from plain.tex: {:?}",
+        table.files()
+    );
+    assert!(sources.iter().any(|s| s.line == 11), "the loop on line 11 makes the sections");
+    assert!(sources.iter().any(|s| s.line == 13), "line 13 makes the grey box");
     assert!(converted.stats.glyphs > 1000, "expected the pages to carry glyphs: {:?}", converted.stats);
     assert!(converted.stats.color_specials > 0);
     assert!(engine.display_warnings().iter().all(|w| !w.contains("could not be displayed")));

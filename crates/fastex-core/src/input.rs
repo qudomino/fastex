@@ -79,6 +79,7 @@ pub struct FileLevel {
     pub saved_line: i32,
     pub eof_seen: bool,
     pub source: Source,
+    pub span_file: u32,
 }
 
 impl FileLevel {
@@ -117,6 +118,7 @@ impl InputLevel {
             saved_line: 0,
             eof_seen: false,
             source: Source::None,
+            span_file: 0,
         }))
     }
 
@@ -458,6 +460,9 @@ impl Engine {
         if self.input_stack.len() >= STACK_SIZE {
             return Err(self.overflow("input stack size", STACK_SIZE));
         }
+        if !matches!(&level, InputLevel::Tokens(t) if t.kind == TokenType::MACRO) {
+            self.note_call_site();
+        }
         let old = std::mem::replace(&mut self.cur, level);
         self.input_stack.push(old);
         Ok(())
@@ -571,6 +576,10 @@ impl Engine {
         self.in_open += 1;
         self.grp_stack[self.in_open] = self.cur_boundary;
         self.if_stack[self.in_open] = self.cond_stack.len();
+        let span_file = match &name {
+            FileName::File(file) if self.spans.enabled => self.spans.file(file),
+            _ => 0,
+        };
         let level = FileLevel {
             buf: Vec::new(),
             loc: 0,
@@ -582,6 +591,7 @@ impl Engine {
             saved_line: self.line,
             eof_seen: false,
             source,
+            span_file,
         };
         self.push_input(InputLevel::File(Box::new(level)))
     }

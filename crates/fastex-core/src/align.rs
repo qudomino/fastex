@@ -638,7 +638,7 @@ impl Engine {
         for node in rows {
             set.push(match node {
                 Node::Unset(row) => Node::Box(Rc::new(set_row(&proto, &row, halign, o, in_display))),
-                Node::Rule { mut width, mut height, mut depth } => {
+                Node::Rule { mut width, mut height, mut depth, span } => {
                     if width == NULL_FLAG {
                         width = proto.width;
                     }
@@ -648,7 +648,7 @@ impl Engine {
                     if depth == NULL_FLAG {
                         depth = proto.depth;
                     }
-                    let rule = Node::Rule { width, height, depth };
+                    let rule = Node::Rule { width, height, depth, span };
                     if o != 0 {
                         let mut b = self.hpack(vec![rule], 0, ADDITIONAL);
                         b.shift = o;

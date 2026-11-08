@@ -35,6 +35,7 @@ enum Label {
 
 struct MainLoop {
     f: u32,
+    span: Span,
     cur_l: u32,
     cur_r: u32,
     cur_q: usize,
@@ -112,9 +113,9 @@ impl Engine {
         }
     }
 
-    pub fn new_character(&mut self, f: u32, c: u32) -> Option<Node> {
+    pub fn new_character(&mut self, f: u32, c: u32, span: Span) -> Option<Node> {
         if self.font_char(f, c).is_some() {
-            return Some(Node::Char { font: f, c });
+            return Some(Node::Char { font: f, c, span });
         }
         self.char_warning(f, c);
         None
@@ -158,10 +159,10 @@ impl Engine {
     fn char_before_interword_glue(&self) -> Option<(u32, u32)> {
         let n = self.cur_list.len();
         match self.cur_list.last()? {
-            Node::Char { font, c } => Some((*font, *c)),
+            Node::Char { font, c, .. } => Some((*font, *c)),
             Node::Ligature(l) => Some((l.font, l.c)),
             Node::Kern { subtype: AUTO_KERN, .. } if self.lists.auto_kern_tail && n >= 2 => match &self.cur_list[n - 2] {
-                Node::Char { font, c } => Some((*font, *c)),
+                Node::Char { font, c, .. } => Some((*font, *c)),
                 Node::Ligature(l) => Some((l.font, l.c)),
                 _ => None,
             },
@@ -241,7 +242,13 @@ impl Engine {
             s.rt_hit = false;
         }
         self.cur_list.extend(kern);
-        self.cur_list.push(Node::Ligature(Rc::new(LigatureNode { font: s.f, c: s.cur_l, subtype, orig })));
+        self.cur_list.push(Node::Ligature(Rc::new(LigatureNode {
+            font: s.f,
+            c: s.cur_l,
+            subtype,
+            orig,
+            span: s.span,
+        })));
         s.ligature_present = false;
     }
 
@@ -249,6 +256,7 @@ impl Engine {
         let flags = self.lists.main_loop_flags;
         let mut s = MainLoop {
             f: 0,
+            span: self.source_span(),
             cur_l: 0,
             cur_r: NON_CHAR,
             cur_q: 0,
@@ -335,7 +343,7 @@ impl Engine {
                     let Some(LigItem::Char(c)) = s.lig_stack.pop() else {
                         unreachable!("a character is waiting on the ligature stack")
                     };
-                    self.cur_list.push(Node::Char { font: f, c });
+                    self.cur_list.push(Node::Char { font: f, c, span: s.span });
                     Label::Lookahead
                 }
                 Label::Lookahead => {
@@ -405,7 +413,7 @@ impl Engine {
                         unreachable!("a pseudo-ligature is waiting on the ligature stack")
                     };
                     if let Some(c) = orig {
-                        self.cur_list.push(Node::Char { font: f, c });
+                        self.cur_list.push(Node::Char { font: f, c, span: s.span });
                     }
                     s.main_i = s.cur_l;
                     s.ligature_present = true;

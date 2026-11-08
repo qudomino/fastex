@@ -163,6 +163,7 @@ pub struct Engine {
     pub paused: bool,
     pub lineage: crate::checkpoint::Lineage,
     pub pdf: Box<crate::pdfmode::PdfState>,
+    pub spans: crate::spans::Spans,
 }
 
 #[derive(Clone)]
@@ -285,6 +286,7 @@ impl Engine {
             paused: false,
             lineage: crate::checkpoint::Lineage::default(),
             pdf: Box::default(),
+            spans: crate::spans::Spans::default(),
         };
         e.par_loc = e.cs.multi("par");
         e.write_loc = e.cs.multi("write");

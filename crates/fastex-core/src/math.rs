@@ -2,7 +2,7 @@ use crate::codes;
 use crate::engine::Engine;
 use crate::font::CharInfo;
 use crate::hash::Stream;
-use crate::node::{BoxNode, Node, push_list};
+use crate::node::{BoxNode, Node, Span, push_list};
 use std::rc::Rc;
 
 pub const DEFAULT_CODE: i32 = 0o10000000000;
@@ -96,10 +96,12 @@ pub enum MathField {
     Char {
         fam: u8,
         c: u8,
+        span: Span,
     },
     TextChar {
         fam: u8,
         c: u8,
+        span: Span,
     },
     SubBox(Rc<BoxNode>),
     SubMlist(Vec<Node>),
@@ -116,8 +118,15 @@ impl MathField {
 
     pub fn fam_and_char(&self) -> Option<(u8, u8)> {
         match self {
-            MathField::Char { fam, c } | MathField::TextChar { fam, c } => Some((*fam, *c)),
+            MathField::Char { fam, c, .. } | MathField::TextChar { fam, c, .. } => Some((*fam, *c)),
             _ => None,
+        }
+    }
+
+    pub fn span(&self) -> Span {
+        match self {
+            MathField::Char { span, .. } | MathField::TextChar { span, .. } => *span,
+            _ => Span::NONE,
         }
     }
 
@@ -130,8 +139,8 @@ impl MathField {
     fn hash_into(&self, s: &mut Stream) {
         match self {
             MathField::Empty => s.push(0),
-            MathField::Char { fam, c } => s.push(1 << 16 | (*fam as u64) << 8 | *c as u64),
-            MathField::TextChar { fam, c } => s.push(4 << 16 | (*fam as u64) << 8 | *c as u64),
+            MathField::Char { fam, c, .. } => s.push(1 << 16 | (*fam as u64) << 8 | *c as u64),
+            MathField::TextChar { fam, c, .. } => s.push(4 << 16 | (*fam as u64) << 8 | *c as u64),
             MathField::SubBox(b) => {
                 s.push(2 << 16);
                 s.push(b.hash.0);
@@ -358,7 +367,7 @@ impl Engine {
         }
         self.node_prefix.push(c);
         match f {
-            MathField::Char { fam, c } => {
+            MathField::Char { fam, c, .. } => {
                 self.print_ln();
                 self.print_current_string();
                 self.print_fam_and_char(*fam, *c);

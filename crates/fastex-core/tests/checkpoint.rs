@@ -9,6 +9,7 @@ use fastex_core::files::DateTime;
 use fastex_core::hash::H128;
 use fastex_core::input::{FileSystem, InputLevel, Source};
 use fastex_core::maincontrol::RunState;
+use fastex_core::spans::Span;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -28,6 +29,7 @@ struct Outcome {
     written: Vec<(String, Vec<u8>)>,
     dvi: Option<Vec<u8>>,
     pages: usize,
+    spans: Vec<(String, u32, u32)>,
     hash: H128,
 }
 
@@ -39,6 +41,10 @@ fn outcome(e: &Engine, result: R<RunState>) -> Outcome {
         written: e.written.iter().map(|(n, d)| (n.clone(), d.to_vec())).collect(),
         dvi: e.dvi_file.as_ref().map(|d| d.to_vec()),
         pages: e.dvi.pages.len(),
+        spans: (1..=e.spans.len() as u32)
+            .filter_map(|i| e.spans.get(Span(i)))
+            .map(|p| (e.spans.file_name(p.file).unwrap_or_default().to_string(), p.line, p.column))
+            .collect(),
         hash: e.state_hash(),
     }
 }

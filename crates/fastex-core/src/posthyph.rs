@@ -13,6 +13,7 @@ pub struct Hyph {
     hyf: [u8; MAX_WORD + 2],
     hn: usize,
     hf: u32,
+    span: Span,
     init_list: Vec<u32>,
     init_lig: bool,
     init_lft: bool,
@@ -35,6 +36,7 @@ impl Default for Hyph {
             hyf: [0; MAX_WORD + 2],
             hn: 0,
             hf: 0,
+            span: Span::NONE,
             init_list: Vec::new(),
             init_lig: false,
             init_lft: false,
@@ -84,14 +86,20 @@ impl Hyph {
             subtype += 1;
             self.rt_hit = false;
         }
-        self.hold.push(Node::Ligature(Rc::new(LigatureNode { font: self.hf, c: self.cur_l, subtype, orig })));
+        self.hold.push(Node::Ligature(Rc::new(LigatureNode {
+            font: self.hf,
+            c: self.cur_l,
+            subtype,
+            orig,
+            span: self.span,
+        })));
         self.ligature_present = false;
     }
 
     fn pop_lig_stack(&mut self, j: &mut usize, n: usize, bchar: u32, hchar: u32, cur_rh: &mut u32) {
         let (_, ptr) = self.lig_stack.pop().expect("a ligature item is waiting");
         if let Some(c) = ptr {
-            self.hold.push(Node::Char { font: self.hf, c });
+            self.hold.push(Node::Char { font: self.hf, c, span: self.span });
             *j += 1;
         }
         match self.lig_stack.last() {
@@ -113,10 +121,10 @@ impl Hyph {
                 self.lft_hit = self.init_lft;
             }
             for &c in &self.init_list {
-                self.hold.push(Node::Char { font: hf, c });
+                self.hold.push(Node::Char { font: hf, c, span: self.span });
             }
         } else if self.cur_l < NON_CHAR {
-            self.hold.push(Node::Char { font: hf, c: self.cur_l });
+            self.hold.push(Node::Char { font: hf, c: self.cur_l, span: self.span });
         }
         self.lig_stack.clear();
         let mut cur_rh = self.set_cur_r(j, n, bchar, hchar);
@@ -188,7 +196,7 @@ impl Hyph {
                                     } else if j == n {
                                         break 'done;
                                     } else {
-                                        self.hold.push(Node::Char { font: hf, c: self.cur_r });
+                                        self.hold.push(Node::Char { font: hf, c: self.cur_r, span: self.span });
                                         j += 1;
                                         cur_rh = self.set_cur_r(j, n, bchar, hchar);
                                     }
@@ -240,7 +248,7 @@ impl Engine {
         let hf;
         loop {
             let (c, f) = match &b.list[s] {
-                Node::Char { font, c } => (*c, *font),
+                Node::Char { font, c, .. } => (*c, *font),
                 Node::Ligature(l) if !l.orig.is_empty() => (l.orig[0], l.font),
                 Node::Ligature(_) => {
                     prev_s = s;
@@ -295,7 +303,7 @@ impl Engine {
         let mut hyf_bchar = NON_CHAR;
         'done3: loop {
             match &b.list[s] {
-                Node::Char { font, c } => {
+                Node::Char { font, c, .. } => {
                     if *font != hf {
                         break;
                     }
@@ -391,7 +399,7 @@ impl Engine {
             (ha + 1, 0usize)
         };
         let (first, mut j) = match &b.list[ha] {
-            Node::Char { font, c } => {
+            Node::Char { font, c, .. } => {
                 if *font != hf {
                     found2(h)
                 } else {
@@ -425,6 +433,14 @@ impl Engine {
             [self.lists.main_loop_flags[0], self.lists.main_loop_flags[1], self.lists.main_loop_flags[2]];
         let font_bchar = self.fonts[hf as usize].bchar;
         let has_bchar_label = self.fonts[hf as usize].bchar_label.is_some();
+        b.h.span = b.list[first..=hb]
+            .iter()
+            .find_map(|n| match n {
+                Node::Char { span, .. } => Some(*span),
+                Node::Ligature(l) => Some(l.span),
+                _ => None,
+            })
+            .unwrap_or(Span::NONE);
         let mut out: Vec<Node> = Vec::with_capacity(hb + 1 - first + 4);
         loop {
             let mut l = j;
@@ -445,7 +461,7 @@ impl Engine {
                     let mut i = b.h.hyphen_passed;
                     b.h.hyf[i] = 0;
                     let mut pre: Vec<Node> = Vec::new();
-                    let hyf_node = self.new_character(hf, hyf_char).is_some();
+                    let hyf_node = self.new_character(hf, hyf_char, Span::NONE).is_some();
                     let mut c = 0;
                     if hyf_node {
                         i += 1;

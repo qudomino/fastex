@@ -77,7 +77,7 @@ impl Engine {
         let collecting = self.lists.adjust.is_some() || self.lists.pre_adjust.is_some();
         let mut kept: Vec<Node> = if collecting { Vec::with_capacity(list.len()) } else { Vec::new() };
         let mut measure = |e: &mut Engine, p: &Node| match p {
-            Node::Char { font, c } => {
+            Node::Char { font, c, .. } => {
                 let (ch, cd, cw) = e.char_height_depth_width(*font, *c);
                 x += cw;
                 h = h.max(ch);
@@ -99,7 +99,7 @@ impl Engine {
                 h = h.max(u.height);
                 d = d.max(u.depth);
             }
-            Node::Rule { width, height, depth } => {
+            Node::Rule { width, height, depth, .. } => {
                 x += width;
                 h = h.max(*height);
                 d = d.max(*depth);
@@ -194,7 +194,7 @@ impl Engine {
                 if excess > hfuzz || self.int_par(codes::HBADNESS_CODE) < 100 {
                     let overfull_rule = self.st.eqtb.dimen(codes::OVERFULL_RULE_CODE);
                     if overfull_rule > 0 && excess > hfuzz {
-                        list.push(Node::Rule { width: overfull_rule, height: NULL_FLAG, depth: NULL_FLAG });
+                        list.push(Node::Rule { width: overfull_rule, height: NULL_FLAG, depth: NULL_FLAG, span: Span::NONE });
                     }
                     self.print_ln();
                     self.print_nl("Overfull \\hbox (");
@@ -311,7 +311,7 @@ impl Engine {
                     d = u.depth;
                     w = w.max(u.width);
                 }
-                Node::Rule { width, height, depth } => {
+                Node::Rule { width, height, depth, .. } => {
                     x += d + height;
                     d = *depth;
                     w = w.max(*width);
@@ -489,6 +489,7 @@ impl Engine {
 
     pub fn scan_rule_spec(&mut self) -> R<Node> {
         let (mut width, mut height, mut depth) = (NULL_FLAG, NULL_FLAG, NULL_FLAG);
+        let span = self.source_span();
         if self.cur_cmd == Cmd::VRULE {
             width = DEFAULT_RULE;
         } else {
@@ -506,7 +507,7 @@ impl Engine {
                 self.scan_normal_dimen()?;
                 depth = self.cur_val;
             } else {
-                return Ok(Node::Rule { width, height, depth });
+                return Ok(Node::Rule { width, height, depth, span });
             }
         }
     }

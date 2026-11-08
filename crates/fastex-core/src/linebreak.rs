@@ -536,7 +536,7 @@ impl Engine {
 
     fn disc_part_expansion(&mut self, b: &mut Breaker, n: &Node, list: ListAt, at: usize, next: Option<&Node>) -> R<Option<[i32; 3]>> {
         Ok(Some(match n {
-            Node::Char { font, c } => {
+            Node::Char { font, c, .. } => {
                 let (st, sh) = self.char_expansion(b, (*font, *c), list, at)?;
                 [char_w(self, *font, *c), st, sh]
             }
@@ -568,7 +568,7 @@ impl Engine {
         if b.list[b.cur_p].is_char_node() {
             b.prev_p = b.cur_p;
             let mut cp = b.cur_p;
-            while let Node::Char { font, c } = b.list[cp] {
+            while let Node::Char { font, c, .. } = b.list[cp] {
                 b.active_width[0] += char_w(self, font, c);
                 if b.adjust_spacing > 1 {
                     let (st, sh) = self.char_expansion(b, (font, c), ListAt::Main, cp)?;

@@ -9,6 +9,7 @@ fn main() -> ExitCode {
     let mut interaction = Interaction::ErrorStop;
     let mut words: Vec<String> = Vec::new();
     let mut journaling = true;
+    let mut spans = true;
     let mut translate_file = None;
     let (mut ini, mut etex) = (false, false);
     for arg in std::env::args().skip(1) {
@@ -17,6 +18,7 @@ fn main() -> ExitCode {
             "-ini" => ini = true,
             "-etex" => etex = true,
             "-no-journal" => journaling = false,
+            "-no-spans" => spans = false,
             "-interaction=batchmode" => interaction = Interaction::Batch,
             "-interaction=nonstopmode" => interaction = Interaction::Nonstop,
             "-interaction=scrollmode" => interaction = Interaction::Scroll,
@@ -33,6 +35,7 @@ fn main() -> ExitCode {
     let mut engine = Engine::new(FileSystem::new(&cwd));
     engine.interaction = interaction;
     engine.st.journaling = journaling;
+    engine.spans.enabled = spans;
     if ini && !etex {
         engine.enter_compatibility_mode();
     }

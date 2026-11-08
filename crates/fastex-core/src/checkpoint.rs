@@ -15,6 +15,7 @@ use crate::node::{BoxNode, Node, list_hash};
 use crate::page::PageBuilder;
 use crate::pdfstr::LastMatch;
 use crate::print::{MAX_ERROR_LINE, Selector};
+use crate::spans::SpansMark;
 use crate::state::{Checkpoint, Glue, Level};
 use crate::token::{CsId, TokList, Token, token_bytes};
 use crate::tounicode::GlyphUnicodeMap;
@@ -243,6 +244,7 @@ pub struct EngineCheckpoint {
     steps: u64,
     start_time: std::time::Instant,
     math: MathState,
+    spans: SpansMark,
 }
 
 impl EngineCheckpoint {
@@ -268,6 +270,10 @@ impl EngineCheckpoint {
 
     pub fn log_len(&self) -> usize {
         self.printer.log_len
+    }
+
+    pub fn spans(&self) -> &SpansMark {
+        &self.spans
     }
 }
 
@@ -381,6 +387,7 @@ impl Engine {
             pause_at_step: _,
             paused: _,
             lineage,
+            spans,
         } = self;
         let writes = out
             .writes
@@ -525,6 +532,7 @@ impl Engine {
             steps: *steps,
             start_time: *start_time,
             math: math.clone(),
+            spans: spans.mark(),
         }
     }
 
@@ -669,6 +677,7 @@ impl Engine {
         self.steps = cp.steps;
         self.start_time = cp.start_time;
         self.math = cp.math.clone();
+        self.spans.truncate(&cp.spans);
         self.paused = false;
         Ok(())
     }

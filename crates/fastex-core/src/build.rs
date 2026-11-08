@@ -435,7 +435,7 @@ impl Engine {
 
     fn append_italic_correction(&mut self) {
         let (f, c) = match self.cur_list.last() {
-            Some(Node::Char { font, c }) => (*font, *c),
+            Some(Node::Char { font, c, .. }) => (*font, *c),
             Some(Node::Ligature(l)) => (l.font, l.c),
             _ => return,
         };
@@ -449,7 +449,10 @@ impl Engine {
             let f = self.cur_font();
             let c = self.font_hyphen_char(f);
             if (0..256).contains(&c)
-                && let Some(n) = self.new_character(f, c as u32)
+                && let Some(n) = {
+                    let span = self.source_span();
+                    self.new_character(f, c as u32, span)
+                }
             {
                 disc.pre.push(n);
             }
@@ -543,7 +546,8 @@ impl Engine {
     fn make_accent(&mut self) -> R<()> {
         self.scan_char_num()?;
         let f = self.cur_font();
-        let Some(p) = self.new_character(f, self.cur_val as u32) else { return Ok(()) };
+        let span = self.source_span();
+        let Some(p) = self.new_character(f, self.cur_val as u32, span) else { return Ok(()) };
         let x = self.font_dimen_param(f, codes::X_HEIGHT_CODE);
         let s = self.font_dimen_param(f, codes::SLANT_CODE) as f64 / 65536.0;
         let Node::Char { c: accent_char, .. } = p else { unreachable!("new_character makes a character node") };
@@ -551,10 +555,12 @@ impl Engine {
         self.do_assignments()?;
         let f = self.cur_font();
         let q = if matches!(self.cur_cmd, Cmd::LETTER | Cmd::OTHER_CHAR | Cmd::CHAR_GIVEN) {
-            self.new_character(f, self.cur_chr)
+            let span = self.source_span();
+            self.new_character(f, self.cur_chr, span)
         } else if self.cur_cmd == Cmd::CHAR_NUM {
+            let span = self.source_span();
             self.scan_char_num()?;
-            self.new_character(f, self.cur_val as u32)
+            self.new_character(f, self.cur_val as u32, span)
         } else {
             self.back_input()?;
             None

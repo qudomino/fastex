@@ -49,6 +49,7 @@ impl Engine {
     /// Runs `first_line` as `pdftex -ini` does when it makes a format, and keeps what
     /// `\dump` would store. The job is then closed, so its log is complete.
     pub fn dump_format(&mut self, first_line: &str) -> Result<Format, DumpError> {
+        self.spans.enabled = false;
         let ran = (|| {
             self.begin_run(first_line)?;
             self.main_control()?;

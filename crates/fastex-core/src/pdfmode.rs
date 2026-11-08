@@ -539,6 +539,19 @@ struct Ship {
     dest_list: Vec<i32>,
     bead_count: i32,
     marks: PageMarks,
+    span: Span,
+}
+
+impl Ship {
+    fn items(&self) -> usize {
+        self.page.as_ref().map_or(0, |p| p.items.len())
+    }
+
+    fn give_span_to_items_from(&mut self, first: usize) {
+        if let (Some(page), Some(id)) = (self.page.as_mut(), self.span.id()) {
+            page.items[first..].iter_mut().for_each(|item| item.span = Some(id));
+        }
+    }
 }
 
 impl Engine {
@@ -911,6 +924,7 @@ impl Engine {
             dest_list: Vec::new(),
             bead_count: 0,
             marks: PageMarks::default(),
+            span: Span::NONE,
         }
     }
 
@@ -1193,6 +1207,12 @@ impl Engine {
         if s.canvas.is_none() {
             return;
         }
+        let first = s.items();
+        self.paint_char(s, f, c);
+        s.give_span_to_items_from(first);
+    }
+
+    fn paint_char(&mut self, s: &mut Ship, f: u32, c: u32) {
         let ux = s.cur_h - s.origin_h;
         let uy = s.origin_v - s.cur_v;
         match self.display_font(f) {
@@ -1414,6 +1434,7 @@ impl Engine {
 
     fn pdf_set_rule(&mut self, s: &mut Ship, x: i32, y: i32, w: i32, h: i32) {
         self.pdf_end_text(s);
+        let first = s.items();
         let Some(canvas) = s.canvas.as_mut() else { return };
         let page = s.page.as_mut().unwrap();
         let min = self.pdf.min_bp_val;
@@ -1438,6 +1459,7 @@ impl Engine {
             let (ux, uy) = temp(x, y);
             canvas.rule(page, ux, uy, w, h, false);
         }
+        s.give_span_to_items_from(first);
     }
 
     fn pdf_hlist_out(&mut self, s: &mut Ship, this_box: &Rc<BoxNode>) -> R<()> {
@@ -1457,8 +1479,14 @@ impl Engine {
         for p in &this_box.list {
             let mut rule: Option<(i32, i32, i32)> = None;
             match p {
-                Node::Char { font, c } => self.hlist_char(s, *font, *c),
-                Node::Ligature(l) => self.hlist_char(s, l.font, l.c),
+                Node::Char { font, c, span } => {
+                    s.span = *span;
+                    self.hlist_char(s, *font, *c)
+                }
+                Node::Ligature(l) => {
+                    s.span = l.span;
+                    self.hlist_char(s, l.font, l.c)
+                }
                 Node::Box(b) => {
                     if b.list.is_empty() {
                         s.cur_h += b.width;
@@ -1473,7 +1501,10 @@ impl Engine {
                         s.cur_v = base_line;
                     }
                 }
-                Node::Rule { width, height, depth } => rule = Some((*height, *depth, *width)),
+                Node::Rule { width, height, depth, span } => {
+                    s.span = *span;
+                    rule = Some((*height, *depth, *width))
+                }
                 Node::Whatsit(w) => self.pdf_out_what(s, w, this_box, left_edge, base_line, true)?,
                 Node::Glue(g) => {
                     let spec = &g.spec;
@@ -1491,7 +1522,10 @@ impl Engine {
                     }
                     rule_wd += cur_g;
                     match (g.subtype >= A_LEADERS).then_some(g.leader.as_deref()).flatten() {
-                        Some(Node::Rule { height, depth, .. }) => rule = Some((*height, *depth, rule_wd)),
+                        Some(Node::Rule { height, depth, span, .. }) => {
+                            s.span = *span;
+                            rule = Some((*height, *depth, rule_wd))
+                        }
                         Some(Node::Box(leader)) if leader.width > 0 && rule_wd > 0 => {
                             let leader_wd = leader.width;
                             let rule_wd = rule_wd + 10;
@@ -1626,7 +1660,10 @@ impl Engine {
                         s.cur_h = left_edge;
                     }
                 }
-                Node::Rule { width, height, depth } => rule = Some((*height, *depth, *width)),
+                Node::Rule { width, height, depth, span } => {
+                    s.span = *span;
+                    rule = Some((*height, *depth, *width))
+                }
                 Node::Whatsit(w) => {
                     if let Whatsit::Pdf(PdfNode::SnapYComp(ratio)) = &**w {
                         self.do_snapy_comp(s, this_box, i, *ratio);
@@ -1650,7 +1687,10 @@ impl Engine {
                     }
                     rule_ht += cur_g;
                     match (g.subtype >= A_LEADERS).then_some(g.leader.as_deref()).flatten() {
-                        Some(Node::Rule { width, .. }) => rule = Some((rule_ht, 0, *width)),
+                        Some(Node::Rule { width, span, .. }) => {
+                            s.span = *span;
+                            rule = Some((rule_ht, 0, *width))
+                        }
                         Some(Node::Box(leader)) if leader.height + leader.depth > 0 && rule_ht > 0 => {
                             let leader_ht = leader.height + leader.depth;
                             let rule_ht = rule_ht + 10;

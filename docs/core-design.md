@@ -109,8 +109,9 @@ Every field of `Engine` is classified in the exhaustive destructuring at the top
 - the hyphenation trie and exceptions (`Hyphenation::checkpoint` and `restore`, with their own undo log);
 - the interner, never truncated: ids are never reused, so a re-run gets the same ids for the same names;
 - `FileSystem` edits, never undone: they are input.
+- the source-span table (`Spans`: positions and file names), truncated to its length at the checkpoint; the call site is restored with it.
 
-**(d) Not part of the state.** Constant after `Engine::new`: `prim_names`, `prim_lookup`, `date`, `start_date` (hashed as constants). Rebuilt before every read: `def_buf`, `arg_buf` and `hold_buf` are cleared at the start of each definition, macro call and preamble; `node_prefix` is balanced inside `show_box`; `lists.breaker` is `line_break`'s workspace. Caches: the PDF backend's display fonts, virtual-font expansions and map lookups, font glue, `FileSystem` lookups, read files and content hashes, kpathsea, the display converter and font store. Bookkeeping: `pause_at_step`, `paused`, `lineage`, the stats counters. Host control: `interrupt`, the cancellation flag.
+**(d) Not part of the state.** Constant after `Engine::new`: `prim_names`, `prim_lookup`, `date`, `start_date` (hashed as constants). Rebuilt before every read: `def_buf`, `arg_buf` and `hold_buf` are cleared at the start of each definition, macro call and preamble; `node_prefix` is balanced inside `show_box`; `lists.breaker` is `line_break`'s workspace. Caches: the PDF backend's display fonts, virtual-font expansions and map lookups, font glue, `FileSystem` lookups, read files and content hashes, kpathsea, the display converter and font store. Bookkeeping: `pause_at_step`, `paused`, `lineage`, the stats counters. `spans.shipped`, the span side channel of the page being shipped out, is cleared at every `bop`. Host control: `interrupt`, the cancellation flag.
 
 ### What the hash covers
 
@@ -120,6 +121,7 @@ Every field of `Engine` is classified in the exhaustive destructuring at the top
 - Values provably dead at the top of the command loop: `cur_cmd`, `cur_chr`, `cur_cs` and `cur_tok` unless `reswitch` is set, and `skip_line` unless skipping a conditional.
 - Absolute DVI offsets (`dvi_layout`, kept as a separate hash): byte position, `last_bop` and the half-buffer phase. After convergence the old run's later DVI pages are therefore equal only after relocating their `bop` back-pointers and the postamble, and the movement-opcode choices near 8 KiB half-buffer boundaries may differ, so a cut-off must re-encode DVI rather than splice bytes. Display pages are unaffected.
 - `steps`, `start_time`, write-stream generations and the journal itself.
+- Source spans: the span ids in character, ligature, rule and math-character nodes, the span table, the call site and each file level's `span_file`. They decide no output but the display list's `Item::span`, so an edit that only moves text keeps hashes equal (see "Source spans").
 
 Known cases where equal hashes do not imply an equal future: `\pdfelapsedtime` reads the clock; `\tracingassigns` prints "reassigning" by pointer identity of macros, boxes, token lists and glue specs, which the content hash does not see; glue specs carry that identity as a `SpecId` (copies share it, `zero_glue` has its own, and `State` numbers newly stored specs from a counter that restores never rewind), which also decides whether `short_display` prints a space and whether protrusion skips the glue. Hashes depend on control-sequence ids, so they compare only within one interner (one daemon). The hyphenation hash depends on the order patterns were added, which only misses equalities.
 
@@ -137,6 +139,31 @@ Known cases where equal hashes do not imply an equal future: `\pdfelapsedtime` r
 | add a section | never | `\count26`, the section counter, and with it `printer`, `page` and `input` |
 
 Edits that keep the line count converge at a page boundary. What blocks the rest is the input line number, which is live because `\inputlineno`, error contexts (`l.123`) and overfull and underfull box warnings (`at lines 12--15`) print it. Using it without hashing it needs either a liveness argument (no future read of `line` before the next checkpoint that also reads it relative to an anchor) or storing line numbers as anchor-relative offsets. `dvi_layout` (left out of the comparison) differs after most edits, as expected: converged DVI pages must be relocated.
+
+## Source spans
+
+The preview maps between pages and source through a span id on each display item, which the engine records as it typesets (`spans.rs`).
+
+### Which position material gets
+
+Provenance is tracked per input level, never per token. `FileLevel::span_file` names the file a level reads (0 for the terminal, `\read` and `\scantokens` pseudo-files), interned when the file is opened by `\input`. When material is made, its position is:
+
+- **The innermost level is a file:** that file, its current line, and the byte column of the token just read (`loc - 1`). Text read straight from a file therefore maps to its own line and column; text from `\input` sub-files maps to the sub-file, and an unsaved buffer, being an overlay, maps to the overlay's text.
+- **Otherwise:** the *call site*: the position in the innermost file at the moment the expansion above it began. `macro_call` records it, before it scans arguments, when the macro was read from a file; `push_input` records it when any other token list (back-up, insertion, `\everypar`, `\the`, output routine) is pushed directly above a file. Nested expansions do not move it, so everything a macro typesets maps to where its outermost call starts.
+
+A position is the file, its line, and a byte column. Characters take the position of the main loop's entry, so a word read from a file costs one span, at its first character; a ligature takes its first character's span. Rules from `\hrule` and `\vrule` take the position of the rule command; math characters the position of the character or `\mathchar` that made the noad, kept in `MathField::Char`. The overfull rule, fraction bars and the characters `mlist_to_hlist` builds into boxes itself (delimiters, radical signs and math accents) carry no span.
+
+### Where spans live
+
+`Node::Char` and `Node::Rule` carry a `Span` (a `u32`), which fits in the bytes the enum already has, as does `MathField::Char`; `LigatureNode` carries one too. Spans therefore survive line breaking, packaging, alignments, the page builder and `\vsplit` without bookkeeping; hyphenation reconstitutes a word's characters with the span of its first character. Node and box hashes leave spans out.
+
+`Spans` is an append-only table: a span is one more than an index into it, and a position equal to the last one recorded reuses its entry. At shipout, `hlist_out` and `vlist_out` note `(DVI offset, span)` whenever the span of a character or rule they set differs from the last, and the DVI converter gives every item a command at or after that offset draws that span (`Converter::convert_page_with_spans`). The DVI and the display pages are otherwise unchanged; `Item::span` is left out of `Page::content_hash`. `Engine::span_table` turns the table into the display list's `SpanTable` with the same ids, which `engine_builder` returns as `Done::spans`.
+
+Recording is on by default and costs one comparison per word and per shipped character; `Engine::spans.enabled = false` (the `-no-spans` flag of `fastex-tex`) turns it off. Formats are dumped without spans.
+
+### Checkpoints and incremental builds
+
+The table is append-only output like the display pages: a checkpoint holds its length, and restore truncates it, so a re-run from a checkpoint gives the same ids as a run from scratch. Spans are excluded from every state hash, so moving text without changing it does not block early cut-off. Pages reused from the abandoned run after cut-off refer to entries the restore dropped: `Spans::detach(mark)` keeps them before the restore, and after convergence `Spans::reattach` appends them again, moved through the edit (`spans::shift_through(&TextEdit, ..)` shifts the lines and columns of positions after the edit), and returns a `Rebase` that renumbers the reused items' span ids.
 
 ## Slices
 

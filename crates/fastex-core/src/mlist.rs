@@ -76,7 +76,7 @@ fn new_kern(w: i32) -> Node {
 }
 
 fn fraction_rule(t: i32) -> Node {
-    Node::Rule { width: NULL_FLAG, height: t, depth: 0 }
+    Node::Rule { width: NULL_FLAG, height: t, depth: 0, span: Span::NONE }
 }
 
 fn vlist_box(width: i32, height: i32, depth: i32, list: Vec<Node>) -> BoxNode {
@@ -130,7 +130,13 @@ impl Engine {
 
     fn char_box(&self, f: u32, c: u32) -> BoxNode {
         let q = self.char_info_unchecked(f, c);
-        BoxNode::new(BoxKind::H, q.width + q.italic, q.height, q.depth, vec![Node::Char { font: f, c }])
+        BoxNode::new(
+            BoxKind::H,
+            q.width + q.italic,
+            q.height,
+            q.depth,
+            vec![Node::Char { font: f, c, span: Span::NONE }],
+        )
     }
 
     fn height_plus_depth(&self, f: u32, c: u32) -> i32 {
@@ -253,7 +259,7 @@ impl Engine {
             let b = if b.kind == BoxKind::V { self.natural_box(vec![Node::Box(Rc::new(b))]) } else { b };
             let bw = b.width;
             let mut list = b.take_list();
-            if let [Node::Char { font, c }] = list[..] {
+            if let [Node::Char { font, c, .. }] = list[..] {
                 let v = self.char_width(font, c);
                 if v != bw {
                     list.push(new_kern(bw - v));
@@ -505,13 +511,14 @@ impl Engine {
         let p: Vec<Node> = match &n.nucleus {
             MathField::Char { .. } | MathField::TextChar { .. } => {
                 let text = matches!(n.nucleus, MathField::TextChar { .. });
+                let span = n.nucleus.span();
                 let mut nucleus = std::mem::take(&mut n.nucleus);
                 self.fetch(&mut nucleus)?;
                 n.nucleus = nucleus;
                 if self.math.cur_i.exists {
                     delta = self.math.cur_i.italic;
                     let (f, c) = (self.math.cur_f, self.math.cur_c as u32);
-                    let mut p: Vec<Node> = self.new_character(f, c).into_iter().collect();
+                    let mut p: Vec<Node> = self.new_character(f, c, span).into_iter().collect();
                     if text && self.font_param(f as usize, codes::SPACE_CODE) != 0 {
                         delta = 0;
                     }
@@ -838,17 +845,17 @@ impl Engine {
             if !n.subscr.is_empty() || !n.supscr.is_empty() {
                 return Ok(());
             }
-            let MathField::Char { fam, .. } = n.nucleus else { return Ok(()) };
+            let MathField::Char { fam, span, .. } = n.nucleus else { return Ok(()) };
             let next_char = match items.get(q + 1).and_then(Item::noad) {
                 Some(p) if p.kind >= ORD && p.kind <= PUNCT => match p.nucleus {
-                    MathField::Char { fam: pf, c } if pf == fam => c,
+                    MathField::Char { fam: pf, c, .. } if pf == fam => c,
                     _ => return Ok(()),
                 },
                 _ => return Ok(()),
             };
             let qn = items[q].noad_mut();
             let MathField::Char { c, .. } = qn.nucleus else { unreachable!() };
-            qn.nucleus = MathField::TextChar { fam, c };
+            qn.nucleus = MathField::TextChar { fam, c, span };
             let mut nucleus = std::mem::take(&mut qn.nucleus);
             self.fetch(&mut nucleus)?;
             items[q].noad_mut().nucleus = nucleus;
@@ -872,9 +879,9 @@ impl Engine {
                         3 | 7 | 11 => {
                             let mut r = Noad::new();
                             r.nucleus = if step.op < 11 {
-                                MathField::Char { fam, c: step.remainder }
+                                MathField::Char { fam, c: step.remainder, span }
                             } else {
-                                MathField::TextChar { fam, c: step.remainder }
+                                MathField::TextChar { fam, c: step.remainder, span }
                             };
                             items.insert(q + 1, Item::Noad(r, Vec::new()));
                         }
@@ -890,8 +897,8 @@ impl Engine {
                         return Ok(());
                     }
                     let qn = items[q].noad_mut();
-                    if let MathField::TextChar { fam, c } = qn.nucleus {
-                        qn.nucleus = MathField::Char { fam, c };
+                    if let MathField::TextChar { fam, c, span } = qn.nucleus {
+                        qn.nucleus = MathField::Char { fam, c, span };
                     }
                     break;
                 }

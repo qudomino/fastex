@@ -552,7 +552,7 @@ impl Engine {
                 }
                 Ok(())
             }
-            Node::Char { font, c } => {
+            Node::Char { font, c, .. } => {
                 *font = self.subst_font(*font, *c, ex_ratio)?;
                 Ok(())
             }
@@ -739,7 +739,7 @@ impl Engine {
 
 fn char_of(n: &Node) -> Option<(u32, u32)> {
     match n {
-        Node::Char { font, c } => Some((*font, *c)),
+        Node::Char { font, c, .. } => Some((*font, *c)),
         Node::Ligature(l) => Some((l.font, l.c)),
         _ => None,
     }
@@ -833,7 +833,7 @@ impl Engine {
                     h = h.max(u.height);
                     d = d.max(u.depth);
                 }
-                Node::Rule { width, height, depth } => {
+                Node::Rule { width, height, depth, .. } => {
                     x += width;
                     h = h.max(*height);
                     d = d.max(*depth);

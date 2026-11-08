@@ -42,6 +42,7 @@ pub mod primitives;
 pub mod print;
 pub mod scan;
 pub mod shipout;
+pub mod spans;
 pub mod state;
 pub mod stats;
 pub mod terminal;

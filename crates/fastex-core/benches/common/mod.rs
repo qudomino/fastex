@@ -357,6 +357,7 @@ fn clone_file_level(f: &FileLevel) -> FileLevel {
         saved_line: f.saved_line,
         eof_seen: f.eof_seen,
         source,
+        span_file: f.span_file,
     }
 }
 

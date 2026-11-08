@@ -200,6 +200,7 @@ impl Engine {
         self.dvi.four(last_bop);
         self.dvi.last_bop = page_loc as i32;
         let content_start = self.dvi.pos();
+        self.spans.shipped.clear();
         self.dvi.cur_v = p.height + v_offset;
         match p.kind {
             BoxKind::V => self.vlist_out(p)?,
@@ -359,8 +360,14 @@ impl Engine {
                     self.dvi.cur_dir = *dir;
                 }
                 Item::Node(p) => match p {
-                    Node::Char { font, c } => self.out_char(*font, *c),
-                    Node::Ligature(l) => self.out_char(l.font, l.c),
+                    Node::Char { font, c, span } => {
+                        self.note_shipped_span(*span);
+                        self.out_char(*font, *c)
+                    }
+                    Node::Ligature(l) => {
+                        self.note_shipped_span(l.span);
+                        self.out_char(l.font, l.c)
+                    }
                     Node::Box(b) => {
                         if b.list.is_empty() {
                             self.dvi.cur_h += b.width;
@@ -378,12 +385,14 @@ impl Engine {
                             self.dvi.cur_v = base_line;
                         }
                     }
-                    Node::Rule { width, height, depth } => rule = Some((*height, *depth, *width)),
+                    Node::Rule { width, height, depth, span } => rule = Some((*height, *depth, *width, *span)),
                     Node::Whatsit(w) => self.out_what(w)?,
                     Node::Glue(g) => {
                         let rule_wd = glue.effective_width(&g.spec);
                         match (g.subtype >= A_LEADERS).then_some(g.leader.as_deref()).flatten() {
-                            Some(Node::Rule { height, depth, .. }) => rule = Some((*height, *depth, rule_wd)),
+                            Some(Node::Rule { height, depth, span, .. }) => {
+                                rule = Some((*height, *depth, rule_wd, *span))
+                            }
                             Some(Node::Box(leader)) if leader.width > 0 && rule_wd > 0 => {
                                 self.hlist_leaders(g.subtype, leader, rule_wd, left_edge, base_line)?;
                             }
@@ -411,7 +420,7 @@ impl Engine {
                     _ => {}
                 },
             }
-            if let Some((mut rule_ht, mut rule_dp, rule_wd)) = rule {
+            if let Some((mut rule_ht, mut rule_dp, rule_wd, span)) = rule {
                 if rule_ht == NULL_FLAG {
                     rule_ht = this_box.height;
                 }
@@ -420,6 +429,7 @@ impl Engine {
                 }
                 rule_ht += rule_dp;
                 if rule_ht > 0 && rule_wd > 0 {
+                    self.note_shipped_span(span);
                     self.dvi.synch_h();
                     self.dvi.cur_v = base_line + rule_dp;
                     self.dvi.synch_v();
@@ -480,15 +490,15 @@ impl Engine {
                 let Item::Node(mut node) = item else { return Err(self.confusion("LR2")) };
                 let rule_wd;
                 match &mut node {
-                    Node::Char { font, c } => {
+                    Node::Char { font, c, .. } => {
                         self.dvi.cur_h += self.char_width(*font, *c);
                         out.push(Item::Node(node));
                         continue;
                     }
                     Node::Ligature(l) => {
-                        let (font, c) = (l.font, l.c);
+                        let (font, c, span) = (l.font, l.c, l.span);
                         self.dvi.cur_h += self.char_width(font, c);
-                        out.push(Item::Node(Node::Char { font, c }));
+                        out.push(Item::Node(Node::Char { font, c, span }));
                         continue;
                     }
                     Node::Box(b) => rule_wd = b.width,
@@ -636,12 +646,12 @@ impl Engine {
                         self.dvi.cur_h = left_edge;
                     }
                 }
-                Node::Rule { width, height, depth } => rule = Some((*height, *depth, *width)),
+                Node::Rule { width, height, depth, span } => rule = Some((*height, *depth, *width, *span)),
                 Node::Whatsit(w) => self.out_what(w)?,
                 Node::Glue(g) => {
                     let rule_ht = glue.effective_width(&g.spec);
                     match (g.subtype >= A_LEADERS).then_some(g.leader.as_deref()).flatten() {
-                        Some(Node::Rule { width, .. }) => rule = Some((rule_ht, 0, *width)),
+                        Some(Node::Rule { width, span, .. }) => rule = Some((rule_ht, 0, *width, *span)),
                         Some(Node::Box(leader)) if leader.height + leader.depth > 0 && rule_ht > 0 => {
                             self.vlist_leaders(g.subtype, leader, rule_ht, left_edge, top_edge)?;
                         }
@@ -651,13 +661,14 @@ impl Engine {
                 Node::Kern { width, .. } => self.dvi.cur_v += width,
                 _ => {}
             }
-            if let Some((rule_ht, rule_dp, mut rule_wd)) = rule {
+            if let Some((rule_ht, rule_dp, mut rule_wd, span)) = rule {
                 if rule_wd == NULL_FLAG {
                     rule_wd = this_box.width;
                 }
                 let rule_ht = rule_ht + rule_dp;
                 self.dvi.cur_v += rule_ht;
                 if rule_ht > 0 && rule_wd > 0 {
+                    self.note_shipped_span(span);
                     if self.dvi.cur_dir == RIGHT_TO_LEFT {
                         self.dvi.cur_h -= rule_wd;
                     }
@@ -754,6 +765,7 @@ impl Engine {
     }
 
     fn special_out(&mut self, toks: &TokList, late: bool) -> R<()> {
+        self.note_shipped_span(Span::NONE);
         self.dvi.synch_h();
         self.dvi.synch_v();
         let expanded;
