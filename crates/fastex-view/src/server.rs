@@ -1,0 +1,445 @@
+//! The live view: rebuilds on source changes and pushes pages to browsers over a
+//! WebSocket. Each connection tracks which fonts, glyph outlines and page hashes
+//! its client already holds, so a rebuild sends only what changed.
+
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result};
+use axum::Router;
+use axum::extract::State;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::response::{Html, IntoResponse, Json};
+use axum::routing::get;
+use fastex_display::{Color, FaceId, FontId, FontInstance, GlyphId, GlyphSource, ItemKind, Page};
+use fastex_dvi::Converter;
+use fastex_font::FontStore;
+use notify::{RecursiveMode, Watcher};
+use serde_json::json;
+use tokio::sync::watch;
+
+use crate::engine::{Engine, Format, Output};
+
+const CLIENT_HTML: &str = include_str!("client.html");
+
+struct PageEntry {
+    hash: u64,
+    message: Arc<str>,
+    fonts: Vec<FontId>,
+    glyphs: Vec<(FaceId, GlyphId)>,
+}
+
+#[derive(Default)]
+struct Snapshot {
+    generation: u64,
+    ok: bool,
+    errors: Vec<String>,
+    warnings: Vec<String>,
+    log_tail: String,
+    pages: Vec<Arc<PageEntry>>,
+    fonts: HashMap<FontId, FontInstance>,
+    glyph_paths: HashMap<(FaceId, GlyphId), Arc<str>>,
+    tex_ms: f64,
+    convert_ms: f64,
+}
+
+impl Snapshot {
+    fn keep_pages_of(&mut self, previous: &Snapshot) {
+        self.pages = previous.pages.clone();
+        self.fonts = previous.fonts.clone();
+        self.glyph_paths = previous.glyph_paths.clone();
+    }
+}
+
+fn millis(duration: Duration) -> f64 {
+    (duration.as_secs_f64() * 10_000.0).round() / 10.0
+}
+
+fn hex(hash: u64) -> String {
+    format!("{hash:016x}")
+}
+
+fn css(color: Color) -> String {
+    let [r, g, b] = color.to_rgb().map(|v| (v * 255.0).round() as u8);
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+fn page_message(page: &Page, hash: u64) -> String {
+    let mut items = String::with_capacity(page.items.len() * 24);
+    for item in &page.items {
+        if !items.is_empty() {
+            items.push(',');
+        }
+        let c = item.color.0;
+        let _ = match item.kind {
+            ItemKind::Glyph { font, glyph, x, y } => {
+                write!(items, "0,{},{},{x},{y},{c}", font.0, glyph.0)
+            }
+            ItemKind::Rule {
+                x,
+                y,
+                width,
+                height,
+            } => write!(items, "1,{x},{y},{width},{height},{c}"),
+            ItemKind::Placeholder {
+                x,
+                y,
+                width,
+                height,
+            } => write!(items, "2,{x},{y},{width},{height},{c}"),
+        };
+    }
+    let colors: Vec<String> = page.colors.iter().map(|&c| css(c)).collect();
+    format!(
+        r#"{{"t":"page","hash":"{}","w":{},"h":{},"bg":{},"colors":{},"items":[{items}]}}"#,
+        hex(hash),
+        page.width,
+        page.height,
+        page.background
+            .map_or("null".to_string(), |c| format!("\"{}\"", css(c))),
+        serde_json::to_string(&colors).unwrap(),
+    )
+}
+
+struct Builder {
+    engine: Engine,
+    store: FontStore,
+    converter: Converter,
+    path_cache: HashMap<(FaceId, GlyphId), Arc<str>>,
+    page_cache: HashMap<u64, Arc<PageEntry>>,
+    inputs: HashSet<PathBuf>,
+    fingerprints: HashMap<PathBuf, Fingerprint>,
+    generation: u64,
+}
+
+type Fingerprint = Option<(std::time::SystemTime, u64)>;
+
+fn fingerprint(path: &Path) -> Fingerprint {
+    let metadata = std::fs::metadata(path).ok()?;
+    Some((metadata.modified().ok()?, metadata.len()))
+}
+
+impl Builder {
+    fn build(&mut self, previous: &Snapshot) -> Snapshot {
+        self.generation += 1;
+        let started = Instant::now();
+        let watched_dir = self
+            .engine
+            .source
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        self.fingerprints = self
+            .inputs
+            .iter()
+            .chain(std::iter::once(&self.engine.source))
+            .filter(|p| p.starts_with(&watched_dir))
+            .map(|p| (p.clone(), fingerprint(p)))
+            .collect();
+        let mut snapshot = Snapshot {
+            generation: self.generation,
+            ..Snapshot::default()
+        };
+        let run = match self.engine.run(Output::Dvi) {
+            Ok(run) => run,
+            Err(error) => {
+                snapshot.errors = vec![format!("{error:#}")];
+                snapshot.keep_pages_of(previous);
+                return snapshot;
+            }
+        };
+        snapshot.tex_ms = millis(run.elapsed);
+        snapshot.errors = run.errors.clone();
+        snapshot.log_tail = run.log_tail.clone();
+        if !run.inputs.is_empty() {
+            self.inputs = run.inputs.iter().cloned().collect();
+        }
+        let Some(dvi) = run.output else {
+            snapshot
+                .errors
+                .push("TeX produced no DVI; showing the previous build".to_string());
+            snapshot.keep_pages_of(previous);
+            return snapshot;
+        };
+        let convert_started = Instant::now();
+        let conversion = match crate::convert_file(&dvi, &mut self.converter, &mut self.store) {
+            Ok(c) => c,
+            Err(error) => {
+                snapshot.errors.push(format!("{error:#}"));
+                snapshot.keep_pages_of(previous);
+                return snapshot;
+            }
+        };
+        snapshot.ok = run.success && snapshot.errors.is_empty();
+        snapshot.warnings = conversion.warnings;
+        let mut page_cache = HashMap::new();
+        for page in &conversion.document.pages {
+            let hash = page.content_hash();
+            let entry = match self.page_cache.get(&hash) {
+                Some(entry) => entry.clone(),
+                None => {
+                    let mut fonts = HashSet::new();
+                    let mut glyphs = HashSet::new();
+                    for item in &page.items {
+                        if let ItemKind::Glyph { font, glyph, .. } = item.kind {
+                            fonts.insert(font);
+                            if let Some(instance) = self.store.font(font) {
+                                glyphs.insert((instance.face, glyph));
+                            }
+                        }
+                    }
+                    Arc::new(PageEntry {
+                        hash,
+                        message: page_message(page, hash).into(),
+                        fonts: fonts.into_iter().collect(),
+                        glyphs: glyphs.into_iter().collect(),
+                    })
+                }
+            };
+            for &font in &entry.fonts {
+                if let Some(instance) = self.store.font(font) {
+                    snapshot.fonts.insert(font, instance);
+                }
+            }
+            for &key in &entry.glyphs {
+                let path = self
+                    .path_cache
+                    .entry(key)
+                    .or_insert_with(|| {
+                        self.store
+                            .outline(key.0, key.1)
+                            .map(|o| o.to_svg_path())
+                            .unwrap_or_default()
+                            .into()
+                    })
+                    .clone();
+                snapshot.glyph_paths.insert(key, path);
+            }
+            page_cache.insert(hash, entry.clone());
+            snapshot.pages.push(entry);
+        }
+        self.page_cache = page_cache;
+        snapshot.convert_ms = millis(convert_started.elapsed());
+        eprintln!(
+            "fastex: build {} — {} pages, TeX {:.0} ms, DVI→display list {:.1} ms, total {:.0} ms{}",
+            snapshot.generation,
+            snapshot.pages.len(),
+            snapshot.tex_ms,
+            snapshot.convert_ms,
+            millis(started.elapsed()),
+            if snapshot.errors.is_empty() {
+                String::new()
+            } else {
+                format!(", {} errors", snapshot.errors.len())
+            }
+        );
+        snapshot
+    }
+
+    fn is_relevant(&self, path: &Path) -> bool {
+        if path.starts_with(&self.engine.out_dir) {
+            return false;
+        }
+        let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        if let Some(seen) = self.fingerprints.get(&path) {
+            return *seen != fingerprint(&path);
+        }
+        if path == self.engine.source || self.inputs.contains(&path) {
+            return true;
+        }
+        self.inputs.is_empty()
+            && path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| matches!(e, "tex" | "sty" | "cls" | "bib" | "bst" | "def"))
+    }
+}
+
+fn build_loop(
+    mut builder: Builder,
+    changes: mpsc::Receiver<PathBuf>,
+    publish: watch::Sender<Arc<Snapshot>>,
+) {
+    let mut current = Arc::new(builder.build(&Snapshot::default()));
+    let _ = publish.send(current.clone());
+    while let Ok(path) = changes.recv() {
+        if !builder.is_relevant(&path) {
+            continue;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+        while changes.try_recv().is_ok() {}
+        current = Arc::new(builder.build(&current));
+        let _ = publish.send(current.clone());
+    }
+}
+
+async fn index() -> Html<&'static str> {
+    Html(CLIENT_HTML)
+}
+
+async fn status(
+    State(snapshots): State<watch::Receiver<Arc<Snapshot>>>,
+) -> Json<serde_json::Value> {
+    let s = snapshots.borrow().clone();
+    Json(doc_value(&s))
+}
+
+fn doc_value(s: &Snapshot) -> serde_json::Value {
+    json!({
+        "t": "doc",
+        "gen": s.generation,
+        "ok": s.ok,
+        "pages": s.pages.iter().map(|p| hex(p.hash)).collect::<Vec<_>>(),
+        "errors": s.errors,
+        "warnings": s.warnings,
+        "log": s.log_tail,
+        "tex_ms": s.tex_ms,
+        "convert_ms": s.convert_ms,
+    })
+}
+
+async fn websocket(
+    ws: WebSocketUpgrade,
+    State(snapshots): State<watch::Receiver<Arc<Snapshot>>>,
+) -> impl IntoResponse {
+    ws.on_upgrade(move |socket| serve_client(socket, snapshots))
+}
+
+#[derive(Default)]
+struct ClientState {
+    fonts: HashSet<FontId>,
+    glyphs: HashSet<(FaceId, GlyphId)>,
+    pages: HashSet<u64>,
+}
+
+impl ClientState {
+    fn messages_for(&mut self, snapshot: &Snapshot) -> Vec<String> {
+        let mut messages = Vec::new();
+        let new_pages: Vec<&Arc<PageEntry>> = snapshot
+            .pages
+            .iter()
+            .filter(|p| !self.pages.contains(&p.hash))
+            .collect();
+        let mut fonts = Vec::new();
+        let mut glyphs = Vec::new();
+        for page in &new_pages {
+            for &font in &page.fonts {
+                if self.fonts.insert(font)
+                    && let Some(f) = snapshot.fonts.get(&font)
+                {
+                    fonts.push(json!([
+                        font.0,
+                        f.face.0,
+                        f.matrix[0],
+                        f.matrix[1],
+                        f.matrix[2],
+                        f.matrix[3]
+                    ]));
+                }
+            }
+            for &key in &page.glyphs {
+                if self.glyphs.insert(key) {
+                    let path = snapshot.glyph_paths.get(&key).map_or("", |p| p.as_ref());
+                    glyphs.push(json!([key.0.0, key.1.0, path]));
+                }
+            }
+        }
+        if !fonts.is_empty() {
+            messages.push(json!({"t": "fonts", "fonts": fonts}).to_string());
+        }
+        if !glyphs.is_empty() {
+            messages.push(json!({"t": "glyphs", "glyphs": glyphs}).to_string());
+        }
+        for page in new_pages {
+            if self.pages.insert(page.hash) {
+                messages.push(page.message.to_string());
+            }
+        }
+        messages.push(doc_value(snapshot).to_string());
+        messages
+    }
+}
+
+async fn serve_client(mut socket: WebSocket, mut snapshots: watch::Receiver<Arc<Snapshot>>) {
+    let mut state = ClientState::default();
+    loop {
+        let snapshot = snapshots.borrow_and_update().clone();
+        if snapshot.generation > 0 {
+            for message in state.messages_for(&snapshot) {
+                if socket.send(Message::Text(message.into())).await.is_err() {
+                    return;
+                }
+            }
+        }
+        tokio::select! {
+            changed = snapshots.changed() => if changed.is_err() { return },
+            incoming = socket.recv() => match incoming {
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
+                Some(Ok(_)) => continue,
+            },
+        }
+    }
+}
+
+pub fn run(source: &Path, format: Option<Format>, port: u16, out_dir: PathBuf) -> Result<()> {
+    let engine = Engine::new(source, format, out_dir)?;
+    eprintln!(
+        "fastex: {} as {:?}, TeX output in {}",
+        engine.source.display(),
+        engine.format,
+        engine.out_dir.display()
+    );
+    let watch_dir = engine
+        .source
+        .parent()
+        .context("source file has no parent directory")?
+        .to_path_buf();
+    let (change_tx, change_rx) = mpsc::channel();
+    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        if let Ok(event) = event {
+            if matches!(event.kind, notify::EventKind::Access(_)) {
+                return;
+            }
+            for path in event.paths {
+                let _ = change_tx.send(path);
+            }
+        }
+    })
+    .context("cannot start the file watcher")?;
+    watcher
+        .watch(&watch_dir, RecursiveMode::Recursive)
+        .with_context(|| format!("cannot watch {}", watch_dir.display()))?;
+    let (publish, snapshots) = watch::channel(Arc::new(Snapshot::default()));
+    let builder = Builder {
+        engine,
+        store: FontStore::new(),
+        converter: Converter::new(),
+        path_cache: HashMap::new(),
+        page_cache: HashMap::new(),
+        inputs: HashSet::new(),
+        fingerprints: HashMap::new(),
+        generation: 0,
+    };
+    std::thread::spawn(move || build_loop(builder, change_rx, publish));
+    let runtime = tokio::runtime::Runtime::new()?;
+    runtime.block_on(async move {
+        let app = Router::new()
+            .route("/", get(index))
+            .route("/ws", get(websocket))
+            .route("/status", get(status))
+            .with_state(snapshots);
+        let address = SocketAddr::from(([127, 0, 0, 1], port));
+        let listener = tokio::net::TcpListener::bind(address)
+            .await
+            .with_context(|| format!("cannot listen on {address}"))?;
+        eprintln!("fastex: serving http://{}", listener.local_addr()?);
+        axum::serve(listener, app).await?;
+        drop(watcher);
+        Ok(())
+    })
+}

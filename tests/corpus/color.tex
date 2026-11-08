@@ -1,0 +1,17 @@
+\documentclass{article}
+\usepackage[dvipsnames]{xcolor}
+\begin{document}
+Black text, \textcolor{red}{red text}, \textcolor{blue}{blue text},
+\textcolor[cmyk]{0,1,0,0}{magenta via CMYK}, \textcolor[gray]{0.5}{gray text},
+\textcolor{ForestGreen}{named ForestGreen}, and back to black.
+
+\colorbox{yellow}{Yellow box with black text}
+\fcolorbox{red}{white}{Framed box}
+{\color{Maroon} A whole paragraph in maroon that runs over more than one line so that
+the colour stack is exercised across line breaks: lorem ipsum dolor sit amet, consectetur
+adipiscing elit, sed do eiusmod tempor incididunt.} After the paragraph.
+
+\textcolor{red}{Red \textcolor{blue}{nested blue} red again} black.
+\par\medskip
+{\color{teal}\rule{4cm}{3pt}} \rule{2cm}{0.4pt}
+\end{document}

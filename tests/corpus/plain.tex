@@ -1,0 +1,30 @@
+\font\big=cmbx12 at 14pt
+\centerline{\big A plain \TeX\ test page}
+\medskip
+\hrule
+\medskip
+The quick brown fox jumps over the lazy dog. Ligatures: fi, fl, ff, ffi, ffl.
+Accents built by \TeX: \'e \`a \^o \"u \c c \v s \H o \=a \u g \.z \aa\ \ss\ \o\ \ae\ \oe.
+{\it Italic text with a slanted look,} {\bf bold text,} {\sl slanted,} {\tt typewriter text}
+and small sizes: {\sevenrm seven point} and {\fiverm five point}.
+
+$$\int_0^\infty e^{-x^2}\,dx = {\sqrt\pi\over2}, \qquad
+\sum_{n=1}^\infty {1\over n^2} = {\pi^2\over 6}, \qquad
+\left(\matrix{a&b\cr c&d\cr}\right)\left\{x\over y\right\}$$
+
+\vrule width 2cm height 1pt depth 1pt\quad
+\vrule width 0.4pt height 10pt\quad
+\vbox{\hrule width 3cm\vskip 3pt\hrule width 3cm height 2pt}
+
+\noindent\hbox to\hsize{\leaders\hrule\hfil}
+\bigskip
+\count1=0
+\loop\ifnum\count1<12 Paragraph text to fill the page with several lines
+of justified material, so that interword glue stretches and shrinks. \advance\count1 by 1 \repeat
+\par
+$\alpha\beta\gamma\delta\epsilon\zeta\eta\theta\iota\kappa\lambda\mu\nu\xi\pi\rho\sigma\tau\upsilon\phi\chi\psi\omega$
+$\Gamma\Delta\Theta\Lambda\Xi\Pi\Sigma\Upsilon\Phi\Psi\Omega$
+$\aleph\hbar\imath\jmath\ell\wp\Re\Im\partial\infty\nabla\surd\top\bot\forall\exists\neg\flat\natural\sharp$
+\vfill\eject
+Second page.
+\bye

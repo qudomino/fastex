@@ -1,0 +1,50 @@
+\documentclass{article}
+\usepackage{amsmath,amssymb,amsthm}
+\newtheorem{theorem}{Theorem}
+\begin{document}
+\section{Introduction}
+This document exercises Computer Modern and the AMS fonts through \LaTeX.
+Here is a footnote.\footnote{A footnote at the bottom of the page.}
+\begin{theorem}[Pythagoras]
+For a right triangle with legs $a,b$ and hypotenuse $c$, we have $a^2+b^2=c^2$.
+\end{theorem}
+\begin{proof}
+Obvious. Consider $\mathbb{R}^n$, $\mathfrak{g}$, $\mathcal{L}$, $\mathbf{v}$, $\boldsymbol{\alpha}$.
+\end{proof}
+\begin{align}
+  f(x) &= \sum_{k=0}^{\infty} \frac{f^{(k)}(0)}{k!} x^k \\
+  \nabla \times \mathbf{E} &= -\frac{\partial \mathbf{B}}{\partial t} \\
+  \det\begin{pmatrix} a & b \\ c & d \end{pmatrix} &= ad - bc
+\end{align}
+Symbols: $\leqslant \geqslant \lessapprox \circledast \square \blacksquare \varnothing \nexists \mho \beth \gimel$
+and $\twoheadrightarrow \leftrightarrows \curvearrowright \rightsquigarrow$.
+\[
+  \int\!\!\int_D \bigl(\tfrac{\partial Q}{\partial x}-\tfrac{\partial P}{\partial y}\bigr)\,dA
+  = \oint_{\partial D} P\,dx + Q\,dy
+  \qquad
+  \binom{n}{k} = \frac{n!}{k!\,(n-k)!}
+  \qquad
+  \sqrt[3]{\frac{1+\sqrt{5}}{2}}
+\]
+\begin{table}[h]
+\centering
+\begin{tabular}{|l|c|r|}
+\hline
+Left & Centre & Right \\
+\hline
+1 & 2 & 3 \\
+alpha & $\beta$ & $\gamma$ \\
+\hline
+\end{tabular}
+\caption{A table with rules.}
+\end{table}
+\subsection{Lists}
+\begin{itemize}
+\item First item with \emph{emphasis} and \textbf{bold} and \texttt{monospace}.
+\item Second item with \textsc{Small Caps} and \textsf{sans serif}.
+\end{itemize}
+\begin{enumerate}
+\item Numbered.
+\item Also numbered: ``quotes'' -- en dash --- em dash.
+\end{enumerate}
+\end{document}
