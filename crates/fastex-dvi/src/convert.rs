@@ -162,6 +162,40 @@ impl Converter {
         }
     }
 
+    /// The items one character of the TeX font `name` at `size` draws, expanding
+    /// virtual fonts, with positions relative to the character's origin.
+    pub fn char_items(
+        &mut self,
+        stream: &mut PageStream,
+        store: &mut FontStore,
+        name: &str,
+        size: i32,
+        code: u32,
+    ) -> Vec<Item> {
+        let mut run = Run {
+            store,
+            stats: std::mem::take(&mut stream.stats),
+            warnings: std::mem::take(&mut stream.warnings),
+            color_stack: Vec::new(),
+            page_size: stream.page_size,
+            unit: None,
+            resolved: std::mem::take(&mut stream.resolved),
+        };
+        let font = run.resolve(self, name, size, 0);
+        let mut page = Page::new(0, 0);
+        let origin = -Run::origin();
+        let regs = Registers {
+            h: origin,
+            v: origin,
+            ..Registers::default()
+        };
+        let _ = run.set_char(self, &mut page, &font, code, &regs, 0);
+        stream.stats = run.stats;
+        stream.warnings = run.warnings;
+        stream.resolved = run.resolved;
+        page.items
+    }
+
     /// Converts one page: `content` is everything between its `bop` parameters
     /// and its `eop`.
     pub fn convert_page(
