@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, clap::ValueEnum)]
 pub enum Format {
     Latex,
     Plain,
@@ -23,16 +23,20 @@ pub enum Output {
 pub fn detect_format(source: &Path) -> Result<Format> {
     let text =
         std::fs::read(source).with_context(|| format!("cannot read {}", source.display()))?;
-    let text = String::from_utf8_lossy(&text);
+    Ok(detect_format_in(&String::from_utf8_lossy(&text)))
+}
+
+/// LaTeX if `text` declares a document class outside a comment, plain TeX otherwise.
+pub fn detect_format_in(text: &str) -> Format {
     let is_latex = text.lines().any(|line| {
         let code = line.split('%').next().unwrap_or("");
         code.contains("\\documentclass") || code.contains("\\documentstyle")
     });
-    Ok(if is_latex {
+    if is_latex {
         Format::Latex
     } else {
         Format::Plain
-    })
+    }
 }
 
 pub struct Engine {
@@ -48,6 +52,7 @@ pub struct Engine {
 pub struct RunResult {
     pub output: Option<PathBuf>,
     pub log_tail: String,
+    pub log: String,
     pub errors: Vec<String>,
     pub inputs: BTreeSet<PathBuf>,
     pub elapsed: Duration,
@@ -152,8 +157,7 @@ impl Engine {
             .take(20)
             .map(str::to_string)
             .collect();
-        let tail: Vec<&str> = log.lines().rev().take(15).collect();
-        let log_tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
+        let log_tail = crate::server::tail(&log, 15);
         let fresh = produced.exists();
         let inputs = self.recorded_inputs(&jobname);
         if !status.success() && !fresh && errors.is_empty() {
@@ -165,6 +169,7 @@ impl Engine {
         Ok(Some(RunResult {
             output: fresh.then_some(produced),
             log_tail,
+            log,
             errors,
             inputs,
             elapsed,

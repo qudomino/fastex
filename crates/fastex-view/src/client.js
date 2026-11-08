@@ -442,7 +442,7 @@ function applyDoc(doc) {
   if (zoom === null && Math.abs(cssPerSp() - scale) > 1e-12) relayout();
   stats.lastDoc = { gen: doc.gen, changed, ms: performance.now() - started };
   const errors = doc.errors || [];
-  statusEl.textContent = `build ${doc.gen} · ${doc.pages.length} pages · TeX ${doc.tex_ms} ms · display list ${doc.convert_ms} ms` + (errors.length ? ` · ${errors.length} errors` : "");
+  statusEl.textContent = `build ${doc.gen} · ${doc.pages.length} pages · ${doc.engine} ${doc.tex_ms} ms · display list ${doc.convert_ms} ms` + (errors.length ? ` · ${errors.length} errors` : "");
   statusEl.classList.toggle("error", errors.length > 0);
   errorsEl.style.display = errors.length ? "block" : "none";
   errorsEl.textContent = errors.join("\n");

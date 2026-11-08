@@ -48,6 +48,8 @@ pub struct Snapshot {
     errors: Vec<String>,
     warnings: Vec<String>,
     log_tail: String,
+    log: Arc<str>,
+    engine: &'static str,
     pages: Vec<Arc<PageEntry>>,
     fonts: HashMap<FontId, FontInstance>,
     glyph_paths: HashMap<(FaceId, GlyphId), Arc<str>>,
@@ -59,8 +61,9 @@ pub struct Snapshot {
 impl Snapshot {
     pub fn summary(&self) -> String {
         format!(
-            "{} pages, TeX {} ms, display list {} ms, {} TeX errors",
+            "{} pages, {} {} ms, display list {} ms, {} TeX errors",
             self.pages.len(),
+            self.engine,
             self.tex_ms,
             self.convert_ms,
             self.errors.len()
@@ -159,11 +162,23 @@ fn page_head(page: &Page, hash: u64, runs: &[Run]) -> String {
     )
 }
 
+/// What a finished run reports besides its pages.
+pub struct Report {
+    pub engine: &'static str,
+    pub elapsed: Duration,
+    pub errors: Vec<String>,
+    pub warnings: Vec<String>,
+    pub log: String,
+    pub success: bool,
+}
+
 /// Turns finished TeX runs into snapshots, reusing pages, fonts and glyph outlines
 /// already prepared for earlier snapshots.
 #[derive(Default)]
 pub struct Pages {
-    store: FontStore,
+    /// The fonts every published page refers to; an engine that lays out pages
+    /// itself borrows it for the run, so that font ids stay stable across builds.
+    pub store: FontStore,
     converter: Converter,
     path_cache: HashMap<(FaceId, GlyphId), Arc<str>>,
     run_cache: HashMap<u64, Arc<str>>,
@@ -225,9 +240,11 @@ impl Pages {
                 return snapshot;
             }
         };
+        snapshot.engine = "TeX Live";
         snapshot.tex_ms = millis(run.elapsed);
         snapshot.errors = run.errors.clone();
         snapshot.log_tail = run.log_tail.clone();
+        snapshot.log = run.log.as_str().into();
         let Some(dvi) = run.output else {
             snapshot
                 .errors
@@ -246,9 +263,60 @@ impl Pages {
         };
         snapshot.ok = run.success && snapshot.errors.is_empty();
         snapshot.warnings = conversion.warnings;
+        self.fill(&mut snapshot, &conversion.document.pages);
+        snapshot.convert_ms = millis(convert_started.elapsed());
+        self.report(&snapshot);
+        snapshot
+    }
+
+    /// A snapshot of pages an engine laid out itself, whose fonts are in [`Pages::store`].
+    pub fn snapshot_of_pages(&mut self, pages: &[Page], report: Report, previous: &Snapshot) -> Snapshot {
+        self.generation += 1;
+        let mut snapshot = Snapshot {
+            generation: self.generation,
+            engine: report.engine,
+            tex_ms: millis(report.elapsed),
+            ok: report.success && report.errors.is_empty(),
+            log_tail: tail(&report.log, 15),
+            log: report.log.into(),
+            errors: report.errors,
+            warnings: report.warnings,
+            ..Snapshot::default()
+        };
+        if pages.is_empty() {
+            snapshot
+                .errors
+                .push(format!("{} shipped no pages; showing the previous build", report.engine));
+            snapshot.keep_pages_of(previous);
+            return snapshot;
+        }
+        let started = Instant::now();
+        self.fill(&mut snapshot, pages);
+        snapshot.convert_ms = millis(started.elapsed());
+        self.report(&snapshot);
+        snapshot
+    }
+
+    fn report(&self, snapshot: &Snapshot) {
+        eprintln!(
+            "fastex: build {} — {} pages, {} {:.0} ms, display list {:.1} ms{}",
+            snapshot.generation,
+            snapshot.pages.len(),
+            snapshot.engine,
+            snapshot.tex_ms,
+            snapshot.convert_ms,
+            if snapshot.errors.is_empty() {
+                String::new()
+            } else {
+                format!(", {} errors", snapshot.errors.len())
+            }
+        );
+    }
+
+    fn fill(&mut self, snapshot: &mut Snapshot, pages: &[Page]) {
         let mut page_cache = HashMap::new();
         let mut run_cache = HashMap::new();
-        for page in &conversion.document.pages {
+        for page in pages {
             let hash = page.content_hash();
             let entry = match self.page_cache.get(&hash) {
                 Some(entry) => entry.clone(),
@@ -308,21 +376,13 @@ impl Pages {
         self.page_cache = page_cache;
         snapshot.run_bodies = run_cache.clone();
         self.run_cache = run_cache;
-        snapshot.convert_ms = millis(convert_started.elapsed());
-        eprintln!(
-            "fastex: build {} — {} pages, TeX {:.0} ms, DVI→display list {:.1} ms{}",
-            snapshot.generation,
-            snapshot.pages.len(),
-            snapshot.tex_ms,
-            snapshot.convert_ms,
-            if snapshot.errors.is_empty() {
-                String::new()
-            } else {
-                format!(", {} errors", snapshot.errors.len())
-            }
-        );
-        snapshot
     }
+}
+
+/// The last `lines` lines of `text`.
+pub fn tail(text: &str, lines: usize) -> String {
+    let last: Vec<&str> = text.lines().rev().take(lines).collect();
+    last.into_iter().rev().collect::<Vec<_>>().join("\n")
 }
 
 impl Builder {
@@ -401,9 +461,18 @@ fn doc_value(s: &Snapshot) -> serde_json::Value {
         "errors": s.errors,
         "warnings": s.warnings,
         "log": s.log_tail,
+        "engine": s.engine,
         "tex_ms": s.tex_ms,
         "convert_ms": s.convert_ms,
     })
+}
+
+async fn log(State(snapshots): State<watch::Receiver<Arc<Snapshot>>>) -> impl IntoResponse {
+    let log = snapshots.borrow().log.clone();
+    (
+        [(axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+        log.to_string(),
+    )
 }
 
 async fn websocket(
@@ -585,6 +654,7 @@ pub async fn serve(
         .route("/canvas.js", get(canvas_js))
         .route("/ws", get(websocket))
         .route("/status", get(status))
+        .route("/log", get(log))
         .with_state(snapshots);
     axum::serve(listener, app).await?;
     Ok(())
