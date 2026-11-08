@@ -78,6 +78,42 @@ pub fn ext_xn_over_d(x: i32, n: i32, d: i32) -> i32 {
     r as i32
 }
 
+/// The leading integer of `s` as C's `strtol` reads it, and the rest of `s`.
+fn strtol(s: &str) -> Option<(i64, &str)> {
+    let t = s.trim_start();
+    let sign_len = usize::from(t.starts_with(['+', '-']));
+    let digits = t[sign_len..].bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
+        return None;
+    }
+    let (number, rest) = t.split_at(sign_len + digits);
+    Some((number.parse().unwrap_or(0), rest))
+}
+
+/// A PostScript font name without the `-Slant_<n>` and `-Extend_<n>` suffixes pdfTeX
+/// adds for slanted and extended fonts, with those amounts in thousandths, as
+/// `lookup_fontmap` splits them.
+fn split_slant_extend(name: &str) -> (&str, i64, i64) {
+    if let Some(at) = name.find("-Slant_") {
+        let Some((slant, rest)) = strtol(&name[at + 7..]) else { return (name, 0, 0) };
+        if rest.is_empty() {
+            return (&name[..at], slant, 0);
+        }
+        if let Some(e) = rest.find("-Extend_")
+            && let Some((extend, "")) = strtol(&rest[e + 8..])
+        {
+            return (&name[..at], slant, extend);
+        }
+        return (name, 0, 0);
+    }
+    if let Some(at) = name.find("-Extend_")
+        && let Some((extend, "")) = strtol(&name[at + 8..])
+    {
+        return (&name[..at], 0, extend);
+    }
+    (name, 0, 0)
+}
+
 #[derive(Clone)]
 pub(crate) struct ColorStack {
     page_stack: Vec<Option<String>>,
@@ -2368,12 +2404,14 @@ impl Engine {
         let b = base.as_bytes();
         let name =
             if b.len() > 7 && b[..6].iter().all(u8::is_ascii_uppercase) && b[6] == b'+' { &base[7..] } else { base };
+        let (name, slant, extend) = split_slant_extend(name);
         let entries =
             self.pdf.caches.font_store.get_or_insert_with(fastex_font::FontStore::new).map_entries_for_ps_name(name);
+        let thousandths = |v: f64, none: f64| if v == none { 0 } else { (v * 1000.0).round() as i64 };
         for e in entries {
             let Some(ff) = e.font_file.clone() else { continue };
-            if e.slant != 0.0
-                || e.extend != 1.0
+            if thousandths(e.slant, 0.0) != slant
+                || thousandths(e.extend, 1.0) != extend
                 || !ff.to_ascii_lowercase().ends_with(".pfb") && !ff.to_ascii_lowercase().ends_with(".pfa")
             {
                 continue;
@@ -2381,7 +2419,11 @@ impl Engine {
             if self.fs.kpse.as_ref().and_then(|k| k.find(&ff, fastex_kpse::Format::Type1)).is_none() {
                 continue;
             }
-            self.pdf.replaced_fonts.push((ff, e.slant.to_bits(), e.extend.to_bits(), e.font_file_full));
+            let key = (ff, e.slant.to_bits(), e.extend.to_bits(), e.font_file_full);
+            match self.pdf.replaced_fonts.iter_mut().find(|f| f.0 == key.0 && f.1 == key.1 && f.2 == key.2) {
+                Some(known) => known.3 |= key.3,
+                None => self.pdf.replaced_fonts.push(key),
+            }
             return;
         }
     }
