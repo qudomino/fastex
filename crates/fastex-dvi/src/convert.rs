@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use fastex_display::{
-    Color, ColorIndex, Document, FontId, GlyphId, Item, ItemKind, Page, SP_PER_INCH, Sp,
+    Color, ColorIndex, Document, FontId, GlyphId, Item, ItemKind, Page, SP_PER_INCH, Sp, SpanId,
 };
 use fastex_font::{FontStore, Tfm, scale_fix_word};
 
@@ -204,6 +204,19 @@ impl Converter {
         store: &mut FontStore,
         content: &[u8],
     ) -> Result<Page, DviError> {
+        self.convert_page_with_spans(stream, store, content, &[])
+    }
+
+    /// Converts one page as [`Converter::convert_page`] does, and gives every
+    /// item drawn by a command at or after byte `offset` of `content` the span
+    /// of the last `(offset, span)` pair before it; `spans` is sorted by offset.
+    pub fn convert_page_with_spans(
+        &mut self,
+        stream: &mut PageStream,
+        store: &mut FontStore,
+        content: &[u8],
+        spans: &[(usize, Option<SpanId>)],
+    ) -> Result<Page, DviError> {
         let mut run = Run {
             store,
             stats: std::mem::take(&mut stream.stats),
@@ -213,7 +226,7 @@ impl Converter {
             unit: stream.unit,
             resolved: std::mem::take(&mut stream.resolved),
         };
-        let page = run.page(self, &mut stream.fonts, content, 0);
+        let page = run.page(self, &mut stream.fonts, content, 0, spans);
         stream.stats = run.stats;
         stream.warnings = run.warnings;
         stream.color_stack = run.color_stack;
@@ -236,7 +249,7 @@ impl Converter {
                 unit: stream.unit,
                 resolved: std::mem::take(&mut stream.resolved),
             };
-            let page = run.page(self, &mut stream.fonts, &dvi.data[..range.end], range.start);
+            let page = run.page(self, &mut stream.fonts, &dvi.data[..range.end], range.start, &[]);
             stream.stats = run.stats;
             stream.warnings = run.warnings;
             stream.color_stack = run.color_stack;
@@ -288,6 +301,7 @@ impl Run<'_> {
         fonts: &mut HashMap<u32, Rc<Font>>,
         data: &[u8],
         start: usize,
+        spans: &[(usize, Option<SpanId>)],
     ) -> Result<Page, DviError> {
         let mut reader = Reader::new(data);
         reader.pos = start;
@@ -295,8 +309,17 @@ impl Run<'_> {
         let mut regs = Registers::default();
         let mut stack: Vec<Registers> = Vec::new();
         let mut current: Option<Rc<Font>> = None;
+        let mut next_span = 0;
+        let mut span = None;
         while !reader.at_end() {
             let at = reader.pos;
+            while let Some(&(offset, s)) = spans.get(next_span)
+                && offset <= at
+            {
+                span = s;
+                next_span += 1;
+            }
+            let first_item = page.items.len();
             let op = reader.next_op()?;
             match op {
                 Op::FontDef(def) => {
@@ -314,6 +337,11 @@ impl Run<'_> {
                 Op::Pop => regs = stack.pop().ok_or(DviError::StackUnderflow(at))?,
                 Op::Special(bytes) => self.special(converter, &mut page, bytes, &regs),
                 op => self.motion_or_draw(converter, &mut page, op, &mut regs, current.as_deref(), 0)?,
+            }
+            if span.is_some() {
+                for item in &mut page.items[first_item..] {
+                    item.span = span;
+                }
             }
         }
         self.stats.pages += 1;
