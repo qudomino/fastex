@@ -66,8 +66,68 @@ pub fn convert(code: u32, arg: &[u32], file: bool, fs: &FileSystem) -> Vec<u32> 
             }
         }
         codes::PDF_FILE_SIZE_CODE => read().map(|d| chars(d.len().to_string().as_bytes())).unwrap_or_default(),
+        codes::PDF_FILE_MOD_DATE_CODE => fs
+            .find(&name)
+            .and_then(|found| modification_time(fs, &found))
+            .map(|t| chars(pdf_time(t, utc_dates()).as_bytes()))
+            .unwrap_or_default(),
         _ => Vec::new(),
     }
+}
+
+fn modification_time(fs: &FileSystem, found: &str) -> Option<i64> {
+    let since_epoch =
+        |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs() as i64);
+    if fs.overlay.contains_key(found) {
+        return since_epoch(std::time::SystemTime::now());
+    }
+    let path = if std::path::Path::new(found).is_absolute() { found.into() } else { fs.cwd.join(found) };
+    since_epoch(std::fs::metadata(path).ok()?.modified().ok()?)
+}
+
+fn utc_dates() -> bool {
+    std::env::var_os("SOURCE_DATE_EPOCH").is_some() && std::env::var_os("FORCE_SOURCE_DATE").is_some_and(|v| v == "1")
+}
+
+fn broken_down(t: i64, utc: bool) -> libc::tm {
+    let t = t as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe {
+        if utc {
+            libc::gmtime_r(&t, &mut tm);
+        } else {
+            libc::localtime_r(&t, &mut tm);
+        }
+    }
+    tm
+}
+
+/// web2c's `makepdftime`: `D:YYYYmmddHHMMSS` and the offset from UTC.
+pub fn pdf_time(t: i64, utc: bool) -> String {
+    let lt = broken_down(t, utc);
+    let gmt = broken_down(t, true);
+    let mut s = format!(
+        "D:{:04}{:02}{:02}{:02}{:02}{:02}",
+        lt.tm_year + 1900,
+        lt.tm_mon + 1,
+        lt.tm_mday,
+        lt.tm_hour,
+        lt.tm_min,
+        lt.tm_sec.min(59)
+    );
+    let mut off = 60 * (lt.tm_hour - gmt.tm_hour) + lt.tm_min - gmt.tm_min;
+    if lt.tm_year != gmt.tm_year {
+        off += if lt.tm_year > gmt.tm_year { 1440 } else { -1440 };
+    } else if lt.tm_yday != gmt.tm_yday {
+        off += if lt.tm_yday > gmt.tm_yday { 1440 } else { -1440 };
+    }
+    if off == 0 {
+        s.push('Z');
+    } else {
+        let hours = off / 60;
+        s += &format!("{hours:+03}'{:02}'", (off - hours * 60).abs());
+    }
+    s
 }
 
 const DEFAULT_SUB_MATCH_COUNT: i32 = 10;
@@ -151,5 +211,12 @@ mod tests {
         assert_eq!(escape_string(b"a (b)\\"), b"a\\040\\(b\\)\\\\".to_vec());
         assert_eq!(escape_name(b"a b/c#"), b"a#20b#2Fc#23".to_vec());
         assert_eq!(unescape_hex(b"4a4B"), b"JK".to_vec());
+    }
+
+    #[test]
+    fn pdf_dates_like_makepdftime() {
+        assert_eq!(pdf_time(1_700_000_000, true), "D:20231114221320Z");
+        let local = pdf_time(1_700_000_000, false);
+        assert!(local.len() == 17 || local.len() == 23, "{local}");
     }
 }
