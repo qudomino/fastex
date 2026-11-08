@@ -1,0 +1,339 @@
+#![allow(dead_code)]
+
+use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use futures_util::StreamExt;
+use serde_json::{Value, json};
+use tokio_tungstenite::tungstenite::Message;
+
+pub struct Server {
+    child: Child,
+    stdin: ChildStdin,
+    incoming: mpsc::Receiver<Value>,
+    next_id: i64,
+    pub logs: Vec<String>,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+pub fn read_message(reader: &mut impl BufRead) -> Option<Value> {
+    let mut length = None;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+        let line = line.trim_end();
+        if line.is_empty() {
+            break;
+        }
+        if let Some(value) = line.strip_prefix("Content-Length: ") {
+            length = value.parse::<usize>().ok();
+        }
+    }
+    let mut body = vec![0; length?];
+    reader.read_exact(&mut body).ok()?;
+    serde_json::from_slice(&body).ok()
+}
+
+impl Server {
+    pub fn start(root: &Path, initialization_options: Value) -> (Server, String) {
+        Server::start_with(root, initialization_options, &[])
+    }
+
+    pub fn start_with(root: &Path, initialization_options: Value, args: &[&str]) -> (Server, String) {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_fastex"))
+            .arg("lsp")
+            .arg("--stdio")
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("fastex binary starts");
+        let stdin = child.stdin.take().unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let stderr = child.stderr.take().unwrap();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                eprintln!("[fastex] {line}");
+            }
+        });
+        let (tx, incoming) = mpsc::channel();
+        std::thread::spawn(move || {
+            while let Some(message) = read_message(&mut stdout) {
+                if tx.send(message).is_err() {
+                    return;
+                }
+            }
+        });
+        let mut server = Server { child, stdin, incoming, next_id: 1, logs: Vec::new() };
+        let root_uri = uri(root);
+        let result = server.request(
+            "initialize",
+            json!({
+                "processId": null,
+                "rootUri": root_uri,
+                "capabilities": {"general": {"positionEncodings": ["utf-16"]}},
+                "initializationOptions": initialization_options,
+            }),
+        );
+        let capabilities = &result["capabilities"];
+        assert_eq!(
+            capabilities.as_object().unwrap().keys().collect::<Vec<_>>(),
+            ["positionEncoding", "textDocumentSync"],
+            "only document synchronisation is advertised: {capabilities}"
+        );
+        assert_eq!(capabilities["textDocumentSync"]["change"], 2);
+        server.notify("initialized", json!({}));
+        let logged = server.wait_for_log("fastex: preview at ");
+        let url = server.request("fastex/preview", json!(null))["url"].as_str().unwrap().to_string();
+        assert!(logged.ends_with(&url), "{logged} names {url}");
+        (server, url)
+    }
+
+    pub fn send(&mut self, message: Value) {
+        let body = message.to_string();
+        write!(self.stdin, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+        self.stdin.flush().unwrap();
+    }
+
+    pub fn notify(&mut self, method: &str, params: Value) {
+        self.send(json!({"jsonrpc": "2.0", "method": method, "params": params}));
+    }
+
+    pub fn request(&mut self, method: &str, params: Value) -> Value {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        loop {
+            let message = self.next_message();
+            if message["id"] == id && message.get("method").is_none() {
+                assert!(message.get("error").is_none(), "{method} failed: {message}");
+                return message["result"].clone();
+            }
+        }
+    }
+
+    pub fn next_message(&mut self) -> Value {
+        let message =
+            self.incoming.recv_timeout(Duration::from_secs(60)).expect("the server says something within 60 s");
+        if message["method"] == "window/logMessage" {
+            let text = message["params"]["message"].as_str().unwrap().to_string();
+            eprintln!("[log] {text}");
+            self.logs.push(text);
+        }
+        message
+    }
+
+    pub fn wait_for_log(&mut self, prefix: &str) -> String {
+        if let Some(found) = self.logs.iter().find(|l| l.starts_with(prefix)) {
+            return found.clone();
+        }
+        loop {
+            let message = self.next_message();
+            if message["method"] == "window/logMessage" {
+                let text = message["params"]["message"].as_str().unwrap();
+                if text.starts_with(prefix) {
+                    return text.to_string();
+                }
+            }
+        }
+    }
+
+    pub fn drain_logs(&mut self) {
+        while let Ok(message) = self.incoming.try_recv() {
+            if message["method"] == "window/logMessage" {
+                let text = message["params"]["message"].as_str().unwrap().to_string();
+                eprintln!("[log] {text}");
+                self.logs.push(text);
+            }
+        }
+    }
+
+    pub fn open(&mut self, path: &Path, text: &str) {
+        self.notify(
+            "textDocument/didOpen",
+            json!({"textDocument": {"uri": uri(path), "languageId": "latex", "version": 1, "text": text}}),
+        );
+    }
+
+    pub fn change(&mut self, path: &Path, version: i32, changes: Value) {
+        self.notify(
+            "textDocument/didChange",
+            json!({"textDocument": {"uri": uri(path), "version": version}, "contentChanges": changes}),
+        );
+    }
+
+    pub fn shutdown(mut self) {
+        self.request("shutdown", json!(null));
+        self.notify("exit", json!(null));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            if let Ok(Some(status)) = self.child.try_wait() {
+                assert!(status.success(), "fastex lsp exits cleanly: {status}");
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("fastex lsp did not exit after shutdown");
+    }
+}
+
+pub fn uri(path: &Path) -> String {
+    format!("file://{}", path.display())
+}
+
+pub fn insert(line: u32, character: u32, text: &str) -> Value {
+    json!([{"range": {"start": {"line": line, "character": character}, "end": {"line": line, "character": character}}, "text": text}])
+}
+
+pub type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// Mirrors what the viewer holds: page messages refer to runs by hash, and only the
+/// runs the client lacks come with a page, in its `defs`.
+pub struct Preview {
+    socket: Socket,
+    pub generation: u64,
+    pub pages: Vec<String>,
+    pub page_messages: usize,
+    page_store: HashMap<String, Value>,
+    runs: HashMap<String, Value>,
+    fonts: HashMap<u64, Value>,
+    glyphs: HashMap<(u64, u64), String>,
+    pub sent: Vec<Value>,
+}
+
+impl Preview {
+    pub async fn connect(url: &str) -> Preview {
+        let address = url.trim_start_matches("http://").trim_end_matches('/');
+        let (socket, _) = tokio_tungstenite::connect_async(format!("ws://{address}/ws")).await.unwrap();
+        Preview {
+            socket,
+            generation: 0,
+            pages: Vec::new(),
+            page_messages: 0,
+            page_store: HashMap::new(),
+            runs: HashMap::new(),
+            fonts: HashMap::new(),
+            glyphs: HashMap::new(),
+            sent: Vec::new(),
+        }
+    }
+
+    /// Waits for the next build to reach the viewer and returns its `doc` message.
+    pub async fn next_build(&mut self) -> Value {
+        self.sent.clear();
+        loop {
+            let next = tokio::time::timeout(Duration::from_secs(60), self.socket.next())
+                .await
+                .expect("a preview update within 60 s");
+            let Some(Ok(Message::Text(text))) = next else { panic!("socket closed early: {next:?}") };
+            let value: Value = serde_json::from_str(&text).unwrap();
+            if value["t"] == "fonts" {
+                for font in value["fonts"].as_array().unwrap() {
+                    self.fonts.insert(font[0].as_u64().unwrap(), font.clone());
+                }
+            }
+            if value["t"] == "glyphs" {
+                for glyph in value["glyphs"].as_array().unwrap() {
+                    let key = (glyph[0].as_u64().unwrap(), glyph[1].as_u64().unwrap());
+                    self.glyphs.insert(key, glyph[2].as_str().unwrap().to_string());
+                }
+            }
+            if value["t"] == "page" {
+                self.page_messages += 1;
+                for (key, body) in value["defs"].as_object().unwrap() {
+                    self.runs.insert(key.clone(), body.clone());
+                }
+                for run in value["runs"].as_array().unwrap() {
+                    let key = run[0].as_str().unwrap();
+                    assert!(self.runs.contains_key(key), "page uses run {key} it never sent");
+                }
+                self.page_store.insert(value["hash"].as_str().unwrap().to_string(), value.clone());
+                self.sent.push(value.clone());
+            }
+            if value["t"] == "doc" {
+                self.pages =
+                    value["pages"].as_array().unwrap().iter().map(|h| h.as_str().unwrap().to_string()).collect();
+                self.page_store.retain(|h, _| self.pages.contains(h));
+                let used: HashSet<String> = self
+                    .page_store
+                    .values()
+                    .flat_map(|p| p["runs"].as_array().unwrap().iter())
+                    .map(|r| r[0].as_str().unwrap().to_string())
+                    .collect();
+                self.runs.retain(|k, _| used.contains(k));
+                if value["gen"].as_u64().unwrap() > self.generation {
+                    self.generation = value["gen"].as_u64().unwrap();
+                    return value;
+                }
+            }
+        }
+    }
+
+    /// Every item the client would draw on the page, at its place on the page, with
+    /// glyphs named by their outline and font matrix rather than by ids, which
+    /// depend on the order a server met the fonts in.
+    pub fn drawn(&self, index: usize) -> Vec<String> {
+        let page = &self.page_store[&self.pages[index]];
+        let mut drawn = vec![format!("page {} x {}", page["w"], page["h"])];
+        for (body, ox, oy) in self.resolved(index) {
+            let (ox, oy) = (ox.as_i64().unwrap(), oy.as_i64().unwrap());
+            let colors = body["colors"].as_array().unwrap();
+            let items = body["items"].as_array().unwrap();
+            let mut i = 0;
+            while i < items.len() {
+                let field = |k: usize| items[i + k].as_i64().unwrap();
+                if field(0) == 0 {
+                    let font = &self.fonts[&(field(1) as u64)];
+                    let face = font[1].as_u64().unwrap();
+                    let outline = &self.glyphs[&(face, field(2) as u64)];
+                    drawn.push(format!(
+                        "glyph {} {} {} {} {} at {},{} in {}",
+                        outline,
+                        font[2],
+                        font[3],
+                        font[4],
+                        font[5],
+                        ox + field(3),
+                        oy + field(4),
+                        colors[field(5) as usize]
+                    ));
+                } else {
+                    drawn.push(format!(
+                        "box {} at {},{} size {}x{} in {}",
+                        field(0),
+                        ox + field(1),
+                        oy + field(2),
+                        field(3),
+                        field(4),
+                        colors[field(5) as usize]
+                    ));
+                }
+                i += 6;
+            }
+        }
+        drawn
+    }
+
+    /// The page's runs with their content, as the client would draw them.
+    pub fn resolved(&self, index: usize) -> Vec<(Value, Value, Value)> {
+        self.page_store[&self.pages[index]]["runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| (self.runs[r[0].as_str().unwrap()].clone(), r[1].clone(), r[2].clone()))
+            .collect()
+    }
+}

@@ -1,0 +1,331 @@
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use common::{Preview, Server, insert};
+use serde_json::{Value, json};
+
+const PLAIN: &str = r"\hsize=4in \vsize=5in
+\def\words{The quick brown fox jumps over the lazy dog, while a sphinx of black quartz judges my vow. }
+\centerline{\bf A plain document}
+\medskip
+VERSION one, with inline math $a^2+b^2=c^2$ and $\sum_{n=1}^\infty 1/n^2$, {\it italic} and {\tt typewriter} text.
+\words\words
+$$\int_0^\infty e^{-x^2}\,dx={\sqrt\pi\over2}\eqno(1)$$
+\count1=0 \loop\ifnum\count1<12 \words\words\words\endgraf \advance\count1 by 1 \repeat
+Text with a footnote\footnote*{A footnote at the foot of the page.} and more \words
+\input chapter
+\bye
+";
+
+const CHAPTER: &str = "The chapter as saved on disk. \\words\n";
+
+fn project(dir: &Path) -> (PathBuf, PathBuf) {
+    let main = dir.join("main.tex");
+    let chapter = dir.join("chapter.tex");
+    std::fs::write(&main, PLAIN).unwrap();
+    std::fs::write(&chapter, CHAPTER).unwrap();
+    (main, chapter)
+}
+
+fn engine_of(doc: &Value) -> &str {
+    doc["engine"].as_str().unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plain_documents_build_on_fastex_from_unsaved_buffers() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let (main, chapter) = project(&root);
+    let (mut server, url) = Server::start_with(&root, json!({"debounceMs": 20}), &["--engine", "fastex"]);
+    let mut preview = Preview::connect(&url).await;
+
+    server.open(&main, PLAIN);
+    let doc = preview.next_build().await;
+    assert_eq!(engine_of(&doc), "fastex", "{doc}");
+    assert_eq!(doc["errors"], json!([]), "{doc}");
+    let saved = preview.pages.clone();
+    assert!(saved.len() >= 2, "the document spans pages: {doc}");
+
+    server.change(
+        &main,
+        2,
+        json!([{"range": {"start": {"line": 4, "character": 8}, "end": {"line": 4, "character": 11}}, "text": "eno"}]),
+    );
+    let doc = preview.next_build().await;
+    assert_eq!(engine_of(&doc), "fastex", "{doc}");
+    assert_eq!(preview.pages.len(), saved.len());
+    assert_ne!(preview.pages[0], saved[0], "page 1 shows the edit");
+    assert_eq!(preview.pages[1..], saved[1..], "the other pages are untouched");
+
+    server.open(&chapter, CHAPTER);
+    server.change(&chapter, 2, insert(1, 0, "\\vfill\\eject A page that exists only in the buffer.\n"));
+    preview.next_build().await;
+    if preview.pages.len() == saved.len() {
+        preview.next_build().await;
+    }
+    assert_eq!(preview.pages.len(), saved.len() + 1, "the unsaved chapter adds a page");
+    assert_eq!(std::fs::read_to_string(&chapter).unwrap(), CHAPTER, "nothing is written to the project");
+    assert!(!root.join("main.log").exists(), "the engine writes no files");
+
+    server.notify("textDocument/didClose", json!({"textDocument": {"uri": common::uri(&chapter)}}));
+    preview.next_build().await;
+    assert_eq!(preview.pages.len(), saved.len(), "closing falls back to the saved chapter");
+    server.drain_logs();
+    let built: Vec<&String> = server.logs.iter().filter(|l| l.starts_with("fastex: built ")).collect();
+    assert!(built.iter().all(|l| l.contains(", fastex ")), "every build ran on fastex: {built:?}");
+    assert!(built[0].contains("format made in"), "{}", built[0]);
+    assert!(built[1].contains("format reused"), "{}", built[1]);
+    server.shutdown();
+}
+
+fn story() -> String {
+    let path = std::process::Command::new("kpsewhich").arg("story.tex").output().unwrap().stdout;
+    let path = String::from_utf8(path).unwrap();
+    std::fs::read_to_string(path.trim()).unwrap() + "\\bye\n"
+}
+
+/// A plain document of about `pages` pages of paragraphs, headings, footnotes
+/// and inline mathematics.
+fn long_plain(pages: usize) -> String {
+    let mut text = String::from("\\parindent=1em\n");
+    let words = [
+        "alpha",
+        "brown",
+        "cadence",
+        "dynamic",
+        "efficient",
+        "formula",
+        "glyph",
+        "hyphenation",
+        "interword",
+        "justified",
+        "kerning",
+        "ligature",
+        "manuscript",
+        "numbered",
+        "output",
+        "paragraph",
+    ];
+    for section in 0..pages * 2 {
+        text.push_str(&format!(
+            "\\bigskip\\noindent{{\\bf {}. Section {section}}}\\par\\nobreak\\medskip\n",
+            section + 1
+        ));
+        for paragraph in 0..3 {
+            for sentence in 0..6 {
+                let mut line = String::new();
+                for w in 0..9 {
+                    line.push_str(words[(section * 7 + paragraph * 5 + sentence * 3 + w) % words.len()]);
+                    line.push(' ');
+                }
+                text.push_str(&format!("{line}with $x_{sentence}^2+y={paragraph}$.\n"));
+            }
+            if paragraph == 1 && section % 3 == 0 {
+                text.push_str("A remark\\footnote*{A footnote in a long document.} closes it.\n");
+            }
+            text.push('\n');
+        }
+    }
+    text.push_str("\\bye\n");
+    text
+}
+
+async fn pages_from(engine: &str, dir: &Path, name: &str, text: &str) -> (Vec<Vec<String>>, String) {
+    let path = dir.join(name);
+    std::fs::write(&path, text).unwrap();
+    let (mut server, url) = Server::start_with(dir, json!({"debounceMs": 0}), &["--engine", engine]);
+    let mut preview = Preview::connect(&url).await;
+    server.open(&path, text);
+    let doc = preview.next_build().await;
+    let drawn = (0..preview.pages.len()).map(|i| preview.drawn(i)).collect();
+    server.shutdown();
+    (drawn, engine_of(&doc).to_string())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fastex_pages_equal_those_of_pdftex() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::write(root.join("chapter.tex"), CHAPTER).unwrap();
+    for (name, text) in [("plain.tex", PLAIN.to_string()), ("story.tex", story()), ("long.tex", long_plain(60))] {
+        let (ours, engine) = pages_from("fastex", &root, name, &text).await;
+        assert_eq!(engine, "fastex", "{name} builds on fastex");
+        let (theirs, engine) = pages_from("texlive", &root, name, &text).await;
+        assert_eq!(engine, "TeX Live");
+        assert_eq!(ours.len(), theirs.len(), "{name}: page count");
+        for (i, (a, b)) in ours.iter().zip(&theirs).enumerate() {
+            assert!(a.len() > 1, "{name}: page {} carries items", i + 1);
+            if let Some(at) = a.iter().zip(b).position(|(x, y)| x != y) {
+                panic!("{name}: page {} differs at item {at}: fastex {} vs pdfTeX {}", i + 1, a[at], b[at]);
+            }
+            assert_eq!(a.len(), b.len(), "{name}: page {} item count", i + 1);
+        }
+        eprintln!("{name}: {} pages identical", ours.len());
+    }
+}
+
+const RIGHT_TO_LEFT: &str = r"\TeXXeTstate=1
+Left to right, then \beginR right to left\endR.
+\bye
+";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn constructs_fastex_lacks_fall_back_to_texlive() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let main = root.join("rtl.tex");
+    std::fs::write(&main, RIGHT_TO_LEFT).unwrap();
+    let (mut server, url) = Server::start_with(&root, json!({"debounceMs": 10}), &["--engine", "fastex"]);
+    let mut preview = Preview::connect(&url).await;
+    server.open(&main, RIGHT_TO_LEFT);
+    let doc = preview.next_build().await;
+    assert_eq!(engine_of(&doc), "TeX Live", "{doc}");
+    assert_eq!(preview.pages.len(), 1);
+    let fallback = server.wait_for_log("fastex: built ");
+    assert!(
+        fallback.contains("falling back to TeX Live for this build: fastex stopped at a feature it lacks"),
+        "{fallback}"
+    );
+    assert!(fallback.contains("right-to-left"), "the log names the missing feature: {fallback}");
+    let log = reqwest_log(&url).await;
+    assert!(log.starts_with("falling back to TeX Live"), "/log explains the fallback: {}", &log[..log.len().min(300)]);
+
+    server.change(&main, 2, json!([{"text": "Left to right only.\n\\bye\n"}]));
+    let doc = preview.next_build().await;
+    assert_eq!(engine_of(&doc), "fastex", "the next build tries fastex again: {doc}");
+    let log = reqwest_log(&url).await;
+    assert!(log.contains("(./rtl.tex"), "/log shows the engine's log: {log}");
+    server.shutdown();
+}
+
+async fn reqwest_log(url: &str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let address = url.trim_start_matches("http://").trim_end_matches('/');
+    let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+    stream
+        .write_all(format!("GET /log HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n").as_bytes())
+        .await
+        .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).await.unwrap();
+    let (head, body) = response.split_once("\r\n\r\n").unwrap();
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    body.to_string()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_endless_loop_is_interrupted_by_the_next_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let main = root.join("loop.tex");
+    let looping = "Before the loop. \\loop\\iftrue\\repeat\n\\bye\n";
+    std::fs::write(&main, looping).unwrap();
+    let (mut server, url) = Server::start_with(&root, json!({"debounceMs": 10}), &["--engine", "fastex"]);
+    let mut preview = Preview::connect(&url).await;
+    server.open(&main, looping);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    server.change(&main, 2, json!([{"text": "No loop any more.\n\\bye\n"}]));
+    let doc = preview.next_build().await;
+    assert_eq!(engine_of(&doc), "fastex", "{doc}");
+    assert_eq!(preview.pages.len(), 1);
+    server.drain_logs();
+    assert!(
+        server.logs.iter().any(|l| l.starts_with("fastex: superseded a build")),
+        "the looping build was interrupted: {:?}",
+        server.logs
+    );
+    server.shutdown();
+}
+
+fn percentile(sorted: &[f64], p: f64) -> f64 {
+    sorted[((sorted.len() - 1) as f64 * p).round() as usize]
+}
+
+/// The number before ` ms` that follows `label` in a build summary.
+fn field(summary: &str, label: &str) -> Option<f64> {
+    let rest = &summary[summary.find(label)? + label.len()..];
+    rest.split_once(" ms")?.0.trim().parse().ok()
+}
+
+struct Sample {
+    total: f64,
+    build: f64,
+    engine: f64,
+    publish: f64,
+    start: f64,
+}
+
+async fn measure(engine: &str, dir: &Path, name: &str, text: &str, line: u32, edits: usize) -> Vec<Sample> {
+    let path = dir.join(name);
+    std::fs::write(&path, text).unwrap();
+    let (mut server, url) = Server::start_with(dir, json!({"debounceMs": 0}), &["--engine", engine]);
+    let mut preview = Preview::connect(&url).await;
+    server.open(&path, text);
+    let first = preview.next_build().await;
+    eprintln!("{name} on {engine}: {} pages, built by {}", preview.pages.len(), engine_of(&first));
+    server.drain_logs();
+    let mut samples = Vec::new();
+    for edit in 0..edits {
+        let seen = server.logs.len();
+        let started = Instant::now();
+        server.change(&path, edit as i32 + 2, insert(line, 0, "x"));
+        preview.next_build().await;
+        let total = started.elapsed().as_secs_f64() * 1000.0;
+        let summary = loop {
+            server.drain_logs();
+            if let Some(l) = server.logs[seen..].iter().find(|l| l.starts_with("fastex: built ")) {
+                break l.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        };
+        let engine_label = if summary.contains(", fastex ") { ", fastex " } else { ", TeX Live " };
+        samples.push(Sample {
+            total,
+            build: field(&summary, " in ").unwrap(),
+            engine: field(&summary, engine_label).unwrap(),
+            publish: field(&summary, "display list ").unwrap(),
+            start: field(&summary, "engine start ").unwrap_or(0.0),
+        });
+    }
+    server.shutdown();
+    samples
+}
+
+fn stats(values: impl Iterator<Item = f64>) -> String {
+    let mut values: Vec<f64> = values.collect();
+    values.sort_by(f64::total_cmp);
+    format!("p50 {:.1} / p95 {:.1}", percentile(&values, 0.5), percentile(&values, 0.95))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "measures latency; run with --ignored --nocapture"]
+async fn edit_to_page_latency_on_fastex_and_texlive() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::write(root.join("chapter.tex"), CHAPTER).unwrap();
+    let corpus =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus/plain.tex")).unwrap();
+    let documents = [
+        ("corpus-plain.tex", corpus, 5),
+        ("story.tex", story(), 7),
+        ("plain.tex", PLAIN.to_string(), 4),
+        ("long50.tex", long_plain(25), 3),
+        ("long200.tex", long_plain(100), 3),
+    ];
+    for (name, text, line) in &documents {
+        for engine in ["fastex", "texlive"] {
+            let samples = measure(engine, &root, name, text, *line, 30).await;
+            println!(
+                "{name:18} {engine:8} edit→page {} | build {} | engine run {} | publish {} | engine start {} | protocol {} (ms)",
+                stats(samples.iter().map(|s| s.total)),
+                stats(samples.iter().map(|s| s.build)),
+                stats(samples.iter().map(|s| s.engine)),
+                stats(samples.iter().map(|s| s.publish)),
+                stats(samples.iter().map(|s| s.start)),
+                stats(samples.iter().map(|s| s.total - s.build)),
+            );
+        }
+    }
+}
