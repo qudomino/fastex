@@ -5,7 +5,6 @@ use crate::engine::{Engine, R};
 use crate::hmode::AfterMainLoop;
 use crate::input::{InputLevel, TokLevel, TokenType};
 use crate::lists::{ADDITIONAL, EXACTLY};
-use crate::metrics::TypesetMetrics;
 use crate::node::*;
 use crate::state::Glue;
 use crate::token::{TokList, Token};
@@ -509,7 +508,7 @@ impl Engine {
             Some(Node::Ligature(l)) => (l.font, l.c),
             _ => return,
         };
-        let italic = self.fonts[f as usize].char_dimensions(c).map_or(0, |i| i.italic);
+        let italic = self.font_char(f, c).map_or(0, |i| i.italic);
         self.cur_list.push(Node::kern(italic, EXPLICIT));
     }
 
@@ -517,7 +516,7 @@ impl Engine {
         let mut disc = DiscNode::default();
         if self.cur_chr == 1 {
             let f = self.cur_font();
-            let c = self.fonts[f as usize].hyphen_char;
+            let c = self.font_hyphen_char(f);
             if (0..256).contains(&c)
                 && let Some(n) = self.new_character(f, c as u32)
             {
@@ -614,8 +613,8 @@ impl Engine {
         self.scan_char_num()?;
         let f = self.cur_font();
         let Some(p) = self.new_character(f, self.cur_val as u32) else { return Ok(()) };
-        let x = self.font_param(f as usize, codes::X_HEIGHT_CODE);
-        let s = self.font_param(f as usize, codes::SLANT_CODE) as f64 / 65536.0;
+        let x = self.font_dimen_param(f, codes::X_HEIGHT_CODE);
+        let s = self.font_dimen_param(f, codes::SLANT_CODE) as f64 / 65536.0;
         let Node::Char { c: accent_char, .. } = p else { unreachable!("new_character makes a character node") };
         let a = self.char_width(f, accent_char);
         self.do_assignments()?;
@@ -632,9 +631,9 @@ impl Engine {
         let p = match q {
             None => p,
             Some(q) => {
-                let t = self.font_param(f as usize, codes::SLANT_CODE) as f64 / 65536.0;
+                let t = self.font_dimen_param(f, codes::SLANT_CODE) as f64 / 65536.0;
                 let Node::Char { c: qc, .. } = q else { unreachable!("new_character makes a character node") };
-                let info = self.fonts[f as usize].char_dimensions(qc).unwrap_or_default();
+                let info = self.font_char(f, qc).unwrap_or_default();
                 let (w, h) = (info.width, info.height);
                 let p = if h != x {
                     let mut b = self.hpack(vec![p], 0, ADDITIONAL);

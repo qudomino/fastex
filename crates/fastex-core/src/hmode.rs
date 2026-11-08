@@ -3,7 +3,6 @@ use crate::codes;
 use crate::engine::{Engine, R};
 use crate::metrics::{KERN_FLAG, LigKernStep, NON_CHAR, STOP_FLAG, TypesetMetrics};
 use crate::node::*;
-use crate::state::Glue;
 use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug)]
@@ -99,7 +98,7 @@ impl Engine {
             self.print_raw(")");
         }
         self.print_raw(" in font ");
-        let name = self.fonts[f as usize].name.clone();
+        let name = self.font_file_name(f);
         self.slow_print(&name);
         if lost < 3 {
             self.print_char(b'!' as u32);
@@ -114,7 +113,7 @@ impl Engine {
     }
 
     pub fn new_character(&mut self, f: u32, c: u32) -> Option<Node> {
-        if self.fonts[f as usize].char_dimensions(c).is_some() {
+        if self.font_char(f, c).is_some() {
             return Some(Node::Char { font: f, c });
         }
         self.char_warning(f, c);
@@ -122,7 +121,7 @@ impl Engine {
     }
 
     fn char_exists(&self, f: u32, c: u32) -> bool {
-        self.fonts[f as usize].char_dimensions(c).is_some()
+        self.font_char(f, c).is_some()
     }
 
     pub fn norm_min(h: i32) -> i32 {
@@ -138,21 +137,6 @@ impl Engine {
             self.cur_list.push(Node::Whatsit(Rc::new(Whatsit::Language { lang: l, lhm, rhm })));
             self.lists.clang = l;
         }
-    }
-
-    fn font_space_glue(&mut self, f: u32) -> Glue {
-        if let Some(g) = self.fonts[f as usize].glue {
-            return g;
-        }
-        let g = Glue {
-            width: self.font_param(f as usize, codes::SPACE_CODE),
-            stretch: self.font_param(f as usize, codes::SPACE_STRETCH_CODE),
-            shrink: self.font_param(f as usize, codes::SPACE_SHRINK_CODE),
-            stretch_order: 0,
-            shrink_order: 0,
-        };
-        self.fonts[f as usize].glue = Some(g);
-        g
     }
 
     pub fn append_normal_space(&mut self) {
@@ -175,7 +159,7 @@ impl Engine {
             let f = self.cur_font();
             let mut spec = if !is_zero_glue_value(&space_skip) { space_skip } else { self.font_space_glue(f) };
             if self.space_factor >= 2000 {
-                spec.width += self.font_param(f as usize, codes::EXTRA_SPACE_CODE);
+                spec.width += self.font_dimen_param(f, codes::EXTRA_SPACE_CODE);
             }
             spec.stretch = self.ar.xn_over_d(spec.stretch, self.space_factor, 1000);
             spec.shrink = self.ar.xn_over_d(spec.shrink, 1000, self.space_factor);
@@ -190,7 +174,7 @@ impl Engine {
         }
         if self.cur_list.len() > s.cur_q
             && let Some(Node::Char { c, .. }) = self.cur_list.last()
-            && *c as i32 == self.fonts[s.f as usize].hyphen_char
+            && *c as i32 == self.font_hyphen_char(s.f)
         {
             s.ins_disc = true;
         }
@@ -253,7 +237,7 @@ impl Engine {
     fn run_main_loop(&mut self, s: &mut MainLoop) -> R<AfterMainLoop> {
         self.adjust_space_factor();
         let f = self.cur_font();
-        let font = &self.fonts[f as usize];
+        let font = self.font_metrics(f);
         let (bchar, false_bchar, bchar_label) = (font.bchar(), font.false_bchar(), font.bchar_label());
         if self.mode > 0 && self.int_par(codes::LANGUAGE_CODE) != self.lists.clang {
             self.fix_language();
@@ -298,8 +282,8 @@ impl Engine {
                     _ => Label::MoveLig,
                 },
                 Label::Move2 => {
-                    let font = &self.fonts[f as usize];
-                    if self.cur_chr < font.bc || self.cur_chr > font.ec || !self.char_exists(f, s.cur_l) {
+                    let (bc, ec) = self.font_char_range(f);
+                    if self.cur_chr < bc || self.cur_chr > ec || !self.char_exists(f, s.cur_l) {
                         self.char_warning(f, self.cur_chr);
                         return Ok(AfterMainLoop::BigSwitch);
                     }
@@ -339,7 +323,7 @@ impl Engine {
                     Label::Lig
                 }
                 Label::Lig => {
-                    let start = self.fonts[f as usize].lig_kern_start(s.main_i);
+                    let start = self.font_metrics(f).lig_kern_start(s.main_i);
                     match start {
                         Some(k) if s.cur_r != NON_CHAR => {
                             s.main_k = k;
@@ -349,7 +333,7 @@ impl Engine {
                     }
                 }
                 Label::Lig1 => {
-                    s.main_j = self.fonts[f as usize].lig_kern_step(s.main_k);
+                    s.main_j = self.font_metrics(f).lig_kern_step(s.main_k);
                     Label::Lig2
                 }
                 Label::Lig2 => {
@@ -397,7 +381,7 @@ impl Engine {
         if j.op >= KERN_FLAG {
             let rt = s.rt_hit;
             self.wrapup(s, rt);
-            let k = self.fonts[s.f as usize].lig_kern_kern(j);
+            let k = self.font_metrics(s.f).lig_kern_kern(j);
             self.cur_list.push(Node::kern(k, NORMAL));
             return Label::Move;
         }
@@ -450,7 +434,7 @@ impl Engine {
         if s.cur_l < NON_CHAR {
             return Label::Lig;
         }
-        s.main_k = self.fonts[s.f as usize].bchar_label().expect("the left boundary has a ligature program");
+        s.main_k = self.font_metrics(s.f).bchar_label().expect("the left boundary has a ligature program");
         Label::Lig1
     }
 }

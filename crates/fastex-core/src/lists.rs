@@ -104,8 +104,8 @@ impl Engine {
     }
 
     pub fn print_font_identifier(&mut self, f: u32) {
-        let font = &self.fonts[f as usize];
-        let (id, name, size, dsize) = (font.id_text.clone(), font.name.clone(), font.size, font.dsize);
+        let (id, name) = (self.font_identifier_text(f), self.font_file_name(f));
+        let (size, dsize) = self.font_sizes(f);
         self.print_esc(&id);
         if self.int_par(codes::PDF_TRACING_FONTS_CODE) > 0 {
             self.print_raw(" (");

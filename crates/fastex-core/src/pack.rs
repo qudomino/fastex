@@ -4,7 +4,6 @@ use crate::codes;
 use crate::engine::{Engine, R};
 use crate::group::SaveEntry;
 use crate::lists::{ADDITIONAL, EXACTLY, NULL_FONT};
-use crate::metrics::TypesetMetrics;
 use crate::node::*;
 use crate::state::{Glue, Loc};
 use std::rc::Rc;
@@ -57,7 +56,7 @@ enum Report {
 
 impl Engine {
     fn char_height_depth_width(&self, font: u32, c: u32) -> (i32, i32, i32) {
-        match self.fonts[font as usize].char_dimensions(c) {
+        match self.font_char(font, c) {
             Some(i) => (i.height, i.depth, i.width),
             None => (0, 0, 0),
         }
