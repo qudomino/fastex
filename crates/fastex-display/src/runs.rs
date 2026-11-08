@@ -24,6 +24,10 @@ pub const MAX_RUN_ITEMS: usize = 400;
 /// as in poppler's text extraction.
 pub const WORD_SPACE: f64 = 0.1;
 
+/// Fraction of the font size above which a gap also ends a span, so that table
+/// columns and `\hfill` do not stretch the text between them.
+pub const SPAN_BREAK: f64 = 0.8;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Run {
     pub items: Range<usize>,
@@ -34,14 +38,15 @@ pub struct Run {
     pub text: Vec<TextSpan>,
 }
 
-/// Text on one baseline at one size; `xs` holds one position per `char` of `text`.
-/// Coordinates are relative to the run's origin.
+/// Text on one baseline at one size, from `dx` to `dx + width`, relative to the
+/// run's origin. Viewers stretch the text evenly over that width.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextSpan {
+    pub dx: Sp,
     pub dy: Sp,
     pub size: Sp,
     pub text: String,
-    pub xs: Vec<Sp>,
+    pub width: Sp,
 }
 
 struct Placed {
@@ -278,42 +283,43 @@ fn run_text(
     let mut reach: Option<(Sp, Sp)> = None;
     for letter in letters {
         let place = &letter.place;
-        let count = letter.text.chars().count();
-        if count > 0
+        let mut gap = 0.0;
+        if !letter.text.is_empty()
             && let Some((end, size)) = reach
-            && (place.x - end) as f64 > WORD_SPACE * size.max(place.size) as f64
-            && let Some(span) = spans.last_mut()
         {
-            span.text.push(' ');
-            span.xs.push(end - ox);
+            gap = (place.x - end) as f64 / size.max(place.size).max(1) as f64;
+            if gap > WORD_SPACE
+                && let Some(span) = spans.last_mut()
+            {
+                span.text.push(' ');
+            }
         }
         reach = match reach {
             Some((end, size)) if end > place.end() => Some((end, size)),
             _ => Some((place.end(), place.size)),
         };
-        if count == 0 {
+        if letter.text.is_empty() {
             continue;
         }
-        let dy = place.y - oy;
-        let continues = spans
-            .last()
-            .is_some_and(|s| s.dy == dy && s.size == place.size);
+        let (dx, dy) = (place.x - ox, place.y - oy);
+        let continues = gap <= SPAN_BREAK
+            && spans
+                .last()
+                .is_some_and(|s| s.dy == dy && s.size == place.size && dx >= s.dx);
         if !continues {
             spans.push(TextSpan {
+                dx,
                 dy,
                 size: place.size,
                 text: String::new(),
-                xs: Vec::new(),
+                width: 0,
             });
         }
         let span = spans.last_mut().unwrap();
         span.text.push_str(&letter.text);
-        for k in 0..count {
-            let offset = (place.advance as i64 * k as i64 / count as i64) as Sp;
-            span.xs.push(place.x + offset - ox);
-        }
+        span.width = span.width.max(place.end() - ox - span.dx);
     }
-    spans.retain(|s| !s.text.is_empty());
+    spans.retain(|s| !s.text.trim().is_empty());
     spans
 }
 
@@ -418,9 +424,30 @@ mod tests {
         assert_eq!(runs.len(), 2);
         assert_eq!(page_text(&runs), "ab afi\nb\n");
         let first = &runs[0].text[0];
-        assert_eq!(first.xs.len(), first.text.chars().count());
-        assert_eq!(first.xs[0], 0);
-        assert_eq!(first.xs[2], 10 * 65536, "the space sits where the b ends");
+        assert_eq!(first.dx, 0);
+        assert_eq!(
+            first.width,
+            (23.8 * 65536.0) as Sp,
+            "from the a to where fi ends"
+        );
+    }
+
+    #[test]
+    fn wide_gaps_end_spans() {
+        let fake = Fake::new(&[(1, "a", 500.0)]);
+        let page = page(vec![
+            glyph(1, 100.0, 100.0),
+            glyph(1, 105.0, 100.0),
+            glyph(1, 200.0, 100.0),
+        ]);
+        let runs = runs(&page, &fake);
+        assert_eq!(page_text(&runs), "aa a\n");
+        let spans: Vec<(&str, Sp)> = runs[0]
+            .text
+            .iter()
+            .map(|s| (s.text.as_str(), s.dx))
+            .collect();
+        assert_eq!(spans, [("aa ", 0), ("a", 100 * 65536)]);
     }
 
     #[test]
