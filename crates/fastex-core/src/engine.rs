@@ -177,6 +177,24 @@ pub const STACK_SIZE: usize = 10000;
 pub const PARAM_SIZE: usize = 20000;
 pub const EXPAND_DEPTH: usize = 10000;
 
+const STACK_CHECK_INTERVAL: usize = 16;
+const STACK_RED_ZONE: usize = 2 << 20;
+const STACK_SEGMENT: usize = 32 << 20;
+
+impl Engine {
+    /// Runs one level of the recursion that `expand_depth` bounds, moving to a fresh stack segment
+    /// when the current one runs low, so that the depth limit is reached before the Rust stack is
+    /// exhausted whatever the build profile and the host thread's stack size.
+    #[inline]
+    pub(crate) fn with_stack_for_expansion<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        if self.expand_depth % STACK_CHECK_INTERVAL == 0 {
+            stacker::maybe_grow(STACK_RED_ZONE, STACK_SEGMENT, || f(self))
+        } else {
+            f(self)
+        }
+    }
+}
+
 impl Engine {
     pub fn new(fs: FileSystem) -> Engine {
         let mut e = Engine {

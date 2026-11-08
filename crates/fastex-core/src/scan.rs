@@ -1022,6 +1022,10 @@ impl Engine {
     }
 
     pub fn scan_expr(&mut self) -> R<()> {
+        self.with_stack_for_expansion(Self::scan_expr_on_this_stack)
+    }
+
+    fn scan_expr_on_this_stack(&mut self) -> R<()> {
         #[derive(Clone, Copy)]
         enum V {
             I(i32),

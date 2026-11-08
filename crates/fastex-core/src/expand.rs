@@ -37,7 +37,7 @@ impl Engine {
         if self.expand_depth >= crate::engine::EXPAND_DEPTH {
             return Err(self.overflow("expansion depth", crate::engine::EXPAND_DEPTH));
         }
-        let r = self.expand_inner();
+        let r = self.with_stack_for_expansion(Self::expand_inner);
         self.expand_depth -= 1;
         self.cur_val = cv;
         self.cur_val_level = cvl;
