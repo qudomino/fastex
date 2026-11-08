@@ -1334,7 +1334,9 @@ impl Engine {
         self.disable_new_line_char();
         self.finish_output();
         if self.log_opened {
-            self.out.log.push(b'\n');
+            if !self.log_ends_with_pdf_report() {
+                self.out.log.push(b'\n');
+            }
             self.log_opened = false;
             self.out.selector = Selector(self.out.selector.0 - 2);
             if self.out.selector == Selector::TERM_ONLY {

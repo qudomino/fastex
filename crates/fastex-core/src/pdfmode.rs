@@ -253,6 +253,7 @@ pub struct PdfState {
     pub dest_names: i32,
     pub dvi_page_height: i32,
     replaced_fonts: Vec<(String, u64, u64, bool)>,
+    log_ends_with_report: bool,
 }
 
 #[derive(Clone)]
@@ -326,6 +327,7 @@ impl Default for PdfState {
             dest_names: 0,
             dvi_page_height: 0,
             replaced_fonts: Vec::new(),
+            log_ends_with_report: false,
         }
     }
 }
@@ -424,6 +426,7 @@ impl PdfState {
             s.int(x as i64);
         }
         s.int(self.fixed_decimal_digits as i64);
+        s.int(self.log_ends_with_report as i64);
         for b in [
             self.aborted,
             self.warn_pdfpagebox,
@@ -2397,6 +2400,13 @@ impl Engine {
         self.report_missing_objects();
         self.report_font_files();
         self.report_missing_threads();
+        self.pdf.log_ends_with_report = self.out.file_offset == 0;
+    }
+
+    /// Whether the log needs no closing newline: it ended a line where pdfTeX starts
+    /// its `Output written on` report, which we omit and which would end the log.
+    pub(crate) fn log_ends_with_pdf_report(&self) -> bool {
+        self.pdf.log_ends_with_report
     }
 
     fn replace_included_font(&mut self, base: &str) {
