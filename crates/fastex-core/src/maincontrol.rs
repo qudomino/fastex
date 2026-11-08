@@ -221,9 +221,10 @@ impl Engine {
         self.print_raw(" inserted");
         self.ins_list(toks)?;
         self.help(&[
-            "I've inserted something that you may have forgotten. (See the",
-            "<inserted text> above.) With luck, this will get me unwedged. But",
-            "if you really didn't forget anything, try typing `2' now; then",
+            "I've inserted something that you may have forgotten.",
+            "(See the <inserted text> above.)",
+            "With luck, this will get me unwedged. But if you",
+            "really didn't forget anything, try typing `2' now; then",
             "my insertion and my current dilemma will both disappear.",
         ]);
         self.error()
