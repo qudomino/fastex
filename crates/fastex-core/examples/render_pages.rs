@@ -5,6 +5,7 @@
 
 use fastex_core::engine::{Engine, Interaction};
 use fastex_core::input::FileSystem;
+use fastex_display::SP_PER_BP;
 use fastex_font::FontStore;
 use fastex_render::{GlyphPlacement, RasterOptions, Rasterizer, render_svg};
 use std::path::PathBuf;
@@ -22,8 +23,17 @@ fn main() -> ExitCode {
     std::fs::create_dir_all(&out).expect("the output directory can be created");
     let dir = source.parent().expect("the source has a directory").to_path_buf();
     let name = source.file_name().unwrap().to_string_lossy().into_owned();
-    let mut engine = Engine::new(FileSystem::new(&dir));
-    engine.interaction = Interaction::Batch;
+    let mut engine = match std::env::var("FASTEX_INI").ok() {
+        None => Engine::new(FileSystem::new(&dir)),
+        Some(ini) => {
+            let mut maker = Engine::new(FileSystem::new(std::env::temp_dir()));
+            maker.interaction = Interaction::Batch;
+            maker.st.journaling = false;
+            let format = maker.dump_format(&ini).expect("the format source dumps");
+            Engine::from_format(&format, FileSystem::new(&dir))
+        }
+    };
+    engine.interaction = Interaction::Nonstop;
     engine.enable_display(FontStore::new());
     let started = std::time::Instant::now();
     let _ = engine.run(&name);
@@ -48,6 +58,21 @@ fn main() -> ExitCode {
             page.images.len(),
             page.groups.len()
         );
+    }
+    let bp = |sp: i32| sp as f64 / SP_PER_BP;
+    for (i, marks) in engine.pdf_page_marks().iter().enumerate() {
+        for mark in &marks.annotations {
+            eprintln!(
+                "page {} object {}: left {:.3} bottom {:.3} right {:.3} top {:.3} bp from the top left; {:?}",
+                i + 1,
+                mark.objnum,
+                bp(mark.left),
+                bp(mark.bottom),
+                bp(mark.right),
+                bp(mark.top),
+                mark.kind
+            );
+        }
     }
     store.warnings.clear();
     std::fs::write(out.join("log.txt"), &engine.out.log).ok();
