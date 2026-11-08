@@ -111,7 +111,7 @@ impl Engine {
                         self.scanner_status = s;
                         let t = self.cur_tok;
                         self.back_input()?;
-                        if t.is_cs() {
+                        if t.is_cs() && t != Token::cs(self.frozen(Frozen::EndWrite)) {
                             self.prepend_to_backed(Token::cs(self.frozen(Frozen::DontExpand)));
                         }
                     } else {
