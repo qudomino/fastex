@@ -1,6 +1,6 @@
 use crate::cmd::Cmd;
 use crate::codes;
-use crate::engine::{Engine, R};
+use crate::engine::{Engine, History, R};
 use crate::hash::{H128, h3};
 use crate::input::{InputLevel, TokLevel, TokenType};
 use crate::print::REGISTER_FLAG;
@@ -76,7 +76,7 @@ impl Engine {
             return Err(self.overflow("grouping levels", MAX_LEVEL as usize));
         }
         self.save.push(SaveEntry::Boundary { group: self.cur_group as u8, boundary: self.cur_boundary, line: self.line });
-        self.cur_boundary = self.save.len() - 1;
+        self.cur_boundary = self.save.len();
         self.cur_group = group;
         if self.int_par(codes::TRACING_GROUPS_CODE) > 0 {
             self.group_trace(false);
@@ -85,16 +85,20 @@ impl Engine {
         Ok(())
     }
 
-    fn group_line(&self) -> i32 {
-        match self.save.entries.get(self.cur_boundary) {
-            Some(SaveEntry::Boundary { line, .. }) => *line,
-            _ => 0,
+    fn boundary_entry(&self, boundary: usize) -> (u32, usize, i32) {
+        match boundary.checked_sub(1).map(|i| self.save.get(i)) {
+            Some(SaveEntry::Boundary { group, boundary, line }) => (*group as u32, *boundary, *line),
+            _ => (codes::BOTTOM_LEVEL, 0, 0),
         }
     }
 
     pub fn print_group(&mut self, entered: bool) {
-        let g = self.cur_group;
-        let name = match g {
+        let line = self.boundary_entry(self.cur_boundary).2;
+        self.print_group_at(self.cur_group, self.cur_level, line, entered);
+    }
+
+    fn print_group_at(&mut self, group: u32, level: Level, line: i32, entered: bool) {
+        let name = match group {
             codes::BOTTOM_LEVEL => {
                 self.print_raw("bottom level");
                 return;
@@ -118,12 +122,108 @@ impl Engine {
         };
         self.print_raw(name);
         self.print_raw(" group (level ");
-        self.print_int(self.cur_level as i32);
+        self.print_int(level as i32);
         self.print_char(b')' as u32);
-        let line = self.group_line();
         if line != 0 {
             self.print_raw(if entered { " entered at line " } else { " at line " });
             self.print_int(line);
+        }
+    }
+
+    pub fn group_warning(&mut self) {
+        let mut i = self.in_open;
+        let mut w = false;
+        let mut base = self.input_stack.len();
+        let enclosing = self.boundary_entry(self.cur_boundary).1;
+        while i > 0 && self.grp_stack[i] == self.cur_boundary {
+            if self.int_par(codes::TRACING_NESTING_CODE) > 0 {
+                w |= self.input_file_reported(&mut base, i);
+            }
+            self.grp_stack[i] = enclosing;
+            i -= 1;
+        }
+        if w {
+            self.print_nl("Warning: end of ");
+            self.print_group(true);
+            self.print_raw(" of a different file");
+            self.print_ln();
+            self.nesting_warning_epilogue();
+        }
+    }
+
+    pub fn if_warning(&mut self) {
+        let mut i = self.in_open;
+        let mut w = false;
+        let mut base = self.input_stack.len();
+        let cond_ptr = self.cond_stack.len();
+        while self.if_stack[i] == cond_ptr {
+            if self.int_par(codes::TRACING_NESTING_CODE) > 0 {
+                w |= self.input_file_reported(&mut base, i);
+            }
+            self.if_stack[i] = cond_ptr - 1;
+            if i == 0 {
+                break;
+            }
+            i -= 1;
+        }
+        if w {
+            self.print_nl("Warning: end of ");
+            self.print_cmd_chr(Cmd::IF_TEST, self.cur_if as u32);
+            self.print_if_line(self.if_line);
+            self.print_raw(" of a different file");
+            self.print_ln();
+            self.nesting_warning_epilogue();
+        }
+    }
+
+    pub fn file_warning(&mut self) {
+        let mut boundary = self.cur_boundary;
+        let mut level = self.cur_level;
+        let mut group = self.cur_group;
+        while self.grp_stack[self.in_open] != boundary {
+            level -= 1;
+            self.print_nl("Warning: end of file when ");
+            let (outer_group, outer_boundary, line) = self.boundary_entry(boundary);
+            self.print_group_at(group, level, line, true);
+            self.print_raw(" is incomplete");
+            group = outer_group;
+            boundary = outer_boundary;
+        }
+        let (mut cur_if, mut if_limit, mut if_line) = (self.cur_if, self.if_limit, self.if_line);
+        let mut depth = self.cond_stack.len();
+        while self.if_stack[self.in_open] != depth {
+            self.print_nl("Warning: end of file when ");
+            self.print_cmd_chr(Cmd::IF_TEST, cur_if as u32);
+            if if_limit == codes::FI_CODE as u8 {
+                self.print_esc("else");
+            }
+            self.print_if_line(if_line);
+            self.print_raw(" is incomplete");
+            depth -= 1;
+            let e = self.cond_stack[depth];
+            (cur_if, if_limit, if_line) = (e.cur_if, e.if_limit, e.if_line);
+        }
+        self.print_ln();
+        self.nesting_warning_epilogue();
+    }
+
+    fn nesting_warning_epilogue(&mut self) {
+        if self.int_par(codes::TRACING_NESTING_CODE) > 1 {
+            self.show_context();
+        }
+        if self.history == History::Spotless {
+            self.history = History::WarningIssued;
+        }
+    }
+
+    fn input_file_reported(&self, base: &mut usize, i: usize) -> bool {
+        loop {
+            let level = if *base == self.input_stack.len() { &self.cur } else { &self.input_stack[*base] };
+            match level {
+                InputLevel::File(f) if f.index <= i => return f.name.code() > 17,
+                _ if *base == 0 => return false,
+                _ => *base -= 1,
+            }
         }
     }
 
@@ -196,15 +296,18 @@ impl Engine {
             let e = self.save.pop().expect("save stack holds a boundary for every open group");
             match e {
                 SaveEntry::Boundary { group, boundary, .. } => {
-                    self.save.push(e);
-                    if self.int_par(codes::TRACING_GROUPS_CODE) > 0 {
-                        self.group_trace(true);
-                    }
-                    self.save.pop();
                     if !after.is_empty() {
                         after.reverse();
                         self.back_input_list(after)?;
                     }
+                    self.save.push(e);
+                    if self.int_par(codes::TRACING_GROUPS_CODE) > 0 {
+                        self.group_trace(true);
+                    }
+                    if self.grp_stack[self.in_open] == self.cur_boundary {
+                        self.group_warning();
+                    }
+                    self.save.pop();
                     self.cur_group = group as u32;
                     self.cur_boundary = boundary;
                     return Ok(());

@@ -46,7 +46,7 @@ pub enum FileName {
 }
 
 impl FileName {
-    fn code(&self) -> u32 {
+    pub fn code(&self) -> u32 {
         match self {
             FileName::Terminal => 0,
             FileName::Read(n) => *n as u32,
@@ -74,8 +74,6 @@ pub struct FileLevel {
     pub saved_line: i32,
     pub eof_seen: bool,
     pub source: Source,
-    pub grp_boundary: usize,
-    pub if_depth: usize,
 }
 
 impl FileLevel {
@@ -112,8 +110,6 @@ impl InputLevel {
             saved_line: 0,
             eof_seen: false,
             source: Source::None,
-            grp_boundary: 0,
-            if_depth: 0,
         }))
     }
 
@@ -392,6 +388,8 @@ impl Engine {
             return Err(self.overflow("text input levels", crate::engine::MAX_IN_OPEN));
         }
         self.in_open += 1;
+        self.grp_stack[self.in_open] = self.cur_boundary;
+        self.if_stack[self.in_open] = self.cond_stack.len();
         let level = FileLevel {
             buf: Vec::new(),
             loc: 0,
@@ -403,8 +401,6 @@ impl Engine {
             saved_line: self.line,
             eof_seen: false,
             source,
-            grp_boundary: self.cur_boundary,
-            if_depth: self.cond_stack.len(),
         };
         self.push_input(InputLevel::File(Box::new(level)))
     }
@@ -759,7 +755,8 @@ impl Engine {
                 self.force_eof = true;
             }
             let InputLevel::File(f) = &self.cur else { unreachable!() };
-            let unbalanced = f.grp_boundary != self.cur_boundary || f.if_depth != self.cond_stack.len();
+            let unbalanced =
+                self.grp_stack[self.in_open] != self.cur_boundary || self.if_stack[self.in_open] != self.cond_stack.len();
             let traced = f.name.code() >= 19;
             if self.int_par(codes::TRACING_NESTING_CODE) > 0 && unbalanced {
                 self.file_warning();
@@ -895,7 +892,6 @@ impl Engine {
         self.show_token_list(&toks, None, crate::print::ERROR_LINE - 10);
     }
 
-    pub fn file_warning(&mut self) {}
 
     pub fn insert_v_template(&mut self) -> R<()> {
         Err(self.confusion("alignments are not implemented yet"))

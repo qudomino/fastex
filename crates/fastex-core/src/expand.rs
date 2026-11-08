@@ -502,9 +502,7 @@ impl Engine {
     }
 
     pub fn pop_cond(&mut self) {
-        if let InputLevel::File(f) = &self.cur
-            && f.if_depth == self.cond_stack.len()
-        {
+        if self.if_stack[self.in_open] == self.cond_stack.len() {
             self.if_warning();
         }
         if let Some(e) = self.cond_stack.pop() {
@@ -514,7 +512,6 @@ impl Engine {
         }
     }
 
-    pub fn if_warning(&mut self) {}
 
     fn change_if_limit(&mut self, l: u32, p: usize) -> R<()> {
         if p == self.cond_stack.len() {

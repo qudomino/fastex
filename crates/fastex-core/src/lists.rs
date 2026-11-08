@@ -520,7 +520,7 @@ impl Engine {
             self.print_raw(" (");
             let b = self.cur_boundary;
             let saved = |e: &Engine, k: usize| -> i32 {
-                match e.save.get(b - k) {
+                match e.save.get(b - 1 - k) {
                     crate::group::SaveEntry::Int(v) => *v,
                     _ => 0,
                 }
@@ -650,7 +650,7 @@ impl Engine {
             }
             self.print_char(b')' as u32);
             self.cur_level -= 1;
-            match self.save.get(b) {
+            match self.save.get(b - 1) {
                 crate::group::SaveEntry::Boundary { group, boundary, .. } => {
                     self.cur_group = *group as u32;
                     self.cur_boundary = *boundary;

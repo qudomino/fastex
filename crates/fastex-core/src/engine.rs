@@ -91,6 +91,8 @@ pub struct Engine {
     pub cur_level: Level,
     pub cur_group: u32,
     pub cur_boundary: usize,
+    pub grp_stack: [usize; MAX_IN_OPEN + 1],
+    pub if_stack: [usize; MAX_IN_OPEN + 1],
 
     pub cond_stack: Vec<CondEntry>,
     pub cur_if: u8,
@@ -197,6 +199,8 @@ impl Engine {
             cur_level: LEVEL_ONE,
             cur_group: crate::codes::BOTTOM_LEVEL,
             cur_boundary: 0,
+            grp_stack: [0; MAX_IN_OPEN + 1],
+            if_stack: [0; MAX_IN_OPEN + 1],
             cond_stack: Vec::new(),
             cur_if: 0,
             if_limit: 0,
