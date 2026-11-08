@@ -520,6 +520,10 @@ impl Engine {
             Cmd::CALL | Cmd::LONG_CALL | Cmd::OUTER_CALL | Cmd::LONG_OUTER_CALL => self.print_raw("macro"),
             Cmd::END_TEMPLATE => self.print_esc("outer endtemplate"),
             Cmd::IGNORE_SPACES if chr == 1 => self.print_esc("pdfprimitive"),
+            Cmd::IF_TEST if chr >= codes::UNLESS_CODE => {
+                self.print_esc("unless");
+                self.print_cmd_chr(cmd, chr % codes::UNLESS_CODE);
+            }
             Cmd::RELAX => self.print_esc("relax"),
             _ => match self.prim_names.get(&(cmd, chr)) {
                 Some(&name) => self.print_esc(name),
