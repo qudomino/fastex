@@ -1,0 +1,14 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\pdfoutput=1 \tracingonline1 \showboxdepth=10 \showboxbreadth=100
+\setbox0\hbox{\pdfdest name{a} xyz\pdfdest name{a} fit\pdfdest num 2 fitbv\pdfthread num 1 \pdfstartthread width 3pt attr{/I 1} name{t}}
+\showbox0
+\pdfsuppresswarningdupdest=1
+\setbox2\hbox{\pdfdest name{a} xyz}
+\pdfsuppresswarningdupdest=0
+\shipout\hbox{\copy0}
+\shipout\hbox{\pdfdest name{a} fith}
+\setbox0\hbox{\pdfsnaprefpoint\pdfsnapycomp 2000 \pdfinterwordspaceon\pdfinterwordspaceoff\pdffakespace\pdfrunninglinkoff\pdfrunninglinkon\pdfendthread}
+\showbox0
+\pdfobj useobjnum 999 {x}\message{\the\pdfretval}
+\pdfstartlink user{x}
+\end

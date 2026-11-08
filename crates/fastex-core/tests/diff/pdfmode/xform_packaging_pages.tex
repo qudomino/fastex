@@ -1,0 +1,15 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\pdfoutput=1 \tracingonline1 \showboxdepth=10 \showboxbreadth=100
+\vsize=100pt \hsize=100pt \maxdepth=2pt \parfillskip=0pt plus 1fil \tolerance=10000
+\output={\showbox255 \shipout\box255}
+\setbox0\hbox{\vrule width 30pt height 20pt depth 10pt}\pdfxform 0
+\setbox0\vbox{\hrule width 10pt height 5pt depth 3pt}\pdfxform 0
+\setbox3\hbox{a\pdfrefxform1 b\pdfrefxform2}\showbox3
+\setbox3\vbox{\kern1pt\pdfrefxform1\pdfrefxform2\kern2pt}\showbox3
+\setbox3\vtop{\pdfrefxform2\pdfrefxform1}\showbox3
+\pdfrefxform1 \pdfrefxform1 \pdfrefxform2 \pdfrefxform1 \pdfrefxform1 \pdfrefxform1
+\setbox3\vbox{\pdfrefxform 1\pdfrefxform 1\pdfrefxform 1\pdfrefxform 1}
+\setbox4\vsplit3 to 50pt \showbox4 \showbox3
+\noindent\pdfrefxform1\pdfrefxform1\pdfrefxform1\pdfrefxform1\pdfrefxform1 \par
+\showlists
+\end

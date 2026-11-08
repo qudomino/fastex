@@ -1,0 +1,28 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\pdfoutput=1 \showboxdepth=10 \showboxbreadth=100 \tracingonline1
+\font\x=cmr10 \x
+\setbox0\hbox{A\pdfliteral{1 0 0 rg}B\pdfliteral direct{0 g}\pdfliteral page{q}\pdfliteral shipout{\the\count0}%
+  \pdfsavepos\pdfcolorstack0 push{1 0 0 rg}\pdfcolorstack0 pop\pdfcolorstack0 set{0 g}\pdfcolorstack0 current
+  \pdfsave\pdfsetmatrix{1 0 0 1}\pdfrestore Q}
+\immediate\pdfobj{<< /A 1 >>}\showthe\pdflastobj
+\pdfobj stream attr{/X 1} {abc}\showthe\pdflastobj
+\pdfobj reserveobjnum \showthe\pdflastobj
+\pdfobj useobjnum \pdflastobj file {literals_and_showbox.tex}\showthe\pdflastobj
+\setbox2\hbox{\pdfrefobj2 \pdfrefobj\pdflastobj \pdfannot width 10pt {/Subtype /Text}%
+  \pdfstartlink attr{/Border[0 0 0]} user{/S /URI /URI (http://x)}a\pdfendlink
+  \pdfstartlink height 2pt goto name{n}b\pdfendlink
+  \pdfstartlink goto num 3 c\pdfendlink
+  \pdfstartlink goto page 1 {/Fit}d\pdfendlink
+  \pdfdest name{x} xyz zoom 2\pdfdest num 3 fitr width 1pt\pdfdest name{y} fitbh\pdfdest num 4 fit}
+\showbox2
+\showbox0
+\shipout\hbox{\box0\box2}
+\message{[\the\pdflastxpos,\the\pdflastypos,\the\pdflastannot,\the\pdflastlink]}
+\showthe\pdflastobj
+\setbox2\hbox{\pdfrefobj2}\showbox2
+\setbox4\hbox{x}\pdfxform attr{/A 1} resources{/B 2} 4 \showthe\pdflastxform
+\message{\pdfxformname\pdflastxform}
+\setbox4\hbox{\pdfrefxform\pdflastxform}\showbox4
+\shipout\box4
+\message{\pdfcolorstackinit page direct{0 g}, \pdfcolorstackinit{}, \pdfpageref 1, \pdfpageref 7, \pdffontname\x, \pdffontobjnum\x}
+\end

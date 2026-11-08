@@ -1,0 +1,21 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\pdfoutput=1 \tracingonline1 \showboxdepth=10 \showboxbreadth=100
+\def\last{\message{[\the\pdflastximage: \the\pdflastximagepages, \the\pdflastximagecolordepth]}}
+\def\dims#1{\setbox0\hbox{\pdfrefximage#1}\message{(\the\wd0,\the\ht0,\the\dp0)}}
+\pdfximage{example-image.png}\last \dims\pdflastximage
+\pdfximage width 3cm {example-image.jpg}\last \dims\pdflastximage
+\pdfximage height 2cm depth 1cm {example-image-10x16.png}\last \dims\pdflastximage
+\pdfximage depth 5pt {example-image-a.pdf}\last \dims\pdflastximage
+\message{\pdfximagebbox\pdflastximage1 \pdfximagebbox\pdflastximage2 \pdfximagebbox\pdflastximage3 \pdfximagebbox\pdflastximage4}
+\pdfximage mediabox {example-image-golden.pdf}\last \dims\pdflastximage
+\pdfximage page 1 trimbox {example-image-16x9.pdf}\last \dims\pdflastximage
+\pdfimageresolution=300
+\pdfximage{example-grid-100x100pt.png}\last \dims\pdflastximage
+\pdfximage width 1in height 1in depth 1in {example-grid-100x100bp.jpg}\last \dims\pdflastximage
+\setbox2\hbox{\pdfrefximage 1\pdfrefximage 4}\showbox2
+\setbox2\vbox{\pdfrefximage 2\pdfrefximage 3}\showbox2
+\shipout\box2
+\immediate\pdfximage width 1pt {example-image-1x1.png}
+\shipout\hbox{\pdfrefximage\pdflastximage\pdfrefximage 4}
+\showthe\pdflastobj
+\end

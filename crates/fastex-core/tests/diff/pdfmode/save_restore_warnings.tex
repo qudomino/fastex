@@ -1,0 +1,11 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\pdfoutput=1 \tracingonline1
+\shipout\hbox{\pdfsave\kern2pt\pdfrestore}
+\shipout\hbox{\pdfrestore}
+\shipout\vbox{\pdfsave\pdfsetmatrix{0 1 -1 0}\hbox{\pdfsave\pdfrestore}\kern1pt\pdfrestore}
+\special{color push rgb 1 0 0}
+\shipout\hbox{\special{PDF:0 g}\special{pdf:direct:1 g}\special{pdf: page: 0 G}\special{src:12x.tex}\special{}%
+  \special{color push rgb 1 0 0 and some more text that is long enough to be cut off in the warning}}
+\shipout\hbox{\pdfsave\pdfsave\pdfrestore}
+\message{not reached}
+\end

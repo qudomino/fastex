@@ -304,8 +304,32 @@ fn strip_memory_statistics(log: &[u8]) -> Vec<u8> {
     v
 }
 
+/// fastex writes no PDF file, so it reports neither the PDF it wrote nor its
+/// statistics; pdfTeX's report of them is left out of the comparison.
+fn strip_pdf_report(text: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut lines = text.split_inclusive(|&b| b == b'\n').peekable();
+    while let Some(line) = lines.next() {
+        let s = String::from_utf8_lossy(line);
+        if s.starts_with("Output written on ") && s.contains(".pdf (") && s.trim_end().ends_with("bytes).") {
+            if lines.peek().is_some_and(|l| l.starts_with(b"PDF statistics:")) {
+                lines.next();
+                while lines.peek().is_some_and(|l| l.starts_with(b" ")) {
+                    lines.next();
+                }
+                if lines.peek().is_some_and(|l| *l == b"\n") {
+                    lines.next();
+                }
+            }
+            continue;
+        }
+        out.extend_from_slice(line);
+    }
+    out
+}
+
 fn normalise_log(log: &[u8]) -> Vec<u8> {
-    strip_memory_statistics(&strip_log_header(log))
+    strip_pdf_report(&strip_memory_statistics(&strip_log_header(log)))
 }
 
 fn unified_diff(work: &Path, what: &str, expected: &[u8], actual: &[u8]) -> String {
@@ -355,7 +379,7 @@ fn compare(case_work: &Path, expected: &RunOutput, actual: &RunOutput) -> Option
     if expected.exit != actual.exit {
         report += &format!("exit status: pdftex {} fastex {}\n", expected.exit, actual.exit);
     }
-    let (et, at) = (strip_term_header(&expected.term), strip_term_header(&actual.term));
+    let (et, at) = (strip_pdf_report(&strip_term_header(&expected.term)), strip_term_header(&actual.term));
     if et != at {
         report += &unified_diff(case_work, "terminal", &et, &at);
     }
@@ -363,7 +387,8 @@ fn compare(case_work: &Path, expected: &RunOutput, actual: &RunOutput) -> Option
     if el != al {
         report += &unified_diff(case_work, "log", &el, &al);
     }
-    let names: std::collections::BTreeSet<&String> = expected.written.keys().chain(actual.written.keys()).collect();
+    let names: std::collections::BTreeSet<&String> =
+        expected.written.keys().chain(actual.written.keys()).filter(|n| !n.ends_with(".pdf")).collect();
     for n in names {
         match (expected.written.get(n), actual.written.get(n)) {
             (Some(e), Some(a)) if e == a => {}

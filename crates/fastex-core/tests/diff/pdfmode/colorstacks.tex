@@ -1,0 +1,16 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\pdfoutput=1 \tracingonline1 \showboxdepth=10 \showboxbreadth=100
+\chardef\cs=\pdfcolorstackinit page direct{0 g 0 G}
+\chardef\other=\pdfcolorstackinit {1 0 0 rg}
+\message{\the\cs, \the\other}
+\setbox0\hbox{\pdfcolorstack\cs push{1 0 0 rg}\pdfcolorstack\other pop\pdfcolorstack 7 push{x}%
+  \pdfcolorstack -1 current\pdfcolorstack\cs bogus\pdfcolorstack\cs pop}
+\showbox0
+\shipout\box0
+\shipout\hbox{\pdfcolorstack\cs pop\pdfcolorstack\cs pop}
+\shipout\hbox{\pdfcolorstack\cs push{0 0 1 rg}}
+\shipout\hbox{\pdfcolorstack\cs set{1 g}}
+\setbox0\hbox{\pdfcolorstack\cs pop\pdfcolorstack\cs push{.5 g}}\pdfxform0
+\shipout\hbox{\pdfrefxform\pdflastxform\pdfrefxform\pdflastxform}
+\shipout\hbox{\pdfcolorstack0 current}
+\end

@@ -1,0 +1,22 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\pdfoutput=1 \tracingonline1 \pdfminorversion=5 \pdfobjcompresslevel=2
+\font\x=cmr10 \font\y=cmr10 at 12pt \font\z=cmbx10
+\def\n{\message{[obj \the\pdflastobj, form \the\pdflastxform, annot \the\pdflastannot, link \the\pdflastlink]}}
+\pdfobj{1}\n \immediate\pdfobj{2}\n
+\pdfannot reserveobjnum \n
+\setbox0\hbox{\pdfannot useobjnum\pdflastannot{/A}\pdfrefobj1}\n
+\count1=0
+\loop \advance\count1 1
+  \shipout\hbox{\x a\y b\ifodd\count1 \z c\fi\pdfstartlink user{/S}x\pdfendlink\pdfdest num\count1 xyz}%
+  \message{\pdfpageref\count1}%
+  \ifnum\count1<14 \repeat
+\pdfobj{3}\n
+\setbox2\hbox{\x d}\pdfxform 2 \n
+\immediate\pdfxform resources{/R 1} 0 \n
+\pdfoutline goto num 3 count 1 {Top}\pdfoutline goto name{a} {Sub}\pdfoutline user{/S} {Next}
+\pdfobj{4}\n
+\pdfcatalog{/X 1} openaction user{/S /Named}\pdfobj{5}\n
+\message{\pdffontname\x, \pdffontobjnum\y, \pdffontname\z}
+\shipout\hbox{\pdfrefxform 2 \pdfrefxform\pdflastxform \pdfdest num 99 fit}
+\pdfobj{6}\n
+\end

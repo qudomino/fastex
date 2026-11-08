@@ -1,0 +1,16 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\pdfoutput=1 \tracingonline1
+\def\pos{\message{(\the\pdflastxpos,\the\pdflastypos)}}
+\shipout\hbox{\kern3pt\pdfsavepos\raise2pt\hbox{\kern1sp\pdfsavepos}}\pos
+\shipout\vbox{\kern7pt\pdfsavepos\moveright5pt\vbox{\kern2pt\pdfsavepos}\hrule height 4pt depth 1pt}\pos
+\hoffset=10pt \voffset=-3pt
+\shipout\vbox to 20pt{\vfil\hbox{\pdfsavepos}}\pos
+\pdfhorigin=0pt \pdfvorigin=0pt \pdfpagewidth=200pt \pdfpageheight=300pt
+\shipout\hbox{\pdfsavepos\vrule height 10pt\pdfsavepos}\pos
+\shipout\vbox{\hbox to 50pt{\hfil\pdfsavepos}\vskip 3pt plus 1fil\hbox{\pdfsavepos}}\pos
+\setbox0\hbox{\kern2pt\lower3pt\hbox{\pdfsavepos}}\pdfxform 0
+\shipout\hbox{\pdfrefxform\pdflastxform}\pos
+\setbox0\vbox{\hbox to 20pt{\leaders\hbox to 5pt{\hss\pdfsavepos}\hfil}}
+\shipout\box0 \pos
+\pdfoutput=0
+\end
