@@ -568,7 +568,10 @@ impl Engine {
             }
             Meaning::Simple(cmd, chr) => {
                 self.print_cmd_chr(*cmd, *chr);
-                if *cmd == Cmd::TOP_BOT_MARK && *chr < codes::MARKS_CODE {
+                if *cmd >= Cmd::CALL {
+                    self.print_char(b':' as u32);
+                    self.print_ln();
+                } else if *cmd == Cmd::TOP_BOT_MARK && *chr < codes::MARKS_CODE {
                     self.print_char(b':' as u32);
                     self.print_ln();
                     let mark = self.cur_mark[*chr as usize].clone();
