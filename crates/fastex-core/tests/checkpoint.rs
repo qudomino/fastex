@@ -520,3 +520,49 @@ fn an_edit_of_a_paginated_plain_document_replays_like_a_fresh_run() {
     check_edit(PLAIN_DOC, 5, 12, "\\para", "\\para\\para\\para");
 }
 
+const FORMAT_SOURCE: &str =
+    "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 \\def\\greet#1{\\message{[hello #1]}}\\dump\n";
+
+fn format_job(name: &str, body: &str) -> Doc {
+    plain_doc(name, body)
+}
+
+fn engine_from(format: &fastex_core::format::Format, doc: &Doc) -> Engine {
+    let mut e = Engine::from_format(format, doc_fs(doc));
+    e.interaction = doc.interaction;
+    e.date = DateTime::from_unix(1_700_000_000);
+    e.start_date = e.date;
+    e.fix_date_and_time();
+    e.set_random_seed(FIXED_SEED);
+    e
+}
+
+fn doc_fs(doc: &Doc) -> FileSystem {
+    let mut fs = FileSystem::new(work_dir());
+    fs.overlay.insert(format!("{}.tex", doc.name), Rc::from(&doc.main[..]));
+    fs
+}
+
+#[test]
+fn a_job_restarted_from_a_format_checkpoint_matches_a_fresh_engine_from_the_format() {
+    let mut maker = engine(&plain_doc("fmtsrc", FORMAT_SOURCE));
+    let format = maker.dump_format("fmtsrc").expect("the format source reaches \\dump");
+    let jobs = [
+        format_job("first", "\\greet{one}\\def\\extra{x}\\count7=3 \\begingroup\\greet{two}\\end\n"),
+        format_job("second", "\\ifdefined\\extra\\message{leaked}\\fi\\greet{\\the\\count7}\\end\n"),
+    ];
+    let mut reused = engine_from(&format, &jobs[0]);
+    let start = reused.checkpoint();
+    for (i, job) in jobs.iter().enumerate() {
+        let mut fresh = engine_from(&format, job);
+        let r = run_with_pauses(&mut fresh, Some(&job.first_line), &[], |_| {});
+        let expected = outcome(&fresh, r);
+        if i > 0 {
+            reused.restart_with(&start, doc_fs(job)).unwrap();
+        }
+        let r = run_with_pauses(&mut reused, Some(&job.first_line), &[], |_| {});
+        let got = outcome(&reused, r);
+        assert!(got == expected, "job {} differs\n{}", job.name, first_difference(&expected, &got));
+    }
+    reused.restart_with(&start, doc_fs(&jobs[0])).unwrap();
+}

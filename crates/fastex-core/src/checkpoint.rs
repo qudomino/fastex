@@ -8,7 +8,7 @@ use crate::expand::CondEntry;
 use crate::files::DateTime;
 use crate::group::SaveStack;
 use crate::hash::H128;
-use crate::input::{AnchorError, FileName, InputLevel, Source};
+use crate::input::{AnchorError, FileName, FileSystem, InputLevel, Source};
 use crate::math::MathState;
 use crate::nest::NestSnapshot;
 use crate::node::{BoxNode, Node, list_hash};
@@ -49,6 +49,7 @@ impl Lineage {
 pub enum RestoreError {
     Abandoned,
     Anchor(AnchorError),
+    FilesOpen,
 }
 
 impl std::fmt::Display for RestoreError {
@@ -61,6 +62,11 @@ impl std::fmt::Display for RestoreError {
                 )
             }
             RestoreError::Anchor(e) => e.fmt(f),
+            RestoreError::FilesOpen => write!(
+                f,
+                "this checkpoint has input files open or files written, so it cannot move to another file system; \
+                 take it before the job starts"
+            ),
         }
     }
 }
@@ -660,6 +666,18 @@ impl Engine {
         self.start_time = cp.start_time;
         self.math = cp.math.clone();
         self.paused = false;
+        Ok(())
+    }
+
+    pub fn restart_with(&mut self, start: &EngineCheckpoint, fs: FileSystem) -> Result<(), RestoreError> {
+        let reads_text =
+            start.input_levels().any(|l| matches!(l, InputLevel::File(f) if !matches!(f.source, Source::None)));
+        let opened = start.files.read_files.iter().any(Option::is_some) || start.files.written_overlays > 0;
+        if reads_text || opened {
+            return Err(RestoreError::FilesOpen);
+        }
+        self.restore(start)?;
+        self.fs = fs;
         Ok(())
     }
 
