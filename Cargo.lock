@@ -345,6 +345,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fastex-kpse"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "memchr",
+ "tempfile",
+ "xxhash-rust",
+]
+
+[[package]]
 name = "fastex-lsp"
 version = "0.1.0"
 dependencies = [
