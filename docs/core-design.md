@@ -68,3 +68,40 @@ A checkpoint is taken at each paragraph end in vertical mode, with a minimum int
 6. Alignments.
 7. pdfTeX extensions and the PDF backend.
 8. The trip and etrip tests.
+
+## Native accelerators
+
+Not implemented. This records the design and the rules for when a macro may run as native code instead of being expanded by TeX.
+
+### Rules
+
+- **Prefer general mechanisms.** Special handling for particular macros or packages is a last resort, because any special case can silently diverge from real TeX. Exact primitives, memoisation and interpreter speed come first.
+- **No forced drivers.** Never force package or driver choices to make something work; implement the primitives the package's normal code path uses.
+- **The most primitive operations first.** For pgf, that means the pgfmath arithmetic and trigonometric operations, not its parser, `\pgfkeys`, paths or nodes.
+- **A profile must show the macro matters.**
+- **The accelerator must reproduce the real macros exactly.** That means identical results and side effects: the macros it defines, the registers it changes, and its rounding. This is verified by differential tests against the real macros.
+- **It must be guarded.** It runs only while its guard holds, and otherwise the real macros run.
+
+A macro does not have to be a leaf computation, provided the guard and the exactness check hold.
+
+### What the guard covers
+
+An accelerator for a macro `M` is valid only while expanding the real `M` would do exactly what the native code does. That depends on:
+
+1. **`M`'s own definition:** its parameter text and body.
+2. **The meaning of every control sequence `M` can reach, transitively.** This includes the macros it calls, the registers it names (for example a `\dimendef`'d `\pgfmath@x`), and the primitives it uses (`\advance`, `\relax` and the like can be rebound with `\let`).
+3. **The state its expansion reads or that changes what it does observably:**
+   - `\globaldefs`;
+   - the tracing parameters, since the real macros would write log lines;
+   - catcodes, if it tokenises anything;
+   - registers it reads before writing them.
+
+### How the guard is checked
+
+**Expected meanings.** Each accelerator carries its dependency set: the control sequences in the closure, each with its expected meaning (definition tokens, or which primitive or register it is), plus the parameters in item 3.
+
+**The fast check.** The meaning cells in a dependency set are marked. Any write to a marked cell through the journalled write path clears the accelerator's verified flag; such writes are a `\def`, a `\let`, or the package being reloaded. At expansion time the check is the flag plus a few integer comparisons of parameters.
+
+**Re-verification.** When the flag is clear, the watched meanings are compared with the expected ones exactly, token by token rather than by hash, so a hash collision cannot validate a wrong definition. A match sets the flag again; a mismatch keeps the real macros running.
+
+Nothing is hashed on each expansion.
