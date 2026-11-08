@@ -1,5 +1,6 @@
 mod compare;
 mod engine;
+mod lsp_preview;
 mod server;
 
 use std::path::{Path, PathBuf};
@@ -34,6 +35,20 @@ enum Command {
         /// Where TeX writes its output; defaults to a private temporary directory.
         #[arg(long)]
         out_dir: Option<PathBuf>,
+    },
+    /// Run a language server on stdio that previews the editor's unsaved buffers.
+    Lsp {
+        /// The root document; inferred from the open buffers when omitted.
+        #[arg(long)]
+        main: Option<PathBuf>,
+        #[arg(long, value_enum)]
+        format: Option<Format>,
+        /// Port for the preview; 0 picks a free one.
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+        /// How long the buffers must stay unchanged before a rebuild starts.
+        #[arg(long, default_value_t = 80)]
+        debounce_ms: u64,
     },
     /// Render one page of a .tex or .dvi file to PNG or SVG.
     Render {
@@ -167,6 +182,17 @@ fn main() -> Result<()> {
             let out_dir = out_dir.unwrap_or_else(|| default_out_dir(&source));
             server::run(&source, format, port, out_dir)
         }
+        Command::Lsp {
+            main,
+            format,
+            port,
+            debounce_ms,
+        } => lsp_preview::run(
+            main,
+            format,
+            port,
+            std::time::Duration::from_millis(debounce_ms),
+        ),
         Command::Render {
             source,
             page,
