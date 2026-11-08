@@ -145,69 +145,142 @@ impl Converter {
         parsed
     }
 
-    pub fn convert(&mut self, data: &[u8], store: &mut FontStore) -> Result<Conversion, DviError> {
-        let dvi = Dvi::parse(data)?;
-        let warnings = Vec::new();
-        let standard = dvi.num == 25_400_000 && dvi.den == 473_628_672 && dvi.mag == 1000;
-        let unit = (!standard).then(|| {
-            dvi.num as f64 / dvi.den as f64 * dvi.mag as f64 / 1000.0 * 473_628_672.0 / 25_400_000.0
-        });
-        let mut run = Run {
-            store,
+    /// Starts converting a DVI stream page by page; `num`, `den` and `mag` are the
+    /// preamble's.
+    pub fn stream(&self, num: u32, den: u32, mag: u32) -> PageStream {
+        let standard = num == 25_400_000 && den == 473_628_672 && mag == 1000;
+        let unit = (!standard)
+            .then(|| num as f64 / den as f64 * mag as f64 / 1000.0 * 473_628_672.0 / 25_400_000.0);
+        PageStream {
             stats: Stats::default(),
-            warnings,
+            warnings: Vec::new(),
             color_stack: Vec::new(),
             page_size: self.default_page_size,
             unit,
             resolved: HashMap::new(),
+            fonts: HashMap::new(),
+        }
+    }
+
+    /// Converts one page: `content` is everything between its `bop` parameters
+    /// and its `eop`.
+    pub fn convert_page(
+        &mut self,
+        stream: &mut PageStream,
+        store: &mut FontStore,
+        content: &[u8],
+    ) -> Result<Page, DviError> {
+        let mut run = Run {
+            store,
+            stats: std::mem::take(&mut stream.stats),
+            warnings: std::mem::take(&mut stream.warnings),
+            color_stack: std::mem::take(&mut stream.color_stack),
+            page_size: stream.page_size,
+            unit: stream.unit,
+            resolved: std::mem::take(&mut stream.resolved),
         };
-        let mut fonts: HashMap<u32, Rc<Font>> = HashMap::new();
+        let page = run.page(self, &mut stream.fonts, content, 0);
+        stream.stats = run.stats;
+        stream.warnings = run.warnings;
+        stream.color_stack = run.color_stack;
+        stream.page_size = run.page_size;
+        stream.resolved = run.resolved;
+        page
+    }
+
+    pub fn convert(&mut self, data: &[u8], store: &mut FontStore) -> Result<Conversion, DviError> {
+        let dvi = Dvi::parse(data)?;
+        let mut stream = self.stream(dvi.num, dvi.den, dvi.mag);
         let mut document = Document::default();
         for range in &dvi.pages {
-            let mut reader = Reader::new(&dvi.data[..range.end]);
-            reader.pos = range.start;
-            let mut page = Page::new(run.page_size.0, run.page_size.1);
-            let mut regs = Registers::default();
-            let mut stack: Vec<Registers> = Vec::new();
-            let mut current: Option<Rc<Font>> = None;
-            while !reader.at_end() {
-                let at = reader.pos;
-                let op = reader.next_op()?;
-                match op {
-                    Op::FontDef(def) => {
-                        let font = run.resolve(self, &def.name, def.scale, 0);
-                        fonts.insert(def.number, font);
-                    }
-                    Op::Font(n) => {
-                        current = fonts.get(&n).cloned();
-                        if current.is_none() {
-                            run.warnings.push(format!(
-                                "font {n} selected at byte {at} before being defined"
-                            ));
-                        }
-                    }
-                    Op::Push => stack.push(regs),
-                    Op::Pop => regs = stack.pop().ok_or(DviError::StackUnderflow(at))?,
-                    Op::Special(bytes) => run.special(self, &mut page, bytes, &regs),
-                    op => {
-                        run.motion_or_draw(self, &mut page, op, &mut regs, current.as_deref(), 0)?
-                    }
-                }
-            }
-            run.stats.pages += 1;
-            document.pages.push(page);
+            let mut run = Run {
+                store,
+                stats: std::mem::take(&mut stream.stats),
+                warnings: std::mem::take(&mut stream.warnings),
+                color_stack: std::mem::take(&mut stream.color_stack),
+                page_size: stream.page_size,
+                unit: stream.unit,
+                resolved: std::mem::take(&mut stream.resolved),
+            };
+            let page = run.page(self, &mut stream.fonts, &dvi.data[..range.end], range.start);
+            stream.stats = run.stats;
+            stream.warnings = run.warnings;
+            stream.color_stack = run.color_stack;
+            stream.page_size = run.page_size;
+            stream.resolved = run.resolved;
+            document.pages.push(page?);
         }
-        let mut warnings = run.warnings;
-        warnings.append(&mut run.store.warnings);
+        let mut warnings = stream.warnings;
+        warnings.append(&mut store.warnings);
         Ok(Conversion {
             document,
-            stats: run.stats,
+            stats: stream.stats,
             warnings,
         })
     }
 }
 
+/// The state that carries from one page of a DVI stream to the next: defined
+/// fonts, the colour stack and the paper size.
+pub struct PageStream {
+    stats: Stats,
+    warnings: Vec<String>,
+    color_stack: Vec<Color>,
+    page_size: (Sp, Sp),
+    unit: Option<f64>,
+    resolved: HashMap<(String, i32), Rc<Font>>,
+    fonts: HashMap<u32, Rc<Font>>,
+}
+
+impl PageStream {
+    pub fn stats(&self) -> &Stats {
+        &self.stats
+    }
+
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+}
+
 impl Run<'_> {
+    fn page(
+        &mut self,
+        converter: &mut Converter,
+        fonts: &mut HashMap<u32, Rc<Font>>,
+        data: &[u8],
+        start: usize,
+    ) -> Result<Page, DviError> {
+        let mut reader = Reader::new(data);
+        reader.pos = start;
+        let mut page = Page::new(self.page_size.0, self.page_size.1);
+        let mut regs = Registers::default();
+        let mut stack: Vec<Registers> = Vec::new();
+        let mut current: Option<Rc<Font>> = None;
+        while !reader.at_end() {
+            let at = reader.pos;
+            let op = reader.next_op()?;
+            match op {
+                Op::FontDef(def) => {
+                    let font = self.resolve(converter, &def.name, def.scale, 0);
+                    fonts.insert(def.number, font);
+                }
+                Op::Font(n) => {
+                    current = fonts.get(&n).cloned();
+                    if current.is_none() {
+                        self.warnings
+                            .push(format!("font {n} selected at byte {at} before being defined"));
+                    }
+                }
+                Op::Push => stack.push(regs),
+                Op::Pop => regs = stack.pop().ok_or(DviError::StackUnderflow(at))?,
+                Op::Special(bytes) => self.special(converter, &mut page, bytes, &regs),
+                op => self.motion_or_draw(converter, &mut page, op, &mut regs, current.as_deref(), 0)?,
+            }
+        }
+        self.stats.pages += 1;
+        Ok(page)
+    }
+
     fn to_sp(&self, dvi_units: i32) -> Sp {
         match self.unit {
             None => dvi_units,
