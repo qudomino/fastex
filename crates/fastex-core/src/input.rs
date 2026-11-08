@@ -165,6 +165,7 @@ impl TextEdit {
 #[derive(Debug, PartialEq, Eq)]
 pub enum AnchorError {
     EditBeforePosition { file: String, edit_start: usize, position: usize },
+    UntrackedChange { file: String },
 }
 
 impl std::fmt::Display for AnchorError {
@@ -174,6 +175,11 @@ impl std::fmt::Display for AnchorError {
                 f,
                 "{file} was edited at byte {edit_start}, before the checkpoint's read position {position}; \
                  restore from an earlier checkpoint"
+            ),
+            AnchorError::UntrackedChange { file } => write!(
+                f,
+                "{file} was replaced in the overlay without FileSystem::apply_edit, so the checkpoint's read position \
+                 cannot be mapped into the new text"
             ),
         }
     }
@@ -296,11 +302,27 @@ impl FileSystem {
         self.written_overlays[mark..].iter().map(|(name, _)| name.as_str())
     }
 
+    pub fn overlay_before_written_since(&self, name: &str, mark: usize) -> Option<Rc<[u8]>> {
+        match self.written_overlays[mark..].iter().find(|(n, _)| n == name) {
+            Some((_, previous)) => previous.clone(),
+            None => self.overlay.get(name).cloned(),
+        }
+    }
+
+    fn known_as(&self, name: &str) -> bool {
+        self.overlay.contains_key(name) || self.contents.borrow().contains_key(name)
+    }
+
     pub fn apply_edit(&mut self, file: &str, range: Range<usize>, new_text: &[u8]) -> Result<(), EditError> {
-        let from = match self.overlay.get(file) {
-            Some(d) => d.clone(),
-            None => self.read(file).ok_or_else(|| EditError::NoSuchFile(file.to_string()))?,
+        let alias = match file.strip_prefix("./") {
+            Some(bare) => bare.to_string(),
+            None => format!("./{file}"),
         };
+        let from = [file, alias.as_str()]
+            .iter()
+            .find_map(|name| self.overlay.get(*name).cloned().or_else(|| self.contents.borrow().get(*name).cloned()))
+            .or_else(|| self.read(file))
+            .ok_or_else(|| EditError::NoSuchFile(file.to_string()))?;
         if range.start > range.end || range.end > from.len() {
             return Err(EditError::RangeOutOfBounds { file: file.to_string(), range, len: from.len() });
         }
@@ -309,6 +331,9 @@ impl FileSystem {
         text.extend_from_slice(new_text);
         text.extend_from_slice(&from[range.end..]);
         let to: Rc<[u8]> = text.into();
+        if self.known_as(&alias) {
+            self.overlay.insert(alias, to.clone());
+        }
         self.overlay.insert(file.to_string(), to.clone());
         self.found.borrow_mut().clear();
         self.edits.push(TextEdit { file: file.to_string(), from, to, range, new_len: new_text.len() });

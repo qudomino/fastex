@@ -523,6 +523,12 @@ impl Engine {
                 && let Source::Text { data, pos } = &mut f.source
             {
                 (*data, *pos) = self.fs.current_version(data, *pos)?;
+                if let FileName::File(name) = &f.name
+                    && let Some(latest) = self.fs.overlay_before_written_since(name, cp.files.written_overlays)
+                    && !Rc::ptr_eq(&latest, data)
+                {
+                    return Err(RestoreError::Anchor(AnchorError::UntrackedChange { file: name.to_string() }));
+                }
             }
         }
         let mut read_files = cp.files.read_files.clone();

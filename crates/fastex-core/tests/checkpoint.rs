@@ -481,6 +481,19 @@ fn an_edit_before_the_checkpoint_refuses_to_restore() {
     assert!(err.to_string().contains("edited.tex was edited at byte"), "{err}");
 }
 
+#[test]
+fn a_text_replaced_without_apply_edit_refuses_to_restore() {
+    let name = "edited";
+    let mut e = engine(&plain_doc(name, EDIT_DOC));
+    start_paused(&mut e, name);
+    assert!(run_until(&mut e, |e| main_file_line(e) == Some(8)));
+    let cp = e.checkpoint();
+    run_with_pauses(&mut e, None, &[], |_| {}).unwrap();
+    e.fs.overlay.insert(format!("{name}.tex"), Rc::from(EDIT_DOC.replace("ten", "TEN").as_bytes()));
+    let err = e.restore(&cp).unwrap_err();
+    assert!(err.to_string().contains("without FileSystem::apply_edit"), "{err}");
+}
+
 const PLAIN_DOC: &str = r"\input plain
 \hsize=3in \vsize=2in
 \def\words{The quick brown fox jumps over the lazy dog, again and again, until the line is full. }
