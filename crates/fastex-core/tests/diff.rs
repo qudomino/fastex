@@ -31,6 +31,11 @@ struct RunOutput {
     written: BTreeMap<String, Vec<u8>>,
 }
 
+fn reference_run_lost_its_files(o: &RunOutput) -> bool {
+    let term = String::from_utf8_lossy(&o.term);
+    term.contains("! I can't write on file `texput.log'") || o.log.is_empty() && term.contains("! I can't find file")
+}
+
 enum Verdict {
     Pass,
     Fail(String),
@@ -432,7 +437,9 @@ fn main() -> ExitCode {
                         Some(o) => o,
                         None => {
                             let o = case.run(Path::new("pdftex"), &work_root.join("pdftex").join(case.id()));
-                            store(&cache_dir, &o);
+                            if !reference_run_lost_its_files(&o) {
+                                store(&cache_dir, &o);
+                            }
                             o
                         }
                     };
