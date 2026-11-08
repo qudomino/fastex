@@ -273,6 +273,7 @@ impl Engine {
             self.prim_names.entry((p.cmd, p.chr)).or_insert(p.name);
             self.prim_lookup.insert(p.name, (p.cmd, p.chr));
         }
+        self.prim_names.insert((Cmd::ASSIGN_INT, crate::codes::PDF_MINOR_VERSION_CODE), "pdfminorversion");
         for &(name, cmd, chr) in WEB2C_PRIMITIVES {
             let cs = self.cs.multi(name);
             self.st.write(Loc::Meaning(cs), Meaning::Simple(cmd, chr), LEVEL_ONE);
