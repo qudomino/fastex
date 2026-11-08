@@ -62,6 +62,16 @@ impl SpanTable {
         id
     }
 
+    /// Appends `span` as the next id without looking for an equal span, for an
+    /// engine whose ids are already positions in its own table.
+    pub fn push(&mut self, span: SourceSpan) -> SpanId {
+        let next = u32::try_from(self.spans.len() + 1).ok().and_then(std::num::NonZeroU32::new);
+        let id = SpanId(next.expect("fewer than 2^32 - 1 source spans"));
+        self.spans.push(span);
+        self.span_index.entry(span).or_insert(id);
+        id
+    }
+
     pub fn get(&self, id: SpanId) -> Option<SourceSpan> {
         self.spans.get(id.0.get() as usize - 1).copied()
     }

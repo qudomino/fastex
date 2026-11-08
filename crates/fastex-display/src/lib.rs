@@ -146,7 +146,7 @@ pub enum ItemKind {
     Group { group: GroupIndex, x: Sp, y: Sp },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Item {
     pub kind: ItemKind,
     pub color: ColorIndex,
@@ -165,6 +165,15 @@ impl Item {
             transform: TransformIndex::IDENTITY,
             clip: ClipIndex::NONE,
         }
+    }
+}
+
+/// Leaves out the span, which says where an item came from but not how it looks,
+/// so that pages whose source only moved keep their [`Page::content_hash`].
+impl Hash for Item {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.kind.hash(state);
+        self.color.hash(state);
     }
 }
 
@@ -338,6 +347,15 @@ mod tests {
         assert_eq!(a.content_hash(), b.content_hash());
         b.items[0] = glyph(6);
         assert_ne!(a.content_hash(), b.content_hash());
+    }
+
+    #[test]
+    fn spans_leave_the_hash_alone() {
+        let mut a = Page::new(100, 100);
+        a.items.push(glyph(5));
+        let mut b = a.clone();
+        b.items[0].span = Some(SpanId(NonZeroU32::new(3).unwrap()));
+        assert_eq!(a.content_hash(), b.content_hash());
     }
 
     #[test]
