@@ -47,6 +47,7 @@ impl Server {
     fn start(root: &Path, initialization_options: Value) -> (Server, String) {
         let mut child = Command::new(env!("CARGO_BIN_EXE_fastex"))
             .arg("lsp")
+            .arg("--stdio")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

@@ -49,6 +49,9 @@ enum Command {
         /// How long the buffers must stay unchanged before a rebuild starts.
         #[arg(long, default_value_t = 80)]
         debounce_ms: u64,
+        /// Accepted for language clients that always pass it; stdio is the only transport.
+        #[arg(long)]
+        stdio: bool,
     },
     /// Render one page of a .tex or .dvi file to PNG or SVG.
     Render {
@@ -187,6 +190,7 @@ fn main() -> Result<()> {
             format,
             port,
             debounce_ms,
+            stdio: _,
         } => lsp_preview::run(
             main,
             format,
