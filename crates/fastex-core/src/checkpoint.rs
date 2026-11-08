@@ -13,6 +13,7 @@ use crate::math::MathState;
 use crate::nest::NestSnapshot;
 use crate::node::{BoxNode, Node, list_hash};
 use crate::page::PageBuilder;
+use crate::pdfstr::LastMatch;
 use crate::print::{ERROR_LINE, Selector};
 use crate::state::{Checkpoint, Glue, Level};
 use crate::token::{CsId, TokList, Token, token_bytes};
@@ -215,6 +216,7 @@ struct Shipping {
 
 struct Pdf {
     glyph_unicode: GlyphUnicodeMap,
+    last_match: LastMatch,
 }
 
 struct Random {
@@ -372,6 +374,7 @@ impl Engine {
             display,
             math,
             glyph_unicode,
+            last_match,
             interrupt: _,
             steps,
             pause_at_step: _,
@@ -518,7 +521,7 @@ impl Engine {
                 display: display.as_deref_mut().map(|d| d.mark()),
             },
             random: Random { seed: *random_seed, randoms: randoms.clone() },
-            pdf: Pdf { glyph_unicode: glyph_unicode.clone() },
+            pdf: Pdf { glyph_unicode: glyph_unicode.clone(), last_match: last_match.clone() },
             steps: *steps,
             start_time: *start_time,
             math: math.clone(),
@@ -662,6 +665,7 @@ impl Engine {
         self.random_seed = cp.random.seed;
         self.randoms = cp.random.randoms.clone();
         self.glyph_unicode = cp.pdf.glyph_unicode.clone();
+        self.last_match = cp.pdf.last_match.clone();
         self.steps = cp.steps;
         self.start_time = cp.start_time;
         self.math = cp.math.clone();
@@ -912,7 +916,7 @@ impl Engine {
             dvi: self.dvi_hash(),
             display: self.display_hash(),
             random: self.random_hash(),
-            pdf: self.glyph_unicode.hash(),
+            pdf: self.pdf_hash(),
             constants: self.constants_hash(),
             dvi_layout: self.dvi_layout_hash(),
         }
@@ -1232,6 +1236,22 @@ impl Engine {
         if let Some(d) = self.display.as_deref() {
             s.str(&d.carried_state());
         }
+        s.finish()
+    }
+
+    fn pdf_hash(&self) -> H128 {
+        let mut s = Sink::new("pdf");
+        s.h(self.glyph_unicode.hash());
+        let m = &self.last_match;
+        s.i32(m.sub_match_count);
+        s.usize(m.spans.len());
+        for &(start, end) in &m.spans {
+            s.u64(start as u64);
+            s.u64(end as u64);
+        }
+        s.bool(m.subject.is_some());
+        s.bytes(m.subject.as_deref().unwrap_or_default());
+        s.bool(m.succeeded);
         s.finish()
     }
 

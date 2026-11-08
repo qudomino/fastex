@@ -1,4 +1,3 @@
-%! xfail \pdfmatch needs POSIX regular expressions, not implemented
 \catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\^=7
 \message{\pdfmatch{b+}{abbbc}|\pdflastmatch0|\pdflastmatch1|\pdfmatch icase{B}{abc}|\pdfmatch{x}{abc}|\pdfmatch subcount 2{(a)(b)}{ab}|\pdflastmatch2}
 \end

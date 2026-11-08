@@ -96,7 +96,7 @@ Every field of `Engine` is classified in the exhaustive destructuring at the top
 | page | `page` (current page, insertion records, best break, class marks, `output_can_end`), `cur_mark`, `dead_cycles`, `insert_penalties`, `page_so_far`, `output_active`, `last_badness`, `last_penalty`, `last_kern`, `last_glue`, `last_node_type` |
 | dvi | every `DviWriter` field except the bytes: positions, movement stacks, `font_used`, page ranges, maxima, `last_bop`, `cur_s`, LR state |
 | random | `random_seed`, `randoms` |
-| pdf | `glyph_unicode`, the `\pdfglyphtounicode` map: global and overridable, so it is shared by `Rc`, copied on the first insert after a checkpoint, and hashed incrementally |
+| pdf | `glyph_unicode`, the `\pdfglyphtounicode` map: global and overridable, so it is shared by `Rc`, copied on the first insert after a checkpoint, and hashed incrementally; `last_match`, what `\pdflastmatch` reports |
 | other | `steps` and `start_time`, restored but not hashed |
 
 **(c) Append-only, restored by truncating to a length.** These never reuse an index, so a mark is a length:

@@ -1535,6 +1535,40 @@ impl Engine {
                     std::cmp::Ordering::Greater => 1,
                 };
             }
+            codes::PDF_MATCH_CODE => {
+                let s = self.scanner_status;
+                let w = self.warning_index;
+                let saved = std::mem::take(&mut self.def_buf);
+                let icase = self.scan_keyword("icase")?;
+                let mut subcount = -1;
+                if self.scan_keyword("subcount")? {
+                    self.scan_int()?;
+                    subcount = self.cur_val;
+                }
+                let pattern = self.scan_pdf_ext_string()?;
+                let subject = self.scan_pdf_ext_string()?;
+                self.def_buf = saved;
+                self.warning_index = w;
+                self.scanner_status = s;
+                let (result, warning) =
+                    crate::pdfstr::match_strings(&mut self.last_match, &pattern, &subject, subcount, icase);
+                if let Some(warning) = warning {
+                    self.pdftex_warn(&warning);
+                }
+                return self.ins_list(Self::str_toks(&result.bytes().map(u32::from).collect::<Vec<_>>()));
+            }
+            codes::PDF_LAST_MATCH_CODE => {
+                self.scan_int()?;
+                if self.cur_val < 0 {
+                    self.print_err("Bad match number");
+                    self.help(&["Since I expected zero or a positive number,", "I changed this one to zero."]);
+                    let v = self.cur_val;
+                    self.int_error(v)?;
+                    self.cur_val = 0;
+                }
+                let out = crate::pdfstr::get_match(&self.last_match, self.cur_val);
+                return self.ins_list(Self::str_toks(&out));
+            }
             codes::PDF_CREATION_DATE_CODE => {
                 let d = Self::str_toks(&self.creation_date().chars().map(|c| c as u32).collect::<Vec<_>>());
                 return self.ins_list(d);
