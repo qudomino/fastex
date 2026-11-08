@@ -1,0 +1,25 @@
+\input plain
+\tracingonline=1 \showboxdepth=100 \showboxbreadth=100
+\hsize=4in
+\setbox1=\vbox{Before the display
+$$\eqalignno{a+b&=c&(1)\cr x^2&=\sqrt{y}&(2)\cr}$$
+and between
+$$\displaylines{\hfil x=y\hfil\cr z\cr}$$
+then
+$$\halign{#\cr long display alignment\cr}\relax\global\count1=5 $$
+after it.\par}
+\showbox1
+\setbox2=\hbox{$\matrix{a&b\cr c&d\cr}$ $\pmatrix{1&0\cr0&1\cr}$ $\cases{1&if $x>0$\cr 0&otherwise\cr}$
+$\overbrace{x+y}^n \underbrace{a+b}_m$ $\eqalign{a&=b\cr c&=d\cr}$}
+\showbox2
+\setbox3=\vbox{\noindent x $$\leqalignno{a&=b&(3)\cr}$$ y
+$$x+y\halign{#\cr}$$
+$$\halign{#\cr a\cr} x$$\par}
+\showbox3
+\setbox4=\vbox{\noindent $$\halign{#\cr\showlists a\cr}\tabskip=2pt$$\showthe\tabskip}
+\showbox4
+\setbox5=\vbox{\noindent\hskip 1in $$\displayindent=20pt \halign{#\cr\noalign{\hrule}a\cr}$$}
+\showbox5
+\setbox6=\vbox{\TeXXeTstate=1 \noindent\beginR x $$\eqalignno{y&=z&(4)\cr}$$\endR\par}
+\showbox6
+\end

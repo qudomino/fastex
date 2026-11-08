@@ -1,0 +1,465 @@
+(./align3.tex
+! Missing # inserted in alignment preamble.
+<to be read again> 
+                   &
+l.3 \setbox1\vbox{\halign{a&
+                            b#c#d\cr x&y\cr}}
+There should be exactly one # between &'s, when an
+\halign or \valign is being set up. In this case you had
+none, so I've put one in; maybe that will work.
+
+! Only one # is allowed per tab.
+l.3 \setbox1\vbox{\halign{a&b#c#
+                                d\cr x&y\cr}}
+There should be exactly one # between &'s, when an
+\halign or \valign is being set up. In this case you had
+more than one, so I'm ignoring all but the first.
+
+> \box1=
+\vbox(0.0+0.0)x0.0
+.\hbox(0.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+..\hbox(0.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+..\hbox(0.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+
+! OK.
+l.4 \showbox1
+             
+
+! Extra alignment tab has been changed to \cr.
+<template> \endtemplate 
+                        
+l.5 \setbox1\vbox{\halign{#&#\cr x&y&
+                                     z\cr}}
+You have given more \span or & marks than there were
+in the preamble to the \halign or \valign now in progress.
+So I'll assume that you meant to type \cr instead.
+
+> \box1=
+\vbox(0.0+0.0)x0.0
+.\hbox(0.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+..\hbox(0.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+..\hbox(0.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+.\glue(\baselineskip) 0.0
+.\hbox(0.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+..\hbox(0.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+
+! OK.
+l.6 \showbox1
+             
+
+! Misplaced \cr.
+l.7 \cr
+        & \span \crcr
+I can't figure out why you would want to use a tab mark
+or \cr or \span just now. If something like a right brace
+up above has ended a previous alignment prematurely,
+you're probably due for more error messages, and you
+might try typing `S' now just to see what is salvageable.
+
+! Misplaced alignment tab character &.
+l.7 \cr &
+          \span \crcr
+I can't figure out why you would want to use a tab mark
+here. If you just want an ampersand, the remedy is
+simple: Just type `I\&' now. But if some right brace
+up above has ended a previous alignment prematurely,
+you're probably due for more error messages, and you
+might try typing `S' now just to see what is salvageable.
+
+! Misplaced \span.
+l.7 \cr & \span
+                \crcr
+I can't figure out why you would want to use a tab mark
+or \cr or \span just now. If something like a right brace
+up above has ended a previous alignment prematurely,
+you're probably due for more error messages, and you
+might try typing `S' now just to see what is salvageable.
+
+! Misplaced \crcr.
+l.7 \cr & \span \crcr
+                     
+I can't figure out why you would want to use a tab mark
+or \cr or \span just now. If something like a right brace
+up above has ended a previous alignment prematurely,
+you're probably due for more error messages, and you
+might try typing `S' now just to see what is salvageable.
+
+! Misplaced \noalign.
+l.8 \noalign
+            {} \omit
+I expect to see \noalign only after the \cr of
+an alignment. Proceed, and I'll ignore this case.
+
+! Misplaced \omit.
+l.8 \noalign{} \omit
+                    
+I expect to see \omit only after tab marks or the \cr of
+an alignment. Proceed, and I'll ignore this case.
+
+! Misplaced alignment tab character &.
+<recently read> &
+                 
+l.9 \setbox1\hbox{\vrule &
+                           x}
+I can't figure out why you would want to use a tab mark
+here. If you just want an ampersand, the remedy is
+simple: Just type `I\&' now. But if some right brace
+up above has ended a previous alignment prematurely,
+you're probably due for more error messages, and you
+might try typing `S' now just to see what is salvageable.
+
+! Missing } inserted.
+<inserted text> 
+                }
+<to be read again> 
+                   &
+l.10 \setbox1\vbox{\halign{#\cr {x&
+                                   y}\cr x}\cr}}
+I've put in what seems to be necessary to fix
+the current column of the current alignment.
+Try to go on, since this might almost work.
+
+! Extra alignment tab has been changed to \cr.
+<template> \endtemplate 
+                        
+l.10 \setbox1\vbox{\halign{#\cr {x&
+                                   y}\cr x}\cr}}
+You have given more \span or & marks than there were
+in the preamble to the \halign or \valign now in progress.
+So I'll assume that you meant to type \cr instead.
+
+! Missing \cr inserted.
+<inserted text> 
+                \cr 
+<to be read again> 
+                   }
+l.10 \setbox1\vbox{\halign{#\cr {x&y}
+                                     \cr x}\cr}}
+I'm guessing that you meant to end an alignment here.
+
+! Misplaced \cr.
+l.10 \setbox1\vbox{\halign{#\cr {x&y}\cr
+                                         x}\cr}}
+I can't figure out why you would want to use a tab mark
+or \cr or \span just now. If something like a right brace
+up above has ended a previous alignment prematurely,
+you're probably due for more error messages, and you
+might try typing `S' now just to see what is salvageable.
+
+! Misplaced \cr.
+l.10 \setbox1\vbox{\halign{#\cr {x&y}\cr x}\cr
+                                              }}
+I can't figure out why you would want to use a tab mark
+or \cr or \span just now. If something like a right brace
+up above has ended a previous alignment prematurely,
+you're probably due for more error messages, and you
+might try typing `S' now just to see what is salvageable.
+
+! Too many }'s.
+l.10 \setbox1\vbox{\halign{#\cr {x&y}\cr x}\cr}
+                                               }
+You've closed more groups than you opened.
+Such booboos are generally harmless, so keep going.
+
+! Too many }'s.
+l.10 \setbox1\vbox{\halign{#\cr {x&y}\cr x}\cr}}
+                                                
+You've closed more groups than you opened.
+Such booboos are generally harmless, so keep going.
+
+> \box1=
+\vbox(0.0+0.0)x0.0
+.\hbox(0.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+..\hbox(0.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+.\glue(\baselineskip) 0.0
+.\hbox(0.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+..\hbox(0.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+.\glue(\parskip) 0.0
+.\glue(\baselineskip) 0.0
+.\hbox(0.0+0.0)x0.0
+..\hbox(0.0+0.0)x0.0
+..\penalty 10000
+..\glue(\parfillskip) 0.0
+..\glue(\rightskip) 0.0
+
+! OK.
+l.11 \showbox1
+              
+
+
+### align group (level 3) entered at line 12 (align entry)
+### align group (level 2) entered at line 12 (\halign{)
+### vbox group (level 1) entered at line 12 (\setbox1=\vbox{)
+### bottom level
+
+! OK.
+l.12 \setbox1\vbox{\halign{#\cr x\showgroups
+                                            \showlists\cr \noalign{\showgrou...
+
+
+
+### restricted horizontal mode entered at line 12
+spacefactor 1000
+### restricted horizontal mode entered at line 12
+\glue(\tabskip) 0.0
+spacefactor 0
+### internal vertical mode entered at line 12
+prevdepth ignored
+### internal vertical mode entered at line 12
+prevdepth ignored
+### vertical mode entered at line 0
+prevdepth ignored
+
+! OK.
+l.12 ...1\vbox{\halign{#\cr x\showgroups\showlists
+                                                  \cr \noalign{\showgroups}\...
+
+
+
+### no align group (level 4) entered at line 12 (\noalign{)
+### align group (level 3) entered at line 12 (\cr)
+### align group (level 2) entered at line 12 (\halign{)
+### vbox group (level 1) entered at line 12 (\setbox1=\vbox{)
+### bottom level
+
+! OK.
+l.12 ...owgroups\showlists\cr \noalign{\showgroups
+                                                  }\omit\span\omit\showgroup...
+
+
+! Extra alignment tab has been changed to \cr.
+<template> \endtemplate 
+                        
+l.12 ...owlists\cr \noalign{\showgroups}\omit\span
+                                                  \omit\showgroups\cr}}
+You have given more \span or & marks than there were
+in the preamble to the \halign or \valign now in progress.
+So I'll assume that you meant to type \cr instead.
+
+
+### align group (level 3) entered at line 12 (align entry)
+### align group (level 2) entered at line 12 (\halign{)
+### vbox group (level 1) entered at line 12 (\setbox1=\vbox{)
+### bottom level
+
+! OK.
+l.12 ...ign{\showgroups}\omit\span\omit\showgroups
+                                                  \cr}}
+
+! You can't use a prefix with `end of alignment template'.
+<to be read again> 
+                   \endtemplate 
+<template> \global \endtemplate 
+                                
+l.13 ...tabskip=\skip0 #\global\tabskip3pt\cr x\cr
+                                                  }\showthe\tabskip}
+I'll pretend you didn't say \long or \outer or \global or \protected.
+
+> 0.0pt.
+l.13 ...global\tabskip3pt\cr x\cr}\showthe\tabskip
+                                                  }
+
+> \box1=
+\vbox(0.0+0.0)x3.0
+.\hbox(0.0+0.0)x3.0
+..\glue(\tabskip) 0.0
+..\hbox(0.0+0.0)x0.0
+..\glue(\tabskip) 3.0
+
+! OK.
+l.14 \showbox1
+              
+
+! Undefined control sequence.
+l.16 ...box{\halign{#\cr\vbox{\hbox{a}\endtemplate
+                                                  }\cr}}
+The control sequence at the end of the top line
+of your error message was never \def'ed. If you have
+misspelled it (e.g., `\hobx'), type `I' and the correct
+spelling (e.g., `I\hbox'). Otherwise just continue,
+and I'll forget about whatever was undefined.
+
+{vertical mode: \tracingassigns}
+{into \tracingassigns=1}
+{\tracinggroups}
+{changing \tracinggroups=0}
+{into \tracinggroups=1}
+{\setbox}
+{entering vbox group (level 1) at line 18}
+{internal vertical mode: \halign}
+{entering align group (level 2) at line 18}
+{changing \tabskip=0.0pt}
+{into \tabskip=1.0pt}
+{changing \tabskip=1.0pt}
+{into \tabskip=0.0pt}
+{undefined}
+! Undefined control sequence.
+l.18 ...lign{\tabskip 1pt#\tabskip\skip1&\span\foo
+                                                  #\cr a&b\cr}}
+The control sequence at the end of the top line
+of your error message was never \def'ed. If you have
+misspelled it (e.g., `\hobx'), type `I' and the correct
+spelling (e.g., `I\hbox'). Otherwise just continue,
+and I'll forget about whatever was undefined.
+
+{entering align group (level 3) at line 18}
+{restricted horizontal mode: the letter a}
+{end of alignment template}
+{leaving align group (level 3) entered at line 18}
+{entering align group (level 3) at line 18}
+{the letter b}
+{end of alignment template}
+{leaving align group (level 3) entered at line 18}
+{entering align group (level 3) at line 18}
+{leaving align group (level 3) entered at line 18}
+{leaving align group (level 2) entered at line 18}
+{internal vertical mode: end-group character }}
+{leaving vbox group (level 1) entered at line 18}
+{changing \box1=
+\vbox(0.0+0.0)x0.0 []}
+{into \box1=
+\vbox(0.0+0.0)x0.0 []}
+{vertical mode: blank space  }
+{\def}
+{changing \foo=undefined}
+{into \foo=macro:->\hskip 1pt}
+{blank space  }
+{\setbox}
+{entering vbox group (level 1) at line 20}
+{internal vertical mode: \halign}
+{entering align group (level 2) at line 20}
+{entering align group (level 3) at line 20}
+{restricted horizontal mode: the letter a}
+{\hskip}
+{end of alignment template}
+{leaving align group (level 3) entered at line 20}
+{entering align group (level 3) at line 20}
+{leaving align group (level 3) entered at line 20}
+{leaving align group (level 2) entered at line 20}
+{internal vertical mode: end-group character }}
+{leaving vbox group (level 1) entered at line 20}
+{changing \box1=
+\vbox(0.0+0.0)x0.0 []}
+{into \box1=
+\vbox(0.0+0.0)x1.0 []}
+{vertical mode: blank space  }
+{\tracingcommands}
+{changing \tracingcommands=2}
+{into \tracingcommands=0}
+{changing \tracingassigns=1}
+! Misplaced \noalign.
+l.22 \setbox1\vbox{\halign{#\cr \hbox{\noalign
+                                              {x}}\cr}}
+I expect to see \noalign only after the \cr of
+an alignment. Proceed, and I'll ignore this case.
+
+> \box1=
+\vbox(2.4+0.0)x0.0
+.\hbox(0.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+..\hbox(0.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+.\rule(0.4+0.0)x0.0
+.\glue 2.0
+
+! OK.
+l.24 \showbox1
+              
+
+! Missing } inserted.
+<inserted text> 
+                }
+<to be read again> 
+                   \cr 
+l.25 \setbox1\vbox{\halign{#\cr x\cr \hbox{\cr
+                                              }\cr}}
+I've put in what seems to be necessary to fix
+the current column of the current alignment.
+Try to go on, since this might almost work.
+
+! Misplaced \cr.
+l.25 \setbox1\vbox{\halign{#\cr x\cr \hbox{\cr}\cr
+                                                  }}
+I can't figure out why you would want to use a tab mark
+or \cr or \span just now. If something like a right brace
+up above has ended a previous alignment prematurely,
+you're probably due for more error messages, and you
+might try typing `S' now just to see what is salvageable.
+
+! Too many }'s.
+l.25 ...ox1\vbox{\halign{#\cr x\cr \hbox{\cr}\cr}}
+                                                  
+You've closed more groups than you opened.
+Such booboos are generally harmless, so keep going.
+
+! Missing } inserted.
+<inserted text> 
+                }
+<to be read again> 
+                   \halign 
+l.26 \setbox1\vbox{\halign{#\cr \halign
+                                       {#\cr}\cr}}
+I've inserted something that you may have forgotten.
+(See the <inserted text> above.)
+With luck, this will get me unwedged. But if you
+really didn't forget anything, try typing `2' now; then
+my insertion and my current dilemma will both disappear.
+
+! Missing \cr inserted.
+<inserted text> 
+                \cr 
+<to be read again> 
+                   }
+<to be read again> 
+                   \halign 
+l.26 \setbox1\vbox{\halign{#\cr \halign
+                                       {#\cr}\cr}}
+I'm guessing that you meant to end an alignment here.
+
+! Misplaced \cr.
+l.26 \setbox1\vbox{\halign{#\cr \halign{#\cr}\cr
+                                                }}
+I can't figure out why you would want to use a tab mark
+or \cr or \span just now. If something like a right brace
+up above has ended a previous alignment prematurely,
+you're probably due for more error messages, and you
+might try typing `S' now just to see what is salvageable.
+
+! Too many }'s.
+l.26 \setbox1\vbox{\halign{#\cr \halign{#\cr}\cr}}
+                                                  
+You've closed more groups than you opened.
+Such booboos are generally harmless, so keep going.
+
+! Missing \cr inserted.
+<inserted text> 
+                \cr 
+<to be read again> 
+                   }
+l.27 ...vbox{\halign{#\cr \vbox{\halign{&#\cr a&b}
+                                                  }&\cr}}
+I'm guessing that you meant to end an alignment here.
+
+! Extra alignment tab has been changed to \cr.
+<template> \endtemplate 
+                        
+l.27 ...ox{\halign{#\cr \vbox{\halign{&#\cr a&b}}&
+                                                  \cr}}
+You have given more \span or & marks than there were
+in the preamble to the \halign or \valign now in progress.
+So I'll assume that you meant to type \cr instead.
+
+ )
+No pages of output.

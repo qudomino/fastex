@@ -1,0 +1,33 @@
+\input plain
+\tracingonline=1 \showboxdepth=100 \showboxbreadth=100
+\hsize=4in \parindent=10pt
+\setbox1=\vbox{\halign{\hfil#\tabskip=1em&#\hfil&\hfil$#$\hfil\tabskip=0pt\cr
+Name&Weight&x^2\cr
+\noalign{\smallskip\hrule\smallskip}
+Apple&120 g&a+b\cr
+Watermelon&4.5 kg&\alpha\beta\cr
+\omit\hfil\it Total\hfil&\multispan2\hfil about 4.6 kg\hfil\cr
+\noalign{\hrule}}}
+\showbox1
+\setbox2=\vbox{\halign to 3in{\tabskip=0pt plus 1fil#&&#\hfil\cr a&bb&ccc&dddd\cr \span\omit eeeeeeeeeeeeeeeeeeeeee\cr}}
+\showbox2
+\setbox3=\vbox{\halign spread 10pt{#\tabskip 1pt plus 1pt&#\cr \hbox to 10pt{}&\hbox to 20pt{}\cr}}
+\showbox3
+\setbox4=\vbox{\settabs 3\columns \+one&two&three\cr \+\hskip 1in x&&z\cr
+\settabs\+\quad Short&\qquad\qquad Longer text&\cr \+A&B&C\cr}
+\showbox4
+\setbox5=\vbox{\everycr{\noalign{\kern1pt}}\halign{#\cr a\cr\crcr b\crcr\cr}}
+\showbox5
+\setbox6=\vbox{\offinterlineskip\halign{\vrule#&\strut\ #\ \hfil&\vrule#\cr
+\noalign{\hrule}&cell&\cr\noalign{\hrule}&\vbox{\halign{#&#\cr in&ner\cr x\span y\cr}}&\cr\noalign{\hrule}}}
+\showbox6
+\setbox7=\vbox{\noindent Text before \vbox{\halign{#\cr row1\cr row2\cr}} and after.\par
+\setbox0=\lastbox \showbox0}
+\setbox8=\hbox{\valign{\vfil\hbox{#}\vfil\cr a\cr b&c\cr\noalign{\vrule}d\cr}}
+\showbox8
+\setbox9=\vbox{\hsize=2in \halign{#\cr \vbox{\noindent A paragraph inside an alignment entry, which is long enough to break.}\cr}
+Then a paragraph after the alignment, also long enough to be broken into lines.\par}
+\showbox9
+\setbox9=\vbox{\openup 2pt \halign{#\cr \tt typewriter\cr \it italic\cr}}
+\showbox9
+\end

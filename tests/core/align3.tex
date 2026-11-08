@@ -1,0 +1,28 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\&=4 \catcode`\^=7
+\tracingonline1 \showboxdepth100 \showboxbreadth100 \errorcontextlines=5
+\setbox1\vbox{\halign{a&b#c#d\cr x&y\cr}}
+\showbox1
+\setbox1\vbox{\halign{#&#\cr x&y&z\cr}}
+\showbox1
+\cr & \span \crcr
+\noalign{} \omit
+\setbox1\hbox{\vrule & x}
+\setbox1\vbox{\halign{#\cr {x&y}\cr x}\cr}}
+\showbox1
+\setbox1\vbox{\halign{#\cr x\showgroups\showlists\cr \noalign{\showgroups}\omit\span\omit\showgroups\cr}}
+\setbox1\vbox{\halign{\tabskip=\skip0 #\global\tabskip3pt\cr x\cr}\showthe\tabskip}
+\showbox1
+\setbox1\vbox{\halign{#\cr\par x\cr}}
+\setbox1\vbox{\halign{#\cr\vbox{\hbox{a}\endtemplate}\cr}}
+\tracingcommands2 \tracingassigns1 \tracinggroups1
+\setbox1\vbox{\halign{\tabskip 1pt#\tabskip\skip1&\span\foo#\cr a&b\cr}}
+\def\foo{\hskip 1pt}
+\setbox1\vbox{\halign{#\span\foo\cr a\cr}}
+\tracingcommands0 \tracingassigns0 \tracinggroups0
+\setbox1\vbox{\halign{#\cr \hbox{\noalign{x}}\cr}}
+\setbox1\vbox{\halign{#\cr x\cr\noalign{\hrule}\noalign{\vskip 2pt}}}
+\showbox1
+\setbox1\vbox{\halign{#\cr x\cr \hbox{\cr}\cr}}
+\setbox1\vbox{\halign{#\cr \halign{#\cr}\cr}}
+\setbox1\vbox{\halign{#\cr \vbox{\halign{&#\cr a&b}}&\cr}}
+\end

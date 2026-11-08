@@ -1,0 +1,752 @@
+(./align2.tex
+> \box1=
+\vbox(2.0+0.0)x53.0
+.\hbox(0.0+0.0)x53.0
+..\glue(\tabskip) 0.0
+..\hbox(0.0+0.0)x10.0
+...\rule(*+*)x10.0
+..\glue(\tabskip) 0.0
+..\hbox(0.0+0.0)x40.0
+...\glue 20.0
+..\glue(\tabskip) 3.0 plus 1.0fil
+.\glue(\baselineskip) 0.0
+.\hbox(0.0+0.0)x53.0
+..\glue(\tabskip) 0.0
+..\hbox(0.0+0.0)x10.0
+...\rule(*+*)x5.0
+..\glue(\tabskip) 0.0
+..\hbox(0.0+0.0)x40.0
+...\glue 40.0
+..\glue(\tabskip) 3.0 plus 1.0fil
+.\kern 2.0
+.\glue(\baselineskip) 0.0
+.\hbox(0.0+0.0)x53.0
+..\glue(\tabskip) 0.0
+..\hbox(0.0+0.0)x10.0
+...\rule(*+*)x3.0
+..\glue(\tabskip) 0.0
+
+! OK.
+l.4 \showbox1
+             
+
+
+Underfull \hbox (badness 10000) in alignment at lines 5--6
+ [] [] [] 
+
+\hbox(0.0+0.0)x100.0
+.\glue(\tabskip) 1.0
+.\unsetbox(0.0+0.0)x5.0
+.\glue(\tabskip) 1.0
+.\unsetbox(0.0+0.0)x64.0
+.\glue(\tabskip) 2.0 minus 1.0
+.\unsetbox(0.0+0.0)x9.0
+.\glue(\tabskip) 2.0 minus 1.0
+
+> \box2=
+\vbox(2.0+0.0)x100.0
+.\hbox(0.0+0.0)x100.0
+..\glue(\tabskip) 1.0
+..\hbox(0.0+0.0)x5.0
+...\rule(*+*)x5.0
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 1.0
+..\hbox(0.0+0.0)x64.0, glue set 57.0fil
+...\glue 0.0 plus 1.0fil
+...\rule(*+*)x7.0
+..\glue(\tabskip) 2.0 minus 1.0
+..\hbox(0.0+0.0)x9.0
+...\glue 0.0 plus 1.0fil
+...\rule(*+*)x9.0
+..\glue(\tabskip) 2.0 minus 1.0
+.\glue(\baselineskip) 0.0
+.\hbox(0.0+0.0)x100.0
+..\glue(\tabskip) 1.0
+..\hbox(0.0+0.0)x5.0
+...\rule(*+*)x30.0
+...\glue 0.0 plus 1.0fil
+...\glue 0.0 plus 1.0fil
+...\rule(*+*)x40.0
+..\glue(\tabskip) 1.0
+..\hbox(0.0+0.0)x64.0
+..\glue(\tabskip) 2.0 minus 1.0
+.\glue(\lineskip) 0.0
+.\hbox(2.0+0.0)x100.0
+..\glue(\tabskip) 1.0
+..\hbox(2.0+0.0)x5.0
+...\rule(*+*)x3.0
+..\glue(\tabskip) 1.0
+..\hbox(2.0+0.0)x64.0
+..\glue(\tabskip) 2.0 minus 1.0
+..\hbox(2.0+0.0)x9.0, glue set 8.6fil
+...\glue 0.0 plus 1.0fil
+...\rule(2.0+*)x0.4
+..\glue(\tabskip) 2.0 minus 1.0
+
+! OK.
+l.7 \showbox2
+             
+
+> \box3=
+\hbox(30.0+0.0)x0.0
+.\vbox(30.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+..\vbox(10.0+0.0)x0.0
+...\rule(10.0+0.0)x*
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 0.0
+..\vbox(20.0+0.0)x0.0
+...\glue 20.0
+..\glue(\tabskip) 0.0
+.\vbox(30.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+..\vbox(10.0+0.0)x0.0, glue set 5.0fil
+...\rule(5.0+0.0)x*
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 0.0
+
+! OK.
+l.9 \showbox3
+             
+
+> \box1=
+\vbox(6.0+0.0)x204.0
+.\hbox(1.0+0.0)x204.0
+..\glue(\tabskip) 1.0 plus 2.0 minus 1.0
+..\hbox(1.0+0.0)x1.0
+...\rule(1.0+*)x1.0
+..\glue(\tabskip) 1.0 plus 2.0 minus 1.0
+..\hbox(1.0+0.0)x23.0
+...\rule(1.0+*)x2.0
+..\glue(\tabskip) 1.0 plus 2.0 minus 1.0
+..\hbox(1.0+0.0)x64.0
+...\rule(1.0+*)x3.0
+..\glue(\tabskip) 3.0 plus 1.0fil
+..\hbox(1.0+0.0)x4.0
+...\rule(1.0+*)x4.0
+..\glue(\tabskip) 3.0 plus 1.0fil
+..\hbox(1.0+0.0)x100.0
+...\rule(1.0+*)x5.0
+..\glue(\tabskip) 3.0 plus 1.0fil
+.\glue(\lineskip) 0.0
+.\hbox(1.0+0.0)x204.0
+..\glue(\tabskip) 1.0 plus 2.0 minus 1.0
+..\hbox(1.0+0.0)x1.0
+...\rule(1.0+*)x30.0
+...\rule(1.0+*)x30.0
+...\rule(1.0+*)x30.0
+..\glue(\tabskip) 1.0 plus 2.0 minus 1.0
+..\hbox(0.0+0.0)x23.0
+..\glue(\tabskip) 1.0 plus 2.0 minus 1.0
+..\hbox(0.0+0.0)x64.0
+..\glue(\tabskip) 3.0 plus 1.0fil
+.\glue(\lineskip) 0.0
+.\hbox(1.0+0.0)x204.0
+..\glue(\tabskip) 1.0 plus 2.0 minus 1.0
+..\hbox(1.0+0.0)x1.0
+..\glue(\tabskip) 1.0 plus 2.0 minus 1.0
+..\hbox(1.0+0.0)x23.0
+...\rule(1.0+*)x40.0
+...\rule(1.0+*)x4.0
+...\rule(1.0+*)x8.0
+..\glue(\tabskip) 1.0 plus 2.0 minus 1.0
+..\hbox(0.0+0.0)x64.0
+..\glue(\tabskip) 3.0 plus 1.0fil
+..\hbox(0.0+0.0)x4.0
+..\glue(\tabskip) 3.0 plus 1.0fil
+.\glue(\lineskip) 0.0
+.\hbox(1.0+0.0)x204.0
+..\glue(\tabskip) 1.0 plus 2.0 minus 1.0
+..\hbox(1.0+0.0)x1.0
+...\rule(1.0+*)x25.0
+..\glue(\tabskip) 1.0 plus 2.0 minus 1.0
+..\hbox(0.0+0.0)x23.0
+..\glue(\tabskip) 1.0 plus 2.0 minus 1.0
+..\hbox(1.0+0.0)x64.0
+..\glue(\tabskip) 3.0 plus 1.0fil
+..\hbox(1.0+0.0)x4.0
+...\rule(1.0+*)x70.0
+..\glue(\tabskip) 3.0 plus 1.0fil
+..\hbox(0.0+0.0)x100.0
+..\glue(\tabskip) 3.0 plus 1.0fil
+.\glue(\lineskip) 0.0
+.\hbox(1.0+0.0)x204.0
+..\glue(\tabskip) 1.0 plus 2.0 minus 1.0
+..\hbox(1.0+0.0)x1.0
+...\rule(1.0+*)x200.0
+..\glue(\tabskip) 1.0 plus 2.0 minus 1.0
+..\hbox(0.0+0.0)x23.0
+..\glue(\tabskip) 1.0 plus 2.0 minus 1.0
+..\hbox(0.0+0.0)x64.0
+..\glue(\tabskip) 3.0 plus 1.0fil
+..\hbox(0.0+0.0)x4.0
+..\glue(\tabskip) 3.0 plus 1.0fil
+..\hbox(0.0+0.0)x100.0
+..\glue(\tabskip) 3.0 plus 1.0fil
+.\glue(\lineskip) 0.0
+.\hbox(1.0+0.0)x204.0
+..\glue(\tabskip) 1.0 plus 2.0 minus 1.0
+..\hbox(1.0+0.0)x1.0
+..\glue(\tabskip) 1.0 plus 2.0 minus 1.0
+..\hbox(1.0+0.0)x23.0
+..\glue(\tabskip) 1.0 plus 2.0 minus 1.0
+..\hbox(1.0+0.0)x64.0
+...\rule(1.0+*)x9.0
+..\glue(\tabskip) 3.0 plus 1.0fil
+..\hbox(0.0+0.0)x4.0
+..\glue(\tabskip) 3.0 plus 1.0fil
+
+! OK.
+l.19 \showbox1
+              
+
+
+Underfull \hbox (badness 10000) in alignment at lines 20--21
+ [] [][] [] 
+
+\hbox(0.0+0.0)x300.0, glue set 60.0
+.\glue(\tabskip) 0.0 plus 1.0
+.\unsetbox(0.0+0.0)x10.0
+.\glue(\tabskip) 0.0 plus 1.0
+.\unsetbox(0.0+0.0)x0.0
+.\glue(\tabskip) 0.0
+.\unsetbox(0.0+0.0)x30.0
+.\glue(\tabskip) 0.0 plus 1.0
+.\unsetbox(0.0+0.0)x20.0
+.\glue(\tabskip) 0.0 plus 1.0
+
+> \box2=
+\vbox(2.0+0.0)x300.0
+.\hbox(1.0+0.0)x300.0, glue set 60.0
+..\glue(\tabskip) 0.0 plus 1.0
+..\hbox(1.0+0.0)x10.0
+...\rule(1.0+*)x10.0
+..\glue(\tabskip) 0.0 plus 1.0
+..\hbox(1.0+0.0)x0.0
+...\rule(1.0+*)x50.0
+..\glue(\tabskip) 0.0
+..\hbox(0.0+0.0)x30.0
+..\glue(\tabskip) 0.0 plus 1.0
+..\hbox(0.0+0.0)x20.0
+..\glue(\tabskip) 0.0 plus 1.0
+.\glue(\lineskip) 0.0
+.\hbox(1.0+0.0)x300.0, glue set 60.0
+..\glue(\tabskip) 0.0 plus 1.0
+..\hbox(1.0+0.0)x10.0
+...\rule(1.0+*)x20.0
+...\rule(1.0+*)x20.0
+..\glue(\tabskip) 0.0 plus 1.0
+..\hbox(0.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+..\hbox(0.0+0.0)x30.0
+..\glue(\tabskip) 0.0 plus 1.0
+
+! OK.
+l.22 \showbox2
+              
+
+
+Overfull \hbox (26.0pt too wide) in alignment at lines 23--24
+ [] [] [] 
+
+\hbox(0.0+0.0)x20.0, glue set - 1.0
+.\glue(\tabskip) 0.0 minus 1.0
+.\unsetbox(0.0+0.0)x10.0
+.\glue(\tabskip) 0.0 minus 1.0
+.\unsetbox(0.0+0.0)x30.0
+.\glue(\tabskip) 0.0 minus 1.0
+.\unsetbox(0.0+0.0)x10.0
+.\glue(\tabskip) 0.0 minus 1.0
+
+> \box3=
+\vbox(2.0+0.0)x20.0
+.\hbox(1.0+0.0)x20.0, glue set - 1.0
+..\glue(\tabskip) 0.0 minus 1.0
+..\hbox(1.0+0.0)x10.0
+...\rule(1.0+*)x10.0
+...\glue 0.0 minus 5.0
+..\glue(\tabskip) 0.0 minus 1.0
+..\hbox(1.0+0.0)x30.0
+...\rule(1.0+*)x10.0
+..\glue(\tabskip) 0.0 minus 1.0
+..\hbox(1.0+0.0)x10.0
+...\rule(1.0+*)x10.0
+..\glue(\tabskip) 0.0 minus 1.0
+.\glue(\lineskip) 0.0
+.\hbox(1.0+0.0)x20.0, glue set - 1.0
+..\glue(\tabskip) 0.0 minus 1.0
+..\hbox(1.0+0.0)x10.0, glue set - 1.0fil
+...\rule(1.0+*)x10.0
+...\rule(1.0+*)x30.0
+...\glue 0.0 minus 1.0fil
+..\glue(\tabskip) 0.0 minus 1.0
+..\hbox(0.0+0.0)x30.0
+..\glue(\tabskip) 0.0 minus 1.0
+
+! OK.
+l.25 \showbox3
+              
+
+> \box4=
+\hbox(100.0+0.0)x0.0
+.\vbox(100.0+0.0)x0.0, glue set 19.5fill
+..\glue(\tabskip) 1.0 plus 1.0fill
+..\vbox(10.0+0.0)x0.0
+...\rule(10.0+0.0)x*
+..\glue(\tabskip) 1.0 plus 1.0fill
+..\vbox(32.0+0.0)x0.0
+...\rule(5.0+0.0)x*
+..\glue(\tabskip) 1.0 plus 1.0fill
+.\vbox(100.0+0.0)x0.0, glue set 19.5fill
+..\glue(\tabskip) 1.0 plus 1.0fill
+..\vbox(10.0+0.0)x0.0
+...\rule(3.0+0.0)x*
+...\rule(40.0+0.0)x*
+..\glue(\tabskip) 1.0 plus 1.0fill
+..\vbox(32.0+0.0)x0.0
+..\glue(\tabskip) 1.0 plus 1.0fill
+.\vbox(100.0+0.0)x0.0, glue set 19.5fill
+..\glue(\tabskip) 1.0 plus 1.0fill
+..\vbox(10.0+0.0)x0.0, glue set 39.0fil
+...\glue 20.0 plus 1.0fil
+..\glue(\tabskip) 1.0 plus 1.0fill
+..\vbox(32.0+0.0)x0.0
+..\glue(\tabskip) 1.0 plus 1.0fill
+..\vbox(-24.0+0.0)x0.0
+..\glue(\tabskip) 1.0 plus 1.0fill
+
+! OK.
+l.28 \showbox4
+              
+
+> \box5=
+\vbox(1.0+0.0)x0.0
+.\kern 1.0
+.\hbox(0.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+..\hbox(0.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+.\glue(\baselineskip) 0.0
+.\hbox(0.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+..\hbox(0.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+
+! OK.
+l.30 \showbox5
+              
+
+> \box1=
+\vbox(28.0+0.0)x4.0
+.\kern 7.0
+.\hbox(5.0+2.0)x4.0
+..\glue(\tabskip) 0.0
+..\hbox(5.0+2.0)x4.0
+...\rule(5.0+2.0)x3.0
+..\glue(\tabskip) 0.0
+..\hbox(5.0+2.0)x0.0
+..\glue(\tabskip) 0.0
+.\kern 1.0
+.\mark{m}
+.\insert100, natural size 1.0; split(0.0,0.0); float cost 0
+..\kern 1.0
+.\glue(\baselineskip) 5.0
+.\hbox(5.0+2.0)x4.0
+..\glue(\tabskip) 0.0
+..\hbox(5.0+2.0)x4.0
+...\rule(5.0+2.0)x4.0
+..\glue(\tabskip) 0.0
+.\kern 1.0
+
+! OK.
+l.33 \showbox1
+              
+
+
+### internal vertical mode entered at line 34
+prevdepth ignored
+### internal vertical mode entered at line 34
+\glue(\tabskip) 0.0
+\unsetbox(4.0+0.0)x5.0, stretch 1.0fil
+.\rule(3.0+1.0)x5.0
+.\glue 0.0 plus 1.0fil
+\glue(\tabskip) 2.0 plus 1.0
+prevdepth 0.0
+### restricted horizontal mode entered at line 34
+\unsetbox(28.0+0.0)x10.0
+.\glue(\tabskip) 0.0
+.\unsetbox(4.0+0.0)x10.0, stretch 1.0fil
+..\rule(3.0+1.0)x10.0
+..\glue 0.0 plus 1.0fil
+.\glue(\tabskip) 2.0 plus 1.0
+.\unsetbox(20.0+0.0)x0.0
+..\glue 20.0
+.\glue(\tabskip) 2.0 plus 1.0
+spacefactor 1000
+### restricted horizontal mode entered at line 34
+spacefactor 1000
+### vertical mode entered at line 0
+prevdepth ignored
+
+! OK.
+l.34 ...pt&\vskip#pt\cr 10&20\cr 5&\omit\showlists
+                                                  \cr \noalign{\kern 4pt\sho...
+
+
+
+### restricted horizontal mode entered at line 34
+\unsetbox(28.0+0.0)x10.0
+.\glue(\tabskip) 0.0
+.\unsetbox(4.0+0.0)x10.0, stretch 1.0fil
+..\rule(3.0+1.0)x10.0
+..\glue 0.0 plus 1.0fil
+.\glue(\tabskip) 2.0 plus 1.0
+.\unsetbox(20.0+0.0)x0.0
+..\glue 20.0
+.\glue(\tabskip) 2.0 plus 1.0
+\unsetbox(8.0+0.0)x5.0
+.\glue(\tabskip) 0.0
+.\unsetbox(4.0+0.0)x5.0, stretch 1.0fil
+..\rule(3.0+1.0)x5.0
+..\glue 0.0 plus 1.0fil
+.\glue(\tabskip) 2.0 plus 1.0
+.\unsetbox(0.0+0.0)x0.0
+.\glue(\tabskip) 2.0 plus 1.0
+\kern 4.0
+spacefactor 1000
+### restricted horizontal mode entered at line 34
+spacefactor 1000
+### vertical mode entered at line 0
+prevdepth ignored
+
+! OK.
+<recently read> \showlists 
+                           
+l.34 ...\showlists\cr \noalign{\kern 4pt\showlists
+                                                  }15&\omit\vskip 1pt\vbox{}...
+
+
+> \box2=
+\hbox(28.0+0.0)x34.0
+.\vbox(28.0+0.0)x10.0
+..\glue(\tabskip) 0.0
+..\vbox(4.0+0.0)x10.0
+...\rule(3.0+1.0)x10.0
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 2.0 plus 1.0
+..\vbox(20.0+0.0)x10.0
+...\glue 20.0
+..\glue(\tabskip) 2.0 plus 1.0
+.\vbox(28.0+0.0)x5.0
+..\glue(\tabskip) 0.0
+..\vbox(4.0+0.0)x5.0
+...\rule(3.0+1.0)x5.0
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 2.0 plus 1.0
+..\vbox(20.0+0.0)x5.0
+..\glue(\tabskip) 2.0 plus 1.0
+.\kern 4.0
+.\vbox(28.0+0.0)x15.0
+..\glue(\tabskip) 0.0
+..\vbox(4.0+0.0)x15.0
+...\rule(3.0+1.0)x15.0
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 2.0 plus 1.0
+..\vbox(20.0+0.0)x15.0
+...\glue 1.0
+...\vbox(0.0+0.0)x0.0
+..\glue(\tabskip) 2.0 plus 1.0
+
+! OK.
+l.35 \showbox2
+              
+
+
+Overfull \vbox (23.0pt too high) in alignment at lines 36--36
+
+\vbox(30.0+0.0)x0.0
+.\glue(\tabskip) 0.0
+.\unsetbox(53.0+0.0)x0.0
+.\glue(\tabskip) 0.0
+
+
+Underfull \hbox (badness 10000) detected at line 36
+[]|[]
+
+\hbox(30.0+0.0)x50.0
+.\vbox(30.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+..\vbox(53.0+0.0)x0.0, glue set 43.0fil
+...\rule(10.0+0.0)x*
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 0.0
+.\rule(30.0+0.0)x0.4
+.\vbox(30.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+..\vbox(53.0+0.0)x0.0
+...\rule(50.0+3.0)x*
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 0.0
+
+> \box3=
+\hbox(30.0+0.0)x50.0
+.\vbox(30.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+..\vbox(53.0+0.0)x0.0, glue set 43.0fil
+...\rule(10.0+0.0)x*
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 0.0
+.\rule(30.0+0.0)x0.4
+.\vbox(30.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+..\vbox(53.0+0.0)x0.0
+...\rule(50.0+3.0)x*
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 0.0
+
+! OK.
+l.37 \showbox3
+              
+
+
+Underfull \hbox (badness 10000) in paragraph at lines 38--38
+[]
+
+\hbox(0.0+0.0)x100.0
+.\hbox(0.0+0.0)x5.0
+.\penalty 10000
+.\glue(\parfillskip) 0.0
+.\glue(\rightskip) 0.0
+
+
+Underfull \hbox (badness 10000) in paragraph at lines 38--38
+[][]
+
+\hbox(0.4+0.0)x100.0
+.\hbox(0.0+0.0)x5.0
+.\vbox(0.4+0.0)x0.0
+..\glue(\tabskip) 0.0
+..\vbox(0.4+0.0)x0.0
+...\rule(0.4+0.0)x*
+..\glue(\tabskip) 0.0
+.\penalty 10000
+.\glue(\parfillskip) 0.0
+.\glue(\rightskip) 0.0
+
+> \box4=
+\vbox(24.0+0.0)x100.0
+.\hbox(0.0+0.0)x100.0
+..\hbox(0.0+0.0)x5.0
+..\penalty 10000
+..\glue(\parfillskip) 0.0
+..\glue(\rightskip) 0.0
+.\glue(\baselineskip) 12.0
+.\hbox(0.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+..\hbox(0.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+.\glue(\parskip) 0.0
+.\glue(\baselineskip) 11.6
+.\hbox(0.4+0.0)x100.0
+..\hbox(0.0+0.0)x5.0
+..\vbox(0.4+0.0)x0.0
+...\glue(\tabskip) 0.0
+...\vbox(0.4+0.0)x0.0
+....\rule(0.4+0.0)x*
+...\glue(\tabskip) 0.0
+..\penalty 10000
+..\glue(\parfillskip) 0.0
+..\glue(\rightskip) 0.0
+
+! OK.
+l.39 \showbox4
+              
+
+> \box5=
+\hbox(0.4+0.0)x1.79999
+.\rule(*+*)x0.4
+.\vbox(0.4+0.0)x1.0
+..\glue(\tabskip) 0.0
+..\vbox(0.4+0.0)x1.0
+...\rule(0.4+0.0)x1.0
+..\glue(\tabskip) 0.0
+.\rule(*+*)x0.4
+
+! OK.
+l.41 \showbox5
+              
+
+
+\endL or \endR problem (1 missing, 0 extra) detected at line 43
+[][]
+
+\hbox(0.0+0.0)x0.0
+.\beginL
+.\endL
+
+> \box6=
+\vbox(0.0+0.0)x5.0
+.\hbox(0.0+0.0)x5.0
+..\glue(\tabskip) 0.0
+..\hbox(0.0+0.0)x5.0
+...\beginR
+...\rule(*+*)x3.0
+...\kern 1.0
+...\rule(*+*)x1.0
+...\endR
+..\glue(\tabskip) 0.0
+..\hbox(0.0+0.0)x0.0
+...\beginL
+...\endL
+..\glue(\tabskip) 0.0
+
+! OK.
+l.44 \showbox6
+              
+
+
+Overfull \hbox (25.0pt too wide) in alignment at lines 45--45
+[][]
+
+\hbox(0.0+0.0)x5.0
+.\glue(\tabskip) 0.0
+.\unsetbox(0.0+0.0)x10.0
+.\glue(\tabskip) 0.0
+.\unsetbox(0.0+0.0)x20.0
+.\glue(\tabskip) 0.0
+
+> \box7=
+\vbox(12.0+0.0)x5.0
+.\hbox(0.0+0.0)x5.0
+..\glue(\tabskip) 0.0
+..\hbox(0.0+0.0)x10.0
+...\rule(*+*)x10.0
+...\glue 0.0 minus 2.0
+..\glue(\tabskip) 0.0
+..\hbox(0.0+0.0)x20.0
+...\rule(*+*)x10.0
+..\glue(\tabskip) 0.0
+.\glue(\baselineskip) 12.0
+.\hbox(0.0+0.0)x5.0
+..\glue(\tabskip) 0.0
+..\hbox(0.0+0.0)x10.0
+...\rule(*+*)x30.0
+...\glue 0.0 minus 1.0fil
+..\glue(\tabskip) 0.0
+..\hbox(0.0+0.0)x20.0
+..\glue(\tabskip) 0.0
+
+! OK.
+l.46 \showbox7
+              
+
+
+Loose \hbox (badness 42) in alignment at lines 47--47
+ [] [] [] 
+
+\hbox(0.0+0.0)x50.0, glue set 0.75
+.\glue(\tabskip) 0.0 plus 10.0
+.\unsetbox(0.0+0.0)x3.0
+.\glue(\tabskip) 0.0 plus 10.0
+.\unsetbox(0.0+0.0)x0.0
+.\glue(\tabskip) 0.0 plus 10.0
+.\unsetbox(0.0+0.0)x17.0
+.\glue(\tabskip) 0.0 plus 10.0
+
+> \box8=
+\vbox(24.0+0.0)x50.0
+.\hbox(0.0+0.0)x50.0, glue set 0.75
+..\glue(\tabskip) 0.0 plus 10.0
+..\hbox(0.0+0.0)x3.0
+...\rule(*+*)x3.0
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 0.0 plus 10.0
+..\hbox(0.0+0.0)x0.0
+..\glue(\tabskip) 0.0 plus 10.0
+..\hbox(0.0+0.0)x17.0
+..\glue(\tabskip) 0.0 plus 10.0
+.\glue(\baselineskip) 12.0
+.\hbox(0.0+0.0)x50.0, glue set 0.75
+..\glue(\tabskip) 0.0 plus 10.0
+..\hbox(0.0+0.0)x3.0, glue set 15.0fil
+...\rule(*+*)x20.0
+...\glue 0.0 plus 1.0fil
+..\glue(\tabskip) 0.0 plus 10.0
+..\hbox(0.0+0.0)x0.0
+..\glue(\tabskip) 0.0 plus 10.0
+..\hbox(0.0+0.0)x17.0
+..\glue(\tabskip) 0.0 plus 10.0
+.\glue(\baselineskip) 12.0
+.\hbox(0.0+0.0)x50.0, glue set 0.75
+..\glue(\tabskip) 0.0 plus 10.0
+..\hbox(0.0+0.0)x3.0
+..\glue(\tabskip) 0.0 plus 10.0
+..\hbox(0.0+0.0)x0.0
+..\glue(\tabskip) 0.0 plus 10.0
+..\hbox(0.0+0.0)x17.0
+..\glue(\tabskip) 0.0 plus 10.0
+
+! OK.
+l.48 \showbox8
+              
+
+
+Overfull \hbox (3.0pt too wide) in alignment at lines 49--49
+ [] [] 
+
+\hbox(0.0+0.0)x5.0, glue set - 1.0
+.\glue(\tabskip) 0.0 minus 10.0
+.\unsetbox(0.0+0.0)x10.0
+.\glue(\tabskip) 0.0 minus 1.0
+.\unsetbox(0.0+0.0)x10.0
+.\glue(\tabskip) 0.0 minus 1.0
+
+> \box9=
+\vbox(12.0+0.0)x5.0
+.\hbox(0.0+0.0)x5.0, glue set - 1.0
+..\glue(\tabskip) 0.0 minus 10.0
+..\hbox(0.0+0.0)x10.0
+...\rule(*+*)x10.0
+...\glue 0.0 minus 3.0
+..\glue(\tabskip) 0.0 minus 1.0
+..\hbox(0.0+0.0)x10.0
+...\rule(*+*)x10.0
+..\glue(\tabskip) 0.0 minus 1.0
+.\glue(\baselineskip) 12.0
+.\hbox(0.0+0.0)x5.0, glue set - 1.0
+..\glue(\tabskip) 0.0 minus 10.0
+..\hbox(0.0+0.0)x10.0
+...\rule(*+*)x15.0
+...\glue 0.0 minus 1.0
+..\glue(\tabskip) 0.0 minus 1.0
+..\hbox(0.0+0.0)x10.0
+..\glue(\tabskip) 0.0 minus 1.0
+
+! OK.
+l.50 \showbox9
+              
+
+> \box1=
+\vbox(0.0+0.0)x0.0
+.\hbox(0.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+..\hbox(0.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+
+! OK.
+l.53 \showbox1
+              
+
+> \box1=
+\hbox(0.0+0.0)x0.0
+.\vbox(0.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+..\vbox(0.0+0.0)x0.0
+..\glue(\tabskip) 0.0
+
+! OK.
+l.55 \showbox1
+              
+
+ )
+No pages of output.

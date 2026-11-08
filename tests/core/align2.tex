@@ -1,0 +1,56 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\&=4 \catcode`\^=7
+\tracingonline1 \showboxdepth100 \showboxbreadth100
+\setbox1\vbox{\halign{\vrule width#pt&\hskip#pt\tabskip3pt plus 1fil\cr 10&20\cr 5&40\cr\noalign{\kern2pt}3\cr}}
+\showbox1
+\setbox2\vbox{\tabskip1pt\halign to 100pt{#\hfil&&\hfil#\tabskip2pt minus 1pt\cr \vrule width 5pt&\vrule width 7pt&\vrule width 9pt\cr
+\vrule width 30pt\span\vrule width 40pt\cr \omit\vrule width 3pt&\omit&\vrule height 2pt\cr}}
+\showbox2
+\setbox3\hbox{\valign{\hrule height#pt\vfil&\vskip#pt\cr 10&20\cr 5\cr}}
+\showbox3
+\def\w#1{\vrule width #1pt height 1pt}
+\setbox1\vbox{\tabskip 1pt plus 2pt minus 1pt
+\halign{#&#&#\tabskip 3pt plus 1fil&#&#\cr
+\w1&\w2&\w3&\w4&\w5\cr
+\w{30}\span\w{30}\span\w{30}\cr
+&\w{40}\span\w{4}\span\w{8}\cr
+\omit\span\omit\w{25}&&\omit\span\w{70}\cr
+\omit\span\omit\span\omit\span\omit\span\w{200}\cr
+&&\w{9}\span\omit\cr}}
+\showbox1
+\setbox2\vbox{\tabskip 0pt plus 1pt\halign to 300pt{#&#&#&#\cr
+\w{10}&\omit\span\omit\span\w{50}\cr \w{20}\span\w{20}\span\omit\cr}}
+\showbox2
+\setbox3\vbox{\tabskip 0pt minus 1pt\halign to 20pt{#&#&#\cr
+\w{10}\hskip 0pt minus 5pt&\w{10}&\w{10}\cr \w{10}\span\w{30}\hskip 0pt minus 1fil\cr}}
+\showbox3
+\setbox4\hbox{\tabskip 1pt plus 1fill\valign to 100pt{#&#&#\cr
+\hrule height 10pt&\hrule height 5pt\cr \hrule height 3pt\span\hrule height 40pt\cr \omit\span\omit\span\vskip 20pt plus 1fil\cr}}
+\showbox4
+\setbox5\vbox{\halign{#\cr}\halign{#&#\cr\noalign{\kern1pt}\cr\crcr a\cr\crcr\crcr}}
+\showbox5
+\baselineskip 12pt \lineskip 1pt \lineskiplimit 0pt
+\setbox1\vbox{\halign{\vrule height 5pt depth 2pt width #pt\vadjust{\kern1pt}&#\cr 3&\mark{m}\insert100{\kern1pt}\vadjust pre{\kern 7pt}\cr 4\cr}}
+\showbox1
+\setbox2\hbox{\valign{\hrule width #pt height 3pt depth 1pt\vfil\tabskip 2pt plus 1pt&\vskip#pt\cr 10&20\cr 5&\omit\showlists\cr \noalign{\kern 4pt\showlists}15&\omit\vskip 1pt\vbox{}\cr}}
+\showbox2
+\setbox3\hbox to 50pt{\valign to 30pt{#\vfil\cr \hrule height 10pt\cr \noalign{\vrule}\hrule height 50pt depth 3pt\cr}}
+\showbox3
+\setbox4\vbox{\hsize 100pt \parindent 5pt x\halign{#\cr a\cr} y\valign{#\cr\hrule\cr}z\par}
+\showbox4
+\setbox5\hbox{\vrule\valign{#\cr\hrule width 1pt\cr}\vrule}
+\showbox5
+\TeXXeTstate=1
+\setbox6\vbox{\halign{\beginR#\endR&#\cr \vrule width 3pt\kern 1pt\vrule width 1pt&\beginL x\cr}}
+\showbox6
+\setbox7\vbox{\halign to 5pt{#&#\cr \vrule width 10pt\hskip 0pt minus 2pt&\vrule width 10pt\cr \omit\span\omit\vrule width 30pt\hskip 0pt minus 1fil\cr}}
+\showbox7
+\setbox8\vbox{\tabskip 0pt plus 10pt\halign to 50pt{#&#&#\cr \vrule width 3pt\hfil&&\cr \omit\span\omit\span\omit\vrule width 20pt\hfil\cr x\span y\span z\cr}}
+\showbox8
+\setbox9\vbox{\tabskip 0pt minus 10pt\halign to 5pt{#\tabskip 0pt minus 1pt&#\cr \vrule width 10pt\hskip 0pt minus 3pt&\vrule width 10pt\cr \omit\span\omit\vrule width 15pt\hskip 0pt minus 1pt\cr}}
+\showbox9
+\partokencontext=2
+\setbox1\vbox{\halign{#\cr\noalign{\noindent x}\cr}}
+\showbox1
+\setbox1\hbox{\valign{#\cr \noindent y\cr}}
+\showbox1
+\end

@@ -148,3 +148,23 @@ fn extensible_delimiters_big_operators_skewed_accents_and_math_symbols() {
 fn show_lists_in_math_nonscript_mu_glue_penalties_and_display_parameters() {
     check("math7");
 }
+
+#[test]
+fn plain_tables_tabbing_spans_and_alignments_in_paragraphs() {
+    check("align1");
+}
+
+#[test]
+fn halign_and_valign_spanning_glue_setting_adjustments_and_texxet() {
+    check("align2");
+}
+
+#[test]
+fn alignment_errors_groups_and_preamble_tracing() {
+    check("align3");
+}
+
+#[test]
+fn display_alignments_with_plain_math_macros() {
+    check("align4");
+}
