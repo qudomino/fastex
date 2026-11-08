@@ -346,6 +346,17 @@ impl Preview {
         None
     }
 
+    /// The strings of the text layer of page `index`, one per text span.
+    pub fn texts(&self, index: usize) -> Vec<String> {
+        let mut texts = Vec::new();
+        for (body, _, _) in self.resolved(index) {
+            for span in body["text"].as_array().unwrap() {
+                texts.push(span[3].as_str().unwrap().to_string());
+            }
+        }
+        texts
+    }
+
     /// Sends a source-map query and returns the reply that carries its id.
     pub async fn query(&mut self, mut query: Value) -> Value {
         static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);

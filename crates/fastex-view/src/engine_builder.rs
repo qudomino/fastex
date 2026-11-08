@@ -270,6 +270,7 @@ impl Worker {
         done.run = started.elapsed() - done.start;
         done.log = String::from_utf8_lossy(&engine.out.log).into_owned();
         done.warnings = engine.display_warnings();
+        done.spans = engine.spans.enabled.then(|| engine.span_table());
         if let Some(display) = engine.display.take() {
             done.store = display.store;
             done.pages = display.pages;
