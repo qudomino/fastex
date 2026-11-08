@@ -1,0 +1,7 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\tracingmacros=2 \tracingonline=1
+\def\a{A}
+\immediate\write16{x\a}
+\font\rm=cmr10 \rm
+\shipout\hbox{\write16{y\a}\special shipout{z\a}}
+\end
