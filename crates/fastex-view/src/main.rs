@@ -1,6 +1,7 @@
 mod compare;
 mod engine;
 mod engine_builder;
+mod incremental;
 mod lsp_preview;
 mod server;
 mod sourcemap;

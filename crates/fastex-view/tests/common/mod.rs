@@ -58,6 +58,7 @@ impl Server {
             .arg("lsp")
             .arg("--stdio")
             .args(args)
+            .env("FASTEX_VERIFY_INCREMENTAL", std::env::var("FASTEX_VERIFY_INCREMENTAL").unwrap_or_else(|_| "1".into()))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -329,6 +330,19 @@ impl Preview {
             }
         }
         drawn
+    }
+
+    /// Whether two drawn items (see [`Preview::drawn`]) agree, with every integer
+    /// position and size within `tolerance` sp: pdfTeX's PDF mode places items at
+    /// positions rounded once more than DVI's, so pages from fastex's PDF mode and
+    /// TeX Live's DVI differ by a few sp.
+    pub fn same_drawn_item(a: &str, b: &str, tolerance: i64) -> bool {
+        let (a, b): (Vec<&str>, Vec<&str>) = (a.split(&[' ', ',', 'x'][..]).collect(), b.split(&[' ', ',', 'x'][..]).collect());
+        a.len() == b.len()
+            && a.iter().zip(&b).all(|(x, y)| match (x.parse::<i64>(), y.parse::<i64>()) {
+                (Ok(x), Ok(y)) => (x - y).abs() <= tolerance,
+                _ => x == y,
+            })
     }
 
     /// The middle of the first occurrence of `word` in the text layer of page

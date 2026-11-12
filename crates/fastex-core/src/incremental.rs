@@ -1,0 +1,759 @@
+use crate::checkpoint::EngineCheckpoint;
+use crate::codes;
+use crate::engine::{Engine, History, R};
+use crate::hash::H128;
+use crate::input::{FileName, FileRead, InputLevel, Source};
+use crate::maincontrol::RunState;
+use crate::pdfmode::PageMarks;
+use crate::spans::{DetachedSpans, LineShift, Rebase};
+use fastex_display::spans::SpanTable;
+use fastex_display::Page;
+use rustc_hash::FxHashMap;
+use std::ops::Range;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrintedNumber {
+    pub value: usize,
+    pub log: Range<usize>,
+    pub term: Range<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenStream {
+    pub name: String,
+    pub len: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct OutputLengths {
+    pub term: usize,
+    pub log: usize,
+    pub pages: usize,
+    pub page_errors: usize,
+    pub page_marks: usize,
+    pub written: usize,
+    pub streams: Vec<Option<OpenStream>>,
+    pub dvi: usize,
+    pub last_bop: i32,
+    pub reads: usize,
+}
+
+pub struct Mark {
+    pub position: H128,
+    pub state: H128,
+    pub lines: H128,
+    pub line_numbers_read: u64,
+    pub out: OutputLengths,
+    pub checkpoint: Option<EngineCheckpoint>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WrittenFile {
+    pub name: String,
+    pub data: Rc<[u8]>,
+    pub stream: Option<usize>,
+}
+
+#[derive(Clone, Debug)]
+pub struct DviOutput {
+    pub written: usize,
+    pub pages: Vec<Range<usize>>,
+    pub postamble: usize,
+    pub size_printed: Option<PrintedNumber>,
+}
+
+pub struct RunOutputs {
+    pub term: Vec<u8>,
+    pub log: Vec<u8>,
+    pub written: Vec<WrittenFile>,
+    pub pages: Vec<Arc<Page>>,
+    pub page_errors: Vec<String>,
+    pub page_marks: Vec<PageMarks>,
+    pub dvi: Option<DviOutput>,
+    pub history: History,
+    pub fatal: bool,
+}
+
+pub struct Recorded {
+    pub marks: Vec<Mark>,
+    pub out: RunOutputs,
+    pub reads: Vec<FileRead>,
+    pub line_numbers_read: u64,
+    pub interrupted: Option<InterruptedRerun>,
+    pub spans: DetachedSpans,
+    pub edits_seen: usize,
+    /// After a cut-off, the mark the engine is paused at, from which
+    /// [`Engine::catch_up`] can run on to give the adopted marks checkpoints.
+    pub catch_up: Option<usize>,
+    /// Checkpoints a restore abandoned, dropped by [`Engine::catch_up`] rather than
+    /// while an edit waits, since freeing hundreds of them takes tens of
+    /// milliseconds.
+    pub abandoned: Vec<EngineCheckpoint>,
+}
+
+impl Recorded {
+    /// Whether [`Engine::catch_up`] has anything to do.
+    pub fn has_idle_work(&self) -> bool {
+        self.catch_up.is_some() || !self.abandoned.is_empty()
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum CatchUp {
+    /// One more paragraph end has its checkpoint.
+    Advanced,
+    /// Nothing is left to catch up; `agrees` says whether the run's own outputs
+    /// equal the spliced ones.
+    Finished { agrees: bool },
+    /// The engine reached a state the recorded marks did not predict, which
+    /// would make the splice wrong; the record should be rebuilt from scratch.
+    Diverged,
+    Idle,
+}
+
+/// The paragraph ends an interrupted re-run checkpointed after `rec.marks[after]`,
+/// with the files it had opened: places to restore later, though without outputs
+/// to splice.
+pub struct InterruptedRerun {
+    pub after: usize,
+    pub marks: Vec<Mark>,
+    pub reads: Vec<FileRead>,
+}
+
+enum RestoredFrom {
+    Recorded(usize),
+    Interrupted(usize),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct RerunReport {
+    pub restored: Option<usize>,
+    pub cut_off: Option<usize>,
+    pub interrupted: bool,
+    pub marks_taken: usize,
+    pub marks_compared: usize,
+    pub blocked: Blocked,
+    pub triage: Duration,
+    pub rerun: Duration,
+    pub marking: Duration,
+    pub compare: Duration,
+    pub splice: Duration,
+}
+
+/// Why paragraph ends at the same source position as one of the recorded run's
+/// could not cut the run off, counted over the re-run.
+#[derive(Clone, Debug, Default)]
+pub struct Blocked {
+    pub state: usize,
+    pub line_numbers_read_later: usize,
+    pub changed_file_read_later: usize,
+    pub written_file_read_back: usize,
+    pub dvi_size_digits: usize,
+}
+
+struct ChangedNames<'a>(&'a [String]);
+
+fn bare(name: &str) -> &str {
+    name.strip_prefix("./").unwrap_or(name)
+}
+
+impl ChangedNames<'_> {
+    fn contains(&self, name: &str) -> bool {
+        self.0.iter().any(|c| bare(c) == bare(name))
+    }
+}
+
+const MARKING_BUDGET: f64 = 0.03;
+const MAX_PARAGRAPH_PAUSE_SPACING: u32 = 32;
+
+const DVI_TRAILER_BYTE: u8 = 223;
+const BOP_BACK_POINTER: usize = 41;
+
+fn decimal_digits(n: usize) -> usize {
+    n.to_string().len()
+}
+
+fn trailer_len(dvi: &[u8]) -> usize {
+    dvi.iter().rev().take_while(|&&b| b == DVI_TRAILER_BYTE).count()
+}
+
+fn padded_dvi_len(before_trailer: usize) -> usize {
+    before_trailer + 4 + (4 - before_trailer % 4) % 4
+}
+
+impl Engine {
+    pub fn quiescent_in_vertical_mode(&self) -> bool {
+        self.mode == codes::VMODE as i32
+            && self.lists.nest.is_empty()
+            && !self.output_active
+            && self.text_left_in_the_file_read_next().is_some()
+    }
+
+    fn text_left_in_the_file_read_next(&self) -> Option<usize> {
+        let levels = std::iter::once(&self.cur).chain(self.input_stack.iter().rev());
+        match levels.skip_while(|l| l.exhausted_token_list()).next() {
+            Some(InputLevel::File(f)) if matches!(f.name, FileName::File(_)) => match &f.source {
+                Source::Text { data, pos } => Some(data.len() - pos),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Whether a paragraph end is one of the 1 in `paragraph_pause_spacing` that
+    /// pause. The choice depends only on the text left to read, so a re-run after an
+    /// edit pauses where the recorded run did once it is past the edit, and a
+    /// spacing's choices include those of every larger power of two.
+    fn chosen_paragraph_end(&self) -> bool {
+        let spacing = self.paragraph_pause_spacing.max(1) as u64;
+        let left = self.text_left_in_the_file_read_next().unwrap_or(0) as u64;
+        (left.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 40) % spacing == 0
+    }
+
+    pub(crate) fn paragraph_ended(&mut self) -> bool {
+        if self.mode.unsigned_abs() == codes::HMODE {
+            self.in_paragraph = true;
+            return false;
+        }
+        if self.in_paragraph && self.quiescent_in_vertical_mode() {
+            self.in_paragraph = false;
+            self.paragraph_ends_seen += 1;
+            return self.chosen_paragraph_end();
+        }
+        false
+    }
+
+    pub fn output_lengths(&self) -> OutputLengths {
+        let (pages, page_errors) = self.display.as_deref().map_or((0, 0), |d| (d.pages.len(), d.errors.len()));
+        let streams = self
+            .out
+            .writes
+            .iter()
+            .zip(&self.write_names)
+            .map(|(w, name)| match (w, name) {
+                (Some(buf), Some(name)) => Some(OpenStream { name: name.clone(), len: buf.len() }),
+                _ => None,
+            })
+            .collect();
+        OutputLengths {
+            term: self.out.term.len(),
+            log: self.out.log.len(),
+            pages,
+            page_errors,
+            page_marks: self.pdf_page_marks().len(),
+            written: self.written.len(),
+            streams,
+            dvi: self.dvi.pos(),
+            last_bop: self.dvi.last_bop,
+            reads: self.fs.reads_mark(),
+        }
+    }
+
+    pub fn mark(&mut self) -> Mark {
+        let checkpoint = self.checkpoint();
+        let hashes = self.state_hashes();
+        Mark {
+            position: hashes.input,
+            state: hashes.without_lines(),
+            lines: hashes.lines,
+            line_numbers_read: self.line_numbers_read,
+            out: self.output_lengths(),
+            checkpoint: Some(checkpoint),
+        }
+    }
+
+    fn interrupted(&self) -> bool {
+        self.history == History::FatalErrorStop && self.interrupt.as_ref().is_some_and(|f| f.load(Ordering::Relaxed))
+    }
+
+    fn written_files(&self) -> Vec<WrittenFile> {
+        let stream_of = |i: usize| self.written_streams.iter().find(|w| w.0 == i).map(|w| w.1);
+        let files = self.written.iter().enumerate();
+        files.map(|(i, (name, data))| WrittenFile { name: name.clone(), data: data.clone(), stream: stream_of(i) }).collect()
+    }
+
+    pub fn run_outputs(&self, fatal: bool) -> RunOutputs {
+        let dvi = self.dvi_file.as_ref().and_then(|file| {
+            let written = self.written.iter().position(|(_, d)| Rc::ptr_eq(d, file))?;
+            Some(DviOutput {
+                written,
+                pages: self.dvi.pages.clone(),
+                postamble: self.dvi.last_bop as usize,
+                size_printed: self.dvi_size_printed.clone(),
+            })
+        });
+        let (pages, page_errors) =
+            self.display.as_deref().map_or((Vec::new(), Vec::new()), |d| (d.pages.clone(), d.errors.clone()));
+        RunOutputs {
+            term: self.out.term.clone(),
+            log: self.out.log.clone(),
+            written: self.written_files(),
+            pages,
+            page_errors,
+            page_marks: self.pdf_page_marks().to_vec(),
+            dvi,
+            history: self.history,
+            fatal,
+        }
+    }
+
+    fn recorded(&self, marks: Vec<Mark>, result: &R<RunState>) -> Recorded {
+        Recorded {
+            marks,
+            out: self.run_outputs(result.is_err()),
+            reads: self.fs.reads_since(0),
+            line_numbers_read: self.line_numbers_read,
+            interrupted: None,
+            spans: self.spans.detach_all(),
+            edits_seen: self.fs.edits().len(),
+            catch_up: None,
+            abandoned: Vec::new(),
+        }
+    }
+
+    /// Runs the job from the start, checkpointing at every paragraph end. Returns
+    /// `None` when the host interrupted the run.
+    ///
+    /// A checkpoint costs about as much as a short paragraph, so the run spaces them
+    /// out: after each it raises `paragraph_pause_spacing` to the power of two that
+    /// keeps checkpoints within `MARKING_BUDGET` of the run, at the cost per
+    /// checkpoint and the time per paragraph end measured so far. The first
+    /// checkpoint, which hashes all of eqtb, is left out of the cost.
+    pub fn run_recorded(&mut self, first_line: &str) -> Option<Recorded> {
+        self.pause_at_paragraph_ends = true;
+        self.dvi.relocatable = true;
+        let started = Instant::now();
+        let mut marking = Duration::ZERO;
+        let mut marks = Vec::new();
+        self.paragraph_ends_seen = 0;
+        let mut r = self.start_run(first_line);
+        while r == Ok(RunState::Paused) {
+            let t = Instant::now();
+            marks.push(self.mark());
+            if marks.len() == 1 {
+                r = self.resume();
+                continue;
+            }
+            marking += t.elapsed();
+            let per_mark = marking.as_secs_f64() / (marks.len() - 1) as f64;
+            let per_paragraph = started.elapsed().as_secs_f64() / self.paragraph_ends_seen.max(1) as f64;
+            let wanted = (per_mark / (MARKING_BUDGET * per_paragraph)).ceil() as u32;
+            self.paragraph_pause_spacing = self
+                .paragraph_pause_spacing
+                .max(wanted.next_power_of_two())
+                .min(MAX_PARAGRAPH_PAUSE_SPACING);
+            r = self.resume();
+        }
+        (!self.interrupted()).then(|| self.recorded(marks, &r))
+    }
+
+    /// Brings `rec` up to date with files the host has changed since it was recorded:
+    /// restores the latest checkpoint that read none of `changed` (apart from text
+    /// still ahead of an open file's read position), runs from there, and stops at
+    /// the first paragraph end whose state equals one of `rec`'s, splicing on what
+    /// `rec`'s run produced after that point. Leaves `rec` unchanged and reports no
+    /// restored mark when no checkpoint qualifies. After an interruption `rec` keeps
+    /// its outputs and the checkpoints the interrupted run took, for the next re-run
+    /// to restore.
+    pub fn rerun_recorded(&mut self, rec: &mut Recorded, changed: &[String]) -> RerunReport {
+        let changed = ChangedNames(changed);
+        rec.catch_up = None;
+        let mut report = RerunReport::default();
+        let started = Instant::now();
+        let restored = self.restore_latest_unaffected(rec, &changed);
+        report.triage = started.elapsed();
+        let (k, mut fresh) = match restored {
+            None => return report,
+            Some(RestoredFrom::Recorded(k)) => {
+                rec.interrupted = None;
+                (k, Vec::new())
+            }
+            Some(RestoredFrom::Interrupted(p)) => {
+                let mut earlier = rec.interrupted.take().expect("restored from an interrupted re-run");
+                earlier.marks.truncate(p + 1);
+                (earlier.after, earlier.marks)
+            }
+        };
+        report.restored = Some(k + fresh.len());
+        let abandoned = rec.marks[k + 1..].iter_mut().filter_map(|m| m.checkpoint.take());
+        rec.abandoned.extend(abandoned);
+        let mut candidates: FxHashMap<H128, Vec<usize>> = FxHashMap::default();
+        for (i, m) in rec.marks.iter().enumerate().skip(k + 1) {
+            candidates.entry(m.position).or_default().push(i);
+        }
+        self.pause_at_paragraph_ends = true;
+        let rerun_started = Instant::now();
+        let r = loop {
+            let r = self.resume();
+            if r != Ok(RunState::Paused) {
+                break r;
+            }
+            let marking = Instant::now();
+            let n = self.mark();
+            report.marking += marking.elapsed();
+            report.marks_taken += 1;
+            let Some(old) = candidates.get(&n.position) else {
+                fresh.push(n);
+                continue;
+            };
+            let comparing = Instant::now();
+            report.marks_compared += 1;
+            let matched = old.iter().copied().find(|&o| self.may_cut_off(&n, rec, o, &changed, &mut report.blocked));
+            report.compare += comparing.elapsed();
+            if let Some(o) = matched {
+                report.rerun = rerun_started.elapsed() - report.marking - report.compare;
+                let splicing = Instant::now();
+                self.splice(rec, k, fresh, n, o);
+                report.splice = splicing.elapsed();
+                report.cut_off = Some(o);
+                return report;
+            }
+            fresh.push(n);
+        };
+        report.rerun = rerun_started.elapsed() - report.marking - report.compare;
+        if self.interrupted() {
+            report.interrupted = true;
+            rec.interrupted = Some(InterruptedRerun { after: k, marks: fresh, reads: self.fs.reads_since(0) });
+            return report;
+        }
+        let mut marks: Vec<Mark> = rec.marks.drain(..=k).collect();
+        marks.extend(fresh);
+        let abandoned = std::mem::take(&mut rec.abandoned);
+        *rec = Recorded { abandoned, ..self.recorded(marks, &r) };
+        report
+    }
+
+    /// Runs on from where a cut-off left the engine to the next paragraph end and
+    /// gives the recorded mark there its checkpoint, so that a later edit past the
+    /// cut-off restores nearby instead of from the cut-off. Hosts call it while idle.
+    pub fn catch_up(&mut self, rec: &mut Recorded) -> CatchUp {
+        if !rec.abandoned.is_empty() {
+            rec.abandoned.clear();
+            return CatchUp::Advanced;
+        }
+        let Some(at) = rec.catch_up else { return CatchUp::Idle };
+        let r = self.resume();
+        if r != Ok(RunState::Paused) {
+            rec.catch_up = None;
+            if self.interrupted() {
+                return CatchUp::Idle;
+            }
+            let own = self.run_outputs(r.is_err());
+            let agrees = own.log == rec.out.log
+                && own.pages.len() == rec.out.pages.len()
+                && own.written.iter().map(|w| (&w.name, &w.data)).eq(rec.out.written.iter().map(|w| (&w.name, &w.data)));
+            return CatchUp::Finished { agrees };
+        }
+        let n = self.mark();
+        let next = at + 1;
+        match rec.marks.get(next) {
+            Some(m) if m.position == n.position => {
+                if m.state != n.state || m.out.log != n.out.log || m.out.pages != n.out.pages {
+                    rec.catch_up = None;
+                    return CatchUp::Diverged;
+                }
+                rec.marks[next] = n;
+            }
+            _ => rec.marks.insert(next, n),
+        }
+        rec.catch_up = Some(next);
+        CatchUp::Advanced
+    }
+
+    fn restore_latest_unaffected(&mut self, rec: &Recorded, changed: &ChangedNames) -> Option<RestoredFrom> {
+        if let Some(earlier) = &rec.interrupted {
+            for (i, m) in earlier.marks.iter().enumerate().rev() {
+                let Some(cp) = &m.checkpoint else { continue };
+                if !self.read_a_changed_file_before(cp, &earlier.reads, changed) && self.restore(cp).is_ok() {
+                    return Some(RestoredFrom::Interrupted(i));
+                }
+            }
+        }
+        for (i, m) in rec.marks.iter().enumerate().rev() {
+            let Some(cp) = &m.checkpoint else { continue };
+            if !self.read_a_changed_file_before(cp, &rec.reads, changed) && self.restore(cp).is_ok() {
+                return Some(RestoredFrom::Recorded(i));
+            }
+        }
+        None
+    }
+
+    fn read_a_changed_file_before(&self, cp: &EngineCheckpoint, reads: &[FileRead], changed: &ChangedNames) -> bool {
+        let text_of = |l: &InputLevel| match l {
+            InputLevel::File(f) => match &f.source {
+                Source::Text { data, .. } => Some(data.clone()),
+                _ => None,
+            },
+            _ => None,
+        };
+        let mut open: Vec<Rc<[u8]>> =
+            cp.input_levels().filter_map(text_of).chain(cp.read_files().map(|r| r.data.clone())).collect();
+        for r in reads[..cp.reads()].iter().filter(|r| changed.contains(&r.name)) {
+            let still_open = r.data.as_ref().and_then(|d| open.iter().position(|o| self.fs.is_same_or_later_version(d, o)));
+            match still_open {
+                Some(i) => {
+                    open.swap_remove(i);
+                }
+                None => return true,
+            }
+        }
+        false
+    }
+
+    fn may_cut_off(&self, n: &Mark, rec: &Recorded, o: usize, changed: &ChangedNames, blocked: &mut Blocked) -> bool {
+        let old = &rec.marks[o];
+        if old.state != n.state {
+            blocked.state += 1;
+            return false;
+        }
+        if old.lines != n.lines && rec.line_numbers_read != old.line_numbers_read {
+            blocked.line_numbers_read_later += 1;
+            return false;
+        }
+        let later_reads = &rec.reads[old.out.reads..];
+        if later_reads.iter().any(|r| changed.contains(&r.name)) {
+            blocked.changed_file_read_later += 1;
+            return false;
+        }
+        for (j, stream) in n.out.streams.iter().enumerate() {
+            let Some(stream) = stream else { continue };
+            let read_back = later_reads.iter().any(|r| bare(&r.name) == bare(&stream.name));
+            if read_back && !self.stream_matches_old(rec, &old.out, j) {
+                blocked.written_file_read_back += 1;
+                return false;
+            }
+        }
+        if let Some(d) = &rec.out.dvi
+            && let Some(printed) = &d.size_printed
+            && decimal_digits(spliced_dvi_len(rec, d, &old.out, &n.out)) != decimal_digits(printed.value)
+        {
+            blocked.dvi_size_digits += 1;
+            return false;
+        }
+        true
+    }
+
+    fn stream_matches_old(&self, rec: &Recorded, old: &OutputLengths, j: usize) -> bool {
+        let (Some(now), Some(then)) = (&self.out.writes[j], &old.streams[j]) else { return false };
+        let closing = rec.out.written[old.written..].iter().find(|w| w.stream == Some(j));
+        closing.is_some_and(|w| w.data.get(..then.len) == Some(now.as_slice()))
+    }
+
+    fn splice(&mut self, rec: &mut Recorded, k: usize, fresh: Vec<Mark>, n: Mark, o: usize) {
+        let old_marks = std::mem::take(&mut rec.marks);
+        let old = old_marks[o].out.clone();
+        let new = n.out.clone();
+        let mut term = self.out.term.clone();
+        term.extend_from_slice(&rec.out.term[old.term..]);
+        let mut log = self.out.log.clone();
+        log.extend_from_slice(&rec.out.log[old.log..]);
+        let shifts: Vec<LineShift> = self.fs.edits()[rec.edits_seen..].iter().map(LineShift::new).collect();
+        let reused = &rec.out.pages[old.pages..];
+        let first_used = reused.iter().flat_map(|p| &p.items).filter_map(|i| i.span).map(|id| id.0.get());
+        let first_used = first_used.min().unwrap_or(u32::MAX);
+        let detached = rec.spans.from_id(first_used);
+        let spans_moved =
+            self.spans.reattach(&detached, |file, pos| shifts.iter().fold(pos, |p, s| s.apply(file, p)));
+        let (mut pages, mut page_errors) =
+            self.display.as_deref().map_or((Vec::new(), Vec::new()), |d| (d.pages.clone(), d.errors.clone()));
+        pages.extend(rec.out.pages[old.pages..].iter().map(|p| rebased(p, &spans_moved)));
+        page_errors.extend(rec.out.page_errors[old.page_errors..].iter().cloned());
+        let mut page_marks = self.pdf_page_marks().to_vec();
+        page_marks.extend(rec.out.page_marks[old.page_marks..].iter().cloned());
+
+        let mut written = self.written_files();
+        let mut dvi = None;
+        let mut continued = vec![false; new.streams.len()];
+        for (i, w) in rec.out.written.iter().enumerate().skip(old.written) {
+            let data = match (&rec.out.dvi, w.stream) {
+                (Some(d), _) if d.written == i => {
+                    let (bytes, out) = self.spliced_dvi(rec, d, &old, &new, written.len());
+                    dvi = Some(out);
+                    bytes
+                }
+                (_, Some(j)) if old.streams[j].is_some() && !continued[j] => {
+                    continued[j] = true;
+                    let mut data = self.out.writes[j].clone().expect("a stream open at both paragraph ends");
+                    data.extend_from_slice(&w.data[old.streams[j].as_ref().unwrap().len..]);
+                    data.into()
+                }
+                _ => w.data.clone(),
+            };
+            written.push(WrittenFile { name: w.name.clone(), data, stream: w.stream });
+        }
+        if let Some(printed) = dvi.as_ref().and_then(|d: &DviOutput| d.size_printed.as_ref()) {
+            write_digits(&mut log[printed.log.clone()], printed.value);
+            write_digits(&mut term[printed.term.clone()], printed.value);
+        }
+
+        let mut reads = self.fs.reads_since(0);
+        reads.extend_from_slice(&rec.reads[old.reads..]);
+        let line_numbers_read = n.line_numbers_read + (rec.line_numbers_read - old_marks[o].line_numbers_read);
+
+        let lines_shift = n.line_numbers_read as i64 - old_marks[o].line_numbers_read as i64;
+        let mut marks: Vec<Mark> = old_marks.into_iter().enumerate().filter_map(|(i, m)| (i <= k || i > o).then_some(m)).collect();
+        let later: Vec<Mark> = marks.split_off(k + 1);
+        marks.extend(fresh);
+        let caught_up_to = marks.len();
+        marks.push(n);
+        for m in later {
+            let out = rebase(&m.out, &old, &new, &rec.out.written);
+            let line_numbers_read = (m.line_numbers_read as i64 + lines_shift) as u64;
+            marks.push(Mark { out, line_numbers_read, checkpoint: None, ..m });
+        }
+        *rec = Recorded {
+            marks,
+            out: RunOutputs {
+                term,
+                log,
+                written,
+                pages,
+                page_errors,
+                page_marks,
+                dvi,
+                history: rec.out.history,
+                fatal: rec.out.fatal,
+            },
+            reads,
+            line_numbers_read,
+            interrupted: None,
+            spans: self.spans.detach_all(),
+            edits_seen: self.fs.edits().len(),
+            catch_up: Some(caught_up_to),
+            abandoned: std::mem::take(&mut rec.abandoned),
+        };
+    }
+
+    fn spliced_dvi(
+        &self,
+        rec: &Recorded,
+        d: &DviOutput,
+        old: &OutputLengths,
+        new: &OutputLengths,
+        written: usize,
+    ) -> (Rc<[u8]>, DviOutput) {
+        assert!(self.dvi.relocatable, "only relocatable DVI can be spliced");
+        let file = &rec.out.written[d.written].data;
+        let end = file.len() - trailer_len(file);
+        let delta = new.dvi as i64 - old.dvi as i64;
+        let moved = |p: usize| (p as i64 + delta) as usize;
+        let back_pointer = |v: i32| -> i32 {
+            if v == old.last_bop {
+                new.last_bop
+            } else {
+                assert!(v as usize >= old.dvi, "a DVI back pointer after the splice point reaches before it");
+                (v as i64 + delta) as i32
+            }
+        };
+        let mut bytes = Vec::with_capacity(padded_dvi_len(moved(end)));
+        bytes.extend_from_slice(&self.dvi.bytes[..new.dvi]);
+        bytes.extend_from_slice(&file[old.dvi..end]);
+        let at = |p: usize| moved(p);
+        let later_pages: Vec<Range<usize>> = d.pages.iter().filter(|r| r.start >= old.dvi).cloned().collect();
+        for r in &later_pages {
+            patch_four(&mut bytes, at(r.start) + BOP_BACK_POINTER, back_pointer);
+        }
+        patch_four(&mut bytes, at(d.postamble) + 1, back_pointer);
+        let post_post_pointer = at(end - 5);
+        patch_four(&mut bytes, post_post_pointer, |v| {
+            assert_eq!(v as usize, d.postamble, "the postamble's pointer to itself");
+            moved(d.postamble) as i32
+        });
+        let padded = padded_dvi_len(bytes.len());
+        bytes.resize(padded, DVI_TRAILER_BYTE);
+        let mut pages = self.dvi.pages.clone();
+        pages.extend(later_pages.iter().map(|r| at(r.start)..at(r.end)));
+        let size_printed = d.size_printed.as_ref().map(|p| PrintedNumber {
+            value: bytes.len(),
+            log: p.log.start - old.log + new.log..p.log.end - old.log + new.log,
+            term: p.term.start - old.term + new.term..p.term.end - old.term + new.term,
+        });
+        (bytes.into(), DviOutput { written, pages, postamble: moved(d.postamble), size_printed })
+    }
+}
+
+fn rebased(page: &Arc<Page>, rebase: &Rebase) -> Arc<Page> {
+    if page.items.iter().all(|item| rebase.map(item.span) == item.span) {
+        return page.clone();
+    }
+    let mut moved = (**page).clone();
+    for item in &mut moved.items {
+        item.span = rebase.map(item.span);
+    }
+    Arc::new(moved)
+}
+
+/// The first page that differs between two runs' pages, comparing each item's
+/// source position through its run's span table rather than by span id.
+pub fn first_differing_page(a: &[Arc<Page>], a_spans: &SpanTable, b: &[Arc<Page>], b_spans: &SpanTable) -> Option<usize> {
+    let source = |table: &SpanTable, item: &fastex_display::Item| {
+        item.span.and_then(|id| table.get(id)).map(|s| (table.path(s.file).map(|p| p.to_path_buf()), s.line, s.column))
+    };
+    let same_page = |p: &Page, q: &Page| {
+        let unspanned = |page: &Page| {
+            let mut page = page.clone();
+            page.items.iter_mut().for_each(|item| item.span = None);
+            page
+        };
+        unspanned(p) == unspanned(q)
+            && p.items.iter().zip(&q.items).all(|(x, y)| source(a_spans, x) == source(b_spans, y))
+    };
+    (0..a.len().max(b.len())).find(|&i| match (a.get(i), b.get(i)) {
+        (Some(p), Some(q)) => !same_page(p, q),
+        _ => true,
+    })
+}
+
+fn spliced_dvi_len(rec: &Recorded, d: &DviOutput, old: &OutputLengths, new: &OutputLengths) -> usize {
+    let file = &rec.out.written[d.written].data;
+    padded_dvi_len(file.len() - trailer_len(file) - old.dvi + new.dvi)
+}
+
+fn patch_four(bytes: &mut [u8], at: usize, f: impl FnOnce(i32) -> i32) {
+    let field: &mut [u8; 4] = (&mut bytes[at..at + 4]).try_into().unwrap();
+    *field = f(i32::from_be_bytes(*field)).to_be_bytes();
+}
+
+fn write_digits(printed: &mut [u8], value: usize) {
+    if printed.is_empty() {
+        return;
+    }
+    let digits = value.to_string();
+    let mut digits = digits.bytes();
+    for b in printed.iter_mut().filter(|b| b.is_ascii_digit()) {
+        *b = digits.next().expect("the new number has as many digits as the old");
+    }
+    assert!(digits.next().is_none(), "the new number has as many digits as the old");
+}
+
+fn rebase(m: &OutputLengths, old: &OutputLengths, new: &OutputLengths, written: &[WrittenFile]) -> OutputLengths {
+    let shift = |x: usize, from: usize, to: usize| x - from + to;
+    let streams = m
+        .streams
+        .iter()
+        .enumerate()
+        .map(|(j, s)| match (s, &old.streams[j], &new.streams[j]) {
+            (Some(s), Some(from), Some(to)) if !written[old.written..m.written].iter().any(|w| w.stream == Some(j)) => {
+                Some(OpenStream { name: s.name.clone(), len: shift(s.len, from.len, to.len) })
+            }
+            (s, ..) => s.clone(),
+        })
+        .collect();
+    let delta = new.dvi as i64 - old.dvi as i64;
+    OutputLengths {
+        term: shift(m.term, old.term, new.term),
+        log: shift(m.log, old.log, new.log),
+        pages: shift(m.pages, old.pages, new.pages),
+        page_errors: shift(m.page_errors, old.page_errors, new.page_errors),
+        page_marks: shift(m.page_marks, old.page_marks, new.page_marks),
+        written: shift(m.written, old.written, new.written),
+        streams,
+        dvi: (m.dvi as i64 + delta) as usize,
+        last_bop: if m.last_bop == old.last_bop { new.last_bop } else { (m.last_bop as i64 + delta) as i32 },
+        reads: shift(m.reads, old.reads, new.reads),
+    }
+}

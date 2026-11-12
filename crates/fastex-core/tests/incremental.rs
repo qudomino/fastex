@@ -1,0 +1,572 @@
+#![cfg(not(feature = "no-journal"))]
+
+#[path = "../benches/common/mod.rs"]
+mod common;
+
+use common::SplitMix;
+use common::docs::{self, EDIT_KINDS, EditKind, Generated};
+use fastex_core::engine::{Engine, Interaction};
+use fastex_core::files::DateTime;
+use fastex_core::format::Format;
+use fastex_core::incremental::{CatchUp, Recorded, RerunReport, RunOutputs, first_differing_page};
+use fastex_display::spans::SpanTable;
+use fastex_core::input::FileSystem;
+use fastex_font::FontStore;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+fn work_dir() -> PathBuf {
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("incremental-empty-cwd");
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+struct Case {
+    name: &'static str,
+    files: BTreeMap<String, String>,
+    edited: String,
+    paragraphs: Vec<usize>,
+    section: &'static str,
+    format: Option<Rc<Format>>,
+}
+
+impl Case {
+    fn engine(&self) -> Engine {
+        let mut fs = FileSystem::new(work_dir());
+        for (name, text) in &self.files {
+            fs.add_overlay(name.clone(), Rc::from(text.as_bytes()));
+        }
+        let mut e = match &self.format {
+            Some(format) => Engine::from_format(format, fs),
+            None => Engine::new(fs),
+        };
+        e.interaction = Interaction::Nonstop;
+        e.date = DateTime::from_unix(1_700_000_000);
+        e.start_date = e.date;
+        e.fix_date_and_time();
+        e.set_random_seed(4_242);
+        e
+    }
+
+    fn first_line(&self) -> String {
+        self.name.to_string()
+    }
+}
+
+fn paragraph_starts_after(text: &str, body: usize) -> Vec<usize> {
+    (body..text.len()).filter(|&i| text[..i].ends_with("\n\n") && !text[i..].starts_with('\\')).collect()
+}
+
+fn generated(name: &'static str, g: Generated, section: &'static str, format: Option<Rc<Format>>) -> Case {
+    let main = format!("{name}.tex");
+    Case {
+        name,
+        files: BTreeMap::from([(main.clone(), g.text)]),
+        edited: main,
+        paragraphs: g.paragraph_starts,
+        section,
+        format,
+    }
+}
+
+const STORY: &str = include_str!("/usr/local/texlive/2025/texmf-dist/tex/plain/knuth-lib/story.tex");
+
+fn story() -> Case {
+    let mut text = String::from("\\input plain\n");
+    let body = text.len();
+    for k in 0..8 {
+        text.push_str(&STORY.replace("A SHORT STORY", &format!("A SHORT STORY, PART {}", k + 1)));
+        text.push('\n');
+    }
+    text.push_str("\\bye\n");
+    let paragraphs = paragraph_starts_after(&text, body);
+    Case {
+        name: "story",
+        files: BTreeMap::from([("story-doc.tex".into(), text)]),
+        edited: "story-doc.tex".into(),
+        paragraphs,
+        section: "\\centerline{\\bf TITLE}\n\n",
+        format: None,
+    }
+}
+
+const PLAIN_SECTION: &str = "\\section{TITLE}\n\n";
+const LATEX_SECTION: &str = "\\section{TITLE}\n\n";
+
+fn observing_line_numbers() -> Case {
+    let g = docs::plain_document(60, 31);
+    let at = g.paragraph_starts[45];
+    let mut text = g.text.clone();
+    text.insert_str(
+        at,
+        "\\immediate\\openout3=lines.out \\immediate\\write3{\\the\\inputlineno}\\immediate\\closeout3\n\
+         \\message{[line \\the\\inputlineno]}\\setbox0=\\hbox to 1pt{an overfull box}\n\n",
+    );
+    let end = text.rfind("\\bye").unwrap();
+    text.insert_str(end, "\\input lines.out\n\\message{[\\the\\inputlineno]}\n");
+    let body = text.find("\\headline").unwrap();
+    let paragraphs = paragraph_starts_after(&text, body);
+    Case {
+        name: "observing",
+        files: BTreeMap::from([("observing.tex".into(), text)]),
+        edited: "observing.tex".into(),
+        paragraphs,
+        section: PLAIN_SECTION,
+        format: None,
+    }
+}
+
+fn chapters(edited: usize) -> Case {
+    let g1 = docs::plain_document(40, 41);
+    let g2 = docs::plain_document(40, 42);
+    let strip = |t: &str| {
+        let body = t.find("\n\n").unwrap() + 2;
+        t[body..t.rfind("\\bye").unwrap()].to_string()
+    };
+    let preamble = &g1.text[..g1.text.find("\n\n").unwrap() + 2];
+    let main = format!("{preamble}\\input chap1\n\\input chap2\nThe end.\n\n\\bye\n");
+    let (c1, c2) = (strip(&g1.text), strip(&g2.text));
+    let chapter = if edited == 1 { &c1 } else { &c2 };
+    let paragraphs = paragraph_starts_after(chapter, 0);
+    let edited = format!("chap{edited}.tex");
+    Case {
+        name: "chapters",
+        files: BTreeMap::from([("chapters.tex".into(), main), ("chap1.tex".into(), c1), ("chap2.tex".into(), c2)]),
+        edited,
+        paragraphs,
+        section: PLAIN_SECTION,
+        format: None,
+    }
+}
+
+fn format(ini: &str, progname: &str) -> Rc<Format> {
+    let mut maker = Engine::new(FileSystem::with_progname(work_dir(), progname));
+    maker.interaction = Interaction::Nonstop;
+    maker.st.journaling = false;
+    Rc::new(maker.dump_format(ini).unwrap_or_else(|e| panic!("TeX Live's {ini} format does not build: {e}")))
+}
+
+fn pdf_plain(format: Rc<Format>) -> Case {
+    let g = docs::plain_document(70, 13);
+    let text = g.text.replacen("\\input plain\n", "", 1);
+    let removed = g.text.len() - text.len();
+    let paragraphs = g.paragraph_starts.iter().map(|p| p - removed).collect();
+    Case {
+        name: "pdfplain",
+        files: BTreeMap::from([("pdfplain.tex".into(), text)]),
+        edited: "pdfplain.tex".into(),
+        paragraphs,
+        section: PLAIN_SECTION,
+        format: Some(format),
+    }
+}
+
+fn latex_corpus(format: Rc<Format>) -> Case {
+    let source = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus/latex-ams.tex"))
+        .expect("the LaTeX corpus document");
+    let begin = source.find("\\begin{document}").unwrap() + "\\begin{document}\n".len();
+    let end = source.rfind("\\end{document}").unwrap();
+    let mut text = source[..begin].to_string();
+    for _ in 0..5 {
+        text.push_str(&source[begin..end]);
+        text.push('\n');
+    }
+    text.push_str(&source[end..]);
+    let paragraphs = (begin..text.len())
+        .filter(|&i| text[..i].ends_with('\n') && text[i..].starts_with(|c: char| c.is_ascii_alphabetic()))
+        .collect();
+    Case {
+        name: "latex-ams",
+        files: BTreeMap::from([("latex-ams.tex".into(), text)]),
+        edited: "latex-ams.tex".into(),
+        paragraphs,
+        section: LATEX_SECTION,
+        format: Some(format),
+    }
+}
+
+struct Fresh {
+    out: RunOutputs,
+    spans: SpanTable,
+}
+
+fn fresh_outputs(case: &Case, store: FontStore) -> (Fresh, FontStore) {
+    let mut e = case.engine();
+    e.enable_display(store);
+    e.dvi.relocatable = true;
+    let r = e.run(&case.first_line());
+    let fresh = Fresh { out: e.run_outputs(r.is_err()), spans: e.span_table() };
+    (fresh, e.display.take().unwrap().store)
+}
+
+fn text(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).into_owned()
+}
+
+fn first_difference(what: &str, a: &str, b: &str) -> String {
+    let i = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
+    let at = |s: &str| s.get(i.saturating_sub(120)..(i + 120).min(s.len())).unwrap_or("").to_string();
+    format!("{what} differs at byte {i}:\n  from scratch …{:?}…\n  incremental  …{:?}…", at(a), at(b))
+}
+
+fn differences(fresh: &Fresh, got: &RunOutputs, got_spans: &SpanTable) -> Vec<String> {
+    let expected = &fresh.out;
+    let mut out = Vec::new();
+    if expected.log != got.log {
+        out.push(first_difference("the log", &text(&expected.log), &text(&got.log)));
+    }
+    if expected.term != got.term {
+        out.push(first_difference("the terminal", &text(&expected.term), &text(&got.term)));
+    }
+    let names = |o: &RunOutputs| o.written.iter().map(|w| w.name.clone()).collect::<Vec<_>>();
+    if names(expected) != names(got) {
+        out.push(format!("written files: {:?} from scratch, {:?} incrementally", names(expected), names(got)));
+    }
+    for (a, b) in expected.written.iter().zip(&got.written) {
+        if a.data != b.data {
+            out.push(format!("written file {} differs ({} vs {} bytes)", a.name, a.data.len(), b.data.len()));
+        }
+    }
+    if expected.pages.len() != got.pages.len() {
+        out.push(format!("{} pages from scratch, {} incrementally", expected.pages.len(), got.pages.len()));
+    }
+    if let Some(i) = first_differing_page(&expected.pages, &fresh.spans, &got.pages, got_spans) {
+        out.push(format!("page {} differs", i + 1));
+    }
+    if format!("{:?}", expected.page_marks) != format!("{:?}", got.page_marks) {
+        out.push(format!("page marks differ: {} vs {} pages of them", expected.page_marks.len(), got.page_marks.len()));
+    }
+    if expected.page_errors != got.page_errors {
+        out.push(format!("page errors {:?} vs {:?}", expected.page_errors, got.page_errors));
+    }
+    if (expected.history, expected.fatal) != (got.history, got.fatal) {
+        out.push(format!("history {:?} vs {:?}", (expected.history, expected.fatal), (got.history, got.fatal)));
+    }
+    out
+}
+
+#[derive(Default)]
+struct Tally {
+    builds: usize,
+    restored: usize,
+    cut_off: usize,
+    from_scratch: usize,
+    by_kind: BTreeMap<String, (usize, usize)>,
+    blocked: BTreeMap<String, [usize; 5]>,
+}
+
+fn record(tally: &mut Tally, kind: EditKind, report: &RerunReport) {
+    tally.builds += 1;
+    let entry = tally.by_kind.entry(format!("{kind:?}")).or_default();
+    entry.0 += 1;
+    match report.restored {
+        Some(_) => tally.restored += 1,
+        None => tally.from_scratch += 1,
+    }
+    if report.cut_off.is_some() {
+        tally.cut_off += 1;
+        entry.1 += 1;
+    }
+    let b = &report.blocked;
+    let counts = tally.blocked.entry(format!("{kind:?}")).or_default();
+    for (c, n) in counts.iter_mut().zip([
+        b.state,
+        b.line_numbers_read_later,
+        b.changed_file_read_later,
+        b.written_file_read_back,
+        b.dvi_size_digits,
+    ]) {
+        *c += n;
+    }
+}
+
+fn store_of(e: &mut Engine) -> FontStore {
+    std::mem::take(&mut e.display.as_mut().unwrap().store)
+}
+
+fn put_store(e: &mut Engine, store: FontStore) {
+    e.display.as_mut().unwrap().store = store;
+}
+
+fn check_edit_sequence(case: &mut Case, seed: u64, edits: usize, tally: &mut Tally) -> Result<(), String> {
+    let mut rng = SplitMix::new(seed);
+    let mut e = case.engine();
+    e.enable_display(FontStore::new());
+    e.paragraph_pause_spacing = 1 << (seed % 3);
+    let mut rec: Recorded = e.run_recorded(&case.first_line()).expect("not interrupted");
+    let (expected, store) = fresh_outputs(case, store_of(&mut e));
+    put_store(&mut e, store);
+    let problems = differences(&expected, &rec.out, &e.span_table());
+    if !problems.is_empty() {
+        return Err(format!("{}: recording a run changes it:\n{}", case.name, problems.join("\n")));
+    }
+    if rec.out.pages.len() < 2 {
+        return Err(format!("{}: the document should ship several pages, not {}", case.name, rec.out.pages.len()));
+    }
+    for i in 0..edits {
+        let kind = EDIT_KINDS[rng.below(EDIT_KINDS.len() as u64) as usize];
+        let current = case.files[&case.edited].clone();
+        let edit = docs::random_edit(&mut rng, &current, &case.paragraphs, kind, case.section);
+        let mut next = current.clone();
+        next.replace_range(edit.range.clone(), &edit.insert);
+        case.paragraphs = docs::shift_paragraphs(&case.paragraphs, &edit, &next);
+        if case.paragraphs.is_empty() {
+            return Ok(());
+        }
+        case.files.insert(case.edited.clone(), next);
+        let idle_steps = [0, 3, usize::MAX][rng.below(3) as usize];
+        for _ in 0..idle_steps {
+            match e.catch_up(&mut rec) {
+                CatchUp::Advanced => {}
+                CatchUp::Idle => break,
+                CatchUp::Finished { agrees: true } => break,
+                other => return Err(format!("{} (seed {seed:#x}), before edit {}: catching up {other:?}", case.name, i + 1)),
+            }
+        }
+        e.fs.apply_edit(&case.edited, edit.range.clone(), edit.insert.as_bytes()).map_err(|err| err.to_string())?;
+        let report = e.rerun_recorded(&mut rec, std::slice::from_ref(&case.edited));
+        record(tally, kind, &report);
+        if report.restored.is_none() {
+            let store = store_of(&mut e);
+            e = case.engine();
+            e.enable_display(store);
+            e.paragraph_pause_spacing = 1 << (seed % 3);
+            rec = e.run_recorded(&case.first_line()).expect("not interrupted");
+        }
+        let (expected, store) = fresh_outputs(case, store_of(&mut e));
+        put_store(&mut e, store);
+        let problems = differences(&expected, &rec.out, &e.span_table());
+        if !problems.is_empty() {
+            return Err(format!(
+                "{} (seed {seed:#x}), edit {} of {edits}, {kind:?} at {:?} inserting {:?} ({report:?}):\n{}",
+                case.name,
+                i + 1,
+                edit.range,
+                edit.insert,
+                problems.join("\n")
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn with_deep_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    std::thread::Builder::new().stack_size(1 << 30).spawn(f).unwrap().join().unwrap()
+}
+
+fn run_cases(make: impl FnOnce() -> Vec<Case> + Send + 'static, seeds: &'static [u64], edits: usize) {
+    let (failures, tally) = with_deep_stack(move || {
+        let mut tally = Tally::default();
+        let mut failures = Vec::new();
+        for mut case in make() {
+            for &seed in seeds {
+                let mut case_copy = Case {
+                    name: case.name,
+                    files: case.files.clone(),
+                    edited: case.edited.clone(),
+                    paragraphs: case.paragraphs.clone(),
+                    section: case.section,
+                    format: case.format.clone(),
+                };
+                if let Err(e) = check_edit_sequence(&mut case_copy, seed, edits, &mut tally) {
+                    failures.push(e);
+                }
+            }
+            case.files.clear();
+        }
+        let summary = format!(
+            "{} incremental builds: {} restored a checkpoint, {} from scratch, {} cut off early; by edit (builds, cut off): {:?}; \
+             paragraph ends at a recorded position kept from cutting off by (state, line numbers read later, changed file \
+             read later, written file read back, DVI size digits): {:?}",
+            tally.builds, tally.restored, tally.from_scratch, tally.cut_off, tally.by_kind, tally.blocked
+        );
+        (failures, summary)
+    });
+    eprintln!("{tally}");
+    assert!(failures.is_empty(), "{} edit sequences differ from scratch:\n\n{}", failures.len(), failures.join("\n\n"));
+}
+
+#[test]
+fn incremental_plain_builds_equal_builds_from_scratch_under_random_edits() {
+    run_cases(
+        || {
+            vec![
+                generated("generated", docs::plain_document(90, 7), PLAIN_SECTION, None),
+                story(),
+                observing_line_numbers(),
+                chapters(1),
+                chapters(2),
+            ]
+        },
+        &[0x1, 0x2, 0x3],
+        10,
+    );
+}
+
+#[test]
+fn incremental_pdf_mode_builds_from_tex_live_formats_equal_builds_from_scratch_under_random_edits() {
+    run_cases(
+        || {
+            let latex = format("pdflatex.ini", "pdflatex");
+            vec![
+                generated("article", docs::latex_document(40, 9), LATEX_SECTION, Some(latex.clone())),
+                latex_corpus(latex),
+                pdf_plain(format("pdfetex.ini", "pdftex")),
+            ]
+        },
+        &[0x11, 0x12],
+        8,
+    );
+}
+
+fn last_page_lines(pages: &[std::sync::Arc<fastex_display::Page>], spans: &SpanTable) -> Vec<u32> {
+    let last = pages.last().expect("pages");
+    last.items.iter().filter_map(|i| spans.get(i.span?)).map(|s| s.line).collect()
+}
+
+fn insert_a_line(text_before_bye: &str) -> (RerunReport, Vec<String>) {
+    let text_before_bye = text_before_bye.to_string();
+    with_deep_stack(move || {
+        let g = docs::plain_document(60, 5);
+        let end = g.text.rfind("\\bye").unwrap();
+        let mut text = g.text.clone();
+        text.insert_str(end, &text_before_bye);
+        let at = g.paragraph_starts[20] + g.text[g.paragraph_starts[20]..].find('\n').unwrap();
+        let mut case = Case {
+            name: "lines",
+            files: BTreeMap::from([("lines.tex".into(), text.clone())]),
+            edited: "lines.tex".into(),
+            paragraphs: Vec::new(),
+            section: PLAIN_SECTION,
+            format: None,
+        };
+        let mut e = case.engine();
+        e.enable_display(FontStore::new());
+        let mut rec = e.run_recorded("lines").unwrap();
+        let lines_before = last_page_lines(&rec.out.pages, &e.span_table());
+        let inserted = "\nan inserted source line";
+        e.fs.apply_edit("lines.tex", at..at, inserted.as_bytes()).unwrap();
+        text.insert_str(at, inserted);
+        case.files.insert("lines.tex".into(), text);
+        let report = e.rerun_recorded(&mut rec, &["lines.tex".to_string()]);
+        let (expected, _) = fresh_outputs(&case, store_of(&mut e));
+        let lines_after = last_page_lines(&rec.out.pages, &e.span_table());
+        if report.cut_off.is_some() {
+            assert!(!lines_before.is_empty(), "the last page's items know their source lines");
+            let shifted: Vec<u32> = lines_before.iter().map(|l| l + 1).collect();
+            assert_eq!(lines_after, shifted, "the reused last page's items point one line further down");
+        }
+        (report, differences(&expected, &rec.out, &e.span_table()))
+    })
+}
+
+#[test]
+fn a_shifted_line_number_cuts_off_only_when_nothing_later_reads_one() {
+    let (report, problems) = insert_a_line("");
+    assert!(problems.is_empty(), "{problems:?}");
+    assert!(report.cut_off.is_some(), "with no line number read later the re-run converges: {report:?}");
+    for reader in ["\\message{[\\the\\inputlineno]}\n", "\\setbox0=\\vbox to 1pt{\\vskip 1in}\n"] {
+        let (report, problems) = insert_a_line(reader);
+        assert!(problems.is_empty(), "{reader}: {problems:?}");
+        assert!(report.cut_off.is_none() && report.blocked.line_numbers_read_later > 0, "{reader}: {report:?}");
+    }
+}
+
+#[test]
+fn a_line_number_a_latex_environment_stores_keeps_later_states_apart() {
+    let report = with_deep_stack(|| {
+        let latex = format("pdflatex.ini", "pdflatex");
+        let g = docs::latex_document(40, 3);
+        let end = g.text.rfind("\\end{document}").unwrap();
+        let mut text = g.text.clone();
+        text.insert_str(end, "\\begin{center}A centred closing line.\\end{center}\n\n");
+        let at = g.paragraph_starts[5];
+        let mut case = Case {
+            name: "envlines",
+            files: BTreeMap::from([("envlines.tex".into(), text.clone())]),
+            edited: "envlines.tex".into(),
+            paragraphs: Vec::new(),
+            section: LATEX_SECTION,
+            format: Some(latex),
+        };
+        let mut e = case.engine();
+        e.enable_display(FontStore::new());
+        let mut rec = e.run_recorded("envlines").unwrap();
+        let inserted = "An inserted line.\n";
+        e.fs.apply_edit("envlines.tex", at..at, inserted.as_bytes()).unwrap();
+        text.insert_str(at, inserted);
+        case.files.insert("envlines.tex".into(), text);
+        let report = e.rerun_recorded(&mut rec, &["envlines.tex".to_string()]);
+        let (expected, _) = fresh_outputs(&case, store_of(&mut e));
+        let problems = differences(&expected, &rec.out, &e.span_table());
+        assert!(problems.is_empty(), "{problems:?}");
+        report
+    });
+    assert!(
+        report.cut_off.is_none() && report.blocked.state > 0,
+        "\\begin stores \\inputlineno in \\@currenvline, so states after it differ: {report:?}"
+    );
+}
+
+#[test]
+fn a_rerun_after_an_interrupted_one_equals_a_build_from_scratch() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    const FIRST: &str = "\\section{Typed while the build ran}\n\n";
+    let (failures, resumed) = with_deep_stack(|| {
+        let mut failures = Vec::new();
+        let mut resumed = 0;
+        let uninterrupted = {
+            let case = generated("interrupted", docs::plain_document(120, 21), PLAIN_SECTION, None);
+            let mut e = case.engine();
+            e.enable_display(FontStore::new());
+            let mut rec = e.run_recorded("interrupted").unwrap();
+            let at = case.paragraphs[60];
+            e.fs.apply_edit("interrupted.tex", at..at, FIRST.as_bytes()).unwrap();
+            let started = std::time::Instant::now();
+            e.rerun_recorded(&mut rec, &["interrupted.tex".to_string()]);
+            started.elapsed()
+        };
+        for fraction in [0.1, 0.3, 0.5, 0.7, 0.9] {
+            let delay = uninterrupted.mul_f64(fraction);
+            let g = docs::plain_document(120, 21);
+            let mut case = generated("interrupted", g, PLAIN_SECTION, None);
+            let mut e = case.engine();
+            e.enable_display(FontStore::new());
+            let flag = Arc::new(AtomicBool::new(false));
+            e.set_interrupt(flag.clone());
+            let mut rec = e.run_recorded("interrupted").unwrap();
+            let mut text = case.files["interrupted.tex"].clone();
+            let edit = |e: &mut Engine, text: &mut String, paragraph: usize, words: &str| {
+                let at = case.paragraphs[paragraph];
+                e.fs.apply_edit("interrupted.tex", at..at, words.as_bytes()).unwrap();
+                text.insert_str(at, words);
+            };
+            edit(&mut e, &mut text, 60, FIRST);
+            let setter = {
+                let flag = flag.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(delay);
+                    flag.store(true, Ordering::Relaxed);
+                })
+            };
+            let first = e.rerun_recorded(&mut rec, &["interrupted.tex".to_string()]);
+            setter.join().unwrap();
+            flag.store(false, Ordering::Relaxed);
+            edit(&mut e, &mut text, 90, "And then some more. ");
+            let second = e.rerun_recorded(&mut rec, &["interrupted.tex".to_string()]);
+            case.files.insert("interrupted.tex".into(), text);
+            case.paragraphs.clear();
+            let (expected, _) = fresh_outputs(&case, store_of(&mut e));
+            let problems = differences(&expected, &rec.out, &e.span_table());
+            resumed += (first.interrupted && second.restored > first.restored) as usize;
+            if !problems.is_empty() || second.restored.is_none() {
+                failures.push(format!("interrupted after {delay:?} ({first:?}), then ({second:?}): {problems:?}"));
+            }
+        }
+        (failures, resumed)
+    });
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(resumed > 0, "some re-run restores a checkpoint an interrupted one took");
+}

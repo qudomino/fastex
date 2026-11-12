@@ -38,7 +38,7 @@ Correctness is not negotiable. The cached path must produce exactly what a from-
 | M3: benchmark gate | done: caching design costs 1.6% on the hot path after M5's hashing changes (`m3-benchmark-gate.md`) |
 | M4: typesetting matches pdfTeX | done: fonts, boxes, line breaking, hyphenation, page builder and output, math, alignments, PDF mode and graphics, microtype, TeXXeT; trip and etrip pass; 380 of 396 public LaTeX documents byte-identical to pdfLaTeX |
 | Preview on fastex's own engine | done: default engine, TeX Live as fallback; engine source spans for sync |
-| M5: checkpoints and early cut-off | checkpoint, restore and state hash done; incremental rebuilds in the preview in progress |
+| M5: checkpoints and early cut-off | incremental builds in the preview: paragraph-end checkpoints, triage by read log and read position, cut-off with the line-number read rule, splicing of pages, log, written files, DVI and spans, verified against builds from scratch (`core-design.md`, "Incremental runs"); not yet: line numbers stored in token lists, liveness, re-tokenising triage, viewport-first scheduling |
 | M9: single-pass speed | profiling and PGO in progress |
 | M6–M8, M10 | not started |
 | M11: PDF output | last |

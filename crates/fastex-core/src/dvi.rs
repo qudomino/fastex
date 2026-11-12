@@ -66,6 +66,7 @@ pub struct DviWriter {
     pub lr: Vec<u8>,
     pub lr_problems: i32,
     pub cur_dir: u8,
+    pub relocatable: bool,
 }
 
 impl Default for DviWriter {
@@ -95,6 +96,7 @@ impl Default for DviWriter {
             lr: Vec::new(),
             lr_problems: 0,
             cur_dir: LEFT_TO_RIGHT,
+            relocatable: false,
         }
     }
 }
@@ -125,7 +127,7 @@ impl DviWriter {
     #[inline]
     pub fn out(&mut self, b: u8) {
         self.bytes.push(b);
-        if self.ptr() == self.limit {
+        if self.ptr() == self.limit && !self.relocatable {
             self.swap();
         }
     }
@@ -155,7 +157,7 @@ impl DviWriter {
     }
 
     pub fn trailer_count(&self) -> usize {
-        4 + (DVI_BUF_SIZE - self.ptr()) % 4
+        4 + (4 - self.ptr() % 4) % 4
     }
 
     pub fn movement(&mut self, w: i32, o: u8) {
@@ -289,6 +291,43 @@ mod tests {
         d.movement(1000, DOWN1);
         d.movement(1000, DOWN1);
         assert_eq!(d.bytes, vec![DOWN1 + 5 + 1, 0x03, 0xE8, 161]);
+    }
+
+    fn encoded_after(filler: usize, relocatable: bool) -> Vec<u8> {
+        let mut d = DviWriter { relocatable, ..DviWriter::default() };
+        for _ in 0..filler {
+            d.out(0);
+        }
+        let start = d.pos();
+        d.movement(1000, DOWN1);
+        for _ in 0..9000 {
+            d.out(0);
+        }
+        d.movement(1000, DOWN1);
+        d.bytes[start..].to_vec()
+    }
+
+    #[test]
+    fn relocatable_encoding_does_not_depend_on_where_it_starts() {
+        let fillers = [0, 8000, 8191, 16383, 16384, 20000];
+        let pdftex: Vec<Vec<u8>> = fillers.iter().map(|&f| encoded_after(f, false)).collect();
+        assert!(pdftex.windows(2).any(|w| w[0] != w[1]), "pdfTeX's buffer halves change the encoding");
+        let relocatable: Vec<Vec<u8>> = fillers.iter().map(|&f| encoded_after(f, true)).collect();
+        assert!(relocatable.windows(2).all(|w| w[0] == w[1]));
+    }
+
+    #[test]
+    fn the_trailer_pads_the_file_to_a_multiple_of_four_bytes() {
+        for relocatable in [false, true] {
+            for len in [1, 2, 3, 4, 8191, 16384, 16385, 40001] {
+                let mut d = DviWriter { relocatable, ..DviWriter::default() };
+                for _ in 0..len {
+                    d.out(0);
+                }
+                let t = d.trailer_count();
+                assert!((4..8).contains(&t) && (len + t) % 4 == 0, "{len} bytes, trailer {t}");
+            }
+        }
     }
 
     #[test]

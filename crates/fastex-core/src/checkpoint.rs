@@ -8,6 +8,7 @@ use crate::expand::CondEntry;
 use crate::files::DateTime;
 use crate::group::SaveStack;
 use crate::hash::H128;
+use crate::incremental::PrintedNumber;
 use crate::input::{AnchorError, FileName, FileSystem, InputLevel, Source};
 use crate::math::MathState;
 use crate::nest::NestSnapshot;
@@ -173,6 +174,7 @@ struct Files {
     write_generations: [u64; 16],
     written: usize,
     written_overlays: usize,
+    reads: usize,
 }
 
 struct ListsSnapshot {
@@ -211,6 +213,7 @@ struct Shipping {
     dvi: DviWriter,
     dvi_len: usize,
     dvi_file: Option<Rc<[u8]>>,
+    dvi_size_printed: Option<PrintedNumber>,
     display: Option<DisplayMark>,
 }
 
@@ -242,6 +245,9 @@ pub struct EngineCheckpoint {
     random: Random,
     pdf: Pdf,
     steps: u64,
+    line_numbers_read: u64,
+    in_paragraph: bool,
+    paragraph_pause_spacing: u32,
     start_time: std::time::Instant,
     math: MathState,
     spans: SpansMark,
@@ -274,6 +280,14 @@ impl EngineCheckpoint {
 
     pub fn spans(&self) -> &SpansMark {
         &self.spans
+    }
+
+    pub fn reads(&self) -> usize {
+        self.files.reads
+    }
+
+    pub fn read_files(&self) -> impl Iterator<Item = &ReadFile> {
+        self.files.read_files.iter().flatten()
     }
 }
 
@@ -377,6 +391,7 @@ impl Engine {
             page,
             dvi,
             dvi_file,
+            dvi_size_printed,
             display,
             math,
             glyph_unicode,
@@ -384,7 +399,12 @@ impl Engine {
             pdf,
             interrupt: _,
             steps,
+            line_numbers_read,
             pause_at_step: _,
+            pause_at_paragraph_ends: _,
+            paragraph_pause_spacing,
+            paragraph_ends_seen: _,
+            in_paragraph,
             paused: _,
             lineage,
             spans,
@@ -490,6 +510,7 @@ impl Engine {
                 write_generations: *write_generations,
                 written: written.len(),
                 written_overlays: fs.written_overlay_mark(),
+                reads: fs.reads_mark(),
             },
             lists: ListsSnapshot {
                 nest,
@@ -525,11 +546,15 @@ impl Engine {
                 dvi_len: dvi.bytes.len(),
                 dvi: dvi_snapshot,
                 dvi_file: dvi_file.clone(),
+                dvi_size_printed: dvi_size_printed.clone(),
                 display: display.as_deref_mut().map(|d| d.mark()),
             },
             random: Random { seed: *random_seed, randoms: randoms.clone() },
             pdf: Pdf { glyph_unicode: glyph_unicode.clone(), last_match: last_match.clone(), backend: pdf.clone() },
             steps: *steps,
+            line_numbers_read: *line_numbers_read,
+            in_paragraph: *in_paragraph,
+            paragraph_pause_spacing: *paragraph_pause_spacing,
             start_time: *start_time,
             math: math.clone(),
             spans: spans.mark(),
@@ -660,6 +685,7 @@ impl Engine {
         self.dvi = sh.dvi.clone();
         self.dvi.bytes = bytes;
         self.dvi_file = sh.dvi_file.clone();
+        self.dvi_size_printed = sh.dvi_size_printed.clone();
         if let (Some(d), Some(m)) = (self.display.as_deref_mut(), &sh.display) {
             d.rollback(m);
         }
@@ -671,6 +697,9 @@ impl Engine {
         let font_count = self.fonts.len();
         self.pdf.restore_from(&cp.pdf.backend, font_count);
         self.steps = cp.steps;
+        self.line_numbers_read = cp.line_numbers_read;
+        self.in_paragraph = cp.in_paragraph;
+        self.paragraph_pause_spacing = cp.paragraph_pause_spacing;
         self.start_time = cp.start_time;
         self.math = cp.math.clone();
         self.spans.truncate(&cp.spans);
@@ -724,6 +753,7 @@ impl Engine {
         self.written.truncate(f.written);
         self.written_streams.retain(|&(k, ..)| k < f.written);
         self.fs.undo_written_overlays(f.written_overlays);
+        self.fs.forget_reads_after(f.reads);
     }
 
     fn restore_lists(&mut self, l: &ListsSnapshot) {
@@ -853,11 +883,12 @@ pub struct StateHashes {
     pub random: H128,
     pub pdf: H128,
     pub constants: H128,
+    pub lines: H128,
     pub dvi_layout: H128,
 }
 
 impl StateHashes {
-    pub fn components(&self) -> [(&'static str, H128); 17] {
+    pub fn components(&self) -> [(&'static str, H128); 18] {
         [
             ("eqtb", self.eqtb),
             ("hyphenation", self.hyphenation),
@@ -875,14 +906,23 @@ impl StateHashes {
             ("random", self.random),
             ("pdf", self.pdf),
             ("constants", self.constants),
+            ("lines", self.lines),
             ("dvi_layout", self.dvi_layout),
         ]
     }
 
     pub fn combined(&self) -> H128 {
+        self.combined_except(&["dvi_layout"])
+    }
+
+    pub fn without_lines(&self) -> H128 {
+        self.combined_except(&["dvi_layout", "lines"])
+    }
+
+    fn combined_except(&self, left_out: &[&str]) -> H128 {
         let mut s = Sink::new("state");
         for (name, h) in self.components() {
-            if name != "dvi_layout" {
+            if !left_out.contains(&name) {
                 s.h(h);
             }
         }
@@ -924,6 +964,7 @@ impl Engine {
             random: self.random_hash(),
             pdf: self.pdf_hash(),
             constants: self.constants_hash(),
+            lines: self.lines_hash(),
             dvi_layout: self.dvi_layout_hash(),
         }
     }
@@ -946,13 +987,8 @@ impl Engine {
         s.usize(self.cond_stack.len());
         for e in &self.cond_stack {
             s.u32(e.cur_if as u32 | (e.if_limit as u32) << 8);
-            s.i32(e.if_line);
         }
         s.u32(self.cur_if as u32 | (self.if_limit as u32) << 8);
-        s.i32(self.if_line);
-        if self.scanner_status == ScannerStatus::Skipping {
-            s.i32(self.skip_line);
-        }
         for &b in &self.if_stack[..=self.in_open] {
             s.usize(b);
         }
@@ -982,8 +1018,6 @@ impl Engine {
                 s.u64(f.limit as u64);
                 s.u32(f.state as u32);
                 s.usize(f.index);
-                s.i32(f.line);
-                s.i32(f.saved_line);
                 s.bool(f.eof_seen);
                 match &f.source {
                     Source::None => s.u32(0),
@@ -1017,7 +1051,6 @@ impl Engine {
         }
         s.usize(self.in_open);
         s.usize(self.open_parens);
-        s.i32(self.line);
         s.bool(self.force_eof);
         s.i32(self.align_state);
         s.u32(self.scanner_status as u32);
@@ -1136,7 +1169,7 @@ impl Engine {
                 s.list(a);
             }
         }
-        s.i32(l.pack_begin_line);
+        s.i32(l.pack_begin_line.signum());
         s.u32(l.font_in_short_display);
         s.list(&l.page_discards);
         s.list(&l.split_discards);
@@ -1273,6 +1306,37 @@ impl Engine {
         }
         s.usize(j);
         s.finish()
+    }
+
+    fn lines_hash(&self) -> H128 {
+        let mut s = Sink::new("lines");
+        s.i32(self.line);
+        for level in self.input_stack.iter().chain(std::iter::once(&self.cur)) {
+            if let InputLevel::File(f) = level {
+                s.i32(f.line);
+                s.i32(f.saved_line);
+            }
+        }
+        for e in &self.cond_stack {
+            s.i32(e.if_line);
+        }
+        s.i32(self.if_line);
+        if self.scanner_status == ScannerStatus::Skipping {
+            s.i32(self.skip_line);
+        }
+        for line in self.save.boundary_lines() {
+            s.i32(line);
+        }
+        for l in &self.lists.nest {
+            s.i32(l.mode_line);
+        }
+        s.i32(self.lists.mode_line);
+        s.i32(self.lists.pack_begin_line);
+        s.finish()
+    }
+
+    pub fn line_number_read(&mut self) {
+        self.line_numbers_read += 1;
     }
 
     fn constants_hash(&self) -> H128 {

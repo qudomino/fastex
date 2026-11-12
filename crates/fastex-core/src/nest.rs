@@ -20,7 +20,7 @@ pub struct ListState {
 impl ListState {
     fn hash_into(&self, s: &mut Stream) {
         s.push(((self.mode as u32 as u64) << 32) | self.prev_graf as u32 as u64);
-        s.push(((self.mode_line as u32 as u64) << 32) | self.prev_depth as u32 as u64);
+        s.push(((self.mode_line.signum() as u32 as u64) << 32) | self.prev_depth as u32 as u64);
         s.push(((self.space_factor as u32 as u64) << 32) | self.clang as u32 as u64);
         let h = list_hash(&self.list);
         s.push(h.0);
@@ -59,6 +59,10 @@ pub struct NestSnapshot {
 }
 
 impl NestSnapshot {
+    pub fn mode_lines(&self) -> impl Iterator<Item = i32> + '_ {
+        self.levels.iter().chain(std::iter::once(&self.top)).map(|l| l.mode_line)
+    }
+
     pub fn hash(&self) -> H128 {
         let mut s = Stream::new(Domain::Node);
         s.push(self.levels.len() as u64);
@@ -170,6 +174,7 @@ impl Engine {
             self.print_nl("### ");
             self.print_mode(m);
             self.print_raw(" entered at line ");
+            self.line_number_read();
             self.print_int(l.mode_line.abs());
             if m == codes::HMODE as i32 && l.prev_graf != 0o40600000 {
                 self.print_raw(" (language");

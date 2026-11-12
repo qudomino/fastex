@@ -394,7 +394,7 @@ fn any_single_differing_component_changes_the_state_hash() {
     let base = base_hashes.combined();
     let cp = e.checkpoint();
     type Change = (&'static str, &'static str, fn(&mut Engine));
-    let changes: [Change; 13] = [
+    let changes: [Change; 14] = [
         ("an eqtb cell", "eqtb", |e| e.st.write(Loc::Count(200), 1, LEVEL_ONE)),
         ("a font dimen", "eqtb", |e| e.st.write(Loc::FontDimen(0, 2), 65536, LEVEL_ONE)),
         ("a save-stack entry", "grouping", |e| e.save.push(SaveEntry::Int(3))),
@@ -418,6 +418,7 @@ fn any_single_differing_component_changes_the_state_hash() {
             e.unif_rand(100);
         }),
         ("the error count", "diagnostics", |e| e.error_count += 1),
+        ("the current line number", "lines", |e| e.line += 1),
         ("the terminal column", "printer", |e| e.out.term_offset += 1),
         ("a glyph-to-Unicode entry", "pdf", |e| {
             e.glyph_unicode.insert("ff".into(), fastex_core::tounicode::GlyphUnicode::Code(0xfb00))
@@ -431,6 +432,60 @@ fn any_single_differing_component_changes_the_state_hash() {
         e.restore(&cp).unwrap();
         assert_eq!(e.state_hash(), base, "restoring after changing {what} does not restore the hash");
     }
+}
+
+fn line_numbers_read(body: &str) -> u64 {
+    let mut e = engine(&plain_doc("lines", body));
+    run_with_pauses(&mut e, Some("lines"), &[], |_| {}).unwrap();
+    e.line_numbers_read
+}
+
+#[test]
+fn only_printing_or_reading_a_line_number_counts_as_reading_it() {
+    let prelude = "\\catcode`\\{=1 \\catcode`\\}=2\n\\begingroup\\gdef\\x{y}\\endgroup\n";
+    assert_eq!(line_numbers_read(&format!("{prelude}\\message{{\\x}}\n\\end\n")), 0);
+    assert!(line_numbers_read(&format!("{prelude}\\count1=\\inputlineno\n\\end\n")) > 0);
+    assert!(line_numbers_read(&format!("{prelude}\\undefined\n\\end\n")) > 0, "an error shows its line");
+    assert!(line_numbers_read(&format!("{prelude}\\iftrue\n\\end\n")) > 0, "an incomplete \\if is reported with its line");
+}
+
+#[test]
+fn the_files_a_run_opens_are_logged_and_restoring_forgets_later_ones() {
+    let mut d = plain_doc("reads", "\\catcode`\\{=1 \\catcode`\\}=2\n\\input part\n\\end\n");
+    d.files.push(("part.tex".into(), b"\\message{part}\n".to_vec()));
+    let mut e = engine(&d);
+    start_paused(&mut e, "reads");
+    let names = |e: &Engine, from: usize| -> Vec<String> { e.fs.reads_since(from).into_iter().map(|r| r.name).collect() };
+    assert_eq!(names(&e, 0), ["reads.tex"]);
+    let cp = e.checkpoint();
+    run_with_pauses(&mut e, None, &[], |_| {}).unwrap();
+    assert_eq!(names(&e, cp.reads()), ["part.tex"]);
+    e.restore(&cp).unwrap();
+    assert_eq!(e.fs.reads_mark(), cp.reads());
+}
+
+#[test]
+fn an_edit_reaches_every_name_its_text_is_overlaid_under() {
+    let mut fs = FileSystem::new(work_dir());
+    let text: Rc<[u8]> = Rc::from(&b"one\ntwo\n"[..]);
+    fs.add_overlay("./a.tex".into(), text.clone());
+    fs.add_overlay("/elsewhere/a.tex".into(), text.clone());
+    fs.apply_edit("./a.tex", 4..7, b"TWO").unwrap();
+    assert_eq!(&*fs.overlay["/elsewhere/a.tex"], b"one\nTWO\n");
+    assert!(fs.is_same_or_later_version(&text, &fs.overlay["./a.tex"]));
+    assert!(!fs.is_same_or_later_version(&fs.overlay["./a.tex"].clone(), &text));
+}
+
+#[test]
+fn replacing_a_base_text_survives_undoing_the_files_a_run_wrote_over_it() {
+    let mut fs = FileSystem::new(work_dir());
+    fs.add_overlay("./x.aux".into(), Rc::from(&b"old base"[..]));
+    let mark = fs.written_overlay_mark();
+    fs.add_written("./x.aux".into(), Rc::from(&b"written"[..]));
+    fs.replace_base("./x.aux", Rc::from(&b"new base"[..]));
+    assert_eq!(&*fs.overlay["./x.aux"], b"written");
+    fs.undo_written_overlays(mark);
+    assert_eq!(&*fs.overlay["./x.aux"], b"new base");
 }
 
 const EDIT_DOC: &str = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
@@ -546,6 +601,26 @@ const PLAIN_DOC: &str = r"\input plain
 fn an_edit_of_a_paginated_plain_document_replays_like_a_fresh_run() {
     check_edit(PLAIN_DOC, 6, 9, "\\para", "\\words\\par");
     check_edit(PLAIN_DOC, 5, 12, "\\para", "\\para\\para\\para");
+}
+
+#[test]
+fn a_run_pauses_once_at_the_end_of_each_paragraph_and_is_otherwise_unchanged() {
+    let doc = plain_doc("paragraphs", PLAIN_DOC);
+    let mut reference = engine(&doc);
+    let r = run_with_pauses(&mut reference, Some("paragraphs"), &[], |_| {});
+    let expected = outcome(&reference, r);
+    let mut e = engine(&doc);
+    e.pause_at_paragraph_ends = true;
+    let mut pauses = 0;
+    let mut r = e.start_run("paragraphs");
+    while r == Ok(RunState::Paused) {
+        assert!(e.quiescent_in_vertical_mode());
+        pauses += 1;
+        r = e.resume();
+    }
+    let got = outcome(&e, r);
+    assert!(got == expected, "{}", first_difference(&expected, &got));
+    assert!(pauses >= 10, "the document has ten paragraphs, but the run paused only {pauses} times");
 }
 
 const FORMAT_SOURCE: &str =

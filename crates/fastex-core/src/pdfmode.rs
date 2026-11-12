@@ -888,7 +888,7 @@ impl Engine {
             self.resolve_groups(&mut page);
             if shipping_page {
                 if let Some(d) = self.display.as_deref_mut() {
-                    d.pages.push(page);
+                    d.pages.push(std::sync::Arc::new(page));
                 }
             } else if let Some(x) = self.pdf.objs.xform_mut(form) {
                 x.display = Some(Rc::new(page));

@@ -167,19 +167,6 @@ fn remaining_in_main_file(e: &Engine) -> Option<(usize, usize)> {
     Some((e.fs.suffix_identity(data, *pos).1, f.loc))
 }
 
-fn hashes_ignoring_line_numbers(e: &mut Engine) -> H128 {
-    let InputLevel::File(f) = &mut e.cur else { unreachable!() };
-    let saved = (f.line, e.line, e.skip_line, e.if_line, e.lists.mode_line);
-    let InputLevel::File(f) = &mut e.cur else { unreachable!() };
-    f.line = 0;
-    (e.line, e.skip_line, e.if_line, e.lists.mode_line) = (0, 0, 0, 0);
-    let h = e.state_hash();
-    let InputLevel::File(f) = &mut e.cur else { unreachable!() };
-    f.line = saved.0;
-    (e.line, e.skip_line, e.if_line, e.lists.mode_line) = (saved.1, saved.2, saved.3, saved.4);
-    h
-}
-
 fn eqtb_terms(e: &Engine) -> FxHashMap<Loc, H128> {
     e.st.eqtb.locations().map(|l| (l, e.st.eqtb.location_term(l))).filter(|(_, t)| *t != H128::default()).collect()
 }
@@ -237,7 +224,7 @@ fn drive(
             let hashes = e.state_hashes();
             hashing += h.elapsed().as_secs_f64();
             let d = Instant::now();
-            let no_lines = hashes_ignoring_line_numbers(e);
+            let no_lines = hashes.without_lines();
             let terms = (position.0 <= terms_after).then(|| eqtb_terms(e));
             diagnosing += d.elapsed().as_secs_f64();
             let p = Point { steps: e.steps, position, hashes, no_lines, pages: e.dvi.pages.len(), terms };

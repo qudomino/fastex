@@ -231,8 +231,12 @@ impl PreviewBuilder {
             .pages
             .snapshot_of_pages(&done.pages, report, &self.current);
         let summary = self.publish(snapshot, project);
+        if let Some(fastex) = &self.fastex {
+            fastex.idle(std::mem::take(&mut self.pages.store));
+        }
+        let incremental = done.incremental.map(|i| format!("; {i}")).unwrap_or_default();
         Attempt::Published(format!(
-            "{summary}; {format_part}, engine start {}",
+            "{summary}; {format_part}, engine start {}{incremental}",
             millis(done.start)
         ))
     }

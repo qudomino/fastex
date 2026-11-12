@@ -43,3 +43,7 @@ harness = false
 [[bench]]
 name = "cutoff"
 harness = false
+
+[[bench]]
+name = "incremental"
+harness = false

@@ -4,12 +4,13 @@ use fastex_dvi::Converter;
 use fastex_dvi::convert::PageStream;
 use fastex_font::FontStore;
 use std::rc::Rc;
+use std::sync::Arc;
 
 pub struct DisplayOutput {
     pub converter: Converter,
     pub store: FontStore,
     stream: Option<PageStream>,
-    pub pages: Vec<Page>,
+    pub pages: Vec<Arc<Page>>,
     pub errors: Vec<String>,
     stream_snapshot: Option<(usize, Rc<PageStream>)>,
 }
@@ -64,7 +65,7 @@ impl Engine {
         }));
     }
 
-    pub fn shipped_pages(&self) -> &[Page] {
+    pub fn shipped_pages(&self) -> &[Arc<Page>] {
         self.display.as_deref().map_or(&[], |d| &d.pages)
     }
 
@@ -92,7 +93,7 @@ impl Engine {
             .filter_map(|&(offset, span)| Some((offset.checked_sub(content.start)?, span.id())))
             .collect();
         match converter.convert_page_with_spans(stream, &mut d.store, &bytes[content], &spans) {
-            Ok(page) => d.pages.push(page),
+            Ok(page) => d.pages.push(Arc::new(page)),
             Err(e) => d.errors.push(format!("page {} could not be displayed: {e}", d.pages.len() + 1)),
         }
     }

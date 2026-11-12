@@ -946,7 +946,10 @@ impl Engine {
 
     fn fetch_last_item_int(&mut self, m: u32) -> R<()> {
         self.cur_val = match m {
-            codes::INPUT_LINE_NO_CODE => self.line,
+            codes::INPUT_LINE_NO_CODE => {
+                self.line_number_read();
+                self.line
+            }
             codes::BADNESS_CODE => self.last_badness,
             codes::PDFTEX_VERSION_CODE => 140,
             codes::ELAPSED_TIME_CODE => self.elapsed_time(),

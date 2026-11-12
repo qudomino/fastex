@@ -76,6 +76,21 @@ pub struct DetachedSpans {
     positions: Vec<SourcePos>,
 }
 
+impl DetachedSpans {
+    /// The positions of a whole table detached from its first entry that come
+    /// after `mark`.
+    pub fn after(&self, mark: &SpansMark) -> DetachedSpans {
+        self.from_id(mark.positions as u32 + 1)
+    }
+
+    /// The positions of a whole detached table from span id `first` on.
+    pub fn from_id(&self, first: u32) -> DetachedSpans {
+        assert_eq!(self.first, 1, "only a whole detached table can be cut");
+        let from = (first as usize).saturating_sub(1).min(self.positions.len());
+        DetachedSpans { first: from as u32 + 1, files: self.files.clone(), positions: self.positions[from..].to_vec() }
+    }
+}
+
 /// Maps span ids of reused pages to the ids their positions were given again.
 #[derive(Clone, Copy, Debug)]
 pub struct Rebase {
@@ -147,6 +162,10 @@ impl Spans {
         self.call_site = mark.call_site;
     }
 
+    pub fn detach_all(&self) -> DetachedSpans {
+        DetachedSpans { first: 1, files: self.files.clone(), positions: self.positions.clone() }
+    }
+
     pub fn detach(&self, mark: &SpansMark) -> DetachedSpans {
         DetachedSpans {
             first: mark.positions as u32 + 1,
@@ -159,10 +178,11 @@ impl Spans {
     /// file name, and returns how to renumber the ids that referred to them.
     pub fn reattach(&mut self, detached: &DetachedSpans, shift: impl Fn(&str, SourcePos) -> SourcePos) -> Rebase {
         let to = self.positions.len() as u32 + 1;
+        let mut files: Vec<Option<u32>> = vec![None; detached.files.len()];
         for pos in &detached.positions {
-            let name = detached.files[pos.file as usize - 1].clone();
-            let file = self.file(&name);
-            self.positions.push(SourcePos { file, ..shift(&name, *pos) });
+            let name = &detached.files[pos.file as usize - 1];
+            let file = *files[pos.file as usize - 1].get_or_insert_with(|| self.file(name));
+            self.positions.push(SourcePos { file, ..shift(name, *pos) });
         }
         Rebase { first: detached.first, end: detached.first + detached.positions.len() as u32, to }
     }
@@ -192,17 +212,38 @@ fn same_file(a: &str, b: &str) -> bool {
 /// Moves a position read from `edit`'s old text to where the same text sits in
 /// its new text. Positions before the edit, and those inside it, stay put.
 pub fn shift_through(edit: &TextEdit, file: &str, pos: SourcePos) -> SourcePos {
-    if !same_file(&edit.file, file) {
-        return pos;
+    LineShift::new(edit).apply(file, pos)
+}
+
+/// [`shift_through`] for one edit, with the edit's lines found once, for moving
+/// many positions.
+pub struct LineShift {
+    file: String,
+    end: (u32, u32),
+    new_end: (u32, u32),
+}
+
+impl LineShift {
+    pub fn new(edit: &TextEdit) -> LineShift {
+        LineShift {
+            file: edit.file.clone(),
+            end: line_and_column(&edit.from, edit.range.end),
+            new_end: line_and_column(&edit.to, edit.range.start + edit.new_len),
+        }
     }
-    let (end_line, end_column) = line_and_column(&edit.from, edit.range.end);
-    let (new_end_line, new_end_column) = line_and_column(&edit.to, edit.range.start + edit.new_len);
-    if pos.line > end_line {
-        SourcePos { line: pos.line + new_end_line - end_line, ..pos }
-    } else if pos.line == end_line && pos.column >= end_column {
-        SourcePos { line: new_end_line, column: pos.column + new_end_column - end_column, ..pos }
-    } else {
-        pos
+
+    pub fn apply(&self, file: &str, pos: SourcePos) -> SourcePos {
+        if !same_file(&self.file, file) {
+            return pos;
+        }
+        let ((end_line, end_column), (new_end_line, new_end_column)) = (self.end, self.new_end);
+        if pos.line > end_line {
+            SourcePos { line: pos.line + new_end_line - end_line, ..pos }
+        } else if pos.line == end_line && pos.column >= end_column {
+            SourcePos { line: new_end_line, column: pos.column + new_end_column - end_column, ..pos }
+        } else {
+            pos
+        }
     }
 }
 

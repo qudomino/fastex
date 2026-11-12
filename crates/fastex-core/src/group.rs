@@ -38,7 +38,7 @@ impl SaveEntry {
     fn hash(&self, depth: usize) -> H128 {
         let (a, b) = match self {
             SaveEntry::Boundary { group, boundary, line } => {
-                (1, ((*group as u64) << 56) ^ ((*boundary as u64) << 24) ^ *line as u32 as u64)
+                (1, ((*group as u64) << 56) ^ ((*boundary as u64) << 24) ^ line.signum() as u32 as u64)
             }
             SaveEntry::Restore { loc, old, level } => (loc.key(), old.hash64() ^ ((*level as u64) << 48)),
             SaveEntry::InsertToken(t) => (2, t.0 as u64),
@@ -105,6 +105,13 @@ impl SaveStack {
         }
         self.sa_chain.push(SparseSave { loc, old, level });
     }
+
+    pub fn boundary_lines(&self) -> impl Iterator<Item = i32> + '_ {
+        self.entries.iter().filter_map(|e| match e {
+            SaveEntry::Boundary { line, .. } => Some(*line),
+            _ => None,
+        })
+    }
 }
 
 impl Engine {
@@ -164,6 +171,7 @@ impl Engine {
         self.print_raw(" group (level ");
         self.print_int(level as i32);
         self.print_char(b')' as u32);
+        self.line_number_read();
         if line != 0 {
             self.print_raw(if entered { " entered at line " } else { " at line " });
             self.print_int(line);

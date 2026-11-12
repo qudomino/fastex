@@ -838,6 +838,7 @@ impl Engine {
     }
 
     pub fn print_if_line(&mut self, l: i32) {
+        self.line_number_read();
         if l != 0 {
             self.print_raw(" entered on line ");
             self.print_int(l);

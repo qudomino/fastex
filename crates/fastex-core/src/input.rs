@@ -128,7 +128,7 @@ impl InputLevel {
     }
 
     #[inline]
-    fn exhausted_token_list(&self) -> bool {
+    pub(crate) fn exhausted_token_list(&self) -> bool {
         match self {
             InputLevel::Tokens(t) => {
                 t.loc >= t.toks.len() && t.kind != TokenType::V_TEMPLATE && t.kind != TokenType::OUTPUT
@@ -148,6 +148,13 @@ pub struct FileSystem {
     edits: Vec<TextEdit>,
     written_overlays: Vec<(String, Option<Rc<[u8]>>)>,
     content_hashes: RefCell<FxHashMap<usize, (Rc<[u8]>, H128)>>,
+    reads: RefCell<Vec<FileRead>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct FileRead {
+    pub name: String,
+    pub data: Option<Rc<[u8]>>,
 }
 
 pub struct TextEdit {
@@ -237,6 +244,7 @@ impl FileSystem {
             edits: Vec::new(),
             written_overlays: Vec::new(),
             content_hashes: RefCell::default(),
+            reads: RefCell::default(),
         }
     }
 
@@ -328,7 +336,7 @@ impl FileSystem {
         let from = [file, alias.as_str()]
             .iter()
             .find_map(|name| self.overlay.get(*name).cloned().or_else(|| self.contents.borrow().get(*name).cloned()))
-            .or_else(|| self.read(file))
+            .or_else(|| self.read_unlogged(file))
             .ok_or_else(|| EditError::NoSuchFile(file.to_string()))?;
         if range.start > range.end || range.end > from.len() {
             return Err(EditError::RangeOutOfBounds { file: file.to_string(), range, len: from.len() });
@@ -338,6 +346,11 @@ impl FileSystem {
         text.extend_from_slice(new_text);
         text.extend_from_slice(&from[range.end..]);
         let to: Rc<[u8]> = text.into();
+        for data in self.overlay.values_mut() {
+            if Rc::ptr_eq(data, &from) {
+                *data = to.clone();
+            }
+        }
         if self.known_as(&alias) {
             self.overlay.insert(alias, to.clone());
         }
@@ -349,6 +362,29 @@ impl FileSystem {
 
     pub fn edits(&self) -> &[TextEdit] {
         &self.edits
+    }
+
+    pub fn is_same_or_later_version(&self, earlier: &Rc<[u8]>, later: &Rc<[u8]>) -> bool {
+        let mut data = earlier.clone();
+        loop {
+            if Rc::ptr_eq(&data, later) {
+                return true;
+            }
+            match self.edits.iter().find(|e| Rc::ptr_eq(&e.from, &data)) {
+                Some(e) => data = e.to.clone(),
+                None => return false,
+            }
+        }
+    }
+
+    pub fn replace_base(&mut self, name: &str, data: Rc<[u8]>) {
+        match self.written_overlays.iter_mut().find(|(n, _)| n == name) {
+            Some((_, previous)) => *previous = Some(data),
+            None => {
+                self.overlay.insert(name.to_string(), data);
+            }
+        }
+        self.found.borrow_mut().clear();
     }
 
     pub fn current_version(&self, data: &Rc<[u8]>, pos: usize) -> Result<(Rc<[u8]>, usize), AnchorError> {
@@ -386,6 +422,24 @@ impl FileSystem {
     }
 
     pub fn read(&self, found: &str) -> Option<Rc<[u8]>> {
+        let data = self.read_unlogged(found);
+        self.reads.borrow_mut().push(FileRead { name: found.to_string(), data: data.clone() });
+        data
+    }
+
+    pub fn reads_mark(&self) -> usize {
+        self.reads.borrow().len()
+    }
+
+    pub fn reads_since(&self, mark: usize) -> Vec<FileRead> {
+        self.reads.borrow()[mark..].to_vec()
+    }
+
+    pub fn forget_reads_after(&self, mark: usize) {
+        self.reads.borrow_mut().truncate(mark);
+    }
+
+    fn read_unlogged(&self, found: &str) -> Option<Rc<[u8]>> {
         if let Some(d) = self.overlay.get(found) {
             return Some(d.clone());
         }
@@ -1055,6 +1109,7 @@ impl Engine {
             self.print_err("Incomplete ");
             self.print_cmd_chr(Cmd::IF_TEST, self.cur_if as u32);
             self.print_raw("; all text was ignored after line ");
+            self.line_number_read();
             self.print_int(self.skip_line);
             self.help(&[
                 "A forbidden control sequence occurred in skipped text.",
@@ -1178,6 +1233,7 @@ impl Engine {
                     }
                     _ => {
                         self.print_nl("l.");
+                        self.line_number_read();
                         self.print_int(line);
                     }
                 }

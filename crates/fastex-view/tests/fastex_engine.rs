@@ -132,6 +132,11 @@ fn long_plain(pages: usize) -> String {
     text
 }
 
+/// How far fastex's PDF-mode pages may place an item from where TeX Live's DVI
+/// puts it: pdfTeX writes PDF positions in big points rounded to
+/// `\pdfdecimaldigits` (3 in TeX Live), half of 0.001bp being 33sp.
+const PDF_MODE_SP: i64 = 34;
+
 async fn pages_from(engine: &str, dir: &Path, name: &str, text: &str) -> (Vec<Vec<String>>, String) {
     let path = dir.join(name);
     std::fs::write(&path, text).unwrap();
@@ -157,7 +162,7 @@ async fn fastex_pages_equal_those_of_pdftex() {
         assert_eq!(ours.len(), theirs.len(), "{name}: page count");
         for (i, (a, b)) in ours.iter().zip(&theirs).enumerate() {
             assert!(a.len() > 1, "{name}: page {} carries items", i + 1);
-            if let Some(at) = a.iter().zip(b).position(|(x, y)| x != y) {
+            if let Some(at) = a.iter().zip(b).position(|(x, y)| !Preview::same_drawn_item(x, y, PDF_MODE_SP)) {
                 panic!("{name}: page {} differs at item {at}: fastex {} vs pdfTeX {}", i + 1, a[at], b[at]);
             }
             assert_eq!(a.len(), b.len(), "{name}: page {} item count", i + 1);
@@ -342,7 +347,7 @@ async fn latex_pages_from_fastex_equal_those_of_pdflatex() {
         let (theirs, _) = pages_from("texlive", &root, name, &text).await;
         assert_eq!(ours.len(), theirs.len(), "{name}: page count");
         for (i, (a, b)) in ours.iter().zip(&theirs).enumerate() {
-            if let Some(at) = a.iter().zip(b).position(|(x, y)| x != y) {
+            if let Some(at) = a.iter().zip(b).position(|(x, y)| !Preview::same_drawn_item(x, y, PDF_MODE_SP)) {
                 panic!("{name}: page {} differs at item {at}: fastex {} vs pdfTeX {}", i + 1, a[at], b[at]);
             }
             assert_eq!(a.len(), b.len(), "{name}: page {} item count", i + 1);

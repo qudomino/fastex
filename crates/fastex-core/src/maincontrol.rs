@@ -42,7 +42,7 @@ impl Engine {
     pub fn command_loop(&mut self) -> R<()> {
         loop {
             self.check_interrupt()?;
-            if self.steps == self.pause_at_step {
+            if self.steps == self.pause_at_step || (self.pause_at_paragraph_ends && self.paragraph_ended()) {
                 self.paused = true;
                 return Ok(());
             }
@@ -1298,6 +1298,7 @@ impl Engine {
             self.print_esc("end occurred ");
             self.print_raw("when ");
             self.print_cmd_chr(Cmd::IF_TEST, self.cur_if as u32);
+            self.line_number_read();
             if self.if_line != 0 {
                 self.print_raw(" on line ");
                 self.print_int(self.if_line);

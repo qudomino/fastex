@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { accessSync, constants, realpathSync } from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import {
@@ -88,10 +88,38 @@ function mainDocument(configured: string): string | undefined {
   return folder ? path.join(folder.uri.fsPath, configured) : configured;
 }
 
+function isExecutable(file: string): boolean {
+  try {
+    accessSync(file, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The executable `configured` names: a path as it is, a bare name looked up on PATH. */
+function resolveExecutable(configured: string): string | undefined {
+  if (configured.includes(path.sep)) return isExecutable(configured) ? configured : undefined;
+  const dirs = (process.env.PATH ?? "").split(path.delimiter).filter((dir) => dir !== "");
+  return dirs.map((dir) => path.join(dir, configured)).find(isExecutable);
+}
+
 async function startServer(): Promise<void> {
   const config = vscode.workspace.getConfiguration("fastex");
+  const configured = config.get<string>("path", "fastex");
+  const command = resolveExecutable(configured);
+  if (command === undefined) {
+    const where = configured.includes(path.sep)
+      ? "which is not an executable file"
+      : "which is not on the PATH of this VS Code window";
+    vscode.window.showErrorMessage(
+      `fastex cannot start: the setting "fastex.path" is "${configured}", ${where}. ` +
+        `Set "fastex.path" to the absolute path of the fastex executable.`,
+    );
+    return;
+  }
   const serverOptions: ServerOptions = {
-    command: config.get<string>("path", "fastex"),
+    command,
     args: [
       "lsp",
       "--port",

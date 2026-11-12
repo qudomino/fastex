@@ -19,6 +19,7 @@ pub mod hyph;
 pub mod hz;
 pub mod image;
 mod pdfimage;
+pub mod incremental;
 pub mod input;
 pub mod interrupt;
 pub mod linebreak;

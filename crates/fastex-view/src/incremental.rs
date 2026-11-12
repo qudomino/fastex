@@ -1,0 +1,413 @@
+//! Incremental builds for the preview. Each format's engine keeps the last
+//! document it built: its run, recorded with a checkpoint at every paragraph end,
+//! and the files that run read. A later build of the same document applies the
+//! edited buffers to the engine's files as edits, restores the latest checkpoint
+//! the edits leave valid, re-runs from there and stops as soon as the state
+//! matches the recorded run again, splicing the rest of the recorded output on.
+//!
+//! Setting `FASTEX_VERIFY_INCREMENTAL=1` also builds every incremental result
+//! from scratch and reports any difference as an error on the build.
+
+use std::collections::{BTreeMap, HashMap};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::time::{Instant, SystemTime};
+
+use fastex_core::checkpoint::EngineCheckpoint;
+use fastex_core::engine::{Engine as Tex, History, Interaction};
+use fastex_core::files::DateTime;
+use fastex_core::format::Format as Dumped;
+use fastex_core::incremental::{CatchUp, Recorded, RerunReport, RunOutputs, first_differing_page};
+use fastex_display::spans::SpanTable;
+use fastex_core::input::FileSystem;
+use fastex_font::FontStore;
+
+use crate::engine::Format;
+use crate::engine_builder::{Done, Job, Outcome, errors_in, panic_message, progname, unsupported_feature};
+
+type Texts = BTreeMap<String, Rc<[u8]>>;
+
+struct Inputs {
+    texts: Texts,
+    buffers: Vec<Vec<String>>,
+}
+
+impl Inputs {
+    fn of(job: &Job, written: &[(String, Rc<[u8]>)]) -> Inputs {
+        let mut texts = Texts::new();
+        for (name, data) in written {
+            texts.insert(format!("./{name}"), data.clone());
+        }
+        let mut buffers = Vec::new();
+        for (path, text) in &job.buffers {
+            let data: Rc<[u8]> = Rc::from(text.as_bytes());
+            let mut names = Vec::new();
+            if let Ok(relative) = path.strip_prefix(&job.dir) {
+                names.push(format!("./{}", relative.display()));
+            }
+            names.push(path.to_string_lossy().into_owned());
+            for name in &names {
+                texts.insert(name.clone(), data.clone());
+            }
+            buffers.push(names);
+        }
+        Inputs { texts, buffers }
+    }
+
+    fn file_system(&self, job: &Job) -> FileSystem {
+        let mut fs = FileSystem::with_progname(&job.dir, progname(job.format));
+        for (name, data) in &self.texts {
+            fs.add_overlay(name.clone(), data.clone());
+        }
+        fs
+    }
+}
+
+fn same(a: &Rc<[u8]>, b: &Rc<[u8]>) -> bool {
+    Rc::ptr_eq(a, b) || a[..] == b[..]
+}
+
+fn changed_names(from: &Texts, to: &Texts) -> Vec<String> {
+    to.iter().filter(|(name, data)| !from.get(*name).is_some_and(|d| same(d, data))).map(|(n, _)| n.clone()).collect()
+}
+
+/// The single replacement that turns `old` into `new`: their common prefix and
+/// suffix stay, the middle is replaced.
+fn difference(old: &[u8], new: &[u8]) -> (std::ops::Range<usize>, Vec<u8>) {
+    let prefix = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    let room = old.len().min(new.len()) - prefix;
+    let suffix = old.iter().rev().zip(new.iter().rev()).take(room).take_while(|(a, b)| a == b).count();
+    (prefix..old.len() - suffix, new[prefix..new.len() - suffix].to_vec())
+}
+
+type DiskStamp = (PathBuf, Option<(SystemTime, u64)>);
+
+fn stamp(path: &Path) -> DiskStamp {
+    let meta = std::fs::metadata(path).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+    (path.to_path_buf(), meta)
+}
+
+struct Document {
+    dir: PathBuf,
+    main: String,
+    recorded_inputs: Texts,
+    installed: Texts,
+    recorded: Recorded,
+    disk: Vec<DiskStamp>,
+}
+
+impl Document {
+    fn disk_files_read(dir: &Path, recorded: &Recorded, installed: &Texts) -> Vec<DiskStamp> {
+        let mut paths: Vec<PathBuf> = recorded
+            .reads
+            .iter()
+            .filter(|r| !installed.contains_key(&r.name))
+            .map(|r| dir.join(&r.name))
+            .filter(|p| p.starts_with(dir))
+            .collect();
+        paths.sort();
+        paths.dedup();
+        paths.iter().map(|p| stamp(p)).collect()
+    }
+
+    fn disk_unchanged(&self) -> bool {
+        self.disk.iter().all(|(path, before)| stamp(path).1 == *before)
+    }
+}
+
+struct Session {
+    engine: Tex,
+    start: EngineCheckpoint,
+    date: DateTime,
+    seed: i32,
+    document: Option<Document>,
+}
+
+impl Session {
+    fn new(format: &Dumped, scratch: &Path, job_format: Format) -> Session {
+        let mut engine = Tex::from_format(format, FileSystem::with_progname(scratch, progname(job_format)));
+        engine.interaction = Interaction::Nonstop;
+        engine.enable_display(FontStore::default());
+        let (date, seed) = (engine.date, engine.random_seed);
+        let start = engine.checkpoint();
+        Session { engine, start, date, seed, document: None }
+    }
+
+    fn swap_store(&mut self, store: &mut FontStore) {
+        let display = self.engine.display.as_mut().expect("the session's engine displays its pages");
+        std::mem::swap(&mut display.store, store);
+    }
+}
+
+enum Built {
+    Recorded(Option<RerunReport>),
+    Interrupted,
+}
+
+pub struct Sessions {
+    scratch: PathBuf,
+    sessions: HashMap<Format, Session>,
+    writes: HashMap<PathBuf, Vec<(String, Rc<[u8]>)>>,
+    verify: bool,
+}
+
+impl Sessions {
+    pub fn new(scratch: PathBuf) -> Sessions {
+        let verify = std::env::var("FASTEX_VERIFY_INCREMENTAL").is_ok_and(|v| v == "1");
+        Sessions { scratch, sessions: HashMap::new(), writes: HashMap::new(), verify }
+    }
+
+    pub fn catching_up(&self) -> bool {
+        self.sessions.values().any(|s| s.document.as_ref().is_some_and(|d| d.recorded.has_idle_work()))
+    }
+
+    /// Takes the next paragraph end of the first document still catching up
+    /// after a cut-off, with `store` lent to the engine for its pages.
+    pub fn catch_up(&mut self, store: &mut FontStore) {
+        let Some(session) =
+            self.sessions.values_mut().find(|s| s.document.as_ref().is_some_and(|d| d.recorded.has_idle_work()))
+        else {
+            return;
+        };
+        session.swap_store(store);
+        let Session { engine, document, .. } = session;
+        let recorded = &mut document.as_mut().expect("a document catching up").recorded;
+        let step = catch_unwind(AssertUnwindSafe(|| engine.catch_up(recorded)));
+        session.swap_store(store);
+        match step {
+            Ok(CatchUp::Advanced | CatchUp::Idle | CatchUp::Finished { agrees: true }) => {}
+            Ok(other) => {
+                eprintln!(
+                    "fastex: catching up after a cut-off found the spliced build wrong ({other:?}); \
+                     the next build starts from the beginning"
+                );
+                session.document = None;
+            }
+            Err(payload) => {
+                eprintln!("fastex: catching up after a cut-off panicked: {}", panic_message(payload.as_ref()));
+                session.document = None;
+            }
+        }
+    }
+
+    pub fn build(&mut self, job: &Job, format: &Dumped, interrupt: &Arc<AtomicBool>, done: &mut Done) {
+        let started = Instant::now();
+        let main_path = job.dir.join(&job.main);
+        let inputs = Inputs::of(job, self.writes.get(&main_path).map_or(&[][..], |w| &w[..]));
+        let session = self.sessions.entry(job.format).or_insert_with(|| Session::new(format, &self.scratch, job.format));
+        session.engine.set_interrupt(interrupt.clone());
+        session.swap_store(&mut done.store);
+        let built = catch_unwind(AssertUnwindSafe(|| build_in(session, job, &inputs)));
+        session.swap_store(&mut done.store);
+        done.start = started.elapsed();
+        let built = match built {
+            Ok(built) => built,
+            Err(payload) => {
+                self.sessions.remove(&job.format);
+                done.outcome = Outcome::Panicked(panic_message(payload.as_ref()));
+                return;
+            }
+        };
+        let report = match built {
+            Built::Interrupted => {
+                done.outcome = Outcome::Interrupted;
+                return;
+            }
+            Built::Recorded(report) => report,
+        };
+        let session = self.sessions.get_mut(&job.format).expect("the session that just built");
+        let recorded = &session.document.as_ref().expect("a recorded document").recorded;
+        done.run = match &report {
+            Some(report) => report.rerun + report.marking + report.compare + report.splice,
+            None => done.start,
+        };
+        done.start = done.start.saturating_sub(done.run);
+        publish(done, &recorded.out, &session.engine, report.as_ref());
+        if self.verify && report.is_some() {
+            let fresh = catch_unwind(AssertUnwindSafe(|| from_scratch(format, job, &inputs, session, &mut done.store)));
+            let problems = match fresh {
+                Ok(fresh) => differences(
+                    &fresh,
+                    &session.document.as_ref().unwrap().recorded.out,
+                    &session.engine.span_table(),
+                ),
+                Err(payload) => vec![format!("the build from scratch panicked: {}", panic_message(payload.as_ref()))],
+            };
+            if !problems.is_empty() {
+                let message = format!("the incremental build differs from a build from scratch: {}", problems.join("; "));
+                eprintln!("fastex: {message}");
+                done.errors.insert(0, format!("! {message}"));
+                session.document = None;
+            }
+        }
+        if let Outcome::Finished { .. } = done.outcome {
+            let written = &session.document.as_ref().map_or(&[][..], |d| &d.recorded.out.written[..]);
+            self.writes.insert(main_path, written.iter().map(|w| (w.name.clone(), w.data.clone())).collect());
+        }
+    }
+}
+
+fn build_in(session: &mut Session, job: &Job, inputs: &Inputs) -> Built {
+    if let Some(built) = rebuild(session, job, inputs) {
+        return built;
+    }
+    session.document = None;
+    let fs = inputs.file_system(job);
+    session.engine.restart_with(&session.start, fs).expect("a checkpoint taken before any job has no files open");
+    let Some(recorded) = session.engine.run_recorded(&job.main) else { return Built::Interrupted };
+    let installed = inputs.texts.clone();
+    let disk = Document::disk_files_read(&job.dir, &recorded, &installed);
+    session.document = Some(Document {
+        dir: job.dir.clone(),
+        main: job.main.clone(),
+        recorded_inputs: installed.clone(),
+        installed,
+        recorded,
+        disk,
+    });
+    Built::Recorded(None)
+}
+
+fn rebuild(session: &mut Session, job: &Job, inputs: &Inputs) -> Option<Built> {
+    let doc = session.document.as_mut()?;
+    let same_files = doc.installed.keys().eq(inputs.texts.keys()) && doc.recorded_inputs.keys().eq(inputs.texts.keys());
+    if doc.dir != job.dir || doc.main != job.main || !same_files || !doc.disk_unchanged() {
+        return None;
+    }
+    let mut changed = changed_names(&doc.recorded_inputs, &inputs.texts);
+    for name in changed_names(&doc.installed, &inputs.texts) {
+        if !changed.contains(&name) {
+            changed.push(name);
+        }
+    }
+    let engine = &mut session.engine;
+    for name in changed_names(&doc.installed, &inputs.texts) {
+        if inputs.buffers.iter().any(|names| names.contains(&name)) {
+            continue;
+        }
+        engine.fs.replace_base(&name, inputs.texts[&name].clone());
+        let text = inputs.texts[&name].clone();
+        doc.installed.insert(name, text);
+    }
+    for names in &inputs.buffers {
+        let new = &inputs.texts[&names[0]];
+        if same(&doc.installed[&names[0]], new) {
+            continue;
+        }
+        let (range, text) = difference(&doc.installed[&names[0]], new);
+        engine.fs.apply_edit(&names[0], range, &text).ok()?;
+        for name in names {
+            let now = engine.fs.overlay.get(name).cloned().unwrap_or_else(|| new.clone());
+            doc.installed.insert(name.clone(), now);
+        }
+    }
+    if changed.is_empty() {
+        return Some(Built::Recorded(Some(RerunReport::default())));
+    }
+    let report = engine.rerun_recorded(&mut doc.recorded, &changed);
+    if report.interrupted {
+        return Some(Built::Interrupted);
+    }
+    report.restored?;
+    doc.recorded_inputs = doc.installed.clone();
+    doc.disk = Document::disk_files_read(&job.dir, &doc.recorded, &doc.installed);
+    Some(Built::Recorded(Some(report)))
+}
+
+fn publish(done: &mut Done, out: &RunOutputs, engine: &Tex, report: Option<&RerunReport>) {
+    done.pages = out.pages.clone();
+    done.log = String::from_utf8_lossy(&out.log).into_owned();
+    done.warnings = engine.display_warnings();
+    done.spans = engine.spans.enabled.then(|| engine.span_table());
+    done.errors = errors_in(&done.log);
+    done.incremental = Some(match report {
+        None => "built from the start".to_string(),
+        Some(r) => describe(r),
+    });
+    done.outcome = match unsupported_feature(&done.log) {
+        Some(feature) => Outcome::Unsupported(feature),
+        None => Outcome::Finished { success: out.history <= History::WarningIssued && !out.fatal },
+    };
+}
+
+fn millis(d: std::time::Duration) -> String {
+    format!("{:.1} ms", d.as_secs_f64() * 1e3)
+}
+
+fn describe(r: &RerunReport) -> String {
+    let Some(from) = r.restored else { return "unchanged".to_string() };
+    let ending = match r.cut_off {
+        Some(_) => format!("cut off after {} paragraph ends", r.marks_taken),
+        None => format!("ran to the end, {} paragraph ends", r.marks_taken),
+    };
+    format!(
+        "re-ran from paragraph end {from}, {ending}; triage and restore {}, re-run {}, checkpoints {}, compare {}, splice {}",
+        millis(r.triage),
+        millis(r.rerun),
+        millis(r.marking),
+        millis(r.compare),
+        millis(r.splice)
+    )
+}
+
+fn from_scratch(
+    format: &Dumped,
+    job: &Job,
+    inputs: &Inputs,
+    session: &Session,
+    store: &mut FontStore,
+) -> (RunOutputs, SpanTable) {
+    let mut fresh = Tex::from_format(format, inputs.file_system(job));
+    fresh.interaction = Interaction::Nonstop;
+    fresh.date = session.date;
+    fresh.start_date = session.date;
+    fresh.fix_date_and_time();
+    fresh.set_random_seed(session.seed);
+    fresh.dvi.relocatable = true;
+    fresh.enable_display(std::mem::take(store));
+    let r = fresh.run(&job.main);
+    let out = fresh.run_outputs(r.is_err());
+    *store = fresh.display.take().expect("display enabled").store;
+    (out, fresh.span_table())
+}
+
+fn differences((expected, expected_spans): &(RunOutputs, SpanTable), got: &RunOutputs, got_spans: &SpanTable) -> Vec<String> {
+    let mut out = Vec::new();
+    if expected.log != got.log {
+        let i = expected.log.iter().zip(&got.log).take_while(|(a, b)| a == b).count();
+        let at = |l: &[u8]| String::from_utf8_lossy(&l[i.saturating_sub(60)..(i + 60).min(l.len())]).into_owned();
+        out.push(format!("the log, at byte {i}: {:?} from scratch, {:?} incrementally", at(&expected.log), at(&got.log)));
+    }
+    let written = |o: &RunOutputs| o.written.iter().map(|w| (w.name.clone(), w.data.clone())).collect::<Vec<_>>();
+    if written(expected) != written(got) {
+        out.push("the written files".to_string());
+    }
+    if expected.pages.len() != got.pages.len() {
+        out.push(format!("{} pages from scratch, {} incrementally", expected.pages.len(), got.pages.len()));
+    } else if let Some(i) = first_differing_page(&expected.pages, expected_spans, &got.pages, got_spans) {
+        out.push(format!("page {}, or the source positions of its items", i + 1));
+    }
+    if format!("{:?}", expected.page_marks) != format!("{:?}", got.page_marks) {
+        out.push("the pages' links and annotations".to_string());
+    }
+    if (expected.history, expected.fatal) != (got.history, got.fatal) {
+        out.push("the run's outcome".to_string());
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::difference;
+
+    #[test]
+    fn a_difference_keeps_the_common_prefix_and_suffix() {
+        assert_eq!(difference(b"abcdef", b"abXYef"), (2..4, b"XY".to_vec()));
+        assert_eq!(difference(b"aaa", b"aaaa"), (3..3, b"a".to_vec()));
+        assert_eq!(difference(b"abc", b"abc"), (3..3, Vec::new()));
+        assert_eq!(difference(b"abcabc", b"abc"), (3..6, Vec::new()));
+    }
+}

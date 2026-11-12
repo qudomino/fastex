@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+pub mod docs;
+
 use fastex_core::cmd::Cmd;
 use fastex_core::codes;
 use fastex_core::engine::{Engine, Interaction, R};

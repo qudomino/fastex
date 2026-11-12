@@ -35,7 +35,7 @@ fn display_pages_from_the_engine_equal_the_conversion_of_its_dvi() {
     assert!(shipped.len() > 1, "the document should span several pages, got {}", shipped.len());
     assert_eq!(shipped.len(), converted.document.pages.len());
     for (i, (a, b)) in shipped.iter().zip(&converted.document.pages).enumerate() {
-        let mut unspanned = a.clone();
+        let mut unspanned = (**a).clone();
         unspanned.items.iter_mut().for_each(|item| item.span = None);
         assert_eq!(&unspanned, b, "page {} differs between the engine and the DVI conversion", i + 1);
         let spanned = a.items.iter().filter(|item| item.span.is_some()).count();

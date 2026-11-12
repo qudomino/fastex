@@ -53,17 +53,17 @@ Token lists are immutable shared slices with a precomputed content hash. Macro a
 
 ## Checkpoints
 
-A checkpoint is taken at each paragraph end in vertical mode, with a minimum interval between them. It records:
+A checkpoint is taken at paragraph ends in outer vertical mode, spaced out to keep their cost within 3% of a run (see "Incremental runs"). It records:
 - the journal position
-- the state hash
+- the state hash, with line numbers in a component of their own
 - the cloned small structures
-- the input position, expressed relative to edit anchors so that shifted text still compares equal
-- the outputs produced since the previous checkpoint (shipped pages, `\write`s, log text)
+- the input position, which hashes as its suffix identity (see "Edit anchors") so that shifted text still compares equal
+- the length of every output so far (terminal, log, pages, links, written files, DVI, read log, span table)
 
 ### Engine API (`checkpoint.rs`)
 
 - `Engine::checkpoint() -> EngineCheckpoint` and `Engine::restore(&EngineCheckpoint) -> Result<(), RestoreError>`. A checkpoint is valid where the Rust stack holds no engine state: at the top of `command_loop`, which is where `pause_at_step` stops the engine, or anywhere the caller guarantees that nothing remains of the current command. `start_run` and `resume` drive a run that pauses at `pause_at_step` and report `RunState::Paused` or `Finished`.
-- Restoring a checkpoint discards its future. Checkpoints taken after it are refused afterwards (`RestoreError::Abandoned`); keeping them reusable needs the redo log of M5.
+- Restoring a checkpoint discards its future. Checkpoints taken after it are refused afterwards (`RestoreError::Abandoned`). Incremental runs never restore into an abandoned future: they splice its outputs instead, and keep its paragraph ends' hashes and output lengths to compare and splice against again (see "Incremental runs").
 - `Engine::state_hash()` folds the component hashes of `Engine::state_hashes()`. `StateHashes::differing` names the components in which two states differ.
 - `Engine::restart_with(&EngineCheckpoint, FileSystem)` restores a checkpoint that has no input file open, no `\openin` stream and no file written (`RestoreError::FilesOpen` otherwise), then installs a new file system. A host keeps one engine per format with a checkpoint taken before its first job, and starts each later job by restarting from it instead of copying the format into a fresh engine (`fastex-view`'s `engine_builder`). The result is the same as a fresh engine from the format; restarting costs what the previous job changed, about 0.1 ms after a LaTeX build against 3–7 ms for `from_format`.
 - The journal starts at the first checkpoint: the engine runs in epoch 0, which writes no journal entries, and the first checkpoint hashes eqtb by a full scan. A format load therefore journals nothing.
@@ -119,7 +119,8 @@ Every field of `Engine` is classified in the exhaustive destructuring at the top
 
 - Output already produced: terminal, log, written-file and DVI contents. The printer's line positions are included, since they decide future line breaks.
 - Values provably dead at the top of the command loop: `cur_cmd`, `cur_chr`, `cur_cs` and `cur_tok` unless `reswitch` is set, and `skip_line` unless skipping a conditional.
-- Absolute DVI offsets (`dvi_layout`, kept as a separate hash): byte position, `last_bop` and the half-buffer phase. After convergence the old run's later DVI pages are therefore equal only after relocating their `bop` back-pointers and the postamble, and the movement-opcode choices near 8 KiB half-buffer boundaries may differ, so a cut-off must re-encode DVI rather than splice bytes. Display pages are unaffected.
+- Absolute DVI offsets (`dvi_layout`, kept as a separate hash): byte position, `last_bop` and the half-buffer phase. After convergence the old run's later DVI pages are therefore equal only after relocating their `bop` back-pointers and the postamble, and the movement-opcode choices near 8 KiB half-buffer boundaries may differ, so with pdfTeX's buffer a cut-off would have to re-encode DVI; incremental runs write relocatable DVI instead (see "Incremental runs"). Display pages are unaffected.
+- Line numbers are hashed, but in a `lines` component of their own, which `StateHashes::without_lines` leaves out (see "Line numbers").
 - `steps`, `start_time`, write-stream generations and the journal itself.
 - Source spans: the span ids in character, ligature, rule and math-character nodes, the span table, the call site and each file level's `span_file`. They decide no output but the display list's `Item::span`, so an edit that only moves text keeps hashes equal (see "Source spans").
 
@@ -138,7 +139,55 @@ Known cases where equal hashes do not imply an equal future: `\pdfelapsedtime` r
 | add a paragraph | never | `input`; ignoring line numbers, after 17 (5 with footnotes) |
 | add a section | never | `\count26`, the section counter, and with it `printer`, `page` and `input` |
 
-Edits that keep the line count converge at a page boundary. What blocks the rest is the input line number, which is live because `\inputlineno`, error contexts (`l.123`) and overfull and underfull box warnings (`at lines 12--15`) print it. Using it without hashing it needs either a liveness argument (no future read of `line` before the next checkpoint that also reads it relative to an anchor) or storing line numbers as anchor-relative offsets. `dvi_layout` (left out of the comparison) differs after most edits, as expected: converged DVI pages must be relocated.
+Edits that keep the line count converge at a page boundary. What blocks the rest is the input line number, which is live because `\inputlineno`, error contexts (`l.123`) and overfull and underfull box warnings (`at lines 12--15`) print it. "Line numbers" below gives the rule that now lets such edits converge. `dvi_layout` (left out of the comparison) differs after most edits, as expected: converged DVI pages must be relocated.
+
+## Incremental runs
+
+`incremental.rs` turns checkpoints into incremental builds. `Engine::run_recorded` runs a job and returns a `Recorded`: its paragraph-end *marks* (each with a position key, the state hash without line numbers, the line-number hash, the count of line-number reads so far, the length of every output, and the checkpoint), its final outputs (terminal, log, display pages and their errors, PDF link marks, written files, DVI), its read log and its span table. `Engine::rerun_recorded(&mut rec, changed)` brings it up to date after the host has changed files. `fastex-view`'s `incremental.rs` keeps one per format and document.
+
+### Where checkpoints go
+
+With `pause_at_paragraph_ends` the command loop pauses at the first point after horizontal mode where the engine is in outer vertical mode (vertical mode, nest empty, no output routine) and the next token comes from a text file, exhausted token lists above it aside. Groups, conditionals and token lists below the file may be open, and the contribution list need not be empty: LaTeX leaves a node there after most paragraphs, and the nest snapshot carries it.
+
+A checkpoint and its hashes cost 10–20 µs in plain TeX and up to 70 µs in LaTeX, about as much as a short paragraph, so a run checkpoints only one in `paragraph_pause_spacing` paragraph ends, a power of two. After each checkpoint the run raises the spacing to keep checkpoints within 3% of the run, from the cost per checkpoint and the time per paragraph end measured so far (the first checkpoint, which hashes all of eqtb, left out). Which paragraph ends a spacing picks depends only on how many bytes are left in the file being read (a multiplicative hash of that count, modulo the spacing), so a re-run picks the same ones as the recorded run once it is past the edit, and a spacing's picks include those of every larger one. The spacing is part of the checkpoint, so a re-run keeps the recorded run's.
+
+### Triage
+
+`FileSystem::read` logs every file a run opens, in order, with the text it got; a checkpoint holds the log's length. The host applies its changes first: an edited buffer as one `apply_edit` (the view keeps the common prefix and suffix of the old and new text), and a file the previous build wrote and this one reads (the `.aux`) with `replace_base`, which also corrects what undoing a write would put back. `rerun_recorded` then restores the latest checkpoint for which every opening of a changed file in the read log before it is accounted for by a file level or `\openin` stream still open at the checkpoint, holding that text or a later version of it. Restoring checks through `current_version` that each open file's read position lies at or before every edit to it; the read position is the end of the last whole line TeX has read, which is all it has consumed. A file read completely before the checkpoint, or opened twice, rules the checkpoint out. Without a usable checkpoint the host builds from the start.
+
+A re-run the host interrupts keeps the checkpoints it took and its read log (`Recorded::interrupted`); the next re-run tries those first, then the recorded run's own. An interrupted run leaves the recorded outputs alone.
+
+### Early cut-off
+
+The re-run pauses at the same kind of paragraph ends. Each whose input hash (its position key: every input level, file positions hashing as suffix identities) equals that of a recorded mark after the restored one is compared with it, and the re-run stops at the first where
+
+1. the state hashes without line numbers are equal;
+2. the line-number hashes are equal, or the recorded run read no line number after that mark (see "Line numbers");
+3. the recorded run opened none of the changed files after that mark, since a later `\input` of an edited file would read the new text;
+4. every `\openout` stream open there whose file the recorded run read back later holds the same bytes in both runs; and
+5. in DVI mode, the spliced DVI file's size has as many digits as the recorded one (see below).
+
+Equal hashes imply an equal future (apart from the exceptions in "What the hash covers"), and conditions 3 and 4 and the suffix identities make that future read the same text, so the rest of the recorded run's output is the rest of this run's. The result is this run's terminal and log followed by the recorded run's after the mark; this run's pages, page errors and PDF link marks followed by the recorded ones; written files, where a stream open at the mark becomes this run's buffer followed by the rest of the recorded file; the read log and line-number count likewise. The recorded marks after the matched one are kept, their output lengths shifted (stream lengths too while the stream stays open), so the next edit can cut off against them. They hold no checkpoint; only the marks before the restored one and those this run took do.
+
+**Catching up.** An edit after the cut-off point would otherwise re-run from the cut-off, however far back that is. While no build is waiting, the preview lends the engine thread its font store and calls `Engine::catch_up`, which runs on from the cut-off one paragraph end at a time and gives each recorded mark it reaches its checkpoint, after checking that the state and the output lengths are the recorded ones. At the end it compares its own log, pages and written files with the spliced ones; any disagreement drops the record, so the next build starts from the beginning. A new build interrupts catching up at the next paragraph end. Pages reused at a later cut-off may then refer to span-table entries that a caught-up checkpoint already holds but that a new edit moves, so a cut-off re-adds every position the reused pages refer to.
+
+**DVI.** pdfTeX writes DVI through a buffer of two halves and cannot turn a movement already flushed with the first half into `w`, `x`, `y` or `z`, so its encoding of a page depends on the page's offset. Recorded runs set `DviWriter::relocatable`, which never flushes and so encodes each page from its content alone: valid DVI with the same meaning, possibly smaller than pdfTeX's. A splice moves the recorded pages' bytes and corrects their `bop` back pointers, the postamble's pointers and the trailer's padding. The size in `Output written on … bytes).` is the only part of the transcript that depends on absolute offsets: its place is recorded (`dvi_size_printed`) and the splice rewrites its digits, and refuses to cut off where the number of digits would change, which could move a line break. PDF mode writes no file here and prints no size.
+
+**Source spans.** The recorded run's span table is kept, and at a cut-off its entries after the restored checkpoint are re-added, moved through the edits made since it was recorded, with the reused pages' span ids renumbered (see "Source spans").
+
+### Line numbers
+
+The line numbers in the state are the current and saved line of each input file, the line of each open `\if` and of each open group (in the save stack), the nest's mode lines and the paragraph's first line (`pack_begin_line`). Inserting a line shifts all of them after the edit, so states after it never matched. They are hashed in a component of their own, `lines`, and the other components keep only their signs, which decide nothing but the wording of messages.
+
+The engine counts every place that reads a line number into its output or its state (`Engine::line_number_read`): `\inputlineno`; the `l.N` of an error context; `on line N` and `entered at line N` in `\showgroups`, `\showifs`, `\showlists`, `\tracingifs`, `\tracinggroups` and nesting warnings; `all text was ignored after line N`; the incomplete-`\if` report at `\end`; and the lines in overfull and underfull box warnings. Everywhere else line numbers are only copied among those fields, incremented, or reset to constants.
+
+Two runs whose states agree but for line numbers therefore take the same steps, in everything the hash covers, until one of them reads a line number: no other step branches on a line number or outputs one. If the recorded run read none after a mark (its count at the end equals its count at the mark), its whole future is the re-run's, line numbers aside, and no line number reaches its output, so cutting off there is sound. If it read one, the cut-off waits for a later mark after which the recorded run read none, or for the line numbers to agree again. A line number that a read stores (`\count1=\inputlineno`, or LaTeX's `\edef\@currenvline{\on@line}` at every `\begin`) is a value in eqtb, hashed absolutely, so states stay apart while it is stored. That is sound, but in LaTeX a shifted line rarely converges, since every environment stores a number the two runs disagree on. FlashTeX's remedy, marking token lists that hold a line number and counting their later use as the read, is not implemented.
+
+Marks adopted after a cut-off keep the recorded run's line-number hashes, which may be stale; the rule stays sound because, when they were adopted across a shift, nothing after them read a line number.
+
+### What does not converge
+
+A new section, equation or anything else that changes a counter changes eqtb for the rest of the document, and an edit that moves a page break moves every later one, so the page builder never matches again; such re-runs run to the end, as do LaTeX line insertions followed by environments. Memoised paragraphs and tracked counters (M6) address them.
 
 ## Source spans
 
@@ -163,7 +212,7 @@ Recording is on by default and costs one comparison per word and per shipped cha
 
 ### Checkpoints and incremental builds
 
-The table is append-only output like the display pages: a checkpoint holds its length, and restore truncates it, so a re-run from a checkpoint gives the same ids as a run from scratch. Spans are excluded from every state hash, so moving text without changing it does not block early cut-off. Pages reused from the abandoned run after cut-off refer to entries the restore dropped: `Spans::detach(mark)` keeps them before the restore, and after convergence `Spans::reattach` appends them again, moved through the edit (`spans::shift_through(&TextEdit, ..)` shifts the lines and columns of positions after the edit), and returns a `Rebase` that renumbers the reused items' span ids.
+The table is append-only output like the display pages: a checkpoint holds its length, and restore truncates it, so a re-run from a checkpoint gives the same ids as a run from scratch. Spans are excluded from every state hash, so moving text without changing it does not block early cut-off. Pages reused from the abandoned run after cut-off refer to entries the restore dropped: a recorded run keeps its whole table (`Spans::detach_all`), and after convergence `Spans::reattach` appends the entries after the restored checkpoint again, moved through the edit (`spans::shift_through(&TextEdit, ..)` shifts the lines and columns of positions after the edit), and returns a `Rebase` that renumbers the reused items' span ids.
 
 ## Slices
 

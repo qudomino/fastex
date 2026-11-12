@@ -202,8 +202,8 @@ impl SourceMap {
     /// A map from the span ids on `pages`' items. Paths in `spans` that are
     /// relative are taken relative to `dir`, and `rename` turns each into the
     /// path the editor knows.
-    pub fn from_spans(
-        pages: &[Page],
+    pub fn from_spans<P: std::borrow::Borrow<Page>>(
+        pages: &[P],
         spans: &SpanTable,
         fonts: &impl GlyphSource,
         dir: &Path,
@@ -212,6 +212,7 @@ impl SourceMap {
         let mut map = SourceMap::default();
         let mut files = HashMap::new();
         for (index, page) in pages.iter().enumerate() {
+            let page = page.borrow();
             let mut boxes: Vec<LineBox> = Vec::new();
             let mut open: Option<(Sp, LineBox)> = None;
             for item in &page.items {

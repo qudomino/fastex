@@ -271,6 +271,7 @@ impl Engine {
         if self.output_active {
             self.print_raw(") has occurred while \\output is active");
         } else {
+            self.line_number_read();
             let pbl = self.lists.pack_begin_line;
             if pbl != 0 {
                 self.print_raw(if pbl > 0 { ") in paragraph at lines " } else { ") in alignment at lines " });
@@ -410,6 +411,7 @@ impl Engine {
             if self.output_active {
                 self.print_raw(") has occurred while \\output is active");
             } else {
+                self.line_number_read();
                 if self.lists.pack_begin_line != 0 {
                     self.print_raw(") in alignment at lines ");
                     self.print_int(self.lists.pack_begin_line.abs());

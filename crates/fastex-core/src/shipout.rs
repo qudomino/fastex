@@ -842,7 +842,10 @@ impl Engine {
         self.print_int(total);
         self.print_raw(if total != 1 { " pages" } else { " page" });
         self.print_raw(", ");
+        let (log, term) = (self.out.log.len(), self.out.term.len());
         self.print_int(self.dvi.pos() as i32);
+        let (log, term) = (log..self.out.log.len(), term..self.out.term.len());
+        self.dvi_size_printed = Some(crate::incremental::PrintedNumber { value: self.dvi.pos(), log, term });
         self.print_raw(" bytes).");
         let data: Rc<[u8]> = Rc::from(&self.dvi.bytes[..]);
         self.written.push((name, data.clone()));

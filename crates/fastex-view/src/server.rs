@@ -18,6 +18,7 @@
 //! `/inverse?page=&x=&y=` and `/forward?file=&line=&column=` answer the same over
 //! HTTP.
 
+use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::net::SocketAddr;
@@ -375,7 +376,7 @@ impl Pages {
     }
 
     /// A snapshot of pages an engine laid out itself, whose fonts are in [`Pages::store`].
-    pub fn snapshot_of_pages(&mut self, pages: &[Page], report: Report, previous: &Snapshot) -> Snapshot {
+    pub fn snapshot_of_pages<P: Borrow<Page>>(&mut self, pages: &[P], report: Report, previous: &Snapshot) -> Snapshot {
         self.generation += 1;
         let mut snapshot = Snapshot {
             generation: self.generation,
@@ -419,10 +420,11 @@ impl Pages {
         );
     }
 
-    fn fill(&mut self, snapshot: &mut Snapshot, pages: &[Page]) {
+    fn fill<P: Borrow<Page>>(&mut self, snapshot: &mut Snapshot, pages: &[P]) {
         let mut page_cache = HashMap::new();
         let mut run_cache = HashMap::new();
         for page in pages {
+            let page = page.borrow();
             let hash = page.content_hash();
             let entry = match self.page_cache.get(&hash) {
                 Some(entry) => entry.clone(),
