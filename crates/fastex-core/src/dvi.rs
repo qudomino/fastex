@@ -325,7 +325,7 @@ mod tests {
                     d.out(0);
                 }
                 let t = d.trailer_count();
-                assert!((4..8).contains(&t) && (len + t) % 4 == 0, "{len} bytes, trailer {t}");
+                assert!((4..8).contains(&t) && (len + t).is_multiple_of(4), "{len} bytes, trailer {t}");
             }
         }
     }

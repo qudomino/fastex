@@ -90,7 +90,7 @@ struct Entry {
 
 /// The objects pdfTeX would have created so far. The tables are shared between
 /// clones until one of them changes, so checkpoints copy them lazily.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct PdfObjects {
     entries: Rc<Vec<Entry>>,
     lists: Rc<FxHashMap<ObjType, Vec<i32>>>,
@@ -105,26 +105,6 @@ pub struct PdfObjects {
     os_idx: i32,
     pub os_count: i32,
     in_os: bool,
-}
-
-impl Default for PdfObjects {
-    fn default() -> Self {
-        PdfObjects {
-            entries: Rc::default(),
-            lists: Rc::default(),
-            index: Rc::default(),
-            obj_ptr: 0,
-            sys_obj_ptr: 0,
-            counts: FxHashMap::default(),
-            dest_names: 0,
-            os_enable: false,
-            objcompresslevel: 0,
-            os_cur: 0,
-            os_idx: 0,
-            os_count: 0,
-            in_os: false,
-        }
-    }
 }
 
 impl PdfObjects {

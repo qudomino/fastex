@@ -147,10 +147,13 @@ enum Built {
     Interrupted,
 }
 
+/// The files a job wrote, by name, which the next job of the same document reads.
+type WrittenFiles = Vec<(String, Rc<[u8]>)>;
+
 pub struct Sessions {
     scratch: PathBuf,
     sessions: HashMap<Format, Session>,
-    writes: HashMap<PathBuf, Vec<(String, Rc<[u8]>)>>,
+    writes: HashMap<PathBuf, WrittenFiles>,
     verify: bool,
 }
 

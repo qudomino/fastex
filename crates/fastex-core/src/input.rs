@@ -139,6 +139,10 @@ impl InputLevel {
     }
 }
 
+/// Content hashes keyed by the address of the bytes hashed, each kept with those
+/// bytes so that the address cannot be reused while the entry exists.
+type HashesByAddress = FxHashMap<usize, (Rc<[u8]>, H128)>;
+
 pub struct FileSystem {
     pub cwd: PathBuf,
     pub overlay: FxHashMap<String, Rc<[u8]>>,
@@ -147,7 +151,7 @@ pub struct FileSystem {
     pub kpse: Option<Kpse>,
     edits: Vec<TextEdit>,
     written_overlays: Vec<(String, Option<Rc<[u8]>>)>,
-    content_hashes: RefCell<FxHashMap<usize, (Rc<[u8]>, H128)>>,
+    content_hashes: RefCell<HashesByAddress>,
     reads: RefCell<Vec<FileRead>>,
 }
 
@@ -1175,10 +1179,10 @@ impl Engine {
         let mut base = depth;
         loop {
             let level: &InputLevel = if base == depth { &self.cur } else { &self.input_stack[base] };
-            if let InputLevel::File(f) = level {
-                if f.name.code() > 19 || base == 0 {
-                    bottom_line = true;
-                }
+            if let InputLevel::File(f) = level
+                && (f.name.code() > 19 || base == 0)
+            {
+                bottom_line = true;
             }
             if base == depth || bottom_line || nn < error_context_lines {
                 let skip = match level {

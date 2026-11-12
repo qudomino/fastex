@@ -50,7 +50,7 @@ fn plain_text(text: &str) -> String {
 }
 
 fn hex_scalars(digits: &str, group: usize) -> Option<String> {
-    if digits.is_empty() || digits.len() % group != 0 || !digits.is_ascii() {
+    if digits.is_empty() || !digits.len().is_multiple_of(group) || !digits.is_ascii() {
         return None;
     }
     (0..digits.len())

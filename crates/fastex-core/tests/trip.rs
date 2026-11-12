@@ -257,6 +257,7 @@ fn lines(text: &[u8]) -> Vec<String> {
 /// - the statistics `\dump` prints about the string pool, `mem`, the hash table,
 ///   `font_info` and pdfTeX's object memory;
 /// - the end-of-job report of how much of TeX's memory the job used.
+///
 /// pdfTeX writes the end-of-job statistics with `wlog`, which leaves its line
 /// position alone, so the block is exactly the bytes from its leading blank to the
 /// end of the stack line.

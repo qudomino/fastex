@@ -196,8 +196,8 @@ impl Engine {
     }
 
     fn text_left_in_the_file_read_next(&self) -> Option<usize> {
-        let levels = std::iter::once(&self.cur).chain(self.input_stack.iter().rev());
-        match levels.skip_while(|l| l.exhausted_token_list()).next() {
+        let mut levels = std::iter::once(&self.cur).chain(self.input_stack.iter().rev());
+        match levels.find(|l| !l.exhausted_token_list()) {
             Some(InputLevel::File(f)) if matches!(f.name, FileName::File(_)) => match &f.source {
                 Source::Text { data, pos } => Some(data.len() - pos),
                 _ => None,
@@ -213,7 +213,7 @@ impl Engine {
     fn chosen_paragraph_end(&self) -> bool {
         let spacing = self.paragraph_pause_spacing.max(1) as u64;
         let left = self.text_left_in_the_file_read_next().unwrap_or(0) as u64;
-        (left.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 40) % spacing == 0
+        (left.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 40).is_multiple_of(spacing)
     }
 
     pub(crate) fn paragraph_ended(&mut self) -> bool {

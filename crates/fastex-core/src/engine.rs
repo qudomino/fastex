@@ -193,7 +193,7 @@ impl Engine {
     /// exhausted whatever the build profile and the host thread's stack size.
     #[inline]
     pub(crate) fn with_stack_for_expansion<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        if self.expand_depth % STACK_CHECK_INTERVAL == 0 {
+        if self.expand_depth.is_multiple_of(STACK_CHECK_INTERVAL) {
             stacker::maybe_grow(STACK_RED_ZONE, STACK_SEGMENT, || f(self))
         } else {
             f(self)

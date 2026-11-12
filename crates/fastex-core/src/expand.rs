@@ -315,17 +315,17 @@ impl Engine {
             }
             loop {
                 self.arg_buf.clear();
-                let s: Option<usize>;
+
                 let mut match_chr = b'#' as u32;
                 let mut m: i32 = 0;
                 let mut rbrace_ptr: usize = 0;
-                if !is_char(toks[r], Cmd::MATCH) {
-                    s = None;
+                let s: Option<usize> = if !is_char(toks[r], Cmd::MATCH) {
+                    None
                 } else {
                     match_chr = toks[r].chr();
                     r += 1;
-                    s = Some(r);
-                }
+                    Some(r)
+                };
                 'found: loop {
                     self.get_token()?;
                     if self.cur_tok == toks[r] {
@@ -941,15 +941,10 @@ impl Engine {
 
     pub fn start_input(&mut self) -> R<()> {
         let name = self.scan_file_name()?;
-        let found = loop {
-            if let Some(f) = self.fs.find(&name) {
-                if let Some(data) = self.fs.read(&f) {
-                    break (f, data);
-                }
-            }
+        let found = self.fs.find(&name).and_then(|f| self.fs.read(&f).map(|data| (f, data)));
+        let Some((full, data)) = found else {
             return Err(self.prompt_file_name("input file name", &name, ""));
         };
-        let (full, data) = found;
         self.begin_file_reading(FileName::File(full.as_str().into()), Source::Text { data, pos: 0 })?;
         if self.job_name.is_none() {
             let base = full.rsplit('/').next().unwrap_or(&full);

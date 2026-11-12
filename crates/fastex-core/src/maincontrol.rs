@@ -272,7 +272,7 @@ impl Engine {
     pub fn prefixed_command(&mut self) -> R<()> {
         let mut a: u32 = 0;
         while self.cur_cmd == Cmd::PREFIX {
-            if (a / self.cur_chr) % 2 == 0 {
+            if (a / self.cur_chr).is_multiple_of(2) {
                 a += self.cur_chr;
             }
             self.get_nonblank_nonrelax_noncall()?;
@@ -295,7 +295,7 @@ impl Engine {
         if protected {
             a -= PREFIX_PROTECTED;
         }
-        if self.cur_cmd != Cmd::DEF && (a % 4 != 0 || protected) {
+        if self.cur_cmd != Cmd::DEF && (!a.is_multiple_of(4) || protected) {
             self.print_err("You can't use `");
             self.print_esc("long");
             self.print_raw("' or `");
@@ -323,11 +323,9 @@ impl Engine {
             }
         }
         let done = self.assignment(a, protected)?;
-        if done {
-            if let Some(t) = self.after_token.take() {
-                self.cur_tok = t;
-                self.back_input()?;
-            }
+        if done && let Some(t) = self.after_token.take() {
+            self.cur_tok = t;
+            self.back_input()?;
         }
         Ok(())
     }
@@ -448,19 +446,19 @@ impl Engine {
                 };
                 self.scan_optional_equals()?;
                 self.get_nonblank_nonrelax_noncall()?;
-                if self.cur_cmd != Cmd::LEFT_BRACE {
-                    if self.cur_cmd == Cmd::TOKS_REGISTER || self.cur_cmd == Cmd::ASSIGN_TOKS {
-                        let v = if self.cur_cmd == Cmd::TOKS_REGISTER {
-                            self.scan_register_num()?;
-                            self.st.eqtb.toks[self.cur_val as usize].v.clone()
-                        } else if self.cur_chr & REGISTER_FLAG != 0 {
-                            self.st.eqtb.toks[(self.cur_chr & !REGISTER_FLAG) as usize].v.clone()
-                        } else {
-                            self.st.eqtb.toks_pars[self.cur_chr as usize].v.clone()
-                        };
-                        self.define(p, v, global(a));
-                        return Ok(true);
-                    }
+                if self.cur_cmd != Cmd::LEFT_BRACE
+                    && (self.cur_cmd == Cmd::TOKS_REGISTER || self.cur_cmd == Cmd::ASSIGN_TOKS)
+                {
+                    let v = if self.cur_cmd == Cmd::TOKS_REGISTER {
+                        self.scan_register_num()?;
+                        self.st.eqtb.toks[self.cur_val as usize].v.clone()
+                    } else if self.cur_chr & REGISTER_FLAG != 0 {
+                        self.st.eqtb.toks[(self.cur_chr & !REGISTER_FLAG) as usize].v.clone()
+                    } else {
+                        self.st.eqtb.toks_pars[self.cur_chr as usize].v.clone()
+                    };
+                    self.define(p, v, global(a));
+                    return Ok(true);
                 }
                 self.back_input()?;
                 self.cur_cs = q;

@@ -514,10 +514,5 @@ pub fn summarize_journal(entries: &[fastex_core::state::JournalEntry]) -> Journa
         };
         by_kind[k] += 1;
     }
-    JournalSummary {
-        entries: entries.len(),
-        entry_bytes: entries.len() * std::mem::size_of::<fastex_core::state::JournalEntry>(),
-        retained_tokens,
-        by_kind,
-    }
+    JournalSummary { entries: entries.len(), entry_bytes: std::mem::size_of_val(entries), retained_tokens, by_kind }
 }

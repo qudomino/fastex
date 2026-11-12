@@ -650,7 +650,7 @@ impl Engine {
 
     /// Whether the job ships out in PDF mode.
     pub fn pdf_mode(&self) -> bool {
-        self.pdf.fixed_pdfoutput.map_or(self.int_par(codes::PDF_OUTPUT_CODE), |f| f) > 0
+        self.pdf.fixed_pdfoutput.unwrap_or(self.int_par(codes::PDF_OUTPUT_CODE)) > 0
     }
 
     /// The shipped pages' annotations, links and destinations.
@@ -2220,9 +2220,7 @@ impl Engine {
             }
             if copy {
                 self.print_raw(" (PNG copy)");
-            } else if img.palette && !img.png_trns {
-                self.pdf.objs.create(ObjType::Others, ObjKey::Num(0));
-            } else if (img.has_alpha || img.png_trns) && v14 {
+            } else if (img.palette && !img.png_trns) || ((img.has_alpha || img.png_trns) && v14) {
                 self.pdf.objs.create(ObjType::Others, ObjKey::Num(0));
             }
         } else if img.format == ImageFormat::Pdf {
@@ -2272,10 +2270,8 @@ impl Engine {
                     self.write_out(*stream, toks)?;
                 }
             }
-            Whatsit::Close { stream } => {
-                if !doing_leaders {
-                    self.close_write(*stream as usize);
-                }
+            Whatsit::Close { stream } if !doing_leaders => {
+                self.close_write(*stream as usize);
             }
             _ => {}
         }
@@ -2367,7 +2363,7 @@ impl Engine {
         if px <= 0 || py <= 0 || xr < 0 || yr < 0 {
             return Err(self.pdf_error("ext1", "invalid image dimensions"));
         }
-        if (xr != 0 || yr != 0) && ((px / 226) as i32 >= xr || (py / 226) as i32 >= yr) {
+        if (xr != 0 || yr != 0) && ((px / 226) >= xr || (py / 226) >= yr) {
             xr = 0;
             yr = 0;
             self.pdf_warning("ext1", "too small image resolution ignored", true, true);

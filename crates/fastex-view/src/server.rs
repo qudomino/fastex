@@ -414,9 +414,7 @@ impl Pages {
                     }
                     let page_runs = runs(page, &self.store);
                     for run in &page_runs {
-                        if !self.run_cache.contains_key(&run.hash) {
-                            self.run_cache.insert(run.hash, run_body(page, run).into());
-                        }
+                        self.run_cache.entry(run.hash).or_insert_with(|| run_body(page, run).into());
                     }
                     Arc::new(PageEntry {
                         hash,

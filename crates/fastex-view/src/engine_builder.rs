@@ -192,7 +192,7 @@ impl FastexEngine {
 }
 
 enum Loaded {
-    Ready(Dumped),
+    Ready(Box<Dumped>),
     Failed(String),
 }
 
@@ -229,7 +229,7 @@ fn dump(format: Format, scratch: &Path) -> Loaded {
     };
     match dumped {
         Ok(Ok(format)) => match unsupported_feature(&log) {
-            None => Loaded::Ready(format),
+            None => Loaded::Ready(Box::new(format)),
             Some(_) => failed("the format was made despite errors from missing engine features".to_string()),
         },
         Ok(Err(error)) => failed(error.to_string()),

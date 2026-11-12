@@ -279,9 +279,7 @@ pub fn ab_vs_cd(mut a: i32, mut b: i32, mut c: i32, mut d: i32) -> i32 {
         if d == 0 {
             return if a == 0 { 0 } else { -1 };
         }
-        let q = a;
-        a = c;
-        c = q;
+        std::mem::swap(&mut a, &mut c);
         let q = -b;
         b = -d;
         d = q;

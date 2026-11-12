@@ -96,10 +96,7 @@ fn gradient_paint(gradient: &Gradient) -> Option<Paint<'static>> {
             RadialGradient::new(start, end, gradient.coords[5], stops, SpreadMode::Pad, Transform::identity())
         }
     }?;
-    let mut paint = Paint::default();
-    paint.shader = shader;
-    paint.anti_alias = true;
-    Some(paint)
+    Some(Paint { shader, anti_alias: true, ..Paint::default() })
 }
 
 fn skia(m: &Affine) -> Transform {
@@ -417,7 +414,7 @@ fn decode_image(image: &ImageRef, width: u32, height: u32) -> Option<Pixmap> {
 
 fn pixmap_from_rgba(width: u32, height: u32, rgba: &[u8]) -> Option<Pixmap> {
     let mut pixmap = Pixmap::new(width, height)?;
-    for (dst, src) in pixmap.pixels_mut().iter_mut().zip(rgba.chunks_exact(4)) {
+    for (dst, src) in pixmap.pixels_mut().iter_mut().zip(rgba.as_chunks::<4>().0) {
         *dst = tiny_skia::ColorU8::from_rgba(src[0], src[1], src[2], src[3]).premultiply();
     }
     Some(pixmap)
@@ -434,8 +431,10 @@ pub fn decode_png(data: &[u8]) -> Option<Pixmap> {
     let n = (w * h) as usize;
     let rgba: Vec<u8> = match info.color_type {
         png::ColorType::Rgba => buf[..n * 4].to_vec(),
-        png::ColorType::Rgb => buf.chunks_exact(3).take(n).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
-        png::ColorType::GrayscaleAlpha => buf.chunks_exact(2).take(n).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
+        png::ColorType::Rgb => buf.as_chunks::<3>().0.iter().take(n).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+        png::ColorType::GrayscaleAlpha => {
+            buf.as_chunks::<2>().0.iter().take(n).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect()
+        }
         png::ColorType::Grayscale => buf.iter().take(n).flat_map(|&g| [g, g, g, 255]).collect(),
         png::ColorType::Indexed => return None,
     };

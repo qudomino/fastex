@@ -78,11 +78,11 @@ fn run_tex() -> ExitCode {
         eprintln!("fastex-tex: formats live only in memory, so `&{name}' cannot be loaded");
         return ExitCode::from(2);
     }
-    if let Some(name) = translate_file {
-        if let Err(e) = engine.read_tcx_file(&name) {
-            eprintln!("fastex-tex: {e}");
-            return ExitCode::from(2);
-        }
+    if let Some(name) = translate_file
+        && let Err(e) = engine.read_tcx_file(&name)
+    {
+        eprintln!("fastex-tex: {e}");
+        return ExitCode::from(2);
     }
     let result = engine.run(&first_line);
     if fastex_core::stats::enabled() {

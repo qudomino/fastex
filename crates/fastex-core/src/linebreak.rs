@@ -20,6 +20,10 @@ const TIGHT_FIT: u8 = 3;
 
 const ACTIVE: u32 = 0;
 const WIDTHS: usize = 8;
+
+/// The total protrusion at a line's two ends, with the characters that protrude
+/// at the left and at the right, as (font, character).
+type Protrusion = (i32, Option<(u32, u32)>, Option<(u32, u32)>);
 const FONT_STRETCH: usize = 6;
 const FONT_SHRINK: usize = 7;
 
@@ -774,8 +778,8 @@ impl Engine {
             let r = b.a(prev_r).link;
             if b.a(r).delta {
                 let w = b.a(r).w;
-                for k in 0..WIDTHS {
-                    b.cur_active_width[k] += w[k];
+                for (c, d) in b.cur_active_width.iter_mut().zip(w) {
+                    *c += d;
                 }
                 prev_prev_r = prev_r;
                 prev_r = r;
@@ -955,22 +959,22 @@ impl Engine {
                     };
                 }
             }
-            let node_r_stays_active;
+
             let mut deactivate = false;
-            if bad > INF_BAD || pi == EJECT_PENALTY {
+            let node_r_stays_active = if bad > INF_BAD || pi == EJECT_PENALTY {
                 if b.final_pass && b.minimum_demerits == AWFUL_BAD && rn.link == ACTIVE && prev_r == ACTIVE {
                     artificial_demerits = true;
                 } else if bad > b.threshold {
                     deactivate = true;
                 }
-                node_r_stays_active = false;
+                false
             } else {
                 prev_r = r;
                 if bad > b.threshold {
                     continue;
                 }
-                node_r_stays_active = true;
-            }
+                true
+            };
             if !deactivate {
                 let mut d = if artificial_demerits {
                     0
@@ -1023,8 +1027,8 @@ impl Engine {
                 let r = b.a(ACTIVE).link;
                 if b.a(r).delta {
                     let w = b.a(r).w;
-                    for k in 0..WIDTHS {
-                        b.active_width[k] += w[k];
+                    for (a, d) in b.active_width.iter_mut().zip(w) {
+                        *a += d;
                     }
                     b.cur_active_width = b.active_width;
                     b.am(ACTIVE).link = b.a(r).link;
@@ -1034,20 +1038,20 @@ impl Engine {
                 let r = b.a(prev_r).link;
                 if r == ACTIVE {
                     let w = b.a(prev_r).w;
-                    for k in 0..WIDTHS {
-                        b.cur_active_width[k] -= w[k];
+                    for (c, d) in b.cur_active_width.iter_mut().zip(w) {
+                        *c -= d;
                     }
                     b.am(prev_prev_r).link = ACTIVE;
                     b.free_node(prev_r);
                     prev_r = prev_prev_r;
                 } else if b.a(r).delta {
                     let ActiveNode { w, link, .. } = *b.a(r);
-                    for k in 0..WIDTHS {
-                        b.cur_active_width[k] += w[k];
+                    for (c, d) in b.cur_active_width.iter_mut().zip(w) {
+                        *c += d;
                     }
                     let p = b.am(prev_r);
-                    for k in 0..WIDTHS {
-                        p.w[k] += w[k];
+                    for (s, d) in p.w.iter_mut().zip(w) {
+                        *s += d;
                     }
                     p.link = link;
                     b.free_node(r);
@@ -1136,7 +1140,7 @@ impl Engine {
         Ok(shortfall)
     }
 
-    fn total_pw(&mut self, b: &Breaker, rn: &ActiveNode) -> R<(i32, Option<(u32, u32)>, Option<(u32, u32)>)> {
+    fn total_pw(&mut self, b: &Breaker, rn: &ActiveNode) -> R<Protrusion> {
         use crate::hz::{find_protchar_left, find_protchar_right, protrusion_char};
         let list = &b.list;
         let mut l = if rn.break_node == NO_PASSIVE { 0 } else { b.passive[rn.break_node as usize].cur_break };
@@ -1421,10 +1425,8 @@ impl Engine {
                     match q {
                         Node::Kern { subtype, .. } if *subtype != EXPLICIT => break,
                         q if q.is_char_node() || q.node_type() < MATH_NODE => break,
-                        Node::Math { subtype, .. } => {
-                            if texxet {
-                                adjust_lr_stack(&mut lr_ptr, *subtype);
-                            }
+                        Node::Math { subtype, .. } if texxet => {
+                            adjust_lr_stack(&mut lr_ptr, *subtype);
                         }
                         _ => {}
                     }
