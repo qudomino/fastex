@@ -261,7 +261,10 @@ impl Engine {
                 self.print_err("Improper `at' size (");
                 self.print_scaled(s);
                 self.print_raw("pt), replaced by 10pt");
-                self.help(&["I can only handle fonts at positive sizes that are", "less than 2048pt, so I've changed what you said to 10pt."]);
+                self.help(&[
+                    "I can only handle fonts at positive sizes that are",
+                    "less than 2048pt, so I've changed what you said to 10pt.",
+                ]);
                 self.error()?;
                 s = 10 * UNITY;
             }
@@ -490,7 +493,10 @@ impl Engine {
             self.print_raw(" has only ");
             self.print_int(self.font_param_count(f) as i32);
             self.print_raw(" fontdimen parameters");
-            self.help(&["To increase the number of font parameters, you must", "use \\fontdimen immediately after the \\font is loaded."]);
+            self.help(&[
+                "To increase the number of font parameters, you must",
+                "use \\fontdimen immediately after the \\font is loaded.",
+            ]);
             self.error()?;
         }
         Ok(slot)

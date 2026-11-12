@@ -34,9 +34,7 @@ impl Tfm {
                 .ok_or(TfmError::Truncated("header"))
         };
         let word = |i: usize| -> Result<[u8; 4], TfmError> {
-            data.get(4 * i..4 * i + 4)
-                .map(|b| [b[0], b[1], b[2], b[3]])
-                .ok_or(TfmError::Truncated("tables"))
+            data.get(4 * i..4 * i + 4).map(|b| [b[0], b[1], b[2], b[3]]).ok_or(TfmError::Truncated("tables"))
         };
         let (lf, lh, bc, ec) = (half(0)?, half(1)?, half(2)?, half(3)?);
         let (nw, nh, nd) = (half(4)?, half(5)?, half(6)?);
@@ -76,12 +74,7 @@ impl Tfm {
                 depth: fix(depths, nd, (info[1] & 15) as usize)?,
             }));
         }
-        Ok(Tfm {
-            checksum,
-            design_size,
-            first_char: bc as u8,
-            chars,
-        })
+        Ok(Tfm { checksum, design_size, first_char: bc as u8, chars })
     }
 
     pub fn metrics(&self, code: u32) -> Option<CharMetrics> {

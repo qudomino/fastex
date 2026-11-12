@@ -161,7 +161,11 @@ impl Engine {
     }
 
     pub fn scan_eight_bit_int(&mut self) -> R<()> {
-        self.scan_bounded(255, "Bad register code", &["A register number must be between 0 and 255.", "I changed this one to zero."])
+        self.scan_bounded(
+            255,
+            "Bad register code",
+            &["A register number must be between 0 and 255.", "I changed this one to zero."],
+        )
     }
 
     pub fn scan_register_num(&mut self) -> R<()> {
@@ -176,15 +180,27 @@ impl Engine {
     }
 
     pub fn scan_char_num(&mut self) -> R<()> {
-        self.scan_bounded(255, "Bad character code", &["A character number must be between 0 and 255.", "I changed this one to zero."])
+        self.scan_bounded(
+            255,
+            "Bad character code",
+            &["A character number must be between 0 and 255.", "I changed this one to zero."],
+        )
     }
 
     pub fn scan_four_bit_int(&mut self) -> R<()> {
-        self.scan_bounded(15, "Bad number", &["Since I expected to read a number between 0 and 15,", "I changed this one to zero."])
+        self.scan_bounded(
+            15,
+            "Bad number",
+            &["Since I expected to read a number between 0 and 15,", "I changed this one to zero."],
+        )
     }
 
     pub fn scan_fifteen_bit_int(&mut self) -> R<()> {
-        self.scan_bounded(0o77777, "Bad mathchar", &["A mathchar number must be between 0 and 32767.", "I changed this one to zero."])
+        self.scan_bounded(
+            0o77777,
+            "Bad mathchar",
+            &["A mathchar number must be between 0 and 32767.", "I changed this one to zero."],
+        )
     }
 
     pub fn scan_twenty_seven_bit_int(&mut self) -> R<()> {
@@ -266,7 +282,10 @@ impl Engine {
                 }
                 if self.cur_val > 255 {
                     self.print_err("Improper alphabetic constant");
-                    self.help(&["A one-character control sequence belongs after a ` mark.", "So I'm essentially inserting \\0 here."]);
+                    self.help(&[
+                        "A one-character control sequence belongs after a ` mark.",
+                        "So I'm essentially inserting \\0 here.",
+                    ]);
                     self.cur_val = b'0' as i32;
                     self.back_error()?;
                 } else {
@@ -293,7 +312,11 @@ impl Engine {
                 self.cur_val = 0;
                 loop {
                     let t = self.cur_tok;
-                    let d = if is_char(t, Cmd::OTHER_CHAR) && t.chr() >= b'0' as u32 && t.chr() <= b'9' as u32 && t.chr() < b'0' as u32 + self.radix as u32 {
+                    let d = if is_char(t, Cmd::OTHER_CHAR)
+                        && t.chr() >= b'0' as u32
+                        && t.chr() <= b'9' as u32
+                        && t.chr() < b'0' as u32 + self.radix as u32
+                    {
                         t.chr() - b'0' as u32
                     } else if self.radix == 16
                         && (is_char(t, Cmd::LETTER) || is_char(t, Cmd::OTHER_CHAR))
@@ -549,7 +572,10 @@ impl Engine {
         }
         if self.ar.error || self.cur_val.unsigned_abs() >= 0o10000000000 {
             self.print_err("Dimension too large");
-            self.help(&["I can't work with sizes bigger than about 19 feet.", "Continue and I'll use the largest value I can."]);
+            self.help(&[
+                "I can't work with sizes bigger than about 19 feet.",
+                "Continue and I'll use the largest value I can.",
+            ]);
             self.error()?;
             self.cur_val = MAX_DIMEN;
             self.ar.error = false;
@@ -631,7 +657,10 @@ impl Engine {
 
     pub fn scan_font_ident(&mut self) -> R<()> {
         self.get_nonblank_noncall()?;
-        let f = if self.cur_cmd == Cmd::DEF_FONT || self.cur_cmd == Cmd::LETTERSPACE_FONT || self.cur_cmd == Cmd::PDF_COPY_FONT {
+        let f = if self.cur_cmd == Cmd::DEF_FONT
+            || self.cur_cmd == Cmd::LETTERSPACE_FONT
+            || self.cur_cmd == Cmd::PDF_COPY_FONT
+        {
             self.st.eqtb.cur_font.v
         } else if self.cur_cmd == Cmd::SET_FONT {
             self.cur_chr as i32
@@ -667,8 +696,13 @@ impl Engine {
                     };
                     self.cur_val_level = INT_VAL;
                 }
-                Cmd::TOKS_REGISTER | Cmd::ASSIGN_TOKS | Cmd::DEF_FAMILY | Cmd::SET_FONT | Cmd::DEF_FONT
-                | Cmd::LETTERSPACE_FONT | Cmd::PDF_COPY_FONT => {
+                Cmd::TOKS_REGISTER
+                | Cmd::ASSIGN_TOKS
+                | Cmd::DEF_FAMILY
+                | Cmd::SET_FONT
+                | Cmd::DEF_FONT
+                | Cmd::LETTERSPACE_FONT
+                | Cmd::PDF_COPY_FONT => {
                     if level != TOK_VAL {
                         self.missing_number()?;
                         self.cur_val = 0;
@@ -908,7 +942,10 @@ impl Engine {
 
     fn fetch_etex_dimen(&mut self, m: u32) -> R<()> {
         match m {
-            codes::FONT_CHAR_WD_CODE | codes::FONT_CHAR_HT_CODE | codes::FONT_CHAR_DP_CODE | codes::FONT_CHAR_IC_CODE => {
+            codes::FONT_CHAR_WD_CODE
+            | codes::FONT_CHAR_HT_CODE
+            | codes::FONT_CHAR_DP_CODE
+            | codes::FONT_CHAR_IC_CODE => {
                 self.scan_font_ident()?;
                 let f = self.cur_val as usize;
                 self.scan_char_num()?;
@@ -1424,14 +1461,20 @@ impl Engine {
                             }
                             if t == b'9' as u32 {
                                 self.print_err("You already have nine parameters");
-                                self.help(&["I'm going to ignore the # sign you just used,", "as well as the token that followed it."]);
+                                self.help(&[
+                                    "I'm going to ignore the # sign you just used,",
+                                    "as well as the token that followed it.",
+                                ]);
                                 self.error()?;
                                 continue;
                             }
                             t += 1;
                             if self.cur_tok != Token::char(Cmd::OTHER_CHAR, t) {
                                 self.print_err("Parameters must be numbered consecutively");
-                                self.help(&["I've inserted the digit you should have used after the #.", "Type `1' to delete what you did use."]);
+                                self.help(&[
+                                    "I've inserted the digit you should have used after the #.",
+                                    "Type `1' to delete what you did use.",
+                                ]);
                                 self.back_error()?;
                             }
                             self.cur_tok = s;
@@ -1443,7 +1486,10 @@ impl Engine {
                     if self.cur_cmd == Cmd::RIGHT_BRACE {
                         self.print_err("Missing { inserted");
                         self.align_state += 1;
-                        self.help(&["Where was the left brace? You said something like `\\def\\a}',", "which I'm going to interpret as `\\def\\a{}'."]);
+                        self.help(&[
+                            "Where was the left brace? You said something like `\\def\\a}',",
+                            "which I'm going to interpret as `\\def\\a{}'.",
+                        ]);
                         self.error()?;
                         break 'found;
                     }
@@ -1578,8 +1624,12 @@ impl Engine {
                 let d = Self::str_toks(&self.creation_date().chars().map(|c| c as u32).collect::<Vec<_>>());
                 return self.ins_list(d);
             }
-            codes::PDF_ESCAPE_STRING_CODE | codes::PDF_ESCAPE_NAME_CODE | codes::PDF_ESCAPE_HEX_CODE
-            | codes::PDF_UNESCAPE_HEX_CODE | codes::PDF_MDFIVE_SUM_CODE | codes::PDF_FILE_SIZE_CODE
+            codes::PDF_ESCAPE_STRING_CODE
+            | codes::PDF_ESCAPE_NAME_CODE
+            | codes::PDF_ESCAPE_HEX_CODE
+            | codes::PDF_UNESCAPE_HEX_CODE
+            | codes::PDF_MDFIVE_SUM_CODE
+            | codes::PDF_FILE_SIZE_CODE
             | codes::PDF_FILE_MOD_DATE_CODE => {
                 let s = self.scanner_status;
                 let w = self.warning_index;
@@ -1617,8 +1667,10 @@ impl Engine {
                 let s = self.scanner_status;
                 let w = self.warning_index;
                 let saved = std::mem::take(&mut self.def_buf);
-                let offset = self.scan_dump_bound("offset", "Bad file offset", "A file offset must be between 0 and 2^{31}-1,")?;
-                let length = self.scan_dump_bound("length", "Bad dump length", "A dump length must be between 0 and 2^{31}-1,")?;
+                let offset =
+                    self.scan_dump_bound("offset", "Bad file offset", "A file offset must be between 0 and 2^{31}-1,")?;
+                let length =
+                    self.scan_dump_bound("length", "Bad dump length", "A dump length must be between 0 and 2^{31}-1,")?;
                 let arg = self.scan_pdf_ext_string()?;
                 self.def_buf = saved;
                 self.warning_index = w;

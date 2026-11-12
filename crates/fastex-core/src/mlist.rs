@@ -9,7 +9,8 @@ use crate::node::*;
 use crate::state::Glue;
 use std::rc::Rc;
 
-const SS_GLUE: Glue = Glue { width: 0, stretch: 0x10000, shrink: 0x10000, stretch_order: 1, shrink_order: 1, ..Glue::ZERO };
+const SS_GLUE: Glue =
+    Glue { width: 0, stretch: 0x10000, shrink: 0x10000, stretch_order: 1, shrink_order: 1, ..Glue::ZERO };
 
 const MATH_SPACING: &[u8; 64] = b"02340001\
 22*40001\

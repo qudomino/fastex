@@ -14,7 +14,8 @@ use std::rc::Rc;
 pub const SENTINEL: &str = "checkpointhere";
 pub const JOB: &str = "bench";
 
-const PRELUDE: &str = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 \\catcode`\\^=7\n\\def\\ten#1{#1#1#1#1#1#1#1#1#1#1}\n";
+const PRELUDE: &str =
+    "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 \\catcode`\\^=7\n\\def\\ten#1{#1#1#1#1#1#1#1#1#1#1}\n";
 
 pub enum Steps {
     Repeat(String, usize),
@@ -115,7 +116,9 @@ fn parse_template(name: &str, text: &str, scale: f64) -> Program {
     let mut section = 0;
     for line in text.lines() {
         if let Some(n) = line.strip_prefix("%% steps: ") {
-            steps = Some(n.trim().parse::<usize>().unwrap_or_else(|_| panic!("{name}: `%% steps:` takes a number, not {n:?}")));
+            steps = Some(
+                n.trim().parse::<usize>().unwrap_or_else(|_| panic!("{name}: `%% steps:` takes a number, not {n:?}")),
+            );
             continue;
         }
         match line {
@@ -212,7 +215,8 @@ fn random_macro(rng: &mut SplitMix, names: &[String], lines: usize) -> String {
                     let base = if rng.below(4) == 0 { b'A' } else { b'a' };
                     ((base + rng.below(26) as u8) as char).to_string()
                 }
-                6 => ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", ".", ",", ";", ":"][rng.below(14) as usize].into(),
+                6 => ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", ".", ",", ";", ":"][rng.below(14) as usize]
+                    .into(),
                 _ => format!("\\{} ", names[rng.below(names.len() as u64) as usize]),
             };
             i += s.len();
@@ -248,9 +252,44 @@ pub fn lexer_program(scale: f64) -> Program {
 }
 
 const WORDS: &[&str] = &[
-    "the", "of", "a", "state", "engine", "paragraph", "token", "list", "macro", "expansion", "is", "and", "to", "in",
-    "that", "we", "for", "with", "page", "box", "glue", "which", "every", "document", "cache", "checkpoint", "hash",
-    "journal", "restore", "segment", "line", "break", "font", "counter", "label", "reference", "section", "figure",
+    "the",
+    "of",
+    "a",
+    "state",
+    "engine",
+    "paragraph",
+    "token",
+    "list",
+    "macro",
+    "expansion",
+    "is",
+    "and",
+    "to",
+    "in",
+    "that",
+    "we",
+    "for",
+    "with",
+    "page",
+    "box",
+    "glue",
+    "which",
+    "every",
+    "document",
+    "cache",
+    "checkpoint",
+    "hash",
+    "journal",
+    "restore",
+    "segment",
+    "line",
+    "break",
+    "font",
+    "counter",
+    "label",
+    "reference",
+    "section",
+    "figure",
 ];
 
 pub fn document_program(scale: f64) -> Program {
@@ -284,7 +323,12 @@ pub fn document_program(scale: f64) -> Program {
             p
         })
         .collect();
-    Program { name: "document".into(), preamble, steps: Steps::Each(steps), epilogue: "\\message{\\the\\clab}\n".into() }
+    Program {
+        name: "document".into(),
+        preamble,
+        steps: Steps::Each(steps),
+        epilogue: "\\message{\\the\\clab}\n".into(),
+    }
 }
 
 pub fn programs(scale: f64) -> Vec<Program> {

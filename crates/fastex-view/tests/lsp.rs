@@ -38,22 +38,14 @@ async fn unsaved_edits_reach_the_preview() {
     let saved = preview.pages.clone();
 
     server.open(&chapter, CHAPTER);
-    server.change(
-        &chapter,
-        2,
-        insert(1, 0, "\\newpage\nA third page, never saved.\n"),
-    );
+    server.change(&chapter, 2, insert(1, 0, "\\newpage\nA third page, never saved.\n"));
     preview.next_build().await;
     if preview.pages.len() == 2 {
         preview.next_build().await;
     }
     assert_eq!(preview.pages.len(), 3, "the unsaved buffer adds a page");
     assert_eq!(preview.pages[0], saved[0], "page 1 is untouched");
-    assert_eq!(
-        std::fs::read_to_string(&chapter).unwrap(),
-        CHAPTER,
-        "nothing is written to the project"
-    );
+    assert_eq!(std::fs::read_to_string(&chapter).unwrap(), CHAPTER, "nothing is written to the project");
 
     let before = preview.page_messages;
     server.change(
@@ -64,34 +56,15 @@ async fn unsaved_edits_reach_the_preview() {
     preview.next_build().await;
     assert_eq!(preview.pages.len(), 3);
     assert_ne!(preview.pages[1], saved[1], "page 2 shows the buffer");
-    assert_eq!(
-        preview.page_messages - before,
-        1,
-        "only the changed page is sent"
-    );
+    assert_eq!(preview.page_messages - before, 1, "only the changed page is sent");
 
-    server.change(
-        &main,
-        2,
-        json!([{"text": main_text.replace("\\newpage\n", "")}]),
-    );
+    server.change(&main, 2, json!([{"text": main_text.replace("\\newpage\n", "")}]));
     preview.next_build().await;
-    assert_eq!(
-        preview.pages.len(),
-        2,
-        "a full-text change to the main file"
-    );
+    assert_eq!(preview.pages.len(), 2, "a full-text change to the main file");
 
-    server.notify(
-        "textDocument/didClose",
-        json!({"textDocument": {"uri": uri(&chapter)}}),
-    );
+    server.notify("textDocument/didClose", json!({"textDocument": {"uri": uri(&chapter)}}));
     preview.next_build().await;
-    assert_eq!(
-        preview.pages.len(),
-        1,
-        "closing falls back to the saved chapter"
-    );
+    assert_eq!(preview.pages.len(), 1, "closing falls back to the saved chapter");
 
     server.change(&main, 3, json!([{"text": main_text}]));
     preview.next_build().await;
@@ -123,33 +96,17 @@ VERSION
     preview.next_build().await;
     server.drain_logs();
     assert!(
-        server
-            .logs
-            .iter()
-            .any(|l| l.starts_with("fastex: superseded a build")),
+        server.logs.iter().any(|l| l.starts_with("fastex: superseded a build")),
         "the first edit's build was cancelled: {:?}",
         server.logs
     );
-    let built = server
-        .logs
-        .iter()
-        .filter(|l| l.starts_with("fastex: built "))
-        .count();
-    assert_eq!(
-        built, 2,
-        "only the opening and the latest edit finish building"
-    );
+    let built = server.logs.iter().filter(|l| l.starts_with("fastex: built ")).count();
+    assert_eq!(built, 2, "only the opening and the latest edit finish building");
     server.shutdown();
 }
 
 fn distinct_runs(page: &Value) -> usize {
-    page["runs"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|r| r[0].as_str().unwrap())
-        .collect::<HashSet<_>>()
-        .len()
+    page["runs"].as_array().unwrap().iter().map(|r| r[0].as_str().unwrap()).collect::<HashSet<_>>().len()
 }
 
 fn paragraphs(marker: &str) -> String {
@@ -178,19 +135,12 @@ async fn edits_arrive_as_run_diffs() {
     assert_eq!(preview.pages.len(), 1);
     let first = preview.sent[0].clone();
     let total = first["runs"].as_array().unwrap().len();
-    assert_eq!(
-        first["defs"].as_object().unwrap().len(),
-        distinct_runs(&first),
-        "the first page arrives whole"
-    );
+    assert_eq!(first["defs"].as_object().unwrap().len(), distinct_runs(&first), "the first page arrives whole");
     assert!(total > 20, "one run per line: {total}");
 
     let edits = [
         ("a word that keeps the line count", paragraphs("sturdy")),
-        (
-            "a word that adds a line",
-            paragraphs("steady and, after this edit, noticeably longer and wordier"),
-        ),
+        ("a word that adds a line", paragraphs("steady and, after this edit, noticeably longer and wordier")),
     ];
     for (version, (what, edited)) in edits.into_iter().enumerate() {
         server.change(&main, version as i32 + 2, json!([{"text": edited}]));
@@ -200,10 +150,7 @@ async fn edits_arrive_as_run_diffs() {
         let runs = distinct_runs(message);
         let defs = message["defs"].as_object().unwrap().len();
         eprintln!("{what}: {defs} of {runs} distinct runs sent");
-        assert!(
-            defs * 4 < runs,
-            "{what}: a diff, not the whole page ({defs} of {runs} runs sent)"
-        );
+        assert!(defs * 4 < runs, "{what}: a diff, not the whole page ({defs} of {runs} runs sent)");
 
         let mut fresh = Preview::connect(&url).await;
         fresh.next_build().await;
@@ -213,11 +160,7 @@ async fn edits_arrive_as_run_diffs() {
             distinct_runs(&fresh.sent[0]),
             "a new client gets every run"
         );
-        assert_eq!(
-            preview.resolved(0),
-            fresh.resolved(0),
-            "{what}: the patched page equals a fresh one"
-        );
+        assert_eq!(preview.resolved(0), fresh.resolved(0), "{what}: the patched page equals a fresh one");
     }
     server.shutdown();
 }
@@ -228,10 +171,7 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
 }
 
 async fn measure(document: &str, line: u32, debounce_ms: u64, edits: usize) -> (f64, f64) {
-    let corpus = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/corpus")
-        .canonicalize()
-        .unwrap();
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus").canonicalize().unwrap();
     let path = corpus.join(document);
     let text = std::fs::read_to_string(&path).unwrap();
     let (mut server, url) = Server::start(&corpus, json!({"debounceMs": debounce_ms}));
@@ -258,9 +198,7 @@ async fn edit_to_page_latency() {
     for (document, line) in [("latex-ams.tex", 6), ("plain.tex", 5)] {
         for debounce_ms in [80, 0] {
             let (p50, p95) = measure(document, line, debounce_ms, 50).await;
-            println!(
-                "{document}, debounce {debounce_ms} ms: edit→page p50 {p50:.0} ms, p95 {p95:.0} ms over 50 edits"
-            );
+            println!("{document}, debounce {debounce_ms} ms: edit→page p50 {p50:.0} ms, p95 {p95:.0} ms over 50 edits");
         }
     }
 }

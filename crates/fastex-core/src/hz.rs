@@ -935,7 +935,9 @@ fn whatsit_is_skipable_at_margins(w: &crate::node::Whatsit) -> bool {
         | Whatsit::Special { .. }
         | Whatsit::LateSpecial { .. }
         | Whatsit::Language { .. } => true,
-        Whatsit::Pdf(p) => !matches!(p, crate::pdfwhatsit::PdfNode::RefXImage { .. } | crate::pdfwhatsit::PdfNode::RefXForm { .. }),
+        Whatsit::Pdf(p) => {
+            !matches!(p, crate::pdfwhatsit::PdfNode::RefXImage { .. } | crate::pdfwhatsit::PdfNode::RefXForm { .. })
+        }
     }
 }
 

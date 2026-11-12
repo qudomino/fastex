@@ -54,12 +54,7 @@ impl Fs<'_> {
 
     pub(crate) fn read_dir(&self, dir: &[u8]) -> Option<Vec<Vec<u8>>> {
         let entries = std::fs::read_dir(self.resolve(dir)).ok()?;
-        Some(
-            entries
-                .filter_map(Result::ok)
-                .map(|e| e.file_name().as_bytes().to_vec())
-                .collect(),
-        )
+        Some(entries.filter_map(Result::ok).map(|e| e.file_name().as_bytes().to_vec()).collect())
     }
 
     /// kpathsea's `casefold_readable_file`: the first entry of the directory of `name` equal to
@@ -99,10 +94,7 @@ impl Fs<'_> {
     }
 
     pub(crate) fn same_file(&self, a: &[u8], b: &[u8]) -> bool {
-        match (
-            std::fs::metadata(self.resolve(a)),
-            std::fs::metadata(self.resolve(b)),
-        ) {
+        match (std::fs::metadata(self.resolve(a)), std::fs::metadata(self.resolve(b))) {
             (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
             _ => false,
         }

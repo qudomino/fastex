@@ -91,7 +91,8 @@ fn reversed_segments_keep_their_spans() {
     let _ = engine.run("rtl.tex");
     let table = engine.span_table();
     let page = &engine.shipped_pages()[0];
-    let lines: Vec<Option<u32>> = page.items.iter().map(|i| i.span.and_then(|s| table.get(s)).map(|s| s.line)).collect();
+    let lines: Vec<Option<u32>> =
+        page.items.iter().map(|i| i.span.and_then(|s| table.get(s)).map(|s| s.line)).collect();
     assert!(lines.iter().all(Option::is_some), "every item has a span: {lines:?}");
     let on_line_3 = lines.iter().filter(|l| **l == Some(3)).count();
     assert!(on_line_3 >= 25, "the line's glyphs, reversed or not, map to line 3: {lines:?}");

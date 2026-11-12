@@ -110,27 +110,17 @@ impl FontStore {
         if let Some(cached) = self.vfs.get(name) {
             return cached.clone();
         }
-        let loaded = self
-            .kpse
-            .find(name, Format::Vf)
-            .and_then(|path| std::fs::read(path).ok())
-            .map(Arc::new);
+        let loaded = self.kpse.find(name, Format::Vf).and_then(|path| std::fs::read(path).ok()).map(Arc::new);
         self.vfs.insert(name.to_string(), loaded.clone());
         loaded
     }
 
     pub fn map_entry(&mut self, tfm_name: &str) -> Option<MapEntry> {
         if self.map.is_none() {
-            let loaded = self
-                .kpse
-                .find(&self.map_name, Format::Map)
-                .and_then(|p| std::fs::read(p).ok())
-                .map(MapFile::new);
+            let loaded =
+                self.kpse.find(&self.map_name, Format::Map).and_then(|p| std::fs::read(p).ok()).map(MapFile::new);
             if loaded.is_none() {
-                self.warn(format!(
-                    "font map {} not found; no outlines will be available",
-                    self.map_name
-                ));
+                self.warn(format!("font map {} not found; no outlines will be available", self.map_name));
             }
             self.map = Some(loaded);
         }
@@ -155,10 +145,7 @@ impl FontStore {
         {
             Ok(font) => Some(Arc::new(font)),
             Err(error) => {
-                self.warn(format!(
-                    "cannot load Type 1 font {}: {error}",
-                    path.display()
-                ));
+                self.warn(format!("cannot load Type 1 font {}: {error}", path.display()));
                 None
             }
         };
@@ -215,18 +202,10 @@ impl FontStore {
             ));
         }
         let [a, b, c, d, _, _] = font.font_matrix;
-        let matrix = [
-            entry.extend * a + entry.slant * b,
-            b,
-            entry.extend * c + entry.slant * d,
-            d,
-        ];
+        let matrix = [entry.extend * a + entry.slant * b, b, entry.extend * c + entry.slant * d, d];
         let id = FaceId(self.faces.len() as u32);
         self.faces.push(Face {
-            ps_name: entry
-                .ps_name
-                .clone()
-                .unwrap_or_else(|| font.font_name.clone()),
+            ps_name: entry.ps_name.clone().unwrap_or_else(|| font.font_name.clone()),
             path,
             font,
             matrix,
@@ -248,22 +227,15 @@ impl FontStore {
 
     fn resolve_native(&mut self, tfm_name: &str) -> Option<NativeFont> {
         let Some(entry) = self.map_entry(tfm_name) else {
-            self.warn(format!(
-                "{tfm_name} is not in {}; its glyphs are drawn as boxes",
-                self.map_name
-            ));
+            self.warn(format!("{tfm_name} is not in {}; its glyphs are drawn as boxes", self.map_name));
             return None;
         };
         let Some(file) = entry.font_file.clone() else {
-            self.warn(format!(
-                "map entry for {tfm_name} names no font file; its glyphs are drawn as boxes"
-            ));
+            self.warn(format!("map entry for {tfm_name} names no font file; its glyphs are drawn as boxes"));
             return None;
         };
         let Some(path) = self.kpse.find(&file, Format::Type1) else {
-            self.warn(format!(
-                "font file {file} for {tfm_name} not found by kpathsea"
-            ));
+            self.warn(format!("font file {file} for {tfm_name} not found by kpathsea"));
             return None;
         };
         let font = self.load_type1(&path)?;
@@ -273,16 +245,10 @@ impl FontStore {
         };
         let mut glyphs = [None; 256];
         for (code, name) in encoding.iter().enumerate().take(256) {
-            glyphs[code] = name
-                .as_deref()
-                .and_then(|n| font.glyph_by_name(n))
-                .map(GlyphId);
+            glyphs[code] = name.as_deref().and_then(|n| font.glyph_by_name(n)).map(GlyphId);
         }
         let face = self.face(path, font, &entry);
-        Some(NativeFont {
-            face,
-            glyphs: Arc::new(glyphs),
-        })
+        Some(NativeFont { face, glyphs: Arc::new(glyphs) })
     }
 
     pub fn instance(&mut self, face: FaceId, size: i32) -> FontId {
@@ -292,11 +258,7 @@ impl FontStore {
         let [a, b, c, d] = self.faces[face.0 as usize].matrix;
         let s = size as f64;
         let id = FontId(self.fonts.len() as u32);
-        self.fonts.push(FontInstance {
-            face,
-            size,
-            matrix: [s * a, -s * b, s * c, -s * d],
-        });
+        self.fonts.push(FontInstance { face, size, matrix: [s * a, -s * b, s * c, -s * d] });
         self.font_index.insert((face, size), id);
         id
     }
@@ -316,10 +278,6 @@ impl GlyphSource for FontStore {
     }
 
     fn outline(&self, face: FaceId, glyph: GlyphId) -> Option<&Outline> {
-        self.faces
-            .get(face.0 as usize)?
-            .outlines
-            .get(glyph.0 as usize)?
-            .as_ref()
+        self.faces.get(face.0 as usize)?.outlines.get(glyph.0 as usize)?.as_ref()
     }
 }

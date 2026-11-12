@@ -8,18 +8,13 @@ pub(crate) fn concat(parts: &[&[u8]]) -> Vec<u8> {
 
 /// Absolute, or explicitly relative (`./`, `../`) when `relative_ok`.
 pub(crate) fn absolute_p(name: &[u8], relative_ok: bool) -> bool {
-    name.first() == Some(&b'/')
-        || (relative_ok && (name.starts_with(b"./") || name.starts_with(b"../")))
+    name.first() == Some(&b'/') || (relative_ok && (name.starts_with(b"./") || name.starts_with(b"../")))
 }
 
 /// Collapses a run of leading slashes to one, as kpathsea does before every lookup.
 pub(crate) fn normalize(path: &[u8]) -> &[u8] {
     let slashes = path.iter().take_while(|&&b| b == b'/').count();
-    if slashes > 1 {
-        &path[slashes - 1..]
-    } else {
-        path
-    }
+    if slashes > 1 { &path[slashes - 1..] } else { path }
 }
 
 pub(crate) fn dirname(name: &[u8]) -> &[u8] {
@@ -46,11 +41,7 @@ pub(crate) fn basename(name: &[u8]) -> &[u8] {
 /// The text after the last `.` of the last path component, if there is one.
 pub(crate) fn find_suffix(name: &str) -> Option<&str> {
     let dot = name.rfind('.')?;
-    if name[dot..].contains('/') {
-        None
-    } else {
-        Some(&name[dot + 1..])
-    }
+    if name[dot..].contains('/') { None } else { Some(&name[dot + 1..]) }
 }
 
 pub(crate) fn is_space(b: u8) -> bool {

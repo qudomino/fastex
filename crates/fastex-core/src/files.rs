@@ -117,13 +117,15 @@ impl Engine {
         if j >= 16 {
             return;
         }
-        let file = if std::path::Path::new(name).extension().is_some() { name.to_string() } else { format!("{name}.tex") };
+        let file =
+            if std::path::Path::new(name).extension().is_some() { name.to_string() } else { format!("{name}.tex") };
         self.out.writes[j] = Some(Vec::new());
         self.write_names[j] = Some(file.clone());
         self.write_generations[j] += 1;
         if self.log_opened && self.out.log_openout {
             let old = self.out.selector;
-            self.out.selector = if self.int_par(codes::TRACING_ONLINE_CODE) <= 0 { Selector::LOG_ONLY } else { Selector::TERM_AND_LOG };
+            self.out.selector =
+                if self.int_par(codes::TRACING_ONLINE_CODE) <= 0 { Selector::LOG_ONLY } else { Selector::TERM_AND_LOG };
             self.print_nl("\\openout");
             self.print_int(j as i32);
             self.print_raw(" = `");
@@ -156,7 +158,15 @@ impl Engine {
     pub fn creation_date(&self) -> String {
         let dt = self.start_date;
         let seconds = dt.seconds.min(59);
-        format!("D:{:04}{:02}{:02}{:02}{:02}{:02}Z", dt.year, dt.month, dt.day, dt.minutes / 60, dt.minutes % 60, seconds)
+        format!(
+            "D:{:04}{:02}{:02}{:02}{:02}{:02}Z",
+            dt.year,
+            dt.month,
+            dt.day,
+            dt.minutes / 60,
+            dt.minutes % 60,
+            seconds
+        )
     }
 
     pub fn unif_rand(&mut self, x: i32) -> i32 {

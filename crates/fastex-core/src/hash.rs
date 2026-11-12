@@ -52,7 +52,10 @@ pub fn fmix64(mut x: u64) -> u64 {
 
 #[inline]
 pub fn h2(a: u64, b: u64) -> H128 {
-    H128(fmix64(a ^ fmix64(b ^ GOLDEN_GAMMA)), fmix64(a.wrapping_add(XXH_PRIME64_2) ^ fmix64(b.rotate_left(29) ^ XXH_PRIME64_3)))
+    H128(
+        fmix64(a ^ fmix64(b ^ GOLDEN_GAMMA)),
+        fmix64(a.wrapping_add(XXH_PRIME64_2) ^ fmix64(b.rotate_left(29) ^ XXH_PRIME64_3)),
+    )
 }
 
 #[inline]

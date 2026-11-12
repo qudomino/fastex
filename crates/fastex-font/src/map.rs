@@ -39,8 +39,7 @@ impl MapFile {
                 Some(b' ' | b'\t') => {}
                 _ => continue,
             }
-            let end =
-                memchr::memchr(b'\n', &self.data[start..]).map_or(self.data.len(), |i| start + i);
+            let end = memchr::memchr(b'\n', &self.data[start..]).map_or(self.data.len(), |i| start + i);
             let line = String::from_utf8_lossy(&self.data[start..end]);
             if let Some(entry) = parse_map_line(&line)
                 && entry.tfm_name == tfm_name
@@ -108,12 +107,7 @@ pub fn parse_map_line(line: &str) -> Option<MapEntry> {
         return None;
     }
     let mut tokens = tokenize(trimmed).into_iter();
-    let mut entry = MapEntry {
-        tfm_name: tokens.next()?,
-        slant: 0.0,
-        extend: 1.0,
-        ..MapEntry::default()
-    };
+    let mut entry = MapEntry { tfm_name: tokens.next()?, slant: 0.0, extend: 1.0, ..MapEntry::default() };
     let mut pending_file = false;
     let mut full = false;
     for token in tokens {
@@ -169,10 +163,8 @@ mod tests {
 
     #[test]
     fn parses_reencoded_entry() {
-        let e = parse_map_line(
-            r#"ptmr8r NimbusRomNo9L-Regu " TeXBase1Encoding ReEncodeFont " <8r.enc <utmr8a.pfb"#,
-        )
-        .unwrap();
+        let e = parse_map_line(r#"ptmr8r NimbusRomNo9L-Regu " TeXBase1Encoding ReEncodeFont " <8r.enc <utmr8a.pfb"#)
+            .unwrap();
         assert_eq!(e.tfm_name, "ptmr8r");
         assert_eq!(e.ps_name.as_deref(), Some("NimbusRomNo9L-Regu"));
         assert_eq!(e.encoding_file.as_deref(), Some("8r.enc"));
@@ -200,18 +192,9 @@ mod tests {
             b"cmr10x X <x.pfb\ncmr10 CMR10 <cmr10.pfb\n% cmr12 bogus\ncmr12 CMR12 <cmr12.pfb\ncmr10 Dup <dup.pfb\n"
                 .to_vec(),
         );
-        assert_eq!(
-            map.lookup("cmr10").unwrap().font_file.as_deref(),
-            Some("cmr10.pfb")
-        );
-        assert_eq!(
-            map.lookup("cmr12").unwrap().ps_name.as_deref(),
-            Some("CMR12")
-        );
-        assert_eq!(
-            map.lookup("cmr10x").unwrap().font_file.as_deref(),
-            Some("x.pfb")
-        );
+        assert_eq!(map.lookup("cmr10").unwrap().font_file.as_deref(), Some("cmr10.pfb"));
+        assert_eq!(map.lookup("cmr12").unwrap().ps_name.as_deref(), Some("CMR12"));
+        assert_eq!(map.lookup("cmr10x").unwrap().font_file.as_deref(), Some("x.pfb"));
         assert!(map.lookup("cmr1").is_none());
     }
 }

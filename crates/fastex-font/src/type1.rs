@@ -29,10 +29,7 @@ pub fn decrypt(cipher: &[u8], key: u16, skip: usize) -> Vec<u8> {
     let mut plain = Vec::with_capacity(cipher.len());
     for &c in cipher {
         plain.push(c ^ (r >> 8) as u8);
-        r = (c as u16)
-            .wrapping_add(r)
-            .wrapping_mul(52845)
-            .wrapping_add(22719);
+        r = (c as u16).wrapping_add(r).wrapping_mul(52845).wrapping_add(22719);
     }
     plain.drain(..skip.min(plain.len()));
     plain
@@ -44,10 +41,7 @@ pub fn encrypt(plain: &[u8], key: u16) -> Vec<u8> {
     for &p in plain {
         let c = p ^ (r >> 8) as u8;
         cipher.push(c);
-        r = (c as u16)
-            .wrapping_add(r)
-            .wrapping_mul(52845)
-            .wrapping_add(22719);
+        r = (c as u16).wrapping_add(r).wrapping_mul(52845).wrapping_add(22719);
     }
     cipher
 }
@@ -66,13 +60,9 @@ pub fn split_font_file(data: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Type1Error> {
             if kind == 3 {
                 break;
             }
-            let header = data
-                .get(pos + 2..pos + 6)
-                .ok_or(Type1Error::BadSegment(pos))?;
+            let header = data.get(pos + 2..pos + 6).ok_or(Type1Error::BadSegment(pos))?;
             let len = u32::from_le_bytes([header[0], header[1], header[2], header[3]]) as usize;
-            let body = data
-                .get(pos + 6..pos + 6 + len)
-                .ok_or(Type1Error::BadSegment(pos))?;
+            let body = data.get(pos + 6..pos + 6 + len).ok_or(Type1Error::BadSegment(pos))?;
             match kind {
                 1 if binary.is_empty() => clear.extend_from_slice(body),
                 1 => {}
@@ -97,12 +87,7 @@ pub fn split_font_file(data: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Type1Error> {
             .take_while(|b| b.is_ascii_hexdigit())
             .map(|&b| (b as char).to_digit(16).unwrap() as u8)
             .collect();
-        digits
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|p| p[0] << 4 | p[1])
-            .collect()
+        digits.as_chunks::<2>().0.iter().map(|p| p[0] << 4 | p[1]).collect()
     } else {
         rest.to_vec()
     };
@@ -123,16 +108,12 @@ struct Lexer<'a> {
 
 impl<'a> Lexer<'a> {
     fn is_delimiter(b: u8) -> bool {
-        matches!(
-            b,
-            b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%'
-        )
+        matches!(b, b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%')
     }
 
     fn next(&mut self) -> Option<Token<'a>> {
         loop {
-            while self.pos < self.data.len()
-                && (self.data[self.pos].is_ascii_whitespace() || self.data[self.pos] == 0)
+            while self.pos < self.data.len() && (self.data[self.pos].is_ascii_whitespace() || self.data[self.pos] == 0)
             {
                 self.pos += 1;
             }
@@ -198,10 +179,7 @@ impl<'a> Lexer<'a> {
     fn binary(&mut self, len: usize, what: impl Fn() -> String) -> Result<&'a [u8], Type1Error> {
         self.next();
         let start = self.pos + 1;
-        let bytes = self
-            .data
-            .get(start..start + len)
-            .ok_or_else(|| Type1Error::TruncatedBinary { what: what() })?;
+        let bytes = self.data.get(start..start + len).ok_or_else(|| Type1Error::TruncatedBinary { what: what() })?;
         self.pos = start + len;
         Ok(bytes)
     }
@@ -229,10 +207,7 @@ impl Type1Font {
         let (clear, cipher) = split_font_file(data)?;
         let private = decrypt(&cipher, EEXEC_KEY, 4);
         let (font_name, font_matrix, encoding) = parse_cleartext(&clear);
-        let mut lexer = Lexer {
-            data: &private,
-            pos: 0,
-        };
+        let mut lexer = Lexer { data: &private, pos: 0 };
         let mut len_iv: i64 = 4;
         let mut raw_subrs: Vec<(usize, &[u8])> = Vec::new();
         let mut raw_charstrings: Vec<(String, &[u8])> = Vec::new();
@@ -260,8 +235,7 @@ impl Type1Font {
                 Token::Name(name) if in_charstrings => {
                     let name = String::from_utf8_lossy(name).into_owned();
                     let Some(len) = lexer.int() else { continue };
-                    let bytes =
-                        lexer.binary(len as usize, || format!("CharStrings entry /{name}"))?;
+                    let bytes = lexer.binary(len as usize, || format!("CharStrings entry /{name}"))?;
                     raw_charstrings.push((name, bytes));
                 }
                 Token::Word(b"end") if in_charstrings && !raw_charstrings.is_empty() => break,
@@ -272,11 +246,7 @@ impl Type1Font {
             return Err(Type1Error::NoCharStrings);
         }
         let decrypt_charstring = |bytes: &[u8]| -> Vec<u8> {
-            if len_iv < 0 {
-                bytes.to_vec()
-            } else {
-                decrypt(bytes, CHARSTRING_KEY, len_iv as usize)
-            }
+            if len_iv < 0 { bytes.to_vec() } else { decrypt(bytes, CHARSTRING_KEY, len_iv as usize) }
         };
         let subr_count = raw_subrs.iter().map(|(i, _)| i + 1).max().unwrap_or(0);
         let mut subrs = vec![Vec::new(); subr_count];
@@ -294,15 +264,7 @@ impl Type1Font {
             glyph_names.push(name);
             charstrings.push(decrypt_charstring(bytes));
         }
-        Ok(Type1Font {
-            font_name,
-            font_matrix,
-            encoding,
-            glyph_names,
-            charstrings,
-            subrs,
-            glyph_index,
-        })
+        Ok(Type1Font { font_name, font_matrix, encoding, glyph_names, charstrings, subrs, glyph_index })
     }
 
     pub fn glyph_count(&self) -> usize {
@@ -315,10 +277,7 @@ impl Type1Font {
 
     pub fn builtin_encoding(&self) -> Vec<Option<String>> {
         match &self.encoding {
-            BuiltinEncoding::Standard => STANDARD_ENCODING
-                .iter()
-                .map(|n| n.map(str::to_string))
-                .collect(),
+            BuiltinEncoding::Standard => STANDARD_ENCODING.iter().map(|n| n.map(str::to_string)).collect(),
             BuiltinEncoding::Custom(v) => v.clone(),
         }
     }
@@ -333,10 +292,7 @@ impl Type1Font {
 }
 
 fn parse_cleartext(clear: &[u8]) -> (String, [f64; 6], BuiltinEncoding) {
-    let mut lexer = Lexer {
-        data: clear,
-        pos: 0,
-    };
+    let mut lexer = Lexer { data: clear, pos: 0 };
     let mut font_name = String::new();
     let mut matrix = [0.001, 0.0, 0.0, 0.001, 0.0, 0.0];
     let mut encoding = BuiltinEncoding::Standard;
@@ -351,12 +307,10 @@ fn parse_cleartext(clear: &[u8]) -> (String, [f64; 6], BuiltinEncoding) {
                 let mut values = Vec::new();
                 while values.len() < 6 {
                     match lexer.next() {
-                        Some(Token::Word(w)) => {
-                            match std::str::from_utf8(w).ok().and_then(|s| s.parse().ok()) {
-                                Some(v) => values.push(v),
-                                None => break,
-                            }
-                        }
+                        Some(Token::Word(w)) => match std::str::from_utf8(w).ok().and_then(|s| s.parse().ok()) {
+                            Some(v) => values.push(v),
+                            None => break,
+                        },
                         Some(Token::Other) => {}
                         _ => break,
                     }
@@ -377,8 +331,7 @@ fn parse_cleartext(clear: &[u8]) -> (String, [f64; 6], BuiltinEncoding) {
                                     && (0..256).contains(&code)
                                     && name != b".notdef"
                                 {
-                                    slots[code as usize] =
-                                        Some(String::from_utf8_lossy(name).into_owned());
+                                    slots[code as usize] = Some(String::from_utf8_lossy(name).into_owned());
                                 }
                             }
                             Some(Token::Word(b"def" | b"readonly")) | None => break,
@@ -434,8 +387,7 @@ mod tests {
         ]);
         let empty = program(&[num(0), num(500), vec![hsbw, endchar]]);
         let return_only = charstring(&[ret]);
-        let mut private =
-            b"\0\0\0\0dup /Private 8 dict dup begin /lenIV 4 def /Subrs 1 array\n".to_vec();
+        let mut private = b"\0\0\0\0dup /Private 8 dict dup begin /lenIV 4 def /Subrs 1 array\n".to_vec();
         private.extend_from_slice(format!("dup 0 {} RD ", return_only.len()).as_bytes());
         private.extend_from_slice(&return_only);
         private.extend_from_slice(b" NP\nND\n2 index /CharStrings 2 dict dup begin\n");
@@ -455,15 +407,10 @@ mod tests {
         assert_eq!(font.font_name, "Test");
         assert_eq!(font.glyph_names, vec![".notdef", "square"]);
         assert_eq!(font.subrs.len(), 1);
-        let BuiltinEncoding::Custom(enc) = &font.encoding else {
-            panic!("expected custom encoding")
-        };
+        let BuiltinEncoding::Custom(enc) = &font.encoding else { panic!("expected custom encoding") };
         assert_eq!(enc[65].as_deref(), Some("square"));
         let outline = font.outline(1).unwrap();
         use fastex_display::PathCommand::*;
-        assert_eq!(
-            outline.commands,
-            vec![MoveTo(100.0, 100.0), LineTo(200.0, 100.0), Close]
-        );
+        assert_eq!(outline.commands, vec![MoveTo(100.0, 100.0), LineTo(200.0, 100.0), Close]);
     }
 }

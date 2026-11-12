@@ -9,8 +9,8 @@ use fastex_core::engine::{Engine, Interaction};
 use fastex_core::files::DateTime;
 use fastex_core::format::Format;
 use fastex_core::incremental::{CatchUp, Recorded, RerunReport, RunOutputs, first_differing_page};
-use fastex_display::spans::SpanTable;
 use fastex_core::input::FileSystem;
+use fastex_display::spans::SpanTable;
 use fastex_font::FontStore;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -163,8 +163,9 @@ fn pdf_plain(format: Rc<Format>) -> Case {
 }
 
 fn latex_corpus(format: Rc<Format>) -> Case {
-    let source = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus/latex-ams.tex"))
-        .expect("the LaTeX corpus document");
+    let source =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus/latex-ams.tex"))
+            .expect("the LaTeX corpus document");
     let begin = source.find("\\begin{document}").unwrap() + "\\begin{document}\n".len();
     let end = source.rfind("\\end{document}").unwrap();
     let mut text = source[..begin].to_string();
@@ -321,7 +322,13 @@ fn check_edit_sequence(case: &mut Case, seed: u64, edits: usize, tally: &mut Tal
                 CatchUp::Advanced => {}
                 CatchUp::Idle => break,
                 CatchUp::Finished { agrees: true } => break,
-                other => return Err(format!("{} (seed {seed:#x}), before edit {}: catching up {other:?}", case.name, i + 1)),
+                other => {
+                    return Err(format!(
+                        "{} (seed {seed:#x}), before edit {}: catching up {other:?}",
+                        case.name,
+                        i + 1
+                    ));
+                }
             }
         }
         e.fs.apply_edit(&case.edited, edit.range.clone(), edit.insert.as_bytes()).map_err(|err| err.to_string())?;

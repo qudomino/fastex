@@ -44,7 +44,8 @@ fn replaying_from_a_checkpoint_reproduces_the_state_hash() {
         let mut d = common::Driver::new(&doc, true, true).unwrap();
         let mut marks = vec![d.mark()];
         let mut hashes = vec![d.e.st.hash()];
-        while d.run_segment().unwrap_or_else(|s| panic!("{}: {s:?}\n{}", p.name, String::from_utf8_lossy(&d.e.out.log))) {
+        while d.run_segment().unwrap_or_else(|s| panic!("{}: {s:?}\n{}", p.name, String::from_utf8_lossy(&d.e.out.log)))
+        {
             marks.push(d.mark());
             hashes.push(d.e.st.hash());
         }
@@ -54,10 +55,18 @@ fn replaying_from_a_checkpoint_reproduces_the_state_hash() {
             assert_eq!(d.e.st.hash(), hashes[k], "{}: restoring checkpoint {k} restores its hash", p.name);
             marks.truncate(k + 1);
             let mut i = k;
-            while d.run_segment().unwrap_or_else(|s| panic!("{}: replay {s:?}\n{}", p.name, String::from_utf8_lossy(&d.e.out.log))) {
+            while d
+                .run_segment()
+                .unwrap_or_else(|s| panic!("{}: replay {s:?}\n{}", p.name, String::from_utf8_lossy(&d.e.out.log)))
+            {
                 i += 1;
                 marks.push(d.mark());
-                assert_eq!(d.e.st.hash(), hashes[i], "{}: replaying from checkpoint {k} diverges at checkpoint {i}", p.name);
+                assert_eq!(
+                    d.e.st.hash(),
+                    hashes[i],
+                    "{}: replaying from checkpoint {k} diverges at checkpoint {i}",
+                    p.name
+                );
             }
             assert_eq!(d.e.st.hash(), end, "{}: replaying from checkpoint {k} ends in a different state", p.name);
         }

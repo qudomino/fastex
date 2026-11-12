@@ -708,10 +708,7 @@ impl Engine {
         self.print_char(b'=' as u32);
         self.print_int(n as i32);
         self.print_char(b']' as u32);
-        self.help(&[
-            "If you really absolutely need more capacity,",
-            "you can ask a wizard to enlarge me.",
-        ]);
+        self.help(&["If you really absolutely need more capacity,", "you can ask a wizard to enlarge me."]);
         self.succumb()
     }
 

@@ -337,7 +337,8 @@ impl Preview {
     /// positions rounded once more than DVI's, so pages from fastex's PDF mode and
     /// TeX Live's DVI differ by a few sp.
     pub fn same_drawn_item(a: &str, b: &str, tolerance: i64) -> bool {
-        let (a, b): (Vec<&str>, Vec<&str>) = (a.split(&[' ', ',', 'x'][..]).collect(), b.split(&[' ', ',', 'x'][..]).collect());
+        let (a, b): (Vec<&str>, Vec<&str>) =
+            (a.split(&[' ', ',', 'x'][..]).collect(), b.split(&[' ', ',', 'x'][..]).collect());
         a.len() == b.len()
             && a.iter().zip(&b).all(|(x, y)| match (x.parse::<i64>(), y.parse::<i64>()) {
                 (Ok(x), Ok(y)) => (x - y).abs() <= tolerance,
@@ -356,7 +357,9 @@ impl Preview {
                 let chars = text.chars().count() as f64;
                 let before = text[..at].chars().count() as f64;
                 let middle = before + word.chars().count() as f64 / 2.0;
-                let x = ox.as_i64().unwrap() + span[0].as_i64().unwrap() + (span[4].as_f64().unwrap() * middle / chars) as i64;
+                let x = ox.as_i64().unwrap()
+                    + span[0].as_i64().unwrap()
+                    + (span[4].as_f64().unwrap() * middle / chars) as i64;
                 let y = oy.as_i64().unwrap() + span[1].as_i64().unwrap() - span[2].as_i64().unwrap() / 3;
                 return Some((x, y));
             }
@@ -382,9 +385,8 @@ impl Preview {
         query["id"] = json!(id);
         self.socket.send(Message::Text(query.to_string().into())).await.unwrap();
         loop {
-            let next = tokio::time::timeout(Duration::from_secs(10), self.socket.next())
-                .await
-                .expect("a reply within 10 s");
+            let next =
+                tokio::time::timeout(Duration::from_secs(10), self.socket.next()).await.expect("a reply within 10 s");
             let Some(Ok(Message::Text(text))) = next else { panic!("socket closed early: {next:?}") };
             let value: Value = serde_json::from_str(&text).unwrap();
             if value["id"] == json!(id) || value["t"] == "error" {

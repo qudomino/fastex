@@ -26,10 +26,7 @@ fn is_private_use(c: char) -> bool {
 }
 
 fn parse_scalars(field: &str) -> Option<String> {
-    field
-        .split_whitespace()
-        .map(|hex| u32::from_str_radix(hex, 16).ok().and_then(char::from_u32))
-        .collect()
+    field.split_whitespace().map(|hex| u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)).collect()
 }
 
 fn plain_form(c: char) -> Cow<'static, str> {
@@ -79,14 +76,9 @@ impl GlyphList {
                 continue;
             };
             let alternatives: Vec<String> = values.split(',').filter_map(parse_scalars).collect();
-            let chosen = alternatives
-                .iter()
-                .find(|a| !a.chars().any(is_private_use))
-                .or(alternatives.first());
+            let chosen = alternatives.iter().find(|a| !a.chars().any(is_private_use)).or(alternatives.first());
             if let Some(chosen) = chosen {
-                self.names
-                    .entry(name.to_string())
-                    .or_insert_with(|| chosen.clone());
+                self.names.entry(name.to_string()).or_insert_with(|| chosen.clone());
             }
         }
     }
@@ -101,9 +93,7 @@ impl GlyphList {
                 match kpse.find(file, Format::Map).map(std::fs::read_to_string) {
                     Some(Ok(text)) => list.add(&text),
                     Some(Err(error)) => {
-                        eprintln!(
-                            "fastex: cannot read {file} ({error}); glyphs it names have no text"
-                        )
+                        eprintln!("fastex: cannot read {file} ({error}); glyphs it names have no text")
                     }
                     None => eprintln!(
                         "fastex: kpathsea cannot find {file} on the font map path; glyphs it names have no text"
@@ -139,23 +129,17 @@ impl GlyphList {
             return Some(plain_text(&text));
         }
         for suffix in [
-            "small", "oldstyle", "superior", "inferior", "display", "text", "bigg", "Bigg", "big",
-            "Big", "wide", "wider", "widest",
+            "small", "oldstyle", "superior", "inferior", "display", "text", "bigg", "Bigg", "big", "Big", "wide",
+            "wider", "widest",
         ] {
             if let Some(base) = name.strip_suffix(suffix)
                 && !base.is_empty()
                 && let Some(text) = self.component(base)
             {
-                return Some(if suffix == "small" {
-                    text.to_lowercase()
-                } else {
-                    text
-                });
+                return Some(if suffix == "small" { text.to_lowercase() } else { text });
             }
         }
-        self.lookup(name)
-            .filter(|t| !t.chars().all(is_private_use))
-            .map(plain_text)
+        self.lookup(name).filter(|t| !t.chars().all(is_private_use)).map(plain_text)
     }
 
     /// The text a glyph name stands for; `None` for `.notdef` and unknown names.
@@ -171,10 +155,7 @@ impl GlyphList {
             None => name,
         };
         if base.contains('_') {
-            let parts: Vec<String> = base
-                .split('_')
-                .map(|part| self.component(part).unwrap_or_default())
-                .collect();
+            let parts: Vec<String> = base.split('_').map(|part| self.component(part).unwrap_or_default()).collect();
             let joined = parts.concat();
             return (!joined.is_empty()).then_some(joined);
         }
@@ -184,11 +165,7 @@ impl GlyphList {
 
 impl GlyphText for FontStore {
     fn glyph_text(&self, face: FaceId, glyph: GlyphId) -> Option<Cow<'static, str>> {
-        let name = self
-            .face_info(face)?
-            .font
-            .glyph_names
-            .get(glyph.0 as usize)?;
+        let name = self.face_info(face)?.font.glyph_names.get(glyph.0 as usize)?;
         GlyphList::tex_live().text(name).map(Cow::Owned)
     }
 }

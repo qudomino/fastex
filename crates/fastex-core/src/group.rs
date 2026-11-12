@@ -12,13 +12,24 @@ pub const MAX_LEVEL: Level = 255;
 
 #[derive(Clone)]
 pub enum SaveEntry {
-    Boundary { group: u8, boundary: usize, line: i32 },
-    Restore { loc: Loc, old: Value, level: Level },
+    Boundary {
+        group: u8,
+        boundary: usize,
+        line: i32,
+    },
+    Restore {
+        loc: Loc,
+        old: Value,
+        level: Level,
+    },
     InsertToken(Token),
     Int(i32),
     /// e-TeX's `restore_sa`: the sparse-register saves of an enclosing level, put
     /// aside when the first sparse register is saved at a deeper one.
-    RestoreSa { chain: Vec<SparseSave>, level: Level },
+    RestoreSa {
+        chain: Vec<SparseSave>,
+        level: Level,
+    },
 }
 
 /// A saved value of a register above 255, which e-TeX keeps in a sparse array and
@@ -122,7 +133,11 @@ impl Engine {
         if self.cur_level == MAX_LEVEL {
             return Err(self.overflow("grouping levels", MAX_LEVEL as usize));
         }
-        self.save.push(SaveEntry::Boundary { group: self.cur_group as u8, boundary: self.cur_boundary, line: self.line });
+        self.save.push(SaveEntry::Boundary {
+            group: self.cur_group as u8,
+            boundary: self.cur_boundary,
+            line: self.line,
+        });
         self.cur_boundary = self.save.len();
         self.cur_group = group;
         if self.int_par(codes::TRACING_GROUPS_CODE) > 0 {
@@ -541,7 +556,9 @@ impl Engine {
             Loc::ParShape | Loc::EtexPen(_) => {
                 let (chr, shape) = match loc {
                     Loc::ParShape => (codes::PAR_SHAPE_LOC, self.st.eqtb.par_shape.v.clone()),
-                    Loc::EtexPen(i) => (codes::INTER_LINE_PENALTIES_LOC + i as u32, self.st.eqtb.etex_pens[i as usize].v.clone()),
+                    Loc::EtexPen(i) => {
+                        (codes::INTER_LINE_PENALTIES_LOC + i as u32, self.st.eqtb.etex_pens[i as usize].v.clone())
+                    }
                     _ => unreachable!(),
                 };
                 self.print_cmd_chr(Cmd::SET_SHAPE, chr);

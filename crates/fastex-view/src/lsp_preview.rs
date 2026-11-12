@@ -51,28 +51,17 @@ impl TexLive {
         let next = self.jobs.len();
         let job = self.jobs.entry(project.main.clone()).or_insert_with(|| {
             let root = self.session.join(format!("job-{next}"));
-            TexLiveJob {
-                shadow: ShadowTree::new(root.join("src")),
-                out_dir: root.join("out"),
-            }
+            TexLiveJob { shadow: ShadowTree::new(root.join("src")), out_dir: root.join("out") }
         });
         let overlay = job.shadow.sync(&dir, &project.buffers)?;
-        let main = project
-            .main
-            .strip_prefix(&dir)
-            .expect("the main file lies in its own directory");
-        let source = if overlay.overlaid.iter().any(|p| p == main) {
-            job.shadow.path_of(main)
-        } else {
-            project.main.clone()
-        };
+        let main = project.main.strip_prefix(&dir).expect("the main file lies in its own directory");
+        let source =
+            if overlay.overlaid.iter().any(|p| p == main) { job.shadow.path_of(main) } else { project.main.clone() };
         let mut engine = Engine::new(&source, Some(format), job.out_dir.clone())?;
         engine.working_dir = dir.clone();
         engine.search_first = Some(job.shadow.dir().to_path_buf());
         let aux = job.out_dir.join(format!("{}.aux", engine.jobname()));
-        let aux_before = job
-            .out_dir
-            .join(format!("{}.aux-before-run", engine.jobname()));
+        let aux_before = job.out_dir.join(format!("{}.aux-before-run", engine.jobname()));
         let had_aux = std::fs::copy(&aux, &aux_before).is_ok();
         match engine.run_cancellable(Output::Dvi, cancelled) {
             Ok(Some(run)) => Ok(Some((Ok(run), overlay))),
@@ -118,27 +107,17 @@ pub struct PreviewBuilder {
 }
 
 impl PreviewBuilder {
-    pub fn new(
-        choice: EngineChoice,
-        format: Option<Format>,
-        publish: watch::Sender<Arc<Snapshot>>,
-    ) -> Result<Self> {
-        let session = tempfile::Builder::new()
-            .prefix("fastex-lsp-")
-            .tempdir()
-            .context("cannot create the session directory")?;
+    pub fn new(choice: EngineChoice, format: Option<Format>, publish: watch::Sender<Arc<Snapshot>>) -> Result<Self> {
+        let session =
+            tempfile::Builder::new().prefix("fastex-lsp-").tempdir().context("cannot create the session directory")?;
         let formats = session.path().join("formats");
-        std::fs::create_dir_all(&formats)
-            .with_context(|| format!("cannot create {}", formats.display()))?;
+        std::fs::create_dir_all(&formats).with_context(|| format!("cannot create {}", formats.display()))?;
         let fastex = match choice {
             EngineChoice::Texlive => None,
             _ => Some(FastexEngine::start(formats)?),
         };
         Ok(PreviewBuilder {
-            texlive: TexLive {
-                session: session.path().to_path_buf(),
-                jobs: HashMap::new(),
-            },
+            texlive: TexLive { session: session.path().to_path_buf(), jobs: HashMap::new() },
             _session: session,
             choice,
             format,
@@ -167,12 +146,7 @@ impl PreviewBuilder {
         summary
     }
 
-    fn try_fastex(
-        &mut self,
-        project: &Project,
-        format: Format,
-        cancelled: &dyn Fn() -> bool,
-    ) -> Attempt {
+    fn try_fastex(&mut self, project: &Project, format: Format, cancelled: &dyn Fn() -> bool) -> Attempt {
         let Some(fastex) = &self.fastex else {
             return Attempt::Fallback("fastex is not running".to_string());
         };
@@ -186,11 +160,7 @@ impl PreviewBuilder {
         let job = Job {
             dir: dir.clone(),
             main,
-            buffers: project
-                .buffers
-                .iter()
-                .map(|(path, text)| (path.clone(), text.clone()))
-                .collect(),
+            buffers: project.buffers.iter().map(|(path, text)| (path.clone(), text.clone())).collect(),
             format,
             store: std::mem::take(&mut self.pages.store),
         };
@@ -223,22 +193,18 @@ impl PreviewBuilder {
             warnings: done.warnings,
             log: done.log,
             success,
-            source_map: done.spans.as_ref().map(|spans| {
-                SourceMap::from_spans(&done.pages, spans, &self.pages.store, &dir, |path| path)
-            }),
+            source_map: done
+                .spans
+                .as_ref()
+                .map(|spans| SourceMap::from_spans(&done.pages, spans, &self.pages.store, &dir, |path| path)),
         };
-        let snapshot = self
-            .pages
-            .snapshot_of_pages(&done.pages, report, &self.current);
+        let snapshot = self.pages.snapshot_of_pages(&done.pages, report, &self.current);
         let summary = self.publish(snapshot, project);
         if let Some(fastex) = &self.fastex {
             fastex.idle(std::mem::take(&mut self.pages.store));
         }
         let incremental = done.incremental.map(|i| format!("; {i}")).unwrap_or_default();
-        Attempt::Published(format!(
-            "{summary}; {format_part}, engine start {}{incremental}",
-            millis(done.start)
-        ))
+        Attempt::Published(format!("{summary}; {format_part}, engine start {}{incremental}", millis(done.start)))
     }
 
     fn texlive(
@@ -319,11 +285,7 @@ pub fn run(
         }
     });
     let builder = PreviewBuilder::new(engine, format, publish)?;
-    let options = Options {
-        debounce,
-        main,
-        preview_url,
-    };
+    let options = Options { debounce, main, preview_url };
     fastex_lsp::serve_stdio(builder, options)?;
     runtime.shutdown_background();
     Ok(())

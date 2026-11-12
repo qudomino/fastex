@@ -446,7 +446,10 @@ fn only_printing_or_reading_a_line_number_counts_as_reading_it() {
     assert_eq!(line_numbers_read(&format!("{prelude}\\message{{\\x}}\n\\end\n")), 0);
     assert!(line_numbers_read(&format!("{prelude}\\count1=\\inputlineno\n\\end\n")) > 0);
     assert!(line_numbers_read(&format!("{prelude}\\undefined\n\\end\n")) > 0, "an error shows its line");
-    assert!(line_numbers_read(&format!("{prelude}\\iftrue\n\\end\n")) > 0, "an incomplete \\if is reported with its line");
+    assert!(
+        line_numbers_read(&format!("{prelude}\\iftrue\n\\end\n")) > 0,
+        "an incomplete \\if is reported with its line"
+    );
 }
 
 #[test]
@@ -455,7 +458,8 @@ fn the_files_a_run_opens_are_logged_and_restoring_forgets_later_ones() {
     d.files.push(("part.tex".into(), b"\\message{part}\n".to_vec()));
     let mut e = engine(&d);
     start_paused(&mut e, "reads");
-    let names = |e: &Engine, from: usize| -> Vec<String> { e.fs.reads_since(from).into_iter().map(|r| r.name).collect() };
+    let names =
+        |e: &Engine, from: usize| -> Vec<String> { e.fs.reads_since(from).into_iter().map(|r| r.name).collect() };
     assert_eq!(names(&e, 0), ["reads.tex"]);
     let cp = e.checkpoint();
     run_with_pauses(&mut e, None, &[], |_| {}).unwrap();

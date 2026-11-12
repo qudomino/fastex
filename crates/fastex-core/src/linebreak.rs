@@ -534,7 +534,14 @@ impl Engine {
         }
     }
 
-    fn disc_part_expansion(&mut self, b: &mut Breaker, n: &Node, list: ListAt, at: usize, next: Option<&Node>) -> R<Option<[i32; 3]>> {
+    fn disc_part_expansion(
+        &mut self,
+        b: &mut Breaker,
+        n: &Node,
+        list: ListAt,
+        at: usize,
+        next: Option<&Node>,
+    ) -> R<Option<[i32; 3]>> {
         Ok(Some(match n {
             Node::Char { font, c, .. } => {
                 let (st, sh) = self.char_expansion(b, (*font, *c), list, at)?;

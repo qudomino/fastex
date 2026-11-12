@@ -283,7 +283,12 @@ impl Hyphenation {
     /// `digits` holds the k+1 hyphen levels. Returns whether the pattern was already present ("Duplicate pattern").
     pub fn insert_pattern(&mut self, lang: u8, letters: &[u8], digits: &[u8]) -> Result<bool, Overflow> {
         let k = letters.len();
-        assert!(digits.len() == k + 1, "a pattern of {k} letters carries {} hyphen levels, not {}", k + 1, digits.len());
+        assert!(
+            digits.len() == k + 1,
+            "a pattern of {k} letters carries {} hyphen levels, not {}",
+            k + 1,
+            digits.len()
+        );
         let mut hyf = digits.to_vec();
         if letters[0] == 0 {
             hyf[0] = 0;
@@ -830,7 +835,12 @@ mod tests {
     fn exception_chains_survive_many_colliding_words() {
         let mut h = Hyphenation::new();
         let words: Vec<Vec<u8>> = (0..3000u32)
-            .map(|i| format!("w{:x}q", i * 7919).bytes().map(|b| if b.is_ascii_digit() { b'a' + (b - b'0') } else { b }).collect())
+            .map(|i| {
+                format!("w{:x}q", i * 7919)
+                    .bytes()
+                    .map(|b| if b.is_ascii_digit() { b'a' + (b - b'0') } else { b })
+                    .collect()
+            })
             .collect();
         for (i, w) in words.iter().enumerate() {
             h.insert_exception(0, w, &[(i % (w.len() - 1)) as u8 + 1]).unwrap();
@@ -846,7 +856,16 @@ mod tests {
     fn hyph_codes_live_beside_patterns() {
         let mut h = Hyphenation::new();
         pattern(&mut h, 2, "a1b");
-        h.store_hyph_codes(2, |c| if c.is_ascii_lowercase() { c } else if c.is_ascii_uppercase() { c + 32 } else { 0 }).unwrap();
+        h.store_hyph_codes(2, |c| {
+            if c.is_ascii_lowercase() {
+                c
+            } else if c.is_ascii_uppercase() {
+                c + 32
+            } else {
+                0
+            }
+        })
+        .unwrap();
         h.init_trie().unwrap();
         let idx = h.hyph_index(2);
         assert_ne!(idx, 0);

@@ -19,10 +19,7 @@ use crate::engine::{Engine, Format, Output};
 use crate::lsp_preview::EngineChoice;
 
 #[derive(Parser)]
-#[command(
-    name = "fastex",
-    about = "Live TeX preview (milestone 1: fed by DVI from stock pdfTeX)"
-)]
+#[command(name = "fastex", about = "Live TeX preview (milestone 1: fed by DVI from stock pdfTeX)")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -110,15 +107,9 @@ pub fn default_out_dir(source: &Path) -> PathBuf {
     std::env::temp_dir().join(format!("fastex-{}-{stem}", std::process::id()))
 }
 
-pub fn convert_file(
-    dvi: &Path,
-    converter: &mut Converter,
-    store: &mut FontStore,
-) -> Result<Conversion> {
+pub fn convert_file(dvi: &Path, converter: &mut Converter, store: &mut FontStore) -> Result<Conversion> {
     let data = std::fs::read(dvi).with_context(|| format!("cannot read {}", dvi.display()))?;
-    converter
-        .convert(&data, store)
-        .with_context(|| format!("cannot interpret {}", dvi.display()))
+    converter.convert(&data, store).with_context(|| format!("cannot interpret {}", dvi.display()))
 }
 
 fn render(
@@ -133,17 +124,12 @@ fn render(
     let dvi = if source.extension().is_some_and(|e| e == "dvi") {
         source.to_path_buf()
     } else {
-        let engine = Engine::new(
-            source,
-            format,
-            out_dir.unwrap_or_else(|| default_out_dir(source)),
-        )?;
+        let engine = Engine::new(source, format, out_dir.unwrap_or_else(|| default_out_dir(source)))?;
         let run = engine.run(Output::Dvi)?;
         for error in &run.errors {
             eprintln!("{error}");
         }
-        run.output
-            .with_context(|| format!("TeX produced no DVI:\n{}", run.log_tail))?
+        run.output.with_context(|| format!("TeX produced no DVI:\n{}", run.log_tail))?
     };
     let mut store = FontStore::new();
     let mut converter = Converter::new();
@@ -164,24 +150,15 @@ fn render(
         eprintln!("warning: {warning}");
     }
     let pages = conversion.document.pages.len();
-    let Some(page_data) = page
-        .checked_sub(1)
-        .and_then(|i| conversion.document.pages.get(i))
-    else {
+    let Some(page_data) = page.checked_sub(1).and_then(|i| conversion.document.pages.get(i)) else {
         bail!("page {page} does not exist; the document has {pages} pages");
     };
     match output.extension().and_then(|e| e.to_str()) {
         Some("svg") => std::fs::write(output, fastex_render::render_svg(page_data, &store))?,
         Some("png") => {
-            let options = RasterOptions {
-                dpi,
-                snap_rules,
-                glyph_placement: GlyphPlacement::Exact,
-            };
+            let options = RasterOptions { dpi, snap_rules, glyph_placement: GlyphPlacement::Exact };
             let pixmap = Rasterizer::new().render(page_data, &store, options);
-            pixmap
-                .save_png(output)
-                .with_context(|| format!("cannot write {}", output.display()))?;
+            pixmap.save_png(output).with_context(|| format!("cannot write {}", output.display()))?;
         }
         _ => bail!("output must end in .png or .svg, got {}", output.display()),
     }
@@ -192,67 +169,22 @@ fn render(
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
-        Command::View {
-            source,
-            format,
-            port,
-            out_dir,
-        } => {
+        Command::View { source, format, port, out_dir } => {
             let out_dir = out_dir.unwrap_or_else(|| default_out_dir(&source));
             server::run(&source, format, port, out_dir)
         }
-        Command::Lsp {
-            main,
-            format,
-            engine,
-            port,
-            debounce_ms,
-            stdio: _,
-        } => lsp_preview::run(
-            main,
-            format,
-            engine,
-            port,
-            std::time::Duration::from_millis(debounce_ms),
-        ),
-        Command::Render {
-            source,
-            page,
-            output,
-            dpi,
-            format,
-            out_dir,
-            no_snap_rules,
-        } => render(&source, page, &output, dpi, format, out_dir, !no_snap_rules),
-        Command::Compare {
-            sources,
-            dpi,
-            work_dir,
-            no_snap_rules,
-            exact_glyphs,
-        } => {
-            let glyph_placement = if exact_glyphs {
-                GlyphPlacement::Exact
-            } else {
-                GlyphPlacement::SplashCompatible
-            };
-            compare::run(
-                &sources,
-                dpi,
-                &work_dir,
-                RasterOptions {
-                    dpi,
-                    snap_rules: !no_snap_rules,
-                    glyph_placement,
-                },
-            )
+        Command::Lsp { main, format, engine, port, debounce_ms, stdio: _ } => {
+            lsp_preview::run(main, format, engine, port, std::time::Duration::from_millis(debounce_ms))
         }
-        Command::CompareImage {
-            image,
-            pdf,
-            page,
-            dpi,
-            diff,
-        } => compare::image(&image, &pdf, page, dpi, diff.as_deref()),
+        Command::Render { source, page, output, dpi, format, out_dir, no_snap_rules } => {
+            render(&source, page, &output, dpi, format, out_dir, !no_snap_rules)
+        }
+        Command::Compare { sources, dpi, work_dir, no_snap_rules, exact_glyphs } => {
+            let glyph_placement = if exact_glyphs { GlyphPlacement::Exact } else { GlyphPlacement::SplashCompatible };
+            compare::run(&sources, dpi, &work_dir, RasterOptions { dpi, snap_rules: !no_snap_rules, glyph_placement })
+        }
+        Command::CompareImage { image, pdf, page, dpi, diff } => {
+            compare::image(&image, &pdf, page, dpi, diff.as_deref())
+        }
     }
 }

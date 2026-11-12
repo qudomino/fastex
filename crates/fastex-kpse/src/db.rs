@@ -89,10 +89,7 @@ impl Db {
         let mut db = Db::default();
         for file in files {
             if let Err(error) = db.add_file(file, warnings) {
-                warnings.push(format!(
-                    "kpathsea: cannot read {}: {error}",
-                    file.file.display()
-                ));
+                warnings.push(format!("kpathsea: cannot read {}: {error}", file.file.display()));
             }
         }
         db.index();
@@ -148,21 +145,13 @@ impl Db {
                 && line != b"."
                 && line != b".."
             {
-                entries.push(Entry {
-                    name_start: line_start as u32,
-                    name_len: line.len() as u32,
-                    dir,
-                    next: NONE,
-                });
+                entries.push(Entry { name_start: line_start as u32, name_len: line.len() as u32, dir, next: NONE });
                 hashes.push(xxh3_64(line));
                 file_count += 1;
             }
         });
         if file_count == 0 {
-            warnings.push(format!(
-                "kpathsea: {}: No usable entries in ls-R",
-                String::from_utf8_lossy(file.path)
-            ));
+            warnings.push(format!("kpathsea: {}: No usable entries in ls-R", String::from_utf8_lossy(file.path)));
         } else {
             self.tops.push(top_dir.to_vec());
         }
@@ -178,14 +167,7 @@ impl Db {
         self.checked = (0..n).map(|_| AtomicU8::new(UNCHECKED)).collect();
         let capacity = (n + n / 2).next_power_of_two().max(16);
         self.mask = capacity - 1;
-        self.slots = vec![
-            Slot {
-                hash: 0,
-                head: NONE,
-                tail: NONE,
-            };
-            capacity
-        ];
+        self.slots = vec![Slot { hash: 0, head: NONE, tail: NONE }; capacity];
         for e in 0..n {
             let h = self.hashes[e];
             let short = (h >> 32) as u32;
@@ -193,16 +175,11 @@ impl Db {
             loop {
                 let slot = self.slots[i];
                 if slot.head == NONE {
-                    self.slots[i] = Slot {
-                        hash: short,
-                        head: e as u32,
-                        tail: e as u32,
-                    };
+                    self.slots[i] = Slot { hash: short, head: e as u32, tail: e as u32 };
                     break;
                 }
                 if slot.hash == short
-                    && self.entry_name(&self.entries[slot.head as usize])
-                        == self.entry_name(&self.entries[e])
+                    && self.entry_name(&self.entries[slot.head as usize]) == self.entry_name(&self.entries[e])
                 {
                     self.entries[slot.tail as usize].next = e as u32;
                     self.slots[i].tail = e as u32;
@@ -225,8 +202,7 @@ impl Db {
                 if slot.head == NONE {
                     break;
                 }
-                if slot.hash == short && self.entry_name(&self.entries[slot.head as usize]) == name
-                {
+                if slot.hash == short && self.entry_name(&self.entries[slot.head as usize]) == name {
                     current = slot.head;
                     break;
                 }
@@ -241,10 +217,7 @@ impl Db {
             let entry = self.entries[index];
             current = entry.next;
             let (start, len) = self.dirs[entry.dir as usize];
-            Some((
-                index,
-                &self.dir_arena[start as usize..(start + len) as usize],
-            ))
+            Some((index, &self.dir_arena[start as usize..(start + len) as usize]))
         })
     }
 
@@ -262,11 +235,7 @@ impl Db {
             UNREADABLE => None,
             _ => {
                 let found = readable(db_file);
-                let verdict = if found.is_some() {
-                    READABLE
-                } else {
-                    UNREADABLE
-                };
+                let verdict = if found.is_some() { READABLE } else { UNREADABLE };
                 self.checked[index].store(verdict, Ordering::Relaxed);
                 found
             }
@@ -278,26 +247,18 @@ impl Db {
             if line.is_empty() || line[0] == b'%' || line[0] == b'#' {
                 continue;
             }
-            let mut fields = line
-                .split(|b| b.is_ascii_whitespace())
-                .filter(|f| !f.is_empty());
+            let mut fields = line.split(|b| b.is_ascii_whitespace()).filter(|f| !f.is_empty());
             let (Some(real), Some(alias)) = (fields.next(), fields.next()) else {
                 continue;
             };
-            self.aliases
-                .entry(alias.to_vec())
-                .or_default()
-                .push(real.to_vec());
+            self.aliases.entry(alias.to_vec()).or_default().push(real.to_vec());
         }
     }
 
     pub(crate) fn covers(&self, path_elt: &[u8]) -> bool {
         self.is_enabled()
             && !path_elt.is_empty()
-            && self
-                .tops
-                .iter()
-                .any(|top| !top.is_empty() && path_elt.starts_with(top))
+            && self.tops.iter().any(|top| !top.is_empty() && path_elt.starts_with(top))
     }
 
     pub(crate) fn search_list(
@@ -312,14 +273,12 @@ impl Db {
             if absolute_p(full_name, true) {
                 continue;
             }
-            let (path, name): (std::borrow::Cow<'_, [u8]>, &[u8]) =
-                match full_name.iter().rposition(|&b| b == b'/') {
-                    Some(slash) if slash != 0 => (
-                        concat(&[path_elt, b"/", &full_name[..slash]]).into(),
-                        &full_name[slash + 1..],
-                    ),
-                    _ => (path_elt.into(), full_name),
-                };
+            let (path, name): (std::borrow::Cow<'_, [u8]>, &[u8]) = match full_name.iter().rposition(|&b| b == b'/') {
+                Some(slash) if slash != 0 => {
+                    (concat(&[path_elt, b"/", &full_name[..slash]]).into(), &full_name[slash + 1..])
+                }
+                _ => (path_elt.into(), full_name),
+            };
             let mut tries: Vec<&[u8]> = vec![name];
             if let Some(reals) = self.aliases.get(name) {
                 tries.extend(reals.iter().map(Vec::as_slice));
@@ -330,11 +289,9 @@ impl Db {
                     if !db_match(&db_file, &path) {
                         continue;
                     }
-                    let found = self.readable_entry(index, &db_file, readable).or_else(|| {
-                        tries[1..]
-                            .iter()
-                            .find_map(|alias| readable(&concat(&[dir, alias])))
-                    });
+                    let found = self
+                        .readable_entry(index, &db_file, readable)
+                        .or_else(|| tries[1..].iter().find_map(|alias| readable(&concat(&[dir, alias]))));
                     if let Some(found) = found {
                         ret.push(found);
                         if !all {
@@ -371,12 +328,8 @@ pub(crate) fn split_lines(text: &[u8]) -> impl Iterator<Item = &[u8]> {
 }
 
 fn ignore_dir_p(dirname: &[u8]) -> bool {
-    (1..dirname.len()).any(|i| {
-        dirname[i] == b'.'
-            && dirname[i - 1] == b'/'
-            && i + 1 < dirname.len()
-            && dirname[i + 1] != b'/'
-    })
+    (1..dirname.len())
+        .any(|i| dirname[i] == b'.' && dirname[i - 1] == b'/' && i + 1 < dirname.len() && dirname[i + 1] != b'/')
 }
 
 /// kpathsea's `match` from db.c: does the directory part of `filename` satisfy `path_elt`,
@@ -446,35 +399,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let unix = dir.path().join("unix");
         let dos = dir.path().join("dos");
-        std::fs::write(
-            &unix,
-            "% ls-R\n./:\nREADME\n\n./a:\nx.tex\nREADME\n\n./.git:\nx.tex\n\n/abs/b:\nx.tex\n",
-        )
-        .unwrap();
+        std::fs::write(&unix, "% ls-R\n./:\nREADME\n\n./a:\nx.tex\nREADME\n\n./.git:\nx.tex\n\n/abs/b:\nx.tex\n")
+            .unwrap();
         std::fs::write(&dos, "./:\r\nREADME\r\n\r\n./c:\r\nx.tex\r\n").unwrap();
         let db = Db::build(
-            &[
-                LsR {
-                    path: b"/root/ls-R",
-                    file: &unix,
-                },
-                LsR {
-                    path: b"/other/ls-R",
-                    file: &dos,
-                },
-            ],
+            &[LsR { path: b"/root/ls-R", file: &unix }, LsR { path: b"/other/ls-R", file: &dos }],
             &mut warnings,
         );
         let dirs: Vec<&[u8]> = db.dirs_of(b"x.tex").map(|(_, d)| d).collect();
-        assert_eq!(
-            dirs,
-            vec![&b"/root/a/"[..], &b"/abs/b/"[..], &b"/other/c/"[..]]
-        );
+        assert_eq!(dirs, vec![&b"/root/a/"[..], &b"/abs/b/"[..], &b"/other/c/"[..]]);
         let dirs: Vec<&[u8]> = db.dirs_of(b"README").map(|(_, d)| d).collect();
-        assert_eq!(
-            dirs,
-            vec![&b"/root//"[..], &b"/root/a/"[..], &b"/other//"[..]]
-        );
+        assert_eq!(dirs, vec![&b"/root//"[..], &b"/root/a/"[..], &b"/other//"[..]]);
         assert_eq!(db.dirs_of(b"nothing").count(), 0);
         assert!(warnings.is_empty());
     }

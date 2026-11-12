@@ -30,9 +30,7 @@ pub const WRITE_STREAM_LOG_AND_TERM: i32 = 17;
 
 impl Engine {
     pub fn main_control(&mut self) -> R<()> {
-        let every_job = self.st.eqtb.toks_pars[codes::EVERY_JOB_LOC as usize]
-            .v
-            .clone();
+        let every_job = self.st.eqtb.toks_pars[codes::EVERY_JOB_LOC as usize].v.clone();
         if let Some(t) = every_job {
             self.begin_toks_param(&t, crate::input::TokenType(codes::EVERY_JOB_TEXT as u8))?;
         }
@@ -177,9 +175,7 @@ impl Engine {
                 ]);
                 self.error()
             }
-            codes::SEMI_SIMPLE_GROUP | codes::MATH_SHIFT_GROUP | codes::MATH_LEFT_GROUP => {
-                self.extra_right_brace()
-            }
+            codes::SEMI_SIMPLE_GROUP | codes::MATH_SHIFT_GROUP | codes::MATH_LEFT_GROUP => self.extra_right_brace(),
             _ => self.box_end_group(),
         }
     }
@@ -344,8 +340,7 @@ impl Engine {
                 self.define(Loc::CurFont, f, global(a));
             }
             Cmd::DEF => {
-                if self.cur_chr % 2 == 1 && !global(a) && self.int_par(codes::GLOBAL_DEFS_CODE) >= 0
-                {
+                if self.cur_chr % 2 == 1 && !global(a) && self.int_par(codes::GLOBAL_DEFS_CODE) >= 0 {
                     a += PREFIX_GLOBAL;
                 }
                 let e = self.cur_chr >= 2;
@@ -397,11 +392,7 @@ impl Engine {
                 let n = self.cur_chr;
                 self.get_r_token()?;
                 let p = self.cur_cs.unwrap();
-                self.define(
-                    Loc::Meaning(p),
-                    Meaning::Simple(Cmd::RELAX, RELAX_CHR),
-                    global(a),
-                );
+                self.define(Loc::Meaning(p), Meaning::Simple(Cmd::RELAX, RELAX_CHR), global(a));
                 self.scan_optional_equals()?;
                 let m = match n {
                     CHAR_DEF_CODE => {
@@ -463,9 +454,7 @@ impl Engine {
                             self.scan_register_num()?;
                             self.st.eqtb.toks[self.cur_val as usize].v.clone()
                         } else if self.cur_chr & REGISTER_FLAG != 0 {
-                            self.st.eqtb.toks[(self.cur_chr & !REGISTER_FLAG) as usize]
-                                .v
-                                .clone()
+                            self.st.eqtb.toks[(self.cur_chr & !REGISTER_FLAG) as usize].v.clone()
                         } else {
                             self.st.eqtb.toks_pars[self.cur_chr as usize].v.clone()
                         };
@@ -538,11 +527,7 @@ impl Engine {
                 if (self.cur_val < 0 && !is_del) || self.cur_val > n {
                     self.print_err("Invalid code (");
                     self.print_int(self.cur_val);
-                    self.print_raw(if !is_del {
-                        "), should be in the range 0.."
-                    } else {
-                        "), should be at most "
-                    });
+                    self.print_raw(if !is_del { "), should be in the range 0.." } else { "), should be at most " });
                     self.print_int(n);
                     self.help(&["I'm going to use 0 instead of that illegal code value."]);
                     self.error()?;
@@ -566,9 +551,7 @@ impl Engine {
                 self.scan_font_ident()?;
                 self.define(Loc::MathFont(p as u16), self.cur_val, global(a));
             }
-            Cmd::REGISTER | Cmd::ADVANCE | Cmd::MULTIPLY | Cmd::DIVIDE => {
-                self.do_register_command(a)?
-            }
+            Cmd::REGISTER | Cmd::ADVANCE | Cmd::MULTIPLY | Cmd::DIVIDE => self.do_register_command(a)?,
             Cmd::SET_BOX => self.set_box(global(a))?,
             Cmd::SET_AUX => self.alter_aux()?,
             Cmd::SET_PREV_GRAF => {
@@ -791,11 +774,7 @@ impl Engine {
             let k = self.cur_val;
             if p < GLUE_VAL {
                 self.cur_val = if q == Cmd::MULTIPLY {
-                    if p == INT_VAL {
-                        self.ar.mult_integers(w, k)
-                    } else {
-                        self.ar.nx_plus_y(w, k, 0)
-                    }
+                    if p == INT_VAL { self.ar.mult_integers(w, k) } else { self.ar.nx_plus_y(w, k, 0) }
                 } else {
                     self.ar.x_over_n(w, k)
                 };
@@ -815,10 +794,7 @@ impl Engine {
         }
         if self.ar.error {
             self.print_err("Arithmetic overflow");
-            self.help(&[
-                "I can't carry out that multiplication or division,",
-                "since the result is out of range.",
-            ]);
+            self.help(&["I can't carry out that multiplication or division,", "since the result is out of range."]);
             return self.error();
         }
         if p < GLUE_VAL {
@@ -878,11 +854,8 @@ impl Engine {
             2 => Interaction::Scroll,
             _ => Interaction::ErrorStop,
         };
-        self.out.selector = if self.interaction == Interaction::Batch {
-            Selector::NO_PRINT
-        } else {
-            Selector::TERM_ONLY
-        };
+        self.out.selector =
+            if self.interaction == Interaction::Batch { Selector::NO_PRINT } else { Selector::TERM_ONLY };
         if self.log_opened {
             self.out.selector = Selector(self.out.selector.0 + 2);
         }
@@ -910,11 +883,7 @@ impl Engine {
         let (toks, _) = self.scan_toks(false, true)?;
         let ns = self.begin_new_string();
         self.token_show(&toks);
-        let s: String = self
-            .end_new_string(ns)
-            .into_iter()
-            .filter_map(char::from_u32)
-            .collect();
+        let s: String = self.end_new_string(ns).into_iter().filter_map(char::from_u32).collect();
         if c == 0 {
             if self.out.term_offset + s.chars().count() > self.out.max_print_line - 2 {
                 self.print_ln();
@@ -925,10 +894,7 @@ impl Engine {
         } else {
             self.print_err("");
             self.slow_print(&s);
-            if self.st.eqtb.toks_pars[codes::ERR_HELP_LOC as usize]
-                .v
-                .is_some()
-            {
+            if self.st.eqtb.toks_pars[codes::ERR_HELP_LOC as usize].v.is_some() {
                 self.use_err_help = true;
             } else if self.long_help_seen {
                 self.help(&["(That was another \\errmessage.)"]);
@@ -956,27 +922,11 @@ impl Engine {
         for t in toks {
             let mapped = if !t.is_cs() {
                 let c = t.chr();
-                let to = if upper {
-                    self.st.eqtb.uc.get(c)
-                } else {
-                    self.st.eqtb.lc.get(c)
-                };
-                if to != 0 {
-                    Token::char(t.cmd(), to as u32)
-                } else {
-                    t
-                }
+                let to = if upper { self.st.eqtb.uc.get(c) } else { self.st.eqtb.lc.get(c) };
+                if to != 0 { Token::char(t.cmd(), to as u32) } else { t }
             } else if let CsName::Active(c) = self.cs.name(t.cs_id()).clone() {
-                let to = if upper {
-                    self.st.eqtb.uc.get(c)
-                } else {
-                    self.st.eqtb.lc.get(c)
-                };
-                if to != 0 {
-                    Token::cs(self.cs.active(to as u32))
-                } else {
-                    t
-                }
+                let to = if upper { self.st.eqtb.uc.get(c) } else { self.st.eqtb.lc.get(c) };
+                if to != 0 { Token::cs(self.cs.active(to as u32)) } else { t }
             } else {
                 t
             };
@@ -1076,9 +1026,7 @@ impl Engine {
         if long {
             self.end_diagnostic(true);
             self.print_err("OK");
-            if self.out.selector == Selector::TERM_AND_LOG
-                && self.int_par(codes::TRACING_ONLINE_CODE) <= 0
-            {
+            if self.out.selector == Selector::TERM_AND_LOG && self.int_par(codes::TRACING_ONLINE_CODE) <= 0 {
                 self.out.selector = Selector::TERM_ONLY;
                 self.print_raw(" (see the transcript file)");
                 self.out.selector = Selector::TERM_AND_LOG;
@@ -1086,7 +1034,8 @@ impl Engine {
         }
         if self.out.selector < Selector::NO_PRINT {
             self.print_ln();
-            self.out.selector = if self.interaction == Interaction::Batch { Selector::NO_PRINT } else { Selector::TERM_ONLY };
+            self.out.selector =
+                if self.interaction == Interaction::Batch { Selector::NO_PRINT } else { Selector::TERM_ONLY };
             if self.log_opened {
                 self.out.selector = Selector(self.out.selector.0 + 2);
             }
@@ -1169,10 +1118,7 @@ impl Engine {
 
     pub fn expand_write_tokens(&mut self, toks: &TokList) -> R<Vec<Token>> {
         let end_write = self.frozen(Frozen::EndWrite);
-        self.ins_list(vec![
-            Token::char(Cmd::RIGHT_BRACE, b'}' as u32),
-            Token::cs(end_write),
-        ])?;
+        self.ins_list(vec![Token::char(Cmd::RIGHT_BRACE, b'}' as u32), Token::cs(end_write)])?;
         self.begin_toks_param(toks, crate::input::TokenType::WRITE)?;
         self.ins_list(vec![Token::char(Cmd::LEFT_BRACE, b'{' as u32)])?;
         let old_mode = self.mode;
@@ -1401,11 +1347,8 @@ impl Engine {
             f.loc = loc;
         }
         self.first_line = first_line.to_string();
-        self.out.selector = if self.interaction == Interaction::Batch {
-            Selector::NO_PRINT
-        } else {
-            Selector::TERM_ONLY
-        };
+        self.out.selector =
+            if self.interaction == Interaction::Batch { Selector::NO_PRINT } else { Selector::TERM_ONLY };
         if has_more && !starts_with_escape {
             self.start_input()?;
         }

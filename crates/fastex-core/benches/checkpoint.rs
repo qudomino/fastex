@@ -78,7 +78,9 @@ fn percentile(v: &mut [usize], p: f64) -> usize {
 }
 
 fn texlive(runs: usize, filter: &[String]) {
-    println!("| program | run ms (journal on) | journal-off ms | journal entries | journal MiB alloc | by kind (int, glue, cmd, macro, toks, other) | retained tok | restore to start ms | ns/entry | replay = | fresh run = |");
+    println!(
+        "| program | run ms (journal on) | journal-off ms | journal entries | journal MiB alloc | by kind (int, glue, cmd, macro, toks, other) | retained tok | restore to start ms | ns/entry | replay = | fresh run = |"
+    );
     println!("|---|---:|---:|---:|---:|---|---:|---:|---:|---|---|");
     for p in common::texlive_programs() {
         if !filter.is_empty() && !filter.iter().any(|f| p.name.contains(f.as_str())) {
@@ -148,14 +150,18 @@ fn main() {
         return;
     }
 
-    println!("journal entry: {entry} bytes; eqtb cells: Cell<i32> {} B, Cell<Glue> {} B, Cell<Meaning> {} B, Cell<Option<TokList>> {} B (each includes a 4-byte checkpoint epoch)",
+    println!(
+        "journal entry: {entry} bytes; eqtb cells: Cell<i32> {} B, Cell<Glue> {} B, Cell<Meaning> {} B, Cell<Option<TokList>> {} B (each includes a 4-byte checkpoint epoch)",
         std::mem::size_of::<Cell<i32>>(),
         std::mem::size_of::<Cell<Glue>>(),
         std::mem::size_of::<Cell<Meaning>>(),
-        std::mem::size_of::<Cell<Option<TokList>>>());
+        std::mem::size_of::<Cell<Option<TokList>>>()
+    );
     println!("runs: {runs}, scale: {scale}");
     println!();
-    println!("| program | checkpoints | run no-cp ms | run cp ms | cp overhead | journal-off ms | mark µs | entries/segment p50/p95/max | bytes/segment mean | journal at end | retained tok | restore mid (entries, ms, ns/entry) | restore start (entries, ms, ns/entry) | replay mid = | replay start = | fresh run = |");
+    println!(
+        "| program | checkpoints | run no-cp ms | run cp ms | cp overhead | journal-off ms | mark µs | entries/segment p50/p95/max | bytes/segment mean | journal at end | retained tok | restore mid (entries, ms, ns/entry) | restore start (entries, ms, ns/entry) | replay mid = | replay start = | fresh run = |"
+    );
     println!("|---|---:|---:|---:|---:|---:|---:|---|---:|---|---:|---|---|---|---|---|");
 
     for p in common::programs(scale) {
@@ -203,7 +209,8 @@ fn main() {
         }
         let s = end_summary.unwrap();
         let mean_bytes = seg_entries.iter().sum::<usize>() as f64 / seg_entries.len() as f64 * entry as f64;
-        let (p50, p95, max) = (percentile(&mut seg_entries, 0.5), percentile(&mut seg_entries, 0.95), *seg_entries.iter().max().unwrap());
+        let (p50, p95, max) =
+            (percentile(&mut seg_entries, 0.5), percentile(&mut seg_entries, 0.95), *seg_entries.iter().max().unwrap());
         let ms = |d: Duration| d.as_secs_f64() * 1e3;
         let per = |d: Duration, n: usize| if n == 0 { 0.0 } else { d.as_secs_f64() * 1e9 / n as f64 };
         let yes = |b: bool| if b { "yes" } else { "NO" };
@@ -238,6 +245,10 @@ fn main() {
             yes(same_start),
             yes(same_fresh),
         );
-        assert!(same_mid && same_start && same_fresh, "{}: re-running from a restored checkpoint must reproduce the state hashes", p.name);
+        assert!(
+            same_mid && same_start && same_fresh,
+            "{}: re-running from a restored checkpoint must reproduce the state hashes",
+            p.name
+        );
     }
 }

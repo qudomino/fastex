@@ -37,7 +37,8 @@ fn body(rng: &mut Rng, paragraphs: usize, section: &str) -> Vec<String> {
 fn plain(paragraphs: usize) -> (Vec<String>, usize) {
     let mut lines = vec![
         "\\newcount\\secno".to_string(),
-        "\\def\\section#1{\\global\\advance\\secno by 1 \\bigskip\\noindent{\\bf\\the\\secno. #1}\\par\\medskip}".into(),
+        "\\def\\section#1{\\global\\advance\\secno by 1 \\bigskip\\noindent{\\bf\\the\\secno. #1}\\par\\medskip}"
+            .into(),
         String::new(),
     ];
     let start = lines.len();
@@ -56,7 +57,8 @@ fn latex(paragraphs: usize) -> (Vec<String>, usize) {
 }
 
 fn edit(rng: &mut Rng, lines: &mut Vec<String>, from: usize) -> Value {
-    let candidates: Vec<usize> = (from..lines.len()).filter(|&l| lines[l].starts_with(|c: char| c.is_ascii_lowercase())).collect();
+    let candidates: Vec<usize> =
+        (from..lines.len()).filter(|&l| lines[l].starts_with(|c: char| c.is_ascii_lowercase())).collect();
     let l = candidates[rng.below(candidates.len())];
     let end = lines[l].len() as u32;
     let at = |line: usize, character: u32| json!({"line": line, "character": character});

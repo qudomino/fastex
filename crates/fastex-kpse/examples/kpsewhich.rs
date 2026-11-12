@@ -35,14 +35,8 @@ fn main() {
     }
     let mut missing = false;
     for name in names {
-        let format = format
-            .or_else(|| Format::from_file_name(&name))
-            .unwrap_or(Format::Tex);
-        let found = if all {
-            kpse.find_all(&name, format)
-        } else {
-            kpse.find(&name, format).into_iter().collect()
-        };
+        let format = format.or_else(|| Format::from_file_name(&name)).unwrap_or(Format::Tex);
+        let found = if all { kpse.find_all(&name, format) } else { kpse.find(&name, format).into_iter().collect() };
         missing |= found.is_empty();
         for path in found {
             println!("{}", path.display());
@@ -52,8 +46,7 @@ fn main() {
 }
 
 fn parse_format(name: &str) -> Format {
-    Format::ALL
-        .into_iter()
-        .find(|f| f.kpsewhich_name() == name)
-        .unwrap_or_else(|| panic!("unsupported format {name:?}; use one of tex, tfm, vf, \"type1 fonts\", \"enc files\", map"))
+    Format::ALL.into_iter().find(|f| f.kpsewhich_name() == name).unwrap_or_else(|| {
+        panic!("unsupported format {name:?}; use one of tex, tfm, vf, \"type1 fonts\", \"enc files\", map")
+    })
 }

@@ -786,8 +786,5 @@ pub const COMPOSITIONS: &[(char, char, char)] = &[
 ];
 
 pub fn compose(base: char, mark: char) -> Option<char> {
-    COMPOSITIONS
-        .binary_search_by(|&(b, m, _)| (b, m).cmp(&(base, mark)))
-        .ok()
-        .map(|i| COMPOSITIONS[i].2)
+    COMPOSITIONS.binary_search_by(|&(b, m, _)| (b, m).cmp(&(base, mark))).ok().map(|i| COMPOSITIONS[i].2)
 }

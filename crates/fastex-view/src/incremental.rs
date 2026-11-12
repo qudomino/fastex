@@ -21,8 +21,8 @@ use fastex_core::engine::{Engine as Tex, History, Interaction};
 use fastex_core::files::DateTime;
 use fastex_core::format::Format as Dumped;
 use fastex_core::incremental::{CatchUp, Recorded, RerunReport, RunOutputs, first_differing_page};
-use fastex_display::spans::SpanTable;
 use fastex_core::input::FileSystem;
+use fastex_display::spans::SpanTable;
 use fastex_font::FontStore;
 
 use crate::engine::Format;
@@ -197,7 +197,8 @@ impl Sessions {
         let started = Instant::now();
         let main_path = job.dir.join(&job.main);
         let inputs = Inputs::of(job, self.writes.get(&main_path).map_or(&[][..], |w| &w[..]));
-        let session = self.sessions.entry(job.format).or_insert_with(|| Session::new(format, &self.scratch, job.format));
+        let session =
+            self.sessions.entry(job.format).or_insert_with(|| Session::new(format, &self.scratch, job.format));
         session.engine.set_interrupt(interrupt.clone());
         session.swap_store(&mut done.store);
         let built = catch_unwind(AssertUnwindSafe(|| build_in(session, job, &inputs)));
@@ -229,15 +230,14 @@ impl Sessions {
         if self.verify && report.is_some() {
             let fresh = catch_unwind(AssertUnwindSafe(|| from_scratch(format, job, &inputs, session, &mut done.store)));
             let problems = match fresh {
-                Ok(fresh) => differences(
-                    &fresh,
-                    &session.document.as_ref().unwrap().recorded.out,
-                    &session.engine.span_table(),
-                ),
+                Ok(fresh) => {
+                    differences(&fresh, &session.document.as_ref().unwrap().recorded.out, &session.engine.span_table())
+                }
                 Err(payload) => vec![format!("the build from scratch panicked: {}", panic_message(payload.as_ref()))],
             };
             if !problems.is_empty() {
-                let message = format!("the incremental build differs from a build from scratch: {}", problems.join("; "));
+                let message =
+                    format!("the incremental build differs from a build from scratch: {}", problems.join("; "));
                 eprintln!("fastex: {message}");
                 done.errors.insert(0, format!("! {message}"));
                 session.document = None;
@@ -374,12 +374,20 @@ fn from_scratch(
     (out, fresh.span_table())
 }
 
-fn differences((expected, expected_spans): &(RunOutputs, SpanTable), got: &RunOutputs, got_spans: &SpanTable) -> Vec<String> {
+fn differences(
+    (expected, expected_spans): &(RunOutputs, SpanTable),
+    got: &RunOutputs,
+    got_spans: &SpanTable,
+) -> Vec<String> {
     let mut out = Vec::new();
     if expected.log != got.log {
         let i = expected.log.iter().zip(&got.log).take_while(|(a, b)| a == b).count();
         let at = |l: &[u8]| String::from_utf8_lossy(&l[i.saturating_sub(60)..(i + 60).min(l.len())]).into_owned();
-        out.push(format!("the log, at byte {i}: {:?} from scratch, {:?} incrementally", at(&expected.log), at(&got.log)));
+        out.push(format!(
+            "the log, at byte {i}: {:?} from scratch, {:?} incrementally",
+            at(&expected.log),
+            at(&got.log)
+        ));
     }
     let written = |o: &RunOutputs| o.written.iter().map(|w| (w.name.clone(), w.data.clone())).collect::<Vec<_>>();
     if written(expected) != written(got) {

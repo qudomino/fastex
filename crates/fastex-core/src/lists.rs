@@ -397,7 +397,9 @@ impl Engine {
                 }
                 self.node_list_display(&a.list, dt, bm);
             }
-            Node::Style(_) | Node::Choice(_) | Node::Noad(_) | Node::Fraction(_) => self.display_math_node(node, dt, bm),
+            Node::Style(_) | Node::Choice(_) | Node::Noad(_) | Node::Fraction(_) => {
+                self.display_math_node(node, dt, bm)
+            }
         }
     }
 
@@ -512,7 +514,8 @@ impl Engine {
     pub fn show_save_groups(&mut self) {
         let mut modes: Vec<i32> = self.lists.nest.iter().map(|l| l.mode).collect();
         modes.push(self.mode);
-        let mut left_delims: Vec<bool> = self.lists.nest.iter().map(|l| l.math.delim_ptr.is_none_or(|d| d.is_left)).collect();
+        let mut left_delims: Vec<bool> =
+            self.lists.nest.iter().map(|l| l.math.delim_ptr.is_none_or(|d| d.is_left)).collect();
         left_delims.push(self.lists.math.delim_ptr.is_none_or(|d| d.is_left));
         let mut p = modes.len() - 1;
         let (saved_level, saved_group, saved_boundary) = (self.cur_level, self.cur_group, self.cur_boundary);
@@ -636,7 +639,11 @@ impl Engine {
                 let i = saved(self, 3);
                 if i != 0 {
                     if i < codes::BOX_FLAG as i32 {
-                        let j = if modes.get(p).copied().unwrap_or(codes::VMODE as i32).unsigned_abs() == codes::VMODE { Cmd::HMOVE } else { Cmd::VMOVE };
+                        let j = if modes.get(p).copied().unwrap_or(codes::VMODE as i32).unsigned_abs() == codes::VMODE {
+                            Cmd::HMOVE
+                        } else {
+                            Cmd::VMOVE
+                        };
                         self.print_cmd_chr(j, if i > 0 { 0 } else { 1 });
                         self.print_scaled(i.abs());
                         self.print_raw("pt");
@@ -650,7 +657,10 @@ impl Engine {
                         self.print_int(i - codes::BOX_FLAG as i32);
                         self.print_char(b'=' as u32);
                     } else {
-                        self.print_cmd_chr(Cmd::LEADER_SHIP, (i - (codes::LEADER_FLAG - codes::A_LEADERS) as i32) as u32);
+                        self.print_cmd_chr(
+                            Cmd::LEADER_SHIP,
+                            (i - (codes::LEADER_FLAG - codes::A_LEADERS) as i32) as u32,
+                        );
                     }
                 }
                 next = Next::Packaging(s);

@@ -33,12 +33,7 @@ impl VirtualFont {
         r.pos += comment_len;
         let checksum = r.unsigned(4)?;
         let design_size = r.signed(4)?;
-        let mut vf = VirtualFont {
-            checksum,
-            design_size,
-            fonts: Vec::new(),
-            chars: HashMap::new(),
-        };
+        let mut vf = VirtualFont { checksum, design_size, fonts: Vec::new(), chars: HashMap::new() };
         loop {
             let opcode = r.unsigned(1)?;
             match opcode {
@@ -46,10 +41,7 @@ impl VirtualFont {
                     let len = opcode as usize;
                     let code = r.unsigned(1)?;
                     let tfm_width = r.signed(3)?;
-                    let packet = data
-                        .get(r.pos..r.pos + len)
-                        .ok_or(DviError::Truncated(r.pos))?
-                        .to_vec();
+                    let packet = data.get(r.pos..r.pos + len).ok_or(DviError::Truncated(r.pos))?.to_vec();
                     r.pos += len;
                     vf.chars.insert(code, VfChar { tfm_width, packet });
                 }
@@ -57,10 +49,7 @@ impl VirtualFont {
                     let len = r.unsigned(4)? as usize;
                     let code = r.unsigned(4)?;
                     let tfm_width = r.signed(4)?;
-                    let packet = data
-                        .get(r.pos..r.pos + len)
-                        .ok_or(DviError::Truncated(r.pos))?
-                        .to_vec();
+                    let packet = data.get(r.pos..r.pos + len).ok_or(DviError::Truncated(r.pos))?.to_vec();
                     r.pos += len;
                     vf.chars.insert(code, VfChar { tfm_width, packet });
                 }
@@ -73,9 +62,7 @@ impl VirtualFont {
                 }
                 248 => break,
                 other => {
-                    return Err(bad(format!(
-                        "unexpected byte {other} between character packets"
-                    )));
+                    return Err(bad(format!("unexpected byte {other} between character packets")));
                 }
             }
         }

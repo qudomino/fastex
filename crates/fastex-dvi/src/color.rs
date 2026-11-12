@@ -21,11 +21,7 @@ impl NamedColors {
                     let Some(rest) = line.trim().strip_prefix("\\DefineNamedColor{named}{") else {
                         continue;
                     };
-                    let fields: Vec<&str> = rest
-                        .split(['{', '}'])
-                        .map(str::trim)
-                        .filter(|f| !f.is_empty())
-                        .collect();
+                    let fields: Vec<&str> = rest.split(['{', '}']).map(str::trim).filter(|f| !f.is_empty()).collect();
                     if let [name, model, values, ..] = fields[..] {
                         let spec = format!("{model} {}", values.replace(',', " "));
                         if let Some(color) = parse_explicit(&spec) {
@@ -46,10 +42,7 @@ impl NamedColors {
 fn parse_explicit(spec: &str) -> Option<Color> {
     let mut words = spec.split_whitespace();
     let model = words.next()?;
-    let values: Vec<f32> = words
-        .map(|w| w.parse::<f32>())
-        .collect::<Result<_, _>>()
-        .ok()?;
+    let values: Vec<f32> = words.map(|w| w.parse::<f32>()).collect::<Result<_, _>>().ok()?;
     match (model, values.as_slice()) {
         ("gray", [g]) => Some(Color::Gray(*g)),
         ("rgb", [r, g, b]) => Some(Color::Rgb(*r, *g, *b)),
@@ -93,10 +86,7 @@ pub enum ColorSpecial {
     Background(Color),
 }
 
-pub fn parse_color_special(
-    text: &str,
-    named: &mut NamedColors,
-) -> Option<Result<ColorSpecial, String>> {
+pub fn parse_color_special(text: &str, named: &mut NamedColors) -> Option<Result<ColorSpecial, String>> {
     let text = text.trim_start();
     let (keyword, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
     let parse = |spec: &str, named: &mut NamedColors| {
@@ -128,10 +118,7 @@ mod tests {
             parse_color_special("color push rgb 1 0 0", &mut named),
             Some(Ok(ColorSpecial::Push(Color::Rgb(1.0, 0.0, 0.0))))
         );
-        assert_eq!(
-            parse_color_special("color pop", &mut named),
-            Some(Ok(ColorSpecial::Pop))
-        );
+        assert_eq!(parse_color_special("color pop", &mut named), Some(Ok(ColorSpecial::Pop)));
         assert_eq!(
             parse_color_special("color push  gray 0", &mut named),
             Some(Ok(ColorSpecial::Push(Color::Gray(0.0))))
@@ -145,18 +132,12 @@ mod tests {
             Some(Ok(ColorSpecial::Background(Color::Gray(0.5))))
         );
         assert_eq!(parse_color_special("papersize=1pt,2pt", &mut named), None);
-        assert!(matches!(
-            parse_color_special("color push bogus 1", &mut named),
-            Some(Err(_))
-        ));
+        assert!(matches!(parse_color_special("color push bogus 1", &mut named), Some(Err(_))));
     }
 
     #[test]
     fn resolves_dvips_named_colors() {
         let mut named = NamedColors::default();
-        assert_eq!(
-            parse_color("Red", &mut named),
-            Some(Color::Cmyk(0.0, 1.0, 1.0, 0.0))
-        );
+        assert_eq!(parse_color("Red", &mut named), Some(Color::Cmyk(0.0, 1.0, 1.0, 0.0)));
     }
 }

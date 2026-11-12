@@ -287,17 +287,12 @@ fn parse(data: &[u8], req: &Request, ar: &mut Arith, scaled_overflow: &mut bool)
         raw.push([a, b, c, d]);
     }
     let exists = |c: i32| -> Result<(), Fault> {
-        if c < bc || c > ec || raw[(c - bc) as usize][0] == 0 {
-            Err(Malformed)
-        } else {
-            Ok(())
-        }
+        if c < bc || c > ec || raw[(c - bc) as usize][0] == 0 { Err(Malformed) } else { Ok(()) }
     };
 
     let sc = Scaler::new(z);
-    let table = |n: i32, r: &mut Reader| -> Result<Vec<i32>, Fault> {
-        (0..n).map(|_| sc.store(r).ok_or(Malformed)).collect()
-    };
+    let table =
+        |n: i32, r: &mut Reader| -> Result<Vec<i32>, Fault> { (0..n).map(|_| sc.store(r).ok_or(Malformed)).collect() };
     let widths = table(nw, r)?;
     let heights = table(nh, r)?;
     let depths = table(nd, r)?;

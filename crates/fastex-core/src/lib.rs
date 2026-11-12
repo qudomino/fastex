@@ -2,7 +2,9 @@ pub mod align;
 pub mod arith;
 pub mod build;
 pub mod checkpoint;
+#[rustfmt::skip]
 pub mod cmd;
+#[rustfmt::skip]
 pub mod codes;
 pub mod cs;
 pub mod display;
@@ -18,7 +20,6 @@ pub mod hmode;
 pub mod hyph;
 pub mod hz;
 pub mod image;
-mod pdfimage;
 pub mod incremental;
 pub mod input;
 pub mod interrupt;
@@ -34,11 +35,13 @@ pub mod node;
 pub mod output;
 pub mod pack;
 pub mod page;
+mod pdfimage;
 pub mod pdfmode;
 pub mod pdfobj;
 pub mod pdfstr;
 pub mod pdfwhatsit;
 pub mod posthyph;
+#[rustfmt::skip]
 pub mod primitives;
 pub mod print;
 pub mod scan;

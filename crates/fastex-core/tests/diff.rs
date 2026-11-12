@@ -273,7 +273,13 @@ fn load(dir: &Path) -> Option<RunOutput> {
     Some(o)
 }
 
-const TERM_HEADER: &[&str] = &["This is pdfTeX, Version ", " restricted \\write18 enabled.", " \\write18 enabled.", " %&-line parsing enabled.", "entering extended mode"];
+const TERM_HEADER: &[&str] = &[
+    "This is pdfTeX, Version ",
+    " restricted \\write18 enabled.",
+    " \\write18 enabled.",
+    " %&-line parsing enabled.",
+    "entering extended mode",
+];
 
 fn strip_term_header(term: &[u8]) -> Vec<u8> {
     let mut rest = term;
@@ -422,9 +428,8 @@ fn truncate_lines(s: &str, n: usize) -> String {
 fn main() -> ExitCode {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let corpus = manifest.join("tests/diff");
-    let target = std::env::var_os("CARGO_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| manifest.join("../../target"));
+    let target =
+        std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| manifest.join("../../target"));
     let cache_root = target.join("diff-cache");
     let work_root = target.join("diff-work");
     let fastex = PathBuf::from(env!("CARGO_BIN_EXE_fastex-tex"));
@@ -523,11 +528,22 @@ fn main() -> ExitCode {
     writeln!(out, "\n{:<20} {:>6} {:>6} {:>6} {:>6} {:>6}", "category", "total", "pass", "fail", "xfail", "xpass").ok();
     let mut tot = [0usize; 4];
     for (cat, r) in &table {
-        writeln!(out, "{:<20} {:>6} {:>6} {:>6} {:>6} {:>6}", cat, r.iter().sum::<usize>(), r[0], r[1], r[2], r[3]).ok();
+        writeln!(out, "{:<20} {:>6} {:>6} {:>6} {:>6} {:>6}", cat, r.iter().sum::<usize>(), r[0], r[1], r[2], r[3])
+            .ok();
         for k in 0..4 {
             tot[k] += r[k];
         }
     }
-    writeln!(out, "{:<20} {:>6} {:>6} {:>6} {:>6} {:>6}", "TOTAL", tot.iter().sum::<usize>(), tot[0], tot[1], tot[2], tot[3]).ok();
+    writeln!(
+        out,
+        "{:<20} {:>6} {:>6} {:>6} {:>6} {:>6}",
+        "TOTAL",
+        tot.iter().sum::<usize>(),
+        tot[0],
+        tot[1],
+        tot[2],
+        tot[3]
+    )
+    .ok();
     if unexpected > 0 { ExitCode::FAILURE } else { ExitCode::SUCCESS }
 }

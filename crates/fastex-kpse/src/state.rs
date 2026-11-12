@@ -28,12 +28,7 @@ impl Element {
             None => (true, raw),
         };
         let text = crate::path::normalize(text.as_bytes()).to_vec();
-        Element {
-            in_db: db.covers(&text),
-            text,
-            disk,
-            dirs: OnceLock::new(),
-        }
+        Element { in_db: db.covers(&text), text, disk, dirs: OnceLock::new() }
     }
 }
 
@@ -49,10 +44,7 @@ struct Source {
 
 impl Source {
     fn new(path: PathBuf) -> Source {
-        Source {
-            stamp: stamp(&path),
-            path,
-        }
+        Source { stamp: stamp(&path), path }
     }
 
     fn changed(&self) -> bool {
@@ -113,11 +105,7 @@ fn init_path(vars: &Vars, default_path: &str, envs: &[&str]) -> String {
 }
 
 fn remove_dbonly(path: &str) -> String {
-    path_elements(path)
-        .into_iter()
-        .map(|e| e.strip_prefix("!!").unwrap_or(e))
-        .collect::<Vec<_>>()
-        .join(":")
+    path_elements(path).into_iter().map(|e| e.strip_prefix("!!").unwrap_or(e)).collect::<Vec<_>>().join(":")
 }
 
 struct Searcher<'a> {
@@ -140,9 +128,7 @@ impl Searcher<'_> {
             return std::borrow::Cow::Owned(dirs);
         }
         if element.text[0] == b'/' {
-            return std::borrow::Cow::Borrowed(
-                element.dirs.get_or_init(|| self.expand_dirs(&element.text)),
-            );
+            return std::borrow::Cow::Borrowed(element.dirs.get_or_init(|| self.expand_dirs(&element.text)));
         }
         std::borrow::Cow::Owned(self.expand_dirs(&element.text))
     }
@@ -200,13 +186,7 @@ impl Searcher<'_> {
         }
     }
 
-    fn dir_list_search(
-        &self,
-        dirs: &[Vec<u8>],
-        names: &[Vec<u8>],
-        all: bool,
-        casefold: bool,
-    ) -> Vec<Vec<u8>> {
+    fn dir_list_search(&self, dirs: &[Vec<u8>], names: &[Vec<u8>], all: bool, casefold: bool) -> Vec<Vec<u8>> {
         let mut ret = Vec::new();
         for dir in dirs {
             for name in names {
@@ -214,11 +194,7 @@ impl Searcher<'_> {
                     continue;
                 }
                 let potential = concat(&[dir, name]);
-                let found = if casefold {
-                    self.fs.casefold_readable(&potential)
-                } else {
-                    self.fs.readable(&potential)
-                };
+                let found = if casefold { self.fs.casefold_readable(&potential) } else { self.fs.readable(&potential) };
                 if let Some(found) = found {
                     ret.push(found);
                     if !all {
@@ -231,21 +207,11 @@ impl Searcher<'_> {
     }
 
     fn absolute_search(&self, name: &[u8]) -> Option<Vec<u8>> {
-        self.fs.readable(name).or_else(|| {
-            self.casefold
-                .then(|| self.fs.casefold_readable(name))
-                .flatten()
-        })
+        self.fs.readable(name).or_else(|| self.casefold.then(|| self.fs.casefold_readable(name)).flatten())
     }
 
     /// kpathsea's `kpathsea_path_search_list_generic`.
-    fn search(
-        &self,
-        elements: &[Element],
-        names: &[Vec<u8>],
-        must_exist: bool,
-        all: bool,
-    ) -> Vec<Vec<u8>> {
+    fn search(&self, elements: &[Element], names: &[Vec<u8>], must_exist: bool, all: bool) -> Vec<Vec<u8>> {
         let mut ret = Vec::new();
         let mut all_absolute = true;
         for name in names {
@@ -314,19 +280,13 @@ fn dir_list_add(dirs: &mut Vec<Vec<u8>>, dir: &[u8]) {
 }
 
 fn parse_elements(path: &str, db: &Db) -> Vec<Element> {
-    path_elements(path)
-        .into_iter()
-        .map(|e| Element::parse(e, db))
-        .collect()
+    path_elements(path).into_iter().map(|e| Element::parse(e, db)).collect()
 }
 
 impl State {
     pub(crate) fn build(env: HashMap<String, String>, progname: &str, cwd: Option<&Path>) -> State {
         let case_cache = CaseCache::default();
-        let fs = Fs {
-            cwd,
-            case_cache: &case_cache,
-        };
+        let fs = Fs { cwd, case_cache: &case_cache };
         let mut vars = Vars::new(env, progname);
         let mut warnings = Vec::new();
         let mut sources = Vec::new();
@@ -334,27 +294,19 @@ impl State {
         let no_db = Db::default();
         let cnf_path = init_path(&vars, DEFAULT_TEXMFCNF, &["TEXMFCNF"]);
         let cnf_elements = parse_elements(&cnf_path, &no_db);
-        let bootstrap = Searcher {
-            db: None,
-            casefold: false,
-            fs,
-        };
+        let bootstrap = Searcher { db: None, casefold: false, fs };
         let cnf_files = bootstrap.search(&cnf_elements, &[b"texmf.cnf".to_vec()], true, true);
         let mut cnf = HashMap::new();
         for file in &cnf_files {
             let path = fs.resolve(file);
             match std::fs::read(&path) {
                 Ok(text) => parse_cnf(&text, &path.to_string_lossy(), &mut cnf, &mut warnings),
-                Err(error) => {
-                    warnings.push(format!("kpathsea: cannot read {}: {error}", path.display()))
-                }
+                Err(error) => warnings.push(format!("kpathsea: cannot read {}: {error}", path.display())),
             }
             sources.push(Source::new(path));
         }
         if cnf_files.is_empty() {
-            warnings.push(format!(
-                "kpathsea: configuration file texmf.cnf not found in these directories: {cnf_path}"
-            ));
+            warnings.push(format!("kpathsea: configuration file texmf.cnf not found in these directories: {cnf_path}"));
         }
         vars.set_cnf(cnf);
         let casefold = vars.flag("texmf_casefold_search");
@@ -362,39 +314,21 @@ impl State {
 
         let db_path = remove_dbonly(&init_path(&vars, DEFAULT_PATH, &["TEXMFDBS"]));
         let db_elements = parse_elements(&db_path, &no_db);
-        let finder = Searcher {
-            db: None,
-            casefold,
-            fs,
-        };
-        let found = finder.search(
-            &db_elements,
-            &[b"ls-r".to_vec(), b"ls-R".to_vec()],
-            true,
-            true,
-        );
+        let finder = Searcher { db: None, casefold, fs };
+        let found = finder.search(&db_elements, &[b"ls-r".to_vec(), b"ls-R".to_vec()], true, true);
         let mut db_paths: Vec<Vec<u8>> = Vec::new();
         for (i, path) in found.iter().enumerate() {
-            let shadowed_by_next = found
-                .get(i + 1)
-                .is_some_and(|next| path.eq_ignore_ascii_case(next) && fs.same_file(path, next));
+            let shadowed_by_next =
+                found.get(i + 1).is_some_and(|next| path.eq_ignore_ascii_case(next) && fs.same_file(path, next));
             if !shadowed_by_next {
                 db_paths.push(path.clone());
             }
         }
         let resolved: Vec<PathBuf> = db_paths.iter().map(|p| fs.resolve(p)).collect();
         sources.extend(resolved.iter().cloned().map(Source::new));
-        let ls_rs: Vec<LsR<'_>> = db_paths
-            .iter()
-            .zip(&resolved)
-            .map(|(path, file)| LsR { path, file })
-            .collect();
+        let ls_rs: Vec<LsR<'_>> = db_paths.iter().zip(&resolved).map(|(path, file)| LsR { path, file }).collect();
         let mut db = Db::build(&ls_rs, &mut warnings);
-        let alias_finder = Searcher {
-            db: Some(&db),
-            casefold,
-            fs,
-        };
+        let alias_finder = Searcher { db: Some(&db), casefold, fs };
         let alias_elements = parse_elements(&db_path, &db);
         let alias_files = alias_finder.search(&alias_elements, &[b"aliases".to_vec()], true, true);
         let mut alias_texts = Vec::new();
@@ -414,10 +348,7 @@ impl State {
             .map(|format| {
                 let spec = format.spec();
                 let path = init_path(&vars, DEFAULT_PATH, spec.envs);
-                FormatInfo {
-                    elements: parse_elements(&path, &db),
-                    path,
-                }
+                FormatInfo { elements: parse_elements(&path, &db), path }
             })
             .collect();
         let cnf_files = cnf_files.into_iter().map(|f| fs.resolve(&f)).collect();
@@ -444,20 +375,14 @@ impl State {
 
     pub(crate) fn changed(&self) -> bool {
         self.sources.iter().any(Source::changed)
-            || self
-                .fontmap
-                .get()
-                .is_some_and(|map| map.sources.iter().any(Source::changed))
+            || self.fontmap.get().is_some_and(|map| map.sources.iter().any(Source::changed))
     }
 
     fn searcher<'a>(&'a self, cwd: Option<&'a Path>) -> Searcher<'a> {
         Searcher {
             db: self.db.is_enabled().then_some(&self.db),
             casefold: self.casefold,
-            fs: Fs {
-                cwd,
-                case_cache: &self.case_cache,
-            },
+            fs: Fs { cwd, case_cache: &self.case_cache },
         }
     }
 
@@ -472,14 +397,8 @@ impl State {
     ) -> Vec<PathBuf> {
         let spec = format.spec();
         let name = self.vars.expand(name);
-        let has_any_suffix = name
-            .rfind('.')
-            .is_some_and(|dot| !name[dot..].contains('/'));
-        let has_potential_suffix = spec
-            .suffixes
-            .iter()
-            .chain(spec.alt_suffixes)
-            .any(|s| name.ends_with(s));
+        let has_any_suffix = name.rfind('.').is_some_and(|dot| !name[dot..].contains('/'));
+        let has_potential_suffix = spec.suffixes.iter().chain(spec.alt_suffixes).any(|s| name.ends_with(s));
         let use_fontmaps = format == Format::Tfm;
         let searcher = self.searcher(cwd);
 
@@ -517,11 +436,7 @@ impl State {
         if found.is_empty() && must_exist {
             let mut targets = Vec::new();
             if !has_potential_suffix && spec.suffix_search_only {
-                targets.extend(
-                    spec.suffixes
-                        .iter()
-                        .map(|ext| format!("{name}{ext}").into_bytes()),
-                );
+                targets.extend(spec.suffixes.iter().map(|ext| format!("{name}{ext}").into_bytes()));
             }
             if has_potential_suffix || !spec.suffix_search_only {
                 targets.push(name.as_bytes().to_vec());
@@ -548,10 +463,7 @@ impl State {
     }
 
     fn read_fontmaps(&self, cwd: Option<&Path>) -> FontMap {
-        let mut map = FontMap {
-            aliases: HashMap::new(),
-            sources: Vec::new(),
-        };
+        let mut map = FontMap { aliases: HashMap::new(), sources: Vec::new() };
         let searcher = self.searcher(cwd);
         let elements = &self.format_info(Format::Map).elements;
         for file in searcher.search(elements, &[b"texfonts.map".to_vec()], true, true) {
@@ -592,10 +504,8 @@ impl State {
             };
             if filename == "include" {
                 if depth < 32
-                    && let Some(include) = searcher
-                        .search(elements, &[alias.into_bytes()], false, false)
-                        .into_iter()
-                        .next()
+                    && let Some(include) =
+                        searcher.search(elements, &[alias.into_bytes()], false, false).into_iter().next()
                 {
                     self.parse_fontmap(searcher, elements, &include, map, depth + 1);
                 }

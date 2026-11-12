@@ -170,7 +170,8 @@ pub fn parse(text: &str, working_dir: &Path, rename: impl Fn(PathBuf) -> PathBuf
                         if let (Some(Open::Hbox(line_box, fallback)), Some(mark)) = (stack.last_mut(), mark)
                             && record.link.line > 0
                         {
-                            let fills_the_line = matches!(kind, 'k' | 'g') && mark.x >= line_box.rect.x + line_box.rect.w;
+                            let fills_the_line =
+                                matches!(kind, 'k' | 'g') && mark.x >= line_box.rect.x + line_box.rect.w;
                             if kind == 'x' || fills_the_line {
                                 fallback.push(mark);
                             } else {

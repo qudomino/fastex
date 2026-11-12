@@ -210,29 +210,18 @@ fn run_body(page: &Page, run: &Run) -> String {
             ItemKind::Glyph { font, glyph, x, y } => {
                 write!(items, "0,{},{},{},{},{c}", font.0, glyph.0, x - ox, y - oy)
             }
-            ItemKind::Rule {
-                x,
-                y,
-                width,
-                height,
-            } => write!(items, "1,{},{},{width},{height},{c}", x - ox, y - oy),
-            ItemKind::Placeholder {
-                x,
-                y,
-                width,
-                height,
-            } => write!(items, "2,{},{},{width},{height},{c}", x - ox, y - oy),
+            ItemKind::Rule { x, y, width, height } => write!(items, "1,{},{},{width},{height},{c}", x - ox, y - oy),
+            ItemKind::Placeholder { x, y, width, height } => {
+                write!(items, "2,{},{},{width},{height},{c}", x - ox, y - oy)
+            }
             ItemKind::Path { .. } | ItemKind::Image { .. } | ItemKind::Group { .. } => {
                 unreachable!("paths, images and groups are sent as vectors")
             }
         };
     }
     let colors: Vec<String> = palette.into_iter().map(css).collect();
-    let text: Vec<serde_json::Value> = run
-        .text
-        .iter()
-        .map(|span| json!([span.dx, span.dy, span.size, span.text, span.width]))
-        .collect();
+    let text: Vec<serde_json::Value> =
+        run.text.iter().map(|span| json!([span.dx, span.dy, span.size, span.text, span.width])).collect();
     format!(
         r#"{{"items":[{items}],"colors":{},"text":{},"vectors":{}}}"#,
         serde_json::to_string(&colors).unwrap(),
@@ -247,21 +236,14 @@ fn page_head(page: &Page, hash: u64, runs: &[Run]) -> String {
         if !placed.is_empty() {
             placed.push(',');
         }
-        let _ = write!(
-            placed,
-            r#"["{}",{},{}]"#,
-            hex(run.hash),
-            run.origin.0,
-            run.origin.1
-        );
+        let _ = write!(placed, r#"["{}",{},{}]"#, hex(run.hash), run.origin.0, run.origin.1);
     }
     format!(
         r#"{{"t":"page","hash":"{}","w":{},"h":{},"bg":{},"runs":[{placed}]"#,
         hex(hash),
         page.width,
         page.height,
-        page.background
-            .map_or("null".to_string(), |c| format!("\"{}\"", css(c))),
+        page.background.map_or("null".to_string(), |c| format!("\"{}\"", css(c))),
     )
 }
 
@@ -306,12 +288,7 @@ fn fingerprint(path: &Path) -> Fingerprint {
 
 impl Builder {
     fn build(&mut self, previous: &Snapshot) -> Snapshot {
-        let watched_dir = self
-            .engine
-            .source
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_default();
+        let watched_dir = self.engine.source.parent().map(Path::to_path_buf).unwrap_or_default();
         self.fingerprints = self
             .inputs
             .iter()
@@ -333,10 +310,7 @@ impl Builder {
 impl Pages {
     pub fn snapshot(&mut self, run: Result<RunResult>, previous: &Snapshot) -> Snapshot {
         self.generation += 1;
-        let mut snapshot = Snapshot {
-            generation: self.generation,
-            ..Snapshot::default()
-        };
+        let mut snapshot = Snapshot { generation: self.generation, ..Snapshot::default() };
         let run = match run {
             Ok(run) => run,
             Err(error) => {
@@ -351,9 +325,7 @@ impl Pages {
         snapshot.log_tail = run.log_tail.clone();
         snapshot.log = run.log.as_str().into();
         let Some(dvi) = run.output else {
-            snapshot
-                .errors
-                .push("TeX produced no DVI; showing the previous build".to_string());
+            snapshot.errors.push("TeX produced no DVI; showing the previous build".to_string());
             snapshot.keep_pages_of(previous);
             return snapshot;
         };
@@ -390,9 +362,7 @@ impl Pages {
             ..Snapshot::default()
         };
         if pages.is_empty() {
-            snapshot
-                .errors
-                .push(format!("{} shipped no pages; showing the previous build", report.engine));
+            snapshot.errors.push(format!("{} shipped no pages; showing the previous build", report.engine));
             snapshot.keep_pages_of(previous);
             return snapshot;
         }
@@ -412,11 +382,7 @@ impl Pages {
             snapshot.engine,
             snapshot.tex_ms,
             snapshot.convert_ms,
-            if snapshot.errors.is_empty() {
-                String::new()
-            } else {
-                format!(", {} errors", snapshot.errors.len())
-            }
+            if snapshot.errors.is_empty() { String::new() } else { format!(", {} errors", snapshot.errors.len()) }
         );
     }
 
@@ -477,11 +443,7 @@ impl Pages {
                     .path_cache
                     .entry(key)
                     .or_insert_with(|| {
-                        self.store
-                            .outline(key.0, key.1)
-                            .map(|o| o.to_svg_path())
-                            .unwrap_or_default()
-                            .into()
+                        self.store.outline(key.0, key.1).map(|o| o.to_svg_path()).unwrap_or_default().into()
                     })
                     .clone();
                 snapshot.glyph_paths.insert(key, path);
@@ -524,11 +486,7 @@ impl Builder {
     }
 }
 
-fn build_loop(
-    mut builder: Builder,
-    changes: mpsc::Receiver<PathBuf>,
-    publish: watch::Sender<Arc<Snapshot>>,
-) {
+fn build_loop(mut builder: Builder, changes: mpsc::Receiver<PathBuf>, publish: watch::Sender<Arc<Snapshot>>) {
     let mut current = Arc::new(builder.build(&Snapshot::default()));
     let _ = publish.send(current.clone());
     while let Ok(path) = changes.recv() {
@@ -557,13 +515,7 @@ async fn client_bundle() -> Json<serde_json::Value> {
 }
 
 fn javascript(source: &'static str) -> impl IntoResponse {
-    (
-        [(
-            axum::http::header::CONTENT_TYPE,
-            "text/javascript; charset=utf-8",
-        )],
-        source,
-    )
+    ([(axum::http::header::CONTENT_TYPE, "text/javascript; charset=utf-8")], source)
 }
 
 async fn client_js() -> impl IntoResponse {
@@ -574,9 +526,7 @@ async fn canvas_js() -> impl IntoResponse {
     javascript(CANVAS_JS)
 }
 
-async fn status(
-    State(snapshots): State<watch::Receiver<Arc<Snapshot>>>,
-) -> Json<serde_json::Value> {
+async fn status(State(snapshots): State<watch::Receiver<Arc<Snapshot>>>) -> Json<serde_json::Value> {
     let s = snapshots.borrow().clone();
     Json(doc_value(&s))
 }
@@ -688,16 +638,10 @@ async fn image(
 
 async fn log(State(snapshots): State<watch::Receiver<Arc<Snapshot>>>) -> impl IntoResponse {
     let log = snapshots.borrow().log.clone();
-    (
-        [(axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8")],
-        log.to_string(),
-    )
+    ([(axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8")], log.to_string())
 }
 
-async fn websocket(
-    ws: WebSocketUpgrade,
-    State(snapshots): State<watch::Receiver<Arc<Snapshot>>>,
-) -> impl IntoResponse {
+async fn websocket(ws: WebSocketUpgrade, State(snapshots): State<watch::Receiver<Arc<Snapshot>>>) -> impl IntoResponse {
     ws.on_upgrade(move |socket| serve_client(socket, snapshots))
 }
 
@@ -714,11 +658,7 @@ struct ClientState {
 impl ClientState {
     fn messages_for(&mut self, snapshot: &Snapshot) -> Vec<String> {
         let mut messages = Vec::new();
-        let new_pages: Vec<&Arc<PageEntry>> = snapshot
-            .pages
-            .iter()
-            .filter(|p| !self.pages.contains(&p.hash))
-            .collect();
+        let new_pages: Vec<&Arc<PageEntry>> = snapshot.pages.iter().filter(|p| !self.pages.contains(&p.hash)).collect();
         let mut fonts = Vec::new();
         let mut glyphs = Vec::new();
         for page in &new_pages {
@@ -726,14 +666,7 @@ impl ClientState {
                 if self.fonts.insert(font)
                     && let Some(f) = snapshot.fonts.get(&font)
                 {
-                    fonts.push(json!([
-                        font.0,
-                        f.face.0,
-                        f.matrix[0],
-                        f.matrix[1],
-                        f.matrix[2],
-                        f.matrix[3]
-                    ]));
+                    fonts.push(json!([font.0, f.face.0, f.matrix[0], f.matrix[1], f.matrix[2], f.matrix[3]]));
                 }
             }
             for &key in &page.glyphs {
@@ -756,11 +689,7 @@ impl ClientState {
         }
         messages.push(doc_value(snapshot).to_string());
         self.pages = snapshot.pages.iter().map(|p| p.hash).collect();
-        self.runs = snapshot
-            .pages
-            .iter()
-            .flat_map(|p| p.runs.iter().copied())
-            .collect();
+        self.runs = snapshot.pages.iter().flat_map(|p| p.runs.iter().copied()).collect();
         messages
     }
 
@@ -821,17 +750,8 @@ async fn serve_client(mut socket: WebSocket, mut snapshots: watch::Receiver<Arc<
 
 pub fn run(source: &Path, format: Option<Format>, port: u16, out_dir: PathBuf) -> Result<()> {
     let engine = Engine::new(source, format, out_dir)?;
-    eprintln!(
-        "fastex: {} as {:?}, TeX output in {}",
-        engine.source.display(),
-        engine.format,
-        engine.out_dir.display()
-    );
-    let watch_dir = engine
-        .source
-        .parent()
-        .context("source file has no parent directory")?
-        .to_path_buf();
+    eprintln!("fastex: {} as {:?}, TeX output in {}", engine.source.display(), engine.format, engine.out_dir.display());
+    let watch_dir = engine.source.parent().context("source file has no parent directory")?.to_path_buf();
     let (change_tx, change_rx) = mpsc::channel();
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
         if let Ok(event) = event {
@@ -848,12 +768,7 @@ pub fn run(source: &Path, format: Option<Format>, port: u16, out_dir: PathBuf) -
         .watch(&watch_dir, RecursiveMode::Recursive)
         .with_context(|| format!("cannot watch {}", watch_dir.display()))?;
     let (publish, snapshots) = watch::channel(Arc::new(Snapshot::default()));
-    let builder = Builder {
-        engine,
-        pages: Pages::default(),
-        inputs: HashSet::new(),
-        fingerprints: HashMap::new(),
-    };
+    let builder = Builder { engine, pages: Pages::default(), inputs: HashSet::new(), fingerprints: HashMap::new() };
     std::thread::spawn(move || build_loop(builder, change_rx, publish));
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(async move {
@@ -867,17 +782,12 @@ pub fn run(source: &Path, format: Option<Format>, port: u16, out_dir: PathBuf) -
 
 pub async fn bind(port: u16) -> Result<tokio::net::TcpListener> {
     let address = SocketAddr::from(([127, 0, 0, 1], port));
-    tokio::net::TcpListener::bind(address)
-        .await
-        .with_context(|| format!("cannot listen on {address}"))
+    tokio::net::TcpListener::bind(address).await.with_context(|| format!("cannot listen on {address}"))
 }
 
 /// Serves the viewer page and pushes every snapshot published on `snapshots` to
 /// connected clients.
-pub async fn serve(
-    listener: tokio::net::TcpListener,
-    snapshots: watch::Receiver<Arc<Snapshot>>,
-) -> Result<()> {
+pub async fn serve(listener: tokio::net::TcpListener, snapshots: watch::Receiver<Arc<Snapshot>>) -> Result<()> {
     let app = Router::new()
         .route("/", get(index))
         .route("/client.css", get(client_css))
@@ -910,8 +820,7 @@ mod tests {
         let store = FontStore::new();
         let bodies: Vec<serde_json::Value> =
             runs(&page, &store).iter().map(|run| serde_json::from_str(&run_body(&page, run)).unwrap()).collect();
-        let vectors: Vec<&serde_json::Value> =
-            bodies.iter().flat_map(|r| r["vectors"].as_array().unwrap()).collect();
+        let vectors: Vec<&serde_json::Value> = bodies.iter().flat_map(|r| r["vectors"].as_array().unwrap()).collect();
         assert_eq!(vectors.len(), 2);
         let stroke = &vectors[0][0];
         assert_eq!(stroke["stroke"]["c"], "#ff0000");

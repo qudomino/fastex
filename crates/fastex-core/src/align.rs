@@ -2,11 +2,11 @@ use crate::cmd::Cmd;
 use crate::codes;
 use crate::cs::Frozen;
 use crate::engine::{Engine, R, ScannerStatus};
+use crate::hash::{Domain, H128, Stream};
 use crate::input::{InputLevel, TokLevel, TokenType};
 use crate::lists::ADDITIONAL;
 use crate::node::*;
 use crate::state::{Glue, Loc, Meaning};
-use crate::hash::{Domain, H128, Stream};
 use crate::token::{Token, hash_tokens};
 use std::rc::Rc;
 

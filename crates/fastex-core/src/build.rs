@@ -13,9 +13,12 @@ use std::rc::Rc;
 pub const INF_PENALTY: i32 = 10000;
 
 const FIL_GLUE: Glue = Glue { width: 0, stretch: 0x10000, shrink: 0, stretch_order: 1, shrink_order: 0, ..Glue::ZERO };
-pub const FILL_GLUE: Glue = Glue { width: 0, stretch: 0x10000, shrink: 0, stretch_order: 2, shrink_order: 0, ..Glue::ZERO };
-const SS_GLUE: Glue = Glue { width: 0, stretch: 0x10000, shrink: 0x10000, stretch_order: 1, shrink_order: 1, ..Glue::ZERO };
-const FIL_NEG_GLUE: Glue = Glue { width: 0, stretch: -0x10000, shrink: 0, stretch_order: 1, shrink_order: 0, ..Glue::ZERO };
+pub const FILL_GLUE: Glue =
+    Glue { width: 0, stretch: 0x10000, shrink: 0, stretch_order: 2, shrink_order: 0, ..Glue::ZERO };
+const SS_GLUE: Glue =
+    Glue { width: 0, stretch: 0x10000, shrink: 0x10000, stretch_order: 1, shrink_order: 1, ..Glue::ZERO };
+const FIL_NEG_GLUE: Glue =
+    Glue { width: 0, stretch: -0x10000, shrink: 0, stretch_order: 1, shrink_order: 0, ..Glue::ZERO };
 
 impl Engine {
     pub fn build_lists(&mut self) -> R<bool> {
@@ -192,7 +195,10 @@ impl Engine {
         self.back_input()?;
         self.cur_tok = Token::char(Cmd::MATH_SHIFT, b'$' as u32);
         self.print_err("Missing $ inserted");
-        self.help(&["I've inserted a begin-math/end-math symbol since I think", "you left one out. Proceed, with fingers crossed."]);
+        self.help(&[
+            "I've inserted a begin-math/end-math symbol since I think",
+            "you left one out. Proceed, with fingers crossed.",
+        ]);
         self.ins_error()
     }
 
@@ -304,7 +310,10 @@ impl Engine {
                 self.space_factor = 1000;
                 self.cur_list.push(Node::Box(Rc::new(b)));
             } else {
-                let n = crate::math::Noad { nucleus: crate::math::MathField::SubBox(Rc::new(b)), ..crate::math::Noad::new() };
+                let n = crate::math::Noad {
+                    nucleus: crate::math::MathField::SubBox(Rc::new(b)),
+                    ..crate::math::Noad::new()
+                };
                 self.cur_list.push(Node::Noad(Rc::new(n)));
             }
         }
@@ -474,7 +483,11 @@ impl Engine {
         let mut n = 0usize;
         while n < self.cur_list.len() {
             let p = &self.cur_list[n];
-            if !p.is_char_node() && p.node_type() > RULE_NODE && p.node_type() != KERN_NODE && p.node_type() != LIGATURE_NODE {
+            if !p.is_char_node()
+                && p.node_type() > RULE_NODE
+                && p.node_type() != KERN_NODE
+                && p.node_type() != LIGATURE_NODE
+            {
                 self.print_err("Improper discretionary list");
                 self.help(&["Discretionary lists must contain only boxes and kerns."]);
                 self.error()?;
@@ -514,7 +527,10 @@ impl Engine {
                     }
                 } else {
                     self.print_err("Discretionary list is too long");
-                    self.help(&["Wow---I never thought anybody would tweak me here.", "You can't seriously need such a huge discretionary list?"]);
+                    self.help(&[
+                        "Wow---I never thought anybody would tweak me here.",
+                        "You can't seriously need such a huge discretionary list?",
+                    ]);
                     self.error()?;
                 }
                 self.cur_list.extend(p);
@@ -727,14 +743,20 @@ impl Engine {
     fn no_align_error(&mut self) -> R<()> {
         self.print_err("Misplaced ");
         self.print_esc("noalign");
-        self.help(&["I expect to see \\noalign only after the \\cr of", "an alignment. Proceed, and I'll ignore this case."]);
+        self.help(&[
+            "I expect to see \\noalign only after the \\cr of",
+            "an alignment. Proceed, and I'll ignore this case.",
+        ]);
         self.error()
     }
 
     fn omit_error(&mut self) -> R<()> {
         self.print_err("Misplaced ");
         self.print_esc("omit");
-        self.help(&["I expect to see \\omit only after tab marks or the \\cr of", "an alignment. Proceed, and I'll ignore this case."]);
+        self.help(&[
+            "I expect to see \\omit only after tab marks or the \\cr of",
+            "an alignment. Proceed, and I'll ignore this case.",
+        ]);
         self.error()
     }
 

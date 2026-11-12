@@ -25,10 +25,7 @@ pub struct Overlay {
 
 impl ShadowTree {
     pub fn new(dir: PathBuf) -> ShadowTree {
-        ShadowTree {
-            dir,
-            written: HashMap::new(),
-        }
+        ShadowTree { dir, written: HashMap::new() }
     }
 
     pub fn dir(&self) -> &Path {
@@ -42,11 +39,7 @@ impl ShadowTree {
 
     /// Makes the tree hold exactly the buffers that lie under `project`, writing only
     /// those that changed since the previous call.
-    pub fn sync(
-        &mut self,
-        project: &Path,
-        buffers: &BTreeMap<PathBuf, Arc<str>>,
-    ) -> Result<Overlay> {
+    pub fn sync(&mut self, project: &Path, buffers: &BTreeMap<PathBuf, Arc<str>>) -> Result<Overlay> {
         let mut overlay = Overlay::default();
         let mut wanted = HashMap::new();
         for (path, text) in buffers {
@@ -60,8 +53,7 @@ impl ShadowTree {
             if self.written.get(relative) != Some(&hash) {
                 let target = self.dir.join(relative);
                 if let Some(parent) = target.parent() {
-                    std::fs::create_dir_all(parent)
-                        .with_context(|| format!("cannot create {}", parent.display()))?;
+                    std::fs::create_dir_all(parent).with_context(|| format!("cannot create {}", parent.display()))?;
                 }
                 std::fs::write(&target, text.as_bytes())
                     .with_context(|| format!("cannot write {}", target.display()))?;
@@ -71,8 +63,7 @@ impl ShadowTree {
         }
         for stale in self.written.keys().filter(|p| !wanted.contains_key(*p)) {
             let target = self.dir.join(stale);
-            std::fs::remove_file(&target)
-                .with_context(|| format!("cannot remove {}", target.display()))?;
+            std::fs::remove_file(&target).with_context(|| format!("cannot remove {}", target.display()))?;
         }
         self.written = wanted;
         Ok(overlay)

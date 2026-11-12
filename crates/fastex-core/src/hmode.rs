@@ -161,7 +161,8 @@ impl Engine {
         match self.cur_list.last()? {
             Node::Char { font, c, .. } => Some((*font, *c)),
             Node::Ligature(l) => Some((l.font, l.c)),
-            Node::Kern { subtype: AUTO_KERN, .. } if self.lists.auto_kern_tail && n >= 2 => match &self.cur_list[n - 2] {
+            Node::Kern { subtype: AUTO_KERN, .. } if self.lists.auto_kern_tail && n >= 2 => match &self.cur_list[n - 2]
+            {
                 Node::Char { font, c, .. } => Some((*font, *c)),
                 Node::Ligature(l) => Some((l.font, l.c)),
                 _ => None,
@@ -223,7 +224,11 @@ impl Engine {
     }
 
     fn pack_lig(&mut self, s: &mut MainLoop, rt: bool) {
-        let kern = if self.int_par(codes::PDF_PREPEND_KERN_CODE) > 0 { self.get_auto_kern(s.f, NON_CHAR, s.cur_l) } else { None };
+        let kern = if self.int_par(codes::PDF_PREPEND_KERN_CODE) > 0 {
+            self.get_auto_kern(s.f, NON_CHAR, s.cur_l)
+        } else {
+            None
+        };
         let orig: Vec<u32> = self
             .cur_list
             .drain(s.cur_q..)

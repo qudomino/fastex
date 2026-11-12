@@ -23,7 +23,8 @@ impl Variant {
     fn time(&self, dir: &Path, job: &str) -> (f64, f64) {
         let cpu0 = common::children_cpu_secs();
         let start = Instant::now();
-        let status = self.command(dir, job).status().unwrap_or_else(|e| panic!("cannot run {}: {e}", self.program.display()));
+        let status =
+            self.command(dir, job).status().unwrap_or_else(|e| panic!("cannot run {}: {e}", self.program.display()));
         let wall = start.elapsed().as_secs_f64();
         let cpu = common::children_cpu_secs() - cpu0;
         assert!(status.code().is_some(), "{} was killed on {job}", self.label);
@@ -48,7 +49,9 @@ impl Variant {
 }
 
 fn env_path(var: &str) -> PathBuf {
-    let p = std::env::var_os(var).map(PathBuf::from).unwrap_or_else(|| panic!("set {var} (tools/bench-m3.sh builds the fastex-tex variants and sets it)"));
+    let p = std::env::var_os(var)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| panic!("set {var} (tools/bench-m3.sh builds the fastex-tex variants and sets it)"));
     assert!(p.exists(), "{var}={} does not exist", p.display());
     p
 }
@@ -70,7 +73,8 @@ impl Timing {
     }
     fn cv_pct(&self) -> f64 {
         let m = self.mean();
-        let var = self.secs.iter().map(|x| (x - m) * (x - m)).sum::<f64>() / self.secs.len().max(2).saturating_sub(1) as f64;
+        let var =
+            self.secs.iter().map(|x| (x - m) * (x - m)).sum::<f64>() / self.secs.len().max(2).saturating_sub(1) as f64;
         100.0 * var.sqrt() / m
     }
 }
@@ -83,8 +87,13 @@ fn stats_counts(stats_bin: &Path, dir: &Path, job: &str) -> BTreeMap<String, u64
         .output()
         .expect("the stats build of fastex-tex runs");
     let err = String::from_utf8_lossy(&out.stderr);
-    let line = err.lines().find(|l| l.starts_with("fastex-stats ")).expect("the stats build prints a fastex-stats line");
-    line.split_whitespace().skip(1).filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.to_string(), v.parse().unwrap())).collect()
+    let line =
+        err.lines().find(|l| l.starts_with("fastex-stats ")).expect("the stats build prints a fastex-stats line");
+    line.split_whitespace()
+        .skip(1)
+        .filter_map(|kv| kv.split_once('='))
+        .map(|(k, v)| (k.to_string(), v.parse().unwrap()))
+        .collect()
 }
 
 struct Row {
@@ -136,7 +145,9 @@ fn print_times(rows: &[Row], c: Clock, title: &str) {
         ms(base[FEATURE_OFF])
     );
     println!();
-    println!("| program | steps | pdfTeX ms | fastex ms | fastex / pdfTeX | -no-journal ms | feature-off ms | on vs feature-off | on vs runtime-off | CV % pdf/on/rt/feat | log = pdfTeX |");
+    println!(
+        "| program | steps | pdfTeX ms | fastex ms | fastex / pdfTeX | -no-journal ms | feature-off ms | on vs feature-off | on vs runtime-off | CV % pdf/on/rt/feat | log = pdfTeX |"
+    );
     println!("|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|");
     let (mut ratio, mut vs_feat, mut vs_rt) = (Vec::new(), Vec::new(), Vec::new());
     for r in &rows[1..] {
@@ -193,7 +204,15 @@ fn main() {
         other => panic!("FASTEX_BENCH_SET={other}: expected micro or texlive"),
     };
     programs.retain(|p| filter.is_empty() || filter.iter().any(|f| p.name.contains(f.as_str())));
-    programs.insert(0, Program { name: "empty".into(), preamble: String::new(), steps: Steps::Repeat(String::new(), 0), epilogue: String::new() });
+    programs.insert(
+        0,
+        Program {
+            name: "empty".into(),
+            preamble: String::new(),
+            steps: Steps::Repeat(String::new(), 0),
+            epilogue: String::new(),
+        },
+    );
 
     let mut rows: Vec<Row> = Vec::new();
     for p in &programs {
@@ -232,7 +251,8 @@ fn main() {
                 Some(_) => {}
             }
         }
-        let identical = if differences.is_empty() { "yes".to_string() } else { format!("NO ({})", differences.join("; ")) };
+        let identical =
+            if differences.is_empty() { "yes".to_string() } else { format!("NO ({})", differences.join("; ")) };
 
         let mut wall: Vec<Timing> = variants.iter().map(|_| Timing { secs: Vec::new() }).collect();
         let mut cpu: Vec<Timing> = variants.iter().map(|_| Timing { secs: Vec::new() }).collect();
@@ -257,7 +277,9 @@ fn main() {
 
     println!("Counts from the stats build; rates use the net CPU times.");
     println!();
-    println!("| program | get_next | macro calls | primitive expansions | assignments | journal pushes | save pushes | fastex M macro calls/s | pdfTeX M macro calls/s | fastex M assignments/s | pdfTeX M assignments/s | fastex M get_next/s |");
+    println!(
+        "| program | get_next | macro calls | primitive expansions | assignments | journal pushes | save pushes | fastex M macro calls/s | pdfTeX M macro calls/s | fastex M assignments/s | pdfTeX M assignments/s | fastex M get_next/s |"
+    );
     println!("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
     for r in &rows[1..] {
         let g = |k: &str| *r.counts.get(k).unwrap_or(&0) as f64;

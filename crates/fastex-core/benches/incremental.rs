@@ -171,7 +171,10 @@ fn format(ini: &str, progname: &str) -> Format {
 fn without_input_plain(g: Generated) -> Generated {
     let line = "\\input plain\n";
     assert!(g.text.starts_with(line));
-    Generated { text: g.text[line.len()..].to_string(), paragraph_starts: g.paragraph_starts.iter().map(|p| p - line.len()).collect() }
+    Generated {
+        text: g.text[line.len()..].to_string(),
+        paragraph_starts: g.paragraph_starts.iter().map(|p| p - line.len()).collect(),
+    }
 }
 
 fn main() {

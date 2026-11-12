@@ -20,10 +20,7 @@ fn magic_root(text: &str) -> Option<&str> {
     text.lines().take(20).find_map(|line| {
         let rest = line.trim_start().strip_prefix('%')?.trim_start();
         let rest = rest.strip_prefix('!')?.trim_start();
-        let rest = rest
-            .strip_prefix("TEX")
-            .or_else(|| rest.strip_prefix("TeX"))?
-            .trim_start();
+        let rest = rest.strip_prefix("TEX").or_else(|| rest.strip_prefix("TeX"))?.trim_start();
         let rest = rest.strip_prefix("root")?.trim_start();
         let value = rest.strip_prefix('=')?.trim();
         (!value.is_empty()).then_some(value)
@@ -33,9 +30,7 @@ fn magic_root(text: &str) -> Option<&str> {
 fn is_complete_document(text: &str) -> bool {
     text.lines().any(|line| {
         let code = line.split('%').next().unwrap_or("");
-        code.contains("\\documentclass")
-            || code.contains("\\documentstyle")
-            || code.contains("\\bye")
+        code.contains("\\documentclass") || code.contains("\\documentstyle") || code.contains("\\bye")
     })
 }
 
@@ -56,10 +51,7 @@ pub fn normalise(path: &Path) -> PathBuf {
     let mut missing = Vec::new();
     loop {
         if let Ok(canonical) = existing.canonicalize() {
-            return missing
-                .iter()
-                .rev()
-                .fold(canonical, |path, name| path.join(name));
+            return missing.iter().rev().fold(canonical, |path, name| path.join(name));
         }
         match (existing.parent(), existing.file_name()) {
             (Some(parent), Some(name)) => {
@@ -85,10 +77,7 @@ mod tests {
     #[test]
     fn complete_documents_are_their_own_root() {
         let path = Path::new("/nowhere/main.tex");
-        assert_eq!(
-            root_of(path, "\\documentclass{article}\n"),
-            Some(path.to_path_buf())
-        );
+        assert_eq!(root_of(path, "\\documentclass{article}\n"), Some(path.to_path_buf()));
         assert_eq!(root_of(path, "text\n\\bye\n"), Some(path.to_path_buf()));
         assert_eq!(root_of(path, "% \\documentclass{article}\n"), None);
         assert_eq!(root_of(path, "\\section{A chapter}\n"), None);

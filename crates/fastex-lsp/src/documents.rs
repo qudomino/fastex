@@ -28,11 +28,7 @@ impl Encoding {
     }
 }
 
-pub fn apply_change(
-    text: &mut String,
-    change: &TextDocumentContentChangeEvent,
-    encoding: Encoding,
-) -> Result<()> {
+pub fn apply_change(text: &mut String, change: &TextDocumentContentChangeEvent, encoding: Encoding) -> Result<()> {
     let Some(range) = change.range else {
         text.clone_from(&change.text);
         return Ok(());
@@ -65,10 +61,8 @@ pub fn offset(text: &str, position: Position, encoding: Encoding) -> usize {
         line_start = next;
         line += 1;
     }
-    let line_end = bytes[line_start..]
-        .iter()
-        .position(|&b| b == b'\n' || b == b'\r')
-        .map_or(text.len(), |i| line_start + i);
+    let line_end =
+        bytes[line_start..].iter().position(|&b| b == b'\n' || b == b'\r').map_or(text.len(), |i| line_start + i);
     let mut units = 0;
     for (index, ch) in text[line_start..line_end].char_indices() {
         if units >= position.character {
@@ -83,15 +77,8 @@ pub fn offset(text: &str, position: Position, encoding: Encoding) -> usize {
 }
 
 fn next_line_start(bytes: &[u8], from: usize) -> Option<usize> {
-    let i = from
-        + bytes[from..]
-            .iter()
-            .position(|&b| b == b'\n' || b == b'\r')?;
-    if bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
-        Some(i + 2)
-    } else {
-        Some(i + 1)
-    }
+    let i = from + bytes[from..].iter().position(|&b| b == b'\n' || b == b'\r')?;
+    if bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n') { Some(i + 2) } else { Some(i + 1) }
 }
 
 #[cfg(test)]
@@ -102,10 +89,7 @@ mod tests {
 
     fn edit(start: (u32, u32), end: (u32, u32), text: &str) -> TextDocumentContentChangeEvent {
         TextDocumentContentChangeEvent {
-            range: Some(Range::new(
-                Position::new(start.0, start.1),
-                Position::new(end.0, end.1),
-            )),
+            range: Some(Range::new(Position::new(start.0, start.1), Position::new(end.0, end.1))),
             range_length: None,
             text: text.to_string(),
         }
@@ -141,11 +125,7 @@ mod tests {
     #[test]
     fn full_sync_replaces_the_text() {
         let mut text = "old".to_string();
-        let change = TextDocumentContentChangeEvent {
-            range: None,
-            range_length: None,
-            text: "new".to_string(),
-        };
+        let change = TextDocumentContentChangeEvent { range: None, range_length: None, text: "new".to_string() };
         apply_change(&mut text, &change, Encoding::Utf16).unwrap();
         assert_eq!(text, "new");
     }

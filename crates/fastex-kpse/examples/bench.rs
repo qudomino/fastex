@@ -38,10 +38,7 @@ fn main() {
     let config_only: Vec<Duration> = (0..15)
         .map(|_| {
             let t = Instant::now();
-            let kpse = Kpse::builder("pdflatex")
-                .current_dir(empty.path())
-                .env_var("TEXMFDBS", "/nonexistent")
-                .build();
+            let kpse = Kpse::builder("pdflatex").current_dir(empty.path()).env_var("TEXMFDBS", "/nonexistent").build();
             std::hint::black_box(&kpse);
             t.elapsed()
         })
@@ -50,11 +47,7 @@ fn main() {
     let reads: Vec<Duration> = (0..15)
         .map(|_| {
             let t = Instant::now();
-            for file in kpse
-                .database_files()
-                .iter()
-                .chain(kpse.config_files().iter())
-            {
+            for file in kpse.database_files().iter().chain(kpse.config_files().iter()) {
                 std::hint::black_box(std::fs::read(file).unwrap());
             }
             t.elapsed()
@@ -71,45 +64,22 @@ fn main() {
         ms(median(cold.clone())),
         ms(*cold.iter().min().unwrap())
     );
-    println!(
-        "  texmf.cnf cascade and search paths alone (TEXMFDBS unset): median {}",
-        ms(median(config_only))
-    );
-    println!(
-        "  reading the bytes of texmf.cnf + ls-R files: median {}",
-        ms(median(reads))
-    );
+    println!("  texmf.cnf cascade and search paths alone (TEXMFDBS unset): median {}", ms(median(config_only)));
+    println!("  reading the bytes of texmf.cnf + ls-R files: median {}", ms(median(reads)));
     let entries: usize = kpse
         .database_files()
         .iter()
-        .map(|f| {
-            std::fs::read(f)
-                .map(|b| b.iter().filter(|&&c| c == b'\n').count())
-                .unwrap_or(0)
-        })
+        .map(|f| std::fs::read(f).map(|b| b.iter().filter(|&&c| c == b'\n').count()).unwrap_or(0))
         .sum();
     println!("  ls-R lines indexed: {entries}");
     println!("  first tfm lookup (reads texfonts.map): {}", ms(first_tfm));
 
     for (label, queries) in [
-        (
-            "recorded names (hits)",
-            names
-                .iter()
-                .map(|n| (n.clone(), format_of(n)))
-                .collect::<Vec<_>>(),
-        ),
-        (
-            "misses (tex)",
-            (0..names.len())
-                .map(|i| (format!("fastex-missing-{i}.sty"), Format::Tex))
-                .collect(),
-        ),
+        ("recorded names (hits)", names.iter().map(|n| (n.clone(), format_of(n))).collect::<Vec<_>>()),
+        ("misses (tex)", (0..names.len()).map(|i| (format!("fastex-missing-{i}.sty"), Format::Tex)).collect()),
         (
             "misses without suffix (tex)",
-            (0..names.len())
-                .map(|i| (format!("fastex-missing-{i}"), Format::Tex))
-                .collect(),
+            (0..names.len()).map(|i| (format!("fastex-missing-{i}"), Format::Tex)).collect(),
         ),
     ] {
         let per = (0..20)
@@ -148,35 +118,19 @@ fn main() {
 
     let kpsewhich = |args: &[&str]| {
         let t = Instant::now();
-        let status = Command::new("kpsewhich")
-            .args(args)
-            .current_dir(empty.path())
-            .output()
-            .expect("kpsewhich");
+        let status = Command::new("kpsewhich").args(args).current_dir(empty.path()).output().expect("kpsewhich");
         std::hint::black_box(status);
         t.elapsed()
     };
-    let single: Vec<Duration> = (0..15)
-        .map(|_| kpsewhich(&["-progname=pdflatex", "article.cls"]))
-        .collect();
+    let single: Vec<Duration> = (0..15).map(|_| kpsewhich(&["-progname=pdflatex", "article.cls"])).collect();
     println!(
         "kpsewhich, one lookup per process: min {}, median {}",
         ms(*single.iter().min().unwrap()),
         ms(median(single.clone()))
     );
-    let tfm: Vec<Duration> = (0..15)
-        .map(|_| kpsewhich(&["-progname=pdflatex", "-format=tfm", "cmr10"]))
-        .collect();
-    println!(
-        "kpsewhich -format=tfm cmr10: min {}, median {}",
-        ms(*tfm.iter().min().unwrap()),
-        ms(median(tfm.clone()))
-    );
-    let tex_names: Vec<&str> = names
-        .iter()
-        .filter(|n| format_of(n) == Format::Tex)
-        .map(String::as_str)
-        .collect();
+    let tfm: Vec<Duration> = (0..15).map(|_| kpsewhich(&["-progname=pdflatex", "-format=tfm", "cmr10"])).collect();
+    println!("kpsewhich -format=tfm cmr10: min {}, median {}", ms(*tfm.iter().min().unwrap()), ms(median(tfm.clone())));
+    let tex_names: Vec<&str> = names.iter().filter(|n| format_of(n) == Format::Tex).map(String::as_str).collect();
     let mut args = vec!["-progname=pdflatex", "-format=tex"];
     args.extend(&tex_names);
     let batch = (0..5).map(|_| kpsewhich(&args)).min().unwrap();

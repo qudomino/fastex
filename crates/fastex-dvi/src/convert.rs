@@ -4,9 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use fastex_display::{
-    Color, ColorIndex, Document, FontId, GlyphId, Item, ItemKind, Page, SP_PER_INCH, Sp, SpanId,
-};
+use fastex_display::{Color, ColorIndex, Document, FontId, GlyphId, Item, ItemKind, Page, SP_PER_INCH, Sp, SpanId};
 use fastex_font::{FontStore, Tfm, scale_fix_word};
 
 use crate::color::{ColorSpecial, NamedColors, parse_color_special};
@@ -33,20 +31,9 @@ pub struct Conversion {
 }
 
 enum Font {
-    Native {
-        tfm: Arc<Tfm>,
-        size: i32,
-        outline: Option<(FontId, Arc<[Option<GlyphId>; 256]>)>,
-    },
-    Virtual {
-        tfm: Arc<Tfm>,
-        size: i32,
-        vf: Arc<VirtualFont>,
-        locals: Vec<(u32, Rc<Font>)>,
-    },
-    Missing {
-        size: i32,
-    },
+    Native { tfm: Arc<Tfm>, size: i32, outline: Option<(FontId, Arc<[Option<GlyphId>; 256]>)> },
+    Virtual { tfm: Arc<Tfm>, size: i32, vf: Arc<VirtualFont>, locals: Vec<(u32, Rc<Font>)> },
+    Missing { size: i32 },
 }
 
 impl Font {
@@ -59,22 +46,16 @@ impl Font {
 
     fn size(&self) -> i32 {
         match self {
-            Font::Native { size, .. } | Font::Virtual { size, .. } | Font::Missing { size } => {
-                *size
-            }
+            Font::Native { size, .. } | Font::Virtual { size, .. } | Font::Missing { size } => *size,
         }
     }
 
     fn width(&self, code: u32) -> i32 {
         match self {
-            Font::Virtual { vf, size, tfm, .. } if !tfm.has_char(code) => vf
-                .chars
-                .get(&code)
-                .map_or(0, |c| scale_fix_word(c.tfm_width, *size)),
-            _ => self
-                .tfm()
-                .and_then(|t| t.scaled_width(code, self.size()))
-                .unwrap_or(0),
+            Font::Virtual { vf, size, tfm, .. } if !tfm.has_char(code) => {
+                vf.chars.get(&code).map_or(0, |c| scale_fix_word(c.tfm_width, *size))
+            }
+            _ => self.tfm().and_then(|t| t.scaled_width(code, self.size())).unwrap_or(0),
         }
     }
 }
@@ -132,15 +113,13 @@ impl Converter {
         if let Some(cached) = self.vfs.get(name) {
             return cached.clone();
         }
-        let parsed = store
-            .virtual_font(name)
-            .and_then(|bytes| match VirtualFont::parse(&bytes) {
-                Ok(vf) => Some(Arc::new(vf)),
-                Err(error) => {
-                    warnings.push(format!("ignoring virtual font {name}.vf: {error}"));
-                    None
-                }
-            });
+        let parsed = store.virtual_font(name).and_then(|bytes| match VirtualFont::parse(&bytes) {
+            Ok(vf) => Some(Arc::new(vf)),
+            Err(error) => {
+                warnings.push(format!("ignoring virtual font {name}.vf: {error}"));
+                None
+            }
+        });
         self.vfs.insert(name.to_string(), parsed.clone());
         parsed
     }
@@ -149,8 +128,7 @@ impl Converter {
     /// preamble's.
     pub fn stream(&self, num: u32, den: u32, mag: u32) -> PageStream {
         let standard = num == 25_400_000 && den == 473_628_672 && mag == 1000;
-        let unit = (!standard)
-            .then(|| num as f64 / den as f64 * mag as f64 / 1000.0 * 473_628_672.0 / 25_400_000.0);
+        let unit = (!standard).then(|| num as f64 / den as f64 * mag as f64 / 1000.0 * 473_628_672.0 / 25_400_000.0);
         PageStream {
             stats: Stats::default(),
             warnings: Vec::new(),
@@ -184,11 +162,7 @@ impl Converter {
         let font = run.resolve(self, name, size, 0);
         let mut page = Page::new(0, 0);
         let origin = -Run::origin();
-        let regs = Registers {
-            h: origin,
-            v: origin,
-            ..Registers::default()
-        };
+        let regs = Registers { h: origin, v: origin, ..Registers::default() };
         let _ = run.set_char(self, &mut page, &font, code, &regs, 0);
         stream.stats = run.stats;
         stream.warnings = run.warnings;
@@ -259,11 +233,7 @@ impl Converter {
         }
         let mut warnings = stream.warnings;
         warnings.append(&mut store.warnings);
-        Ok(Conversion {
-            document,
-            stats: stream.stats,
-            warnings,
-        })
+        Ok(Conversion { document, stats: stream.stats, warnings })
     }
 }
 
@@ -329,8 +299,7 @@ impl Run<'_> {
                 Op::Font(n) => {
                     current = fonts.get(&n).cloned();
                     if current.is_none() {
-                        self.warnings
-                            .push(format!("font {n} selected at byte {at} before being defined"));
+                        self.warnings.push(format!("font {n} selected at byte {at} before being defined"));
                     }
                 }
                 Op::Push => stack.push(regs),
@@ -366,13 +335,7 @@ impl Run<'_> {
         }
     }
 
-    fn resolve(
-        &mut self,
-        converter: &mut Converter,
-        name: &str,
-        size: i32,
-        depth: usize,
-    ) -> Rc<Font> {
+    fn resolve(&mut self, converter: &mut Converter, name: &str, size: i32, depth: usize) -> Rc<Font> {
         if let Some(font) = self.resolved.get(&(name.to_string(), size)) {
             return font.clone();
         }
@@ -381,20 +344,12 @@ impl Run<'_> {
         font
     }
 
-    fn resolve_uncached(
-        &mut self,
-        converter: &mut Converter,
-        name: &str,
-        size: i32,
-        depth: usize,
-    ) -> Font {
+    fn resolve_uncached(&mut self, converter: &mut Converter, name: &str, size: i32, depth: usize) -> Font {
         let tfm = self.store.tfm(name);
         let vf = if depth < MAX_VF_DEPTH {
             converter.virtual_font(self.store, name, &mut self.warnings)
         } else {
-            self.warnings.push(format!(
-                "virtual fonts nested deeper than {MAX_VF_DEPTH} at {name}"
-            ));
+            self.warnings.push(format!("virtual fonts nested deeper than {MAX_VF_DEPTH} at {name}"));
             None
         };
         match (tfm, vf) {
@@ -404,18 +359,10 @@ impl Run<'_> {
                     .iter()
                     .map(|def| {
                         let local_size = scale_fix_word(def.scale, size);
-                        (
-                            def.number,
-                            self.resolve(converter, &def.name, local_size, depth + 1),
-                        )
+                        (def.number, self.resolve(converter, &def.name, local_size, depth + 1))
                     })
                     .collect();
-                Font::Virtual {
-                    tfm,
-                    size,
-                    vf,
-                    locals,
-                }
+                Font::Virtual { tfm, size, vf, locals }
             }
             (Some(tfm), None) => {
                 let outline = self.store.native(name).map(|native| {
@@ -428,41 +375,20 @@ impl Run<'_> {
         }
     }
 
-    fn special(
-        &mut self,
-        converter: &mut Converter,
-        page: &mut Page,
-        bytes: &[u8],
-        regs: &Registers,
-    ) {
+    fn special(&mut self, converter: &mut Converter, page: &mut Page, bytes: &[u8], regs: &Registers) {
         let text = String::from_utf8_lossy(bytes);
         let text = text.trim();
         if let Some(arguments) = text.strip_prefix("PSfile=") {
             match parse_psfile(arguments) {
                 Some((width, height)) => {
-                    let (x, bottom) = (
-                        self.to_sp(regs.h) + Self::origin(),
-                        self.to_sp(regs.v) + Self::origin(),
-                    );
+                    let (x, bottom) = (self.to_sp(regs.h) + Self::origin(), self.to_sp(regs.v) + Self::origin());
                     let color = self.current_color(page);
                     self.stats.placeholders += 1;
-                    page.items.push(Item::new(
-                        ItemKind::Placeholder {
-                            x,
-                            y: bottom - height,
-                            width,
-                            height,
-                        },
-                        color,
-                    ));
+                    page.items.push(Item::new(ItemKind::Placeholder { x, y: bottom - height, width, height }, color));
                 }
                 None => self.warnings.push(format!("cannot parse special `{text}`")),
             }
-            *self
-                .stats
-                .ignored_specials
-                .entry("PSfile".to_string())
-                .or_default() += 1;
+            *self.stats.ignored_specials.entry("PSfile".to_string()).or_default() += 1;
             return;
         }
         if let Some(size) = text.strip_prefix("papersize=") {
@@ -483,8 +409,7 @@ impl Run<'_> {
                     ColorSpecial::Push(c) => self.color_stack.push(c),
                     ColorSpecial::Pop => {
                         if self.color_stack.pop().is_none() {
-                            self.warnings
-                                .push("color pop with an empty colour stack".to_string());
+                            self.warnings.push("color pop with an empty colour stack".to_string());
                         }
                     }
                     ColorSpecial::Set(c) => {
@@ -521,21 +446,13 @@ impl Run<'_> {
     ) -> Result<(), DviError> {
         match font {
             Font::Native { tfm, size, outline } => {
-                let glyph = outline
-                    .as_ref()
-                    .and_then(|(id, glyphs)| Some((*id, (*glyphs.get(code as usize)?)?)));
-                let (x, y) = (
-                    self.to_sp(regs.h) + Self::origin(),
-                    self.to_sp(regs.v) + Self::origin(),
-                );
+                let glyph = outline.as_ref().and_then(|(id, glyphs)| Some((*id, (*glyphs.get(code as usize)?)?)));
+                let (x, y) = (self.to_sp(regs.h) + Self::origin(), self.to_sp(regs.v) + Self::origin());
                 let color = self.current_color(page);
                 match glyph {
                     Some((font, glyph)) => {
                         self.stats.glyphs += 1;
-                        page.items.push(Item::new(
-                            ItemKind::Glyph { font, glyph, x, y },
-                            color,
-                        ));
+                        page.items.push(Item::new(ItemKind::Glyph { font, glyph, x, y }, color));
                     }
                     None if outline.is_some() => {
                         if tfm.has_char(code) {
@@ -547,30 +464,19 @@ impl Run<'_> {
                             self.stats.placeholders += 1;
                             let (h, d) = (self.to_sp(m.height), self.to_sp(m.depth));
                             page.items.push(Item::new(
-                                ItemKind::Placeholder {
-                                    x,
-                                    y: y - h,
-                                    width: self.to_sp(m.width),
-                                    height: h + d,
-                                },
+                                ItemKind::Placeholder { x, y: y - h, width: self.to_sp(m.width), height: h + d },
                                 color,
                             ));
                         }
                     }
                 }
             }
-            Font::Virtual {
-                vf, size, locals, ..
-            } => {
+            Font::Virtual { vf, size, locals, .. } => {
                 let Some(ch) = vf.chars.get(&code) else {
                     self.stats.missing_glyphs += 1;
                     return Ok(());
                 };
-                let mut inner = Registers {
-                    h: regs.h,
-                    v: regs.v,
-                    ..Registers::default()
-                };
+                let mut inner = Registers { h: regs.h, v: regs.v, ..Registers::default() };
                 let mut stack = Vec::new();
                 let mut current = locals.first().map(|(_, f)| f.clone());
                 let mut reader = Reader::new(&ch.packet);
@@ -579,14 +485,8 @@ impl Run<'_> {
                     let op = reader.next_op()?;
                     let scale = |v: i32| scale_fix_word(v, *size);
                     let op = match op {
-                        Op::SetRule { height, width } => Op::SetRule {
-                            height: scale(height),
-                            width: scale(width),
-                        },
-                        Op::PutRule { height, width } => Op::PutRule {
-                            height: scale(height),
-                            width: scale(width),
-                        },
+                        Op::SetRule { height, width } => Op::SetRule { height: scale(height), width: scale(width) },
+                        Op::PutRule { height, width } => Op::PutRule { height: scale(height), width: scale(width) },
                         Op::Right(d) => Op::Right(scale(d)),
                         Op::Down(d) => Op::Down(scale(d)),
                         Op::W(d) => Op::W(d.map(scale)),
@@ -597,39 +497,22 @@ impl Run<'_> {
                     };
                     match op {
                         Op::Font(n) => {
-                            current = locals
-                                .iter()
-                                .find(|(num, _)| *num == n)
-                                .map(|(_, f)| f.clone());
+                            current = locals.iter().find(|(num, _)| *num == n).map(|(_, f)| f.clone());
                             if current.is_none() {
-                                self.warnings.push(format!(
-                                    "virtual font packet selects undefined local font {n}"
-                                ));
+                                self.warnings.push(format!("virtual font packet selects undefined local font {n}"));
                             }
                         }
                         Op::Push => stack.push(inner),
                         Op::Pop => inner = stack.pop().ok_or(DviError::StackUnderflow(at))?,
                         Op::Special(bytes) => self.special(converter, page, bytes, &inner),
-                        Op::FontDef(_)
-                        | Op::Bop { .. }
-                        | Op::Eop
-                        | Op::Pre { .. }
-                        | Op::Post
-                        | Op::PostPost => {
+                        Op::FontDef(_) | Op::Bop { .. } | Op::Eop | Op::Pre { .. } | Op::Post | Op::PostPost => {
                             return Err(DviError::Misplaced {
                                 opcode: 0,
                                 pos: at,
                                 context: "inside a virtual font packet",
                             });
                         }
-                        op => self.motion_or_draw(
-                            converter,
-                            page,
-                            op,
-                            &mut inner,
-                            current.as_deref(),
-                            depth + 1,
-                        )?,
+                        op => self.motion_or_draw(converter, page, op, &mut inner, current.as_deref(), depth + 1)?,
                     }
                 }
             }
@@ -647,15 +530,7 @@ impl Run<'_> {
         let x = self.to_sp(regs.h) + Self::origin();
         let bottom = self.to_sp(regs.v) + Self::origin();
         self.stats.rules += 1;
-        page.items.push(Item::new(
-            ItemKind::Rule {
-                x,
-                y: bottom - h,
-                width: w,
-                height: h,
-            },
-            color,
-        ));
+        page.items.push(Item::new(ItemKind::Rule { x, y: bottom - h, width: w, height: h }, color));
     }
 
     fn motion_or_draw(
@@ -674,8 +549,7 @@ impl Run<'_> {
             Op::SetChar(code) | Op::PutChar(code) => {
                 let advance = matches!(op, Op::SetChar(_));
                 let Some(font) = font else {
-                    self.warnings
-                        .push("character set with no font selected".to_string());
+                    self.warnings.push("character set with no font selected".to_string());
                     return Ok(());
                 };
                 self.set_char(converter, page, font, code, regs, depth)?;

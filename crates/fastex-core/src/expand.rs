@@ -246,7 +246,10 @@ impl Engine {
         self.print_err("Missing ");
         self.print_esc("endcsname");
         self.print_raw(" inserted");
-        self.help(&["The control sequence marked <to be read again> should", "not appear between \\csname and \\endcsname."]);
+        self.help(&[
+            "The control sequence marked <to be read again> should",
+            "not appear between \\csname and \\endcsname.",
+        ]);
         self.back_error()
     }
 
@@ -450,11 +453,12 @@ impl Engine {
                     }
                 }
                 if s.is_some() {
-                    let arg: Rc<[Token]> = if m == 1 && is_char(*self.arg_buf.last().unwrap(), Cmd::RIGHT_BRACE) && rbrace_ptr > 0 {
-                        self.arg_buf[1..rbrace_ptr].into()
-                    } else {
-                        self.arg_buf[..].into()
-                    };
+                    let arg: Rc<[Token]> =
+                        if m == 1 && is_char(*self.arg_buf.last().unwrap(), Cmd::RIGHT_BRACE) && rbrace_ptr > 0 {
+                            self.arg_buf[1..rbrace_ptr].into()
+                        } else {
+                            self.arg_buf[..].into()
+                        };
                     args.push(arg.clone());
                     let stack_levels = self.int_par(TRACING_STACK_LEVELS_CODE);
                     if self.int_par(codes::TRACING_MACROS_CODE) > 0
@@ -534,7 +538,6 @@ impl Engine {
             self.if_limit = e.if_limit;
         }
     }
-
 
     fn change_if_limit(&mut self, l: u32, p: usize) -> R<()> {
         if p == self.cond_stack.len() {
@@ -627,13 +630,21 @@ impl Engine {
                 codes::IF_INT_CODE | codes::IF_DIM_CODE | codes::IF_PDFABS_NUM_CODE | codes::IF_PDFABS_DIM_CODE => {
                     let int = this_if == codes::IF_INT_CODE || this_if == codes::IF_PDFABS_NUM_CODE;
                     let abs = this_if == codes::IF_PDFABS_NUM_CODE || this_if == codes::IF_PDFABS_DIM_CODE;
-                    if int { self.scan_int()? } else { self.scan_normal_dimen()? }
+                    if int {
+                        self.scan_int()?
+                    } else {
+                        self.scan_normal_dimen()?
+                    }
                     let mut n = self.cur_val;
                     if abs && n < 0 {
                         n = -n;
                     }
                     let rel = self.scan_relation(this_if)?;
-                    if int { self.scan_int()? } else { self.scan_normal_dimen()? }
+                    if int {
+                        self.scan_int()?
+                    } else {
+                        self.scan_normal_dimen()?
+                    }
                     if abs && self.cur_val < 0 {
                         self.cur_val = -self.cur_val;
                     }
@@ -679,7 +690,9 @@ impl Engine {
                     } else {
                         let second = self.cur_cs.map(|cs| self.meaning(cs).clone());
                         match (first, second) {
-                            (Some(Meaning::Macro(a)), Some(Meaning::Macro(c))) => Rc::ptr_eq(&a, &c) || (a.toks == c.toks && a.flags.protected() == c.flags.protected()),
+                            (Some(Meaning::Macro(a)), Some(Meaning::Macro(c))) => {
+                                Rc::ptr_eq(&a, &c) || (a.toks == c.toks && a.flags.protected() == c.flags.protected())
+                            }
                             _ => false,
                         }
                     };
@@ -689,7 +702,10 @@ impl Engine {
                     self.scan_int()?;
                     if self.cur_val < 0 || (self.cur_val > 15 && self.cur_val != 18) {
                         self.print_err("Bad number");
-                        self.help(&["Since I expected to read a number between 0 and 15,", "I changed this one to zero."]);
+                        self.help(&[
+                            "Since I expected to read a number between 0 and 15,",
+                            "I changed this one to zero.",
+                        ]);
                         let v = self.cur_val;
                         self.int_error(v)?;
                         self.cur_val = 0;
@@ -818,7 +834,8 @@ impl Engine {
             }
             Meaning::Simple(c, v) => self.print_cmd_chr(*c, *v),
         }
-        if self.int_par(codes::TRACING_IFS_CODE) > 0 && self.cur_cmd >= Cmd::IF_TEST && self.cur_cmd <= Cmd::FI_OR_ELSE {
+        if self.int_par(codes::TRACING_IFS_CODE) > 0 && self.cur_cmd >= Cmd::IF_TEST && self.cur_cmd <= Cmd::FI_OR_ELSE
+        {
             self.print_raw(": ");
             let (mut n, l) = if self.cur_cmd == Cmd::FI_OR_ELSE {
                 self.print_cmd_chr(Cmd::IF_TEST, self.cur_if as u32);

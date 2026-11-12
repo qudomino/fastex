@@ -623,7 +623,10 @@ fn default_dimen_par(code: u32) -> i32 {
     match code {
         PDF_H_ORIGIN_CODE | PDF_V_ORIGIN_CODE => (ONE_HUNDRED_INCH + 50) / 100,
         PDF_PX_DIMEN_CODE => ONE_BP,
-        PDF_FIRST_LINE_HEIGHT_CODE | PDF_LAST_LINE_DEPTH_CODE | PDF_EACH_LINE_HEIGHT_CODE | PDF_EACH_LINE_DEPTH_CODE
+        PDF_FIRST_LINE_HEIGHT_CODE
+        | PDF_LAST_LINE_DEPTH_CODE
+        | PDF_EACH_LINE_HEIGHT_CODE
+        | PDF_EACH_LINE_DEPTH_CODE
         | PDF_IGNORED_DIMEN_CODE => IGNORE_DEPTH,
         _ => 0,
     }
@@ -1019,18 +1022,18 @@ fn font_load_term(f: usize, content: H128) -> H128 {
 
 impl Eqtb {
     pub fn locations(&self) -> impl Iterator<Item = Loc> + '_ {
-        let registers = (0..REGISTERS as u16).flat_map(|i| {
-            [Loc::Count(i), Loc::Dimen(i), Loc::Skip(i), Loc::MuSkip(i), Loc::Toks(i), Loc::Box(i)]
-        });
+        let registers = (0..REGISTERS as u16)
+            .flat_map(|i| [Loc::Count(i), Loc::Dimen(i), Loc::Skip(i), Loc::MuSkip(i), Loc::Toks(i), Loc::Box(i)]);
         let fonts = self.fonts.iter().enumerate().flat_map(|(f, cells)| {
             let f = f as u16;
             (0..cells.params.len() as u32)
                 .map(move |n| Loc::FontDimen(f, n))
                 .chain([Loc::FontParams(f), Loc::HyphenChar(f), Loc::SkewChar(f), Loc::FontIdText(f)])
                 .chain(FONT_EXPANSION_FIELD_ORDER.iter().map(move |&field| Loc::FontExpansion(f, field)))
-                .chain((0..cells.char_codes.len()).map(move |i| {
-                    Loc::FontCharCode(f, FONT_CHAR_CODE_KIND_ORDER[i / 256], (i % 256) as u8)
-                }))
+                .chain(
+                    (0..cells.char_codes.len())
+                        .map(move |i| Loc::FontCharCode(f, FONT_CHAR_CODE_KIND_ORDER[i / 256], (i % 256) as u8)),
+                )
         });
         (0..self.meanings.len() as u32)
             .map(|i| Loc::Meaning(CsId(i)))
@@ -1216,9 +1219,7 @@ impl State {
 
     pub fn read_value(&mut self, loc: Loc) -> (Value, Level) {
         match loc {
-            Loc::Meaning(cs) => {
-                (Value::Meaning(self.eqtb.meaning(cs).clone()), self.eqtb.meaning_level(cs))
-            }
+            Loc::Meaning(cs) => (Value::Meaning(self.eqtb.meaning(cs).clone()), self.eqtb.meaning_level(cs)),
             Loc::GluePar(_) | Loc::Skip(_) | Loc::MuSkip(_) => {
                 let c = <Slots as Slot<Glue>>::cell(&mut self.eqtb, loc);
                 (Value::Glue(c.v), c.level)
@@ -1283,7 +1284,12 @@ mod tests {
     }
 
     fn cmr_like() -> FontDefaults {
-        FontDefaults { params: vec![0, 0, 20, 10, 5, 30, 60, 5].into(), hyphen_char: 45, skew_char: -1, id_text: "".into() }
+        FontDefaults {
+            params: vec![0, 0, 20, 10, 5, 30, 60, 5].into(),
+            hyphen_char: 45,
+            skew_char: -1,
+            id_text: "".into(),
+        }
     }
 
     #[test]

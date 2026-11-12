@@ -23,8 +23,7 @@ pub enum Output {
 }
 
 pub fn detect_format(source: &Path) -> Result<Format> {
-    let text =
-        std::fs::read(source).with_context(|| format!("cannot read {}", source.display()))?;
+    let text = std::fs::read(source).with_context(|| format!("cannot read {}", source.display()))?;
     Ok(detect_format_in(&String::from_utf8_lossy(&text)))
 }
 
@@ -34,11 +33,7 @@ pub fn detect_format_in(text: &str) -> Format {
         let code = line.split('%').next().unwrap_or("");
         code.contains("\\documentclass") || code.contains("\\documentstyle")
     });
-    if is_latex {
-        Format::Latex
-    } else {
-        Format::Plain
-    }
+    if is_latex { Format::Latex } else { Format::Plain }
 }
 
 pub struct Engine {
@@ -65,9 +60,7 @@ pub struct RunResult {
 
 impl Engine {
     pub fn new(source: &Path, format: Option<Format>, out_dir: PathBuf) -> Result<Engine> {
-        let source = source
-            .canonicalize()
-            .with_context(|| format!("cannot find {}", source.display()))?;
+        let source = source.canonicalize().with_context(|| format!("cannot find {}", source.display()))?;
         let format = match format {
             Some(f) => f,
             None => detect_format(&source)?,
@@ -75,21 +68,11 @@ impl Engine {
         std::fs::create_dir_all(&out_dir)
             .with_context(|| format!("cannot create output directory {}", out_dir.display()))?;
         let working_dir = source.parent().unwrap_or(Path::new(".")).to_path_buf();
-        Ok(Engine {
-            source,
-            format,
-            out_dir,
-            working_dir,
-            search_first: None,
-        })
+        Ok(Engine { source, format, out_dir, working_dir, search_first: None })
     }
 
     pub fn jobname(&self) -> String {
-        self.source
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned()
+        self.source.file_stem().unwrap_or_default().to_string_lossy().into_owned()
     }
 
     pub fn run(&self, output: Output) -> Result<RunResult> {
@@ -99,11 +82,7 @@ impl Engine {
 
     /// Runs TeX, polling `cancelled` while it works and killing it once that returns
     /// true; a cancelled run yields `None`.
-    pub fn run_cancellable(
-        &self,
-        output: Output,
-        cancelled: &dyn Fn() -> bool,
-    ) -> Result<Option<RunResult>> {
+    pub fn run_cancellable(&self, output: Output, cancelled: &dyn Fn() -> bool) -> Result<Option<RunResult>> {
         let program = match self.format {
             Format::Latex => "pdflatex",
             Format::Plain => "pdftex",
@@ -138,14 +117,9 @@ impl Engine {
         if let Some(first) = &self.search_first {
             command.env("TEXINPUTS", texinputs_with_first(first));
         }
-        let mut child = command
-            .spawn()
-            .with_context(|| format!("cannot run {program}; is TeX Live on PATH?"))?;
+        let mut child = command.spawn().with_context(|| format!("cannot run {program}; is TeX Live on PATH?"))?;
         let status = loop {
-            if let Some(status) = child
-                .try_wait()
-                .with_context(|| format!("cannot wait for {program}"))?
-            {
+            if let Some(status) = child.try_wait().with_context(|| format!("cannot wait for {program}"))? {
                 break status;
             }
             if cancelled() {
@@ -168,10 +142,7 @@ impl Engine {
         let fresh = produced.exists();
         let inputs = self.recorded_inputs(&jobname);
         if !status.success() && !fresh && errors.is_empty() {
-            bail!(
-                "{program} failed without producing {}:\n{log_tail}",
-                produced.display()
-            );
+            bail!("{program} failed without producing {}:\n{log_tail}", produced.display());
         }
         let source_map = fresh.then(|| self.source_map(&synctex)).flatten();
         Ok(Some(RunResult {
@@ -203,8 +174,7 @@ impl Engine {
     }
 
     fn recorded_inputs(&self, jobname: &str) -> BTreeSet<PathBuf> {
-        let text = std::fs::read_to_string(self.out_dir.join(format!("{jobname}.fls")))
-            .unwrap_or_default();
+        let text = std::fs::read_to_string(self.out_dir.join(format!("{jobname}.fls"))).unwrap_or_default();
         let mut pwd = self.working_dir.clone();
         let mut inputs = BTreeSet::new();
         for line in text.lines() {

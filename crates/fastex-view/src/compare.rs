@@ -44,15 +44,8 @@ fn read_pgm(path: &Path) -> Result<Gray> {
     }
     let width: usize = fields[1].parse()?;
     let height: usize = fields[2].parse()?;
-    let pixels = data
-        .get(pos + 1..pos + 1 + width * height)
-        .context("PGM pixel data is truncated")?
-        .to_vec();
-    Ok(Gray {
-        width,
-        height,
-        pixels,
-    })
+    let pixels = data.get(pos + 1..pos + 1 + width * height).context("PGM pixel data is truncated")?.to_vec();
+    Ok(Gray { width, height, pixels })
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -81,18 +74,11 @@ fn neighbourhood_mismatch(a: &Gray, b: &Gray, x: usize, y: usize) -> bool {
 
 pub fn compare(ours: &Gray, reference: &Gray, diff_path: Option<&Path>) -> Result<Metrics> {
     if ours.width != reference.width || ours.height != reference.height {
-        bail!(
-            "size mismatch: ours {}x{}, reference {}x{}",
-            ours.width,
-            ours.height,
-            reference.width,
-            reference.height
-        );
+        bail!("size mismatch: ours {}x{}, reference {}x{}", ours.width, ours.height, reference.width, reference.height);
     }
     let mut metrics = Metrics::default();
     let mut total = 0u64;
-    let mut diff =
-        tiny_skia::Pixmap::new(ours.width as u32, ours.height as u32).context("empty page")?;
+    let mut diff = tiny_skia::Pixmap::new(ours.width as u32, ours.height as u32).context("empty page")?;
     let pixels = diff.pixels_mut();
     for y in 0..ours.height {
         for x in 0..ours.width {
@@ -114,9 +100,7 @@ pub fn compare(ours: &Gray, reference: &Gray, diff_path: Option<&Path>) -> Resul
                 let shade = (155 + reference.pixels[i] as u32 * 100 / 255) as u8;
                 [shade, shade, shade]
             };
-            pixels[i] =
-                tiny_skia::PremultipliedColorU8::from_rgba(color[0], color[1], color[2], 255)
-                    .unwrap();
+            pixels[i] = tiny_skia::PremultipliedColorU8::from_rgba(color[0], color[1], color[2], 255).unwrap();
         }
     }
     metrics.mean_abs = total as f64 / ours.pixels.len() as f64;
@@ -127,26 +111,13 @@ pub fn compare(ours: &Gray, reference: &Gray, diff_path: Option<&Path>) -> Resul
 }
 
 fn gray_from_pixmap(pixmap: &tiny_skia::Pixmap) -> Gray {
-    Gray {
-        width: pixmap.width() as usize,
-        height: pixmap.height() as usize,
-        pixels: to_gray(pixmap),
-    }
+    Gray { width: pixmap.width() as usize, height: pixmap.height() as usize, pixels: to_gray(pixmap) }
 }
 
 fn rasterise_reference(pdf: &Path, page: usize, dpi: f64, out: &Path) -> Result<Gray> {
     let prefix = out.with_extension("");
     let status = Command::new("pdftoppm")
-        .args([
-            "-gray",
-            "-r",
-            &dpi.to_string(),
-            "-f",
-            &page.to_string(),
-            "-l",
-            &page.to_string(),
-            "-singlefile",
-        ])
+        .args(["-gray", "-r", &dpi.to_string(), "-f", &page.to_string(), "-l", &page.to_string(), "-singlefile"])
         .arg(pdf)
         .arg(&prefix)
         .status()
@@ -182,12 +153,7 @@ fn attribute<'a>(line: &'a str, name: &str) -> Option<&'a str> {
 }
 
 fn trace_glyphs(pdf: &Path, page: usize) -> Option<Vec<TracedGlyph>> {
-    let output = Command::new("mutool")
-        .arg("trace")
-        .arg(pdf)
-        .arg(page.to_string())
-        .output()
-        .ok()?;
+    let output = Command::new("mutool").arg("trace").arg(pdf).arg(page.to_string()).output().ok()?;
     let text = String::from_utf8_lossy(&output.stdout);
     let mut glyphs = Vec::new();
     for line in text.lines() {
@@ -211,11 +177,7 @@ struct LayoutCheck {
     max_error_bp: f64,
 }
 
-fn check_layout(
-    page: &fastex_display::Page,
-    store: &FontStore,
-    traced: &[TracedGlyph],
-) -> LayoutCheck {
+fn check_layout(page: &fastex_display::Page, store: &FontStore, traced: &[TracedGlyph]) -> LayoutCheck {
     use fastex_display::{GlyphSource, ItemKind, SP_PER_BP};
     let height_bp = page.height as f64 / SP_PER_BP;
     let ours: Vec<(String, f64, f64)> = page
@@ -224,23 +186,13 @@ fn check_layout(
         .filter_map(|item| match item.kind {
             ItemKind::Glyph { font, glyph, x, y } => {
                 let face = store.font(font)?.face;
-                let name = store
-                    .face_info(face)?
-                    .font
-                    .glyph_names
-                    .get(glyph.0 as usize)?
-                    .clone();
+                let name = store.face_info(face)?.font.glyph_names.get(glyph.0 as usize)?.clone();
                 Some((name, x as f64 / SP_PER_BP, height_bp - y as f64 / SP_PER_BP))
             }
             _ => None,
         })
         .collect();
-    let mut check = LayoutCheck {
-        ours: ours.len(),
-        reference: traced.len(),
-        name_mismatches: 0,
-        max_error_bp: 0.0,
-    };
+    let mut check = LayoutCheck { ours: ours.len(), reference: traced.len(), name_mismatches: 0, max_error_bp: 0.0 };
     for ((name, x, y), t) in ours.iter().zip(traced) {
         if t.name.as_ref().is_some_and(|traced| traced != name) {
             check.name_mismatches += 1;
@@ -257,26 +209,17 @@ fn fit_to(image: &Gray, width: usize, height: usize) -> Gray {
         pixels[y * width..y * width + columns]
             .copy_from_slice(&image.pixels[y * image.width..y * image.width + columns]);
     }
-    Gray {
-        width,
-        height,
-        pixels,
-    }
+    Gray { width, height, pixels }
 }
 
 /// Compares a screenshot of one page, cropped or padded with white to the size of
 /// the reference, against pdftoppm's rendering of that page of `pdf`, and prints
 /// the metrics as one JSON line.
 pub fn image(png: &Path, pdf: &Path, page: usize, dpi: f64, diff: Option<&Path>) -> Result<()> {
-    let pixmap = tiny_skia::Pixmap::load_png(png)
-        .with_context(|| format!("cannot read {}", png.display()))?;
+    let pixmap = tiny_skia::Pixmap::load_png(png).with_context(|| format!("cannot read {}", png.display()))?;
     let reference_path = png.with_extension("ref.pgm");
     let reference = rasterise_reference(pdf, page, dpi, &reference_path)?;
-    let ours = fit_to(
-        &gray_from_pixmap(&pixmap),
-        reference.width,
-        reference.height,
-    );
+    let ours = fit_to(&gray_from_pixmap(&pixmap), reference.width, reference.height);
     let metrics = compare(&ours, &reference, diff)?;
     println!(
         "{}",
@@ -298,21 +241,11 @@ pub fn image(png: &Path, pdf: &Path, page: usize, dpi: f64, diff: Option<&Path>)
 fn run_twice(engine: &Engine, output: Output) -> Result<PathBuf> {
     engine.run(output)?;
     let run = engine.run(output)?;
-    run.output.with_context(|| {
-        format!(
-            "{} produced no {output:?} output:\n{}",
-            engine.source.display(),
-            run.log_tail
-        )
-    })
+    run.output.with_context(|| format!("{} produced no {output:?} output:\n{}", engine.source.display(), run.log_tail))
 }
 
 fn percent(part: usize, whole: usize) -> f64 {
-    if whole == 0 {
-        0.0
-    } else {
-        100.0 * part as f64 / whole as f64
-    }
+    if whole == 0 { 0.0 } else { 100.0 * part as f64 / whole as f64 }
 }
 
 pub fn run(sources: &[PathBuf], dpi: f64, work_dir: &Path, options: RasterOptions) -> Result<()> {
@@ -331,17 +264,9 @@ pub fn run(sources: &[PathBuf], dpi: f64, work_dir: &Path, options: RasterOption
     );
     println!("|---|---|---|---|---|---|---|");
     for source in sources {
-        let stem = source
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
+        let stem = source.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let dvi_engine = Engine::new(source, None, work_dir.join(format!("{stem}-dvi")))?;
-        let pdf_engine = Engine::new(
-            source,
-            Some(dvi_engine.format),
-            work_dir.join(format!("{stem}-pdf")),
-        )?;
+        let pdf_engine = Engine::new(source, Some(dvi_engine.format), work_dir.join(format!("{stem}-pdf")))?;
         let dvi = run_twice(&dvi_engine, Output::Dvi)?;
         let pdf = run_twice(&pdf_engine, Output::Pdf)?;
         let conversion = crate::convert_file(&dvi, &mut converter, &mut store)?;
@@ -349,37 +274,22 @@ pub fn run(sources: &[PathBuf], dpi: f64, work_dir: &Path, options: RasterOption
             eprintln!("{stem}: warning: {warning}");
         }
         if !conversion.stats.ignored_specials.is_empty() {
-            eprintln!(
-                "{stem}: ignored specials {:?}",
-                conversion.stats.ignored_specials
-            );
+            eprintln!("{stem}: ignored specials {:?}", conversion.stats.ignored_specials);
         }
         for (index, page) in conversion.document.pages.iter().enumerate() {
             let number = index + 1;
             let base = work_dir.join(format!("{stem}-p{number}"));
-            let reference =
-                rasterise_reference(&pdf, number, dpi, &base.with_extension("ref.pgm"))?;
-            let pixmap = rasterizer.render_into(
-                page,
-                &store,
-                options,
-                reference.width as u32,
-                reference.height as u32,
-            );
+            let reference = rasterise_reference(&pdf, number, dpi, &base.with_extension("ref.pgm"))?;
+            let pixmap = rasterizer.render_into(page, &store, options, reference.width as u32, reference.height as u32);
             pixmap.save_png(base.with_extension("ours.png"))?;
             let ours = gray_from_pixmap(&pixmap);
             let metrics = compare(&ours, &reference, Some(&base.with_extension("diff.png")))?;
             let mupdf = rasterise_mupdf(&pdf, number, dpi, &base.with_extension("mupdf.pgm"))
                 .and_then(|m| compare(&m, &reference, None).ok())
-                .map_or("n/a".to_string(), |m| {
-                    format!("{} ({:.2}%)", m.tolerant, percent(m.tolerant, m.ink))
-                });
+                .map_or("n/a".to_string(), |m| format!("{} ({:.2}%)", m.tolerant, percent(m.tolerant, m.ink)));
             let layout = trace_glyphs(&pdf, number).map_or("n/a".to_string(), |traced| {
                 let c = check_layout(page, &store, &traced);
-                format!(
-                    "{}/{}, {} names, {:.4}",
-                    c.ours, c.reference, c.name_mismatches, c.max_error_bp
-                )
+                format!("{}/{}, {} names, {:.4}", c.ours, c.reference, c.name_mismatches, c.max_error_bp)
             });
             println!(
                 "| {stem} | {number} | {layout} | {:.3} | {} ({:.2}%) | {} ({:.2}%) | {mupdf} |",

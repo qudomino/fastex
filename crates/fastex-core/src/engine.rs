@@ -1,12 +1,12 @@
+use crate::arith::Arith;
 use crate::cmd::Cmd;
 use crate::cs::{Frozen, Interner};
+use crate::expand::CondEntry;
 use crate::font::Font;
+use crate::group::SaveStack;
 use crate::input::{FileSystem, InputLevel};
 use crate::primitives::{ETEX_PRIMITIVES, PRIMITIVES};
 use crate::print::{Out, Selector};
-use crate::arith::Arith;
-use crate::expand::CondEntry;
-use crate::group::SaveStack;
 use crate::state::{Glue, LEVEL_ONE, Level, Loc, Meaning, State};
 use crate::token::{CsId, TokList, Token};
 use crate::trie::Hyphenation;

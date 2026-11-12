@@ -2,19 +2,19 @@ use crate::cmd::Cmd;
 use crate::codes;
 use crate::cs::Frozen;
 use crate::engine::{Engine, Interaction, R, STACK_SIZE, ScannerStatus};
+use crate::hash::H128;
 use crate::print::Selector;
 use crate::state::Meaning;
 use crate::token::{CsId, TokList, Token};
+use fastex_kpse::{Format, Kpse};
 use rustc_hash::FxHashMap;
 use std::cell::RefCell;
 use std::collections::VecDeque;
-use fastex_kpse::{Format, Kpse};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use crate::hash::H128;
-use xxhash_rust::xxh3::xxh3_128;
-use std::sync::{Mutex, OnceLock};
 use std::rc::Rc;
+use std::sync::{Mutex, OnceLock};
+use xxhash_rust::xxh3::xxh3_128;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct TokenType(pub u8);
@@ -258,9 +258,11 @@ impl FileSystem {
     }
 
     fn overlay_hit(&self, candidates: &[String]) -> Option<String> {
-        candidates.iter().find(|c| self.overlay.contains_key(c.as_str())).cloned().or_else(|| {
-            candidates.iter().map(|c| format!("./{c}")).find(|c| self.overlay.contains_key(c.as_str()))
-        })
+        candidates
+            .iter()
+            .find(|c| self.overlay.contains_key(c.as_str()))
+            .cloned()
+            .or_else(|| candidates.iter().map(|c| format!("./{c}")).find(|c| self.overlay.contains_key(c.as_str())))
     }
 
     pub fn find(&self, name: &str) -> Option<String> {
@@ -279,7 +281,11 @@ impl FileSystem {
 
     pub fn find_tfm(&self, name: &str) -> Option<String> {
         self.cached(format!("tfm:{name}"), || {
-            let candidates = if name.ends_with(".tfm") { vec![name.to_string()] } else { vec![format!("{name}.tfm"), name.to_string()] };
+            let candidates = if name.ends_with(".tfm") {
+                vec![name.to_string()]
+            } else {
+                vec![format!("{name}.tfm"), name.to_string()]
+            };
             self.overlay_hit(&candidates).or_else(|| {
                 let path = self.kpse.as_ref()?.find_must_exist(name, Format::Tfm)?;
                 Some(path.to_string_lossy().into_owned())
@@ -391,7 +397,11 @@ impl FileSystem {
         let mut data = data.clone();
         while let Some(e) = self.edits.iter().find(|e| Rc::ptr_eq(&e.from, &data)) {
             if e.range.start < pos {
-                return Err(AnchorError::EditBeforePosition { file: e.file.clone(), edit_start: e.range.start, position: pos });
+                return Err(AnchorError::EditBeforePosition {
+                    file: e.file.clone(),
+                    edit_start: e.range.start,
+                    position: pos,
+                });
             }
             data = e.to.clone();
         }
@@ -904,7 +914,8 @@ impl Engine {
                 let mut chr = f.buf[k];
                 let mut cat = self.st.eqtb.cat(chr);
                 k += 1;
-                f.state = if cat == CAT_LETTER || cat == CAT_SPACER { LineState::SkipBlanks } else { LineState::MidLine };
+                f.state =
+                    if cat == CAT_LETTER || cat == CAT_SPACER { LineState::SkipBlanks } else { LineState::MidLine };
                 if cat == CAT_LETTER && (k as isize) <= f.limit {
                     loop {
                         chr = f.buf[k];
@@ -1006,8 +1017,8 @@ impl Engine {
                 self.force_eof = true;
             }
             let InputLevel::File(f) = &self.cur else { unreachable!() };
-            let unbalanced =
-                self.grp_stack[self.in_open] != self.cur_boundary || self.if_stack[self.in_open] != self.cond_stack.len();
+            let unbalanced = self.grp_stack[self.in_open] != self.cur_boundary
+                || self.if_stack[self.in_open] != self.cond_stack.len();
             let traced = f.name.code() >= 19;
             if self.int_par(codes::TRACING_NESTING_CODE) > 0 && unbalanced {
                 self.file_warning();
@@ -1156,7 +1167,6 @@ impl Engine {
         self.show_token_list(&toks, None, self.out.error_line - 10);
     }
 
-
     pub fn show_context(&mut self) {
         let depth = self.input_stack.len();
         let mut nn: i32 = -1;
@@ -1173,9 +1183,7 @@ impl Engine {
             if base == depth || bottom_line || nn < error_context_lines {
                 let skip = match level {
                     InputLevel::Backed { read, .. } => *read && base != depth,
-                    InputLevel::Tokens(t) => {
-                        t.kind == TokenType::BACKED_UP && t.loc >= t.toks.len() && base != depth
-                    }
+                    InputLevel::Tokens(t) => t.kind == TokenType::BACKED_UP && t.loc >= t.toks.len() && base != depth,
                     InputLevel::File(_) => false,
                 };
                 if !skip {
@@ -1200,20 +1208,13 @@ impl Engine {
         }
         let level = if base == depth { &self.cur } else { &self.input_stack[base] };
         let ctx = match level {
-            InputLevel::File(f) => Ctx::File {
-                name: f.name.clone(),
-                line: f.line,
-                buf: f.buf.clone(),
-                loc: f.loc,
-                limit: f.limit,
-            },
+            InputLevel::File(f) => {
+                Ctx::File { name: f.name.clone(), line: f.line, buf: f.buf.clone(), loc: f.loc, limit: f.limit }
+            }
             InputLevel::Tokens(t) => Ctx::Toks { kind: t.kind, name: t.name, toks: t.toks.clone(), loc: t.loc },
-            InputLevel::Backed { tok, read } => Ctx::Toks {
-                kind: TokenType::BACKED_UP,
-                name: None,
-                toks: Rc::from([*tok]),
-                loc: *read as usize,
-            },
+            InputLevel::Backed { tok, read } => {
+                Ctx::Toks { kind: TokenType::BACKED_UP, name: None, toks: Rc::from([*tok]), loc: *read as usize }
+            }
         };
         self.out.tally = 0;
         let old = self.out.selector;
@@ -1339,7 +1340,9 @@ impl Engine {
 
     pub fn meaning_of_cur(&self) -> Meaning {
         match self.cur_cs {
-            Some(cs) if self.cur_cmd >= Cmd::CALL && self.cur_cmd <= Cmd::LONG_OUTER_CALL => self.st.eqtb.meaning(cs).clone(),
+            Some(cs) if self.cur_cmd >= Cmd::CALL && self.cur_cmd <= Cmd::LONG_OUTER_CALL => {
+                self.st.eqtb.meaning(cs).clone()
+            }
             _ => Meaning::Simple(self.cur_cmd, self.cur_chr),
         }
     }

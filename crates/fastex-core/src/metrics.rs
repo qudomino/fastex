@@ -1,7 +1,7 @@
 use crate::engine::Engine;
 use crate::font::{CharInfo, Font};
-use crate::tfm::LigKern;
 use crate::state::Glue;
+use crate::tfm::LigKern;
 
 pub const NON_CHAR: u32 = 256;
 pub const STOP_FLAG: u8 = 128;

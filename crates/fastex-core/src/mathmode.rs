@@ -398,11 +398,7 @@ impl Engine {
                 if self.mode < 0 {
                     return self.report_illegal_case();
                 }
-                if self.cur_group == codes::MATH_SHIFT_GROUP {
-                    self.init_align()
-                } else {
-                    self.off_save()
-                }
+                if self.cur_group == codes::MATH_SHIFT_GROUP { self.init_align() } else { self.off_save() }
             }
             _ => self.not_yet("this command in math mode"),
         }
@@ -541,7 +537,11 @@ impl Engine {
             ]);
             self.error()?;
         }
-        self.tail_append_noad(Noad { kind: ACCENT, accent: MathField::Char { fam: 0, c: 0, span: Span::NONE }, ..Noad::new() });
+        self.tail_append_noad(Noad {
+            kind: ACCENT,
+            accent: MathField::Char { fam: 0, c: 0, span: Span::NONE },
+            ..Noad::new()
+        });
         self.scan_fifteen_bit_int()?;
         let a = self.math_char_field(self.cur_val);
         self.tail_noad_mut().accent = a;

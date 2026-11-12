@@ -1,7 +1,7 @@
 use crate::cmd::Cmd;
 use crate::hash::H128;
-use xxhash_rust::xxh3::xxh3_128_with_seed;
 use std::rc::Rc;
+use xxhash_rust::xxh3::xxh3_128_with_seed;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct CsId(pub u32);

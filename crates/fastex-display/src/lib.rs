@@ -96,9 +96,7 @@ const CMYK_CORNERS: [[f32; 3]; 16] = [
 fn cmyk_to_rgb(inks: [f32; 4]) -> [f32; 3] {
     let mut rgb = [0.0f32; 3];
     for (corner, colour) in CMYK_CORNERS.iter().enumerate() {
-        let weight: f32 = (0..4)
-            .map(|i| if corner >> (3 - i) & 1 == 1 { inks[i] } else { 1.0 - inks[i] })
-            .product();
+        let weight: f32 = (0..4).map(|i| if corner >> (3 - i) & 1 == 1 { inks[i] } else { 1.0 - inks[i] }).product();
         for (out, component) in rgb.iter_mut().zip(colour) {
             *out += weight * component;
         }
@@ -127,12 +125,7 @@ impl Hash for Color {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 pub enum ItemKind {
     /// `(x, y)` is the glyph origin on the baseline.
-    Glyph {
-        font: FontId,
-        glyph: GlyphId,
-        x: Sp,
-        y: Sp,
-    },
+    Glyph { font: FontId, glyph: GlyphId, x: Sp, y: Sp },
     /// Filled rectangle; `(x, y)` is its top-left corner.
     Rule { x: Sp, y: Sp, width: Sp, height: Sp },
     /// Something we cannot draw (a glyph without outlines, an image); `(x, y)` is
@@ -158,13 +151,7 @@ pub struct Item {
 
 impl Item {
     pub fn new(kind: ItemKind, color: ColorIndex) -> Item {
-        Item {
-            kind,
-            color,
-            span: None,
-            transform: TransformIndex::IDENTITY,
-            clip: ClipIndex::NONE,
-        }
+        Item { kind, color, span: None, transform: TransformIndex::IDENTITY, clip: ClipIndex::NONE }
     }
 }
 
@@ -221,10 +208,7 @@ impl Page {
     }
 
     pub fn color(&self, index: ColorIndex) -> Color {
-        self.colors
-            .get(index.0 as usize)
-            .copied()
-            .unwrap_or(Color::BLACK)
+        self.colors.get(index.0 as usize).copied().unwrap_or(Color::BLACK)
     }
 
     /// Stable hash of everything that affects how the page looks.
@@ -328,15 +312,7 @@ mod tests {
     use super::*;
 
     fn glyph(x: Sp) -> Item {
-        Item::new(
-            ItemKind::Glyph {
-                font: FontId(0),
-                glyph: GlyphId(1),
-                x,
-                y: 0,
-            },
-            ColorIndex(0),
-        )
+        Item::new(ItemKind::Glyph { font: FontId(0), glyph: GlyphId(1), x, y: 0 }, ColorIndex(0))
     }
 
     #[test]

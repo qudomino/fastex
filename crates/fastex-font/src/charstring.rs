@@ -34,10 +34,7 @@ pub fn interpret(font: &Type1Font, glyph: u32) -> Result<Outline, CharstringErro
     let mut machine = Machine::new(font);
     machine.run_glyph(glyph, (0.0, 0.0), false)?;
     machine.finish_contour();
-    Ok(Outline {
-        commands: machine.commands,
-        advance: machine.advance.unwrap_or(0.0) as f32,
-    })
+    Ok(Outline { commands: machine.commands, advance: machine.advance.unwrap_or(0.0) as f32 })
 }
 
 struct Machine<'a> {
@@ -96,16 +93,8 @@ impl<'a> Machine<'a> {
         }
     }
 
-    fn run_glyph(
-        &mut self,
-        glyph: u32,
-        origin: (f64, f64),
-        in_seac: bool,
-    ) -> Result<(), CharstringError> {
-        let code = self
-            .font
-            .charstring(glyph)
-            .ok_or(CharstringError::NoSuchGlyph(glyph))?;
+    fn run_glyph(&mut self, glyph: u32, origin: (f64, f64), in_seac: bool) -> Result<(), CharstringError> {
+        let code = self.font.charstring(glyph).ok_or(CharstringError::NoSuchGlyph(glyph))?;
         self.origin = origin;
         self.stack.clear();
         match self.execute(code, 0)? {
@@ -129,11 +118,7 @@ impl<'a> Machine<'a> {
             self.finish_contour();
             self.run_glyph(base, (0.0, 0.0), true)?;
             self.finish_contour();
-            self.run_glyph(
-                accent,
-                (composite_sbx + seac.adx - seac.asb, seac.ady),
-                true,
-            )?;
+            self.run_glyph(accent, (composite_sbx + seac.adx - seac.asb, seac.ady), true)?;
         }
         Ok(())
     }
@@ -176,8 +161,7 @@ impl<'a> Machine<'a> {
             self.commands.push(PathCommand::MoveTo(x as f32, y as f32));
             self.contour_open = true;
         } else if !self.contour_open {
-            self.commands
-                .push(PathCommand::MoveTo(self.x as f32, self.y as f32));
+            self.commands.push(PathCommand::MoveTo(self.x as f32, self.y as f32));
             self.contour_open = true;
         }
     }
@@ -186,8 +170,7 @@ impl<'a> Machine<'a> {
         self.begin_drawing();
         self.x += dx;
         self.y += dy;
-        self.commands
-            .push(PathCommand::LineTo(self.x as f32, self.y as f32));
+        self.commands.push(PathCommand::LineTo(self.x as f32, self.y as f32));
     }
 
     fn curve_to(&mut self, d: [f64; 6]) {
@@ -195,9 +178,7 @@ impl<'a> Machine<'a> {
         let (x1, y1) = (self.x + d[0], self.y + d[1]);
         let (x2, y2) = (x1 + d[2], y1 + d[3]);
         let (x3, y3) = (x2 + d[4], y2 + d[5]);
-        self.commands.push(PathCommand::CurveTo(
-            x1 as f32, y1 as f32, x2 as f32, y2 as f32, x3 as f32, y3 as f32,
-        ));
+        self.commands.push(PathCommand::CurveTo(x1 as f32, y1 as f32, x2 as f32, y2 as f32, x3 as f32, y3 as f32));
         self.x = x3;
         self.y = y3;
     }
@@ -329,13 +310,7 @@ impl<'a> Machine<'a> {
             }
             1206 => {
                 let [asb, adx, ady, base, accent] = self.args("seac")?;
-                self.seac = Some(Seac {
-                    asb,
-                    adx,
-                    ady,
-                    base: base as i64,
-                    accent: accent as i64,
-                });
+                self.seac = Some(Seac { asb, adx, ady, base: base as i64, accent: accent as i64 });
                 self.finish_contour();
                 return Ok(Flow::End);
             }
@@ -372,10 +347,7 @@ impl<'a> Machine<'a> {
         let args: Vec<f64> = self.stack.split_off(self.stack.len() - count);
         match number {
             1 => {
-                self.flex = Some(Flex {
-                    start: (self.x, self.y),
-                    points: Vec::with_capacity(7),
-                });
+                self.flex = Some(Flex { start: (self.x, self.y), points: Vec::with_capacity(7) });
             }
             2 => {
                 if let Some(Flex { points, .. }) = self.flex.as_mut() {
@@ -383,11 +355,7 @@ impl<'a> Machine<'a> {
                 }
             }
             0 => {
-                let Some(Flex {
-                    start: (sx, sy),
-                    points,
-                }) = self.flex.take()
-                else {
+                let Some(Flex { start: (sx, sy), points }) = self.flex.take() else {
                     return Err(CharstringError::BadFlex(0));
                 };
                 if points.len() != 7 {

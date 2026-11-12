@@ -102,9 +102,7 @@ impl Engine {
         }
         if self.int_par(codes::SAVING_HYPH_CODES_CODE) > 0 {
             let lc = &self.st.eqtb.lc;
-            self.hyphenation
-                .store_hyph_codes(lang, |c| lc.get(c as u32) as u8)
-                .map_err(|o| self.hyph_overflow(o))?;
+            self.hyphenation.store_hyph_codes(lang, |c| lc.get(c as u32) as u8).map_err(|o| self.hyph_overflow(o))?;
         }
         Ok(())
     }

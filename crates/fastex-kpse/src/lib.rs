@@ -36,15 +36,8 @@ pub(crate) struct FormatSpec {
 }
 
 impl Format {
-    pub const ALL: [Format; 7] = [
-        Format::Tex,
-        Format::Tfm,
-        Format::Vf,
-        Format::Type1,
-        Format::Enc,
-        Format::Map,
-        Format::Web2c,
-    ];
+    pub const ALL: [Format; 7] =
+        [Format::Tex, Format::Tfm, Format::Vf, Format::Type1, Format::Enc, Format::Map, Format::Web2c];
 
     pub(crate) fn spec(self) -> &'static FormatSpec {
         match self {
@@ -52,9 +45,7 @@ impl Format {
                 kpsewhich_name: "tex",
                 envs: &["TEXINPUTS"],
                 suffixes: &[".tex"],
-                alt_suffixes: &[
-                    ".sty", ".cls", ".fd", ".aux", ".bbl", ".def", ".clo", ".ldf",
-                ],
+                alt_suffixes: &[".sty", ".cls", ".fd", ".aux", ".bbl", ".def", ".clo", ".ldf"],
                 suffix_search_only: false,
             },
             Format::Tfm => &FormatSpec {
@@ -73,13 +64,7 @@ impl Format {
             },
             Format::Type1 => &FormatSpec {
                 kpsewhich_name: "type1 fonts",
-                envs: &[
-                    "T1FONTS",
-                    "T1INPUTS",
-                    "TEXFONTS",
-                    "TEXPSHEADERS",
-                    "PSHEADERS",
-                ],
+                envs: &["T1FONTS", "T1INPUTS", "TEXFONTS", "TEXPSHEADERS", "PSHEADERS"],
                 suffixes: &[".pfa", ".pfb"],
                 alt_suffixes: &[],
                 suffix_search_only: false,
@@ -117,10 +102,7 @@ impl Format {
     pub fn from_file_name(name: &str) -> Option<Format> {
         Format::ALL.into_iter().find(|format| {
             let spec = format.spec();
-            spec.suffixes
-                .iter()
-                .chain(spec.alt_suffixes)
-                .any(|s| name.ends_with(s))
+            spec.suffixes.iter().chain(spec.alt_suffixes).any(|s| name.ends_with(s))
         })
     }
 }
@@ -196,12 +178,7 @@ impl KpseBuilder {
             .unwrap_or_else(|| PathBuf::from("."));
         let mut env = self.env;
         let mut dir = self_dir.as_os_str().as_bytes().to_vec();
-        for var in [
-            "SELFAUTOLOC",
-            "SELFAUTODIR",
-            "SELFAUTOPARENT",
-            "SELFAUTOGRANDPARENT",
-        ] {
+        for var in ["SELFAUTOLOC", "SELFAUTODIR", "SELFAUTOPARENT", "SELFAUTOGRANDPARENT"] {
             env.insert(var.to_string(), String::from_utf8_lossy(&dir).into_owned());
             dir = path::dirname(&dir).to_vec();
         }
@@ -211,11 +188,7 @@ impl KpseBuilder {
         }
         let state = State::build(env.clone(), &self.progname, self.cwd.as_deref());
         Kpse {
-            shared: Arc::new(Shared {
-                progname: self.progname,
-                env,
-                state: RwLock::new(Arc::new(state)),
-            }),
+            shared: Arc::new(Shared { progname: self.progname, env, state: RwLock::new(Arc::new(state)) }),
             cwd: self.cwd.map(Arc::from),
         }
     }
@@ -223,9 +196,7 @@ impl KpseBuilder {
 
 fn default_program() -> PathBuf {
     let on_path = std::env::var_os("PATH").and_then(|path| {
-        std::env::split_paths(&path)
-            .map(|dir| dir.join("pdftex"))
-            .find(|candidate| is_executable(candidate))
+        std::env::split_paths(&path).map(|dir| dir.join("pdftex")).find(|candidate| is_executable(candidate))
     });
     on_path.unwrap_or_else(|| PathBuf::from("/Library/TeX/texbin/pdftex"))
 }
@@ -257,41 +228,27 @@ impl Kpse {
     /// A handle sharing this instance's configuration whose relative path elements resolve
     /// against `dir`.
     pub fn with_current_dir(&self, dir: impl Into<PathBuf>) -> Kpse {
-        Kpse {
-            shared: self.shared.clone(),
-            cwd: Some(Arc::from(dir.into())),
-        }
+        Kpse { shared: self.shared.clone(), cwd: Some(Arc::from(dir.into())) }
     }
 
     fn state(&self) -> Arc<State> {
-        self.shared
-            .state
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
+        self.shared.state.read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
     }
 
     /// The file `kpsewhich -progname=P -format=F NAME` prints, spelled the same way.
     pub fn find(&self, name: &str, format: Format) -> Option<PathBuf> {
-        self.state()
-            .find(name, format, false, false, self.cwd.as_deref())
-            .into_iter()
-            .next()
+        self.state().find(name, format, false, false, self.cwd.as_deref()).into_iter().next()
     }
 
     /// As [`Kpse::find`] with `-must-exist`: after a database miss, also searches the disk
     /// below non-`!!` database trees. Never runs mktex scripts.
     pub fn find_must_exist(&self, name: &str, format: Format) -> Option<PathBuf> {
-        self.state()
-            .find(name, format, true, false, self.cwd.as_deref())
-            .into_iter()
-            .next()
+        self.state().find(name, format, true, false, self.cwd.as_deref()).into_iter().next()
     }
 
     /// Every match, in precedence order, as `kpsewhich -all` prints them.
     pub fn find_all(&self, name: &str, format: Format) -> Vec<PathBuf> {
-        self.state()
-            .find(name, format, false, true, self.cwd.as_deref())
+        self.state().find(name, format, false, true, self.cwd.as_deref())
     }
 
     /// The expanded value of a configuration variable, as `kpsewhich -var-value`.
@@ -326,16 +283,8 @@ impl Kpse {
     /// Rereads every texmf.cnf and `ls-R` and forgets cached directory listings. Lookups
     /// already running finish against the old state.
     pub fn refresh(&self) {
-        let fresh = State::build(
-            self.shared.env.clone(),
-            &self.shared.progname,
-            self.cwd.as_deref(),
-        );
-        *self
-            .shared
-            .state
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Arc::new(fresh);
+        let fresh = State::build(self.shared.env.clone(), &self.shared.progname, self.cwd.as_deref());
+        *self.shared.state.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = Arc::new(fresh);
     }
 
     /// Refreshes if a texmf.cnf, `ls-R`, `aliases` or `texfonts.map` read so far has changed
@@ -351,9 +300,6 @@ impl Kpse {
 
 impl std::fmt::Debug for Kpse {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Kpse")
-            .field("progname", &self.shared.progname)
-            .field("cwd", &self.cwd)
-            .finish_non_exhaustive()
+        f.debug_struct("Kpse").field("progname", &self.shared.progname).field("cwd", &self.cwd).finish_non_exhaustive()
     }
 }

@@ -6,8 +6,8 @@ use crate::input::{FileName, FileRead, InputLevel, Source};
 use crate::maincontrol::RunState;
 use crate::pdfmode::PageMarks;
 use crate::spans::{DetachedSpans, LineShift, Rebase};
-use fastex_display::spans::SpanTable;
 use fastex_display::Page;
+use fastex_display::spans::SpanTable;
 use rustc_hash::FxHashMap;
 use std::ops::Range;
 use std::rc::Rc;
@@ -108,7 +108,9 @@ pub enum CatchUp {
     Advanced,
     /// Nothing is left to catch up; `agrees` says whether the run's own outputs
     /// equal the spliced ones.
-    Finished { agrees: bool },
+    Finished {
+        agrees: bool,
+    },
     /// The engine reached a state the recorded marks did not predict, which
     /// would make the splice wrong; the record should be rebuilt from scratch.
     Diverged,
@@ -273,7 +275,9 @@ impl Engine {
     fn written_files(&self) -> Vec<WrittenFile> {
         let stream_of = |i: usize| self.written_streams.iter().find(|w| w.0 == i).map(|w| w.1);
         let files = self.written.iter().enumerate();
-        files.map(|(i, (name, data))| WrittenFile { name: name.clone(), data: data.clone(), stream: stream_of(i) }).collect()
+        files
+            .map(|(i, (name, data))| WrittenFile { name: name.clone(), data: data.clone(), stream: stream_of(i) })
+            .collect()
     }
 
     pub fn run_outputs(&self, fatal: bool) -> RunOutputs {
@@ -342,10 +346,8 @@ impl Engine {
             let per_mark = marking.as_secs_f64() / (marks.len() - 1) as f64;
             let per_paragraph = started.elapsed().as_secs_f64() / self.paragraph_ends_seen.max(1) as f64;
             let wanted = (per_mark / (MARKING_BUDGET * per_paragraph)).ceil() as u32;
-            self.paragraph_pause_spacing = self
-                .paragraph_pause_spacing
-                .max(wanted.next_power_of_two())
-                .min(MAX_PARAGRAPH_PAUSE_SPACING);
+            self.paragraph_pause_spacing =
+                self.paragraph_pause_spacing.max(wanted.next_power_of_two()).min(MAX_PARAGRAPH_PAUSE_SPACING);
             r = self.resume();
         }
         (!self.interrupted()).then(|| self.recorded(marks, &r))
@@ -445,7 +447,11 @@ impl Engine {
             let own = self.run_outputs(r.is_err());
             let agrees = own.log == rec.out.log
                 && own.pages.len() == rec.out.pages.len()
-                && own.written.iter().map(|w| (&w.name, &w.data)).eq(rec.out.written.iter().map(|w| (&w.name, &w.data)));
+                && own.written.iter().map(|w| (&w.name, &w.data)).eq(rec
+                    .out
+                    .written
+                    .iter()
+                    .map(|w| (&w.name, &w.data)));
             return CatchUp::Finished { agrees };
         }
         let n = self.mark();
@@ -493,7 +499,8 @@ impl Engine {
         let mut open: Vec<Rc<[u8]>> =
             cp.input_levels().filter_map(text_of).chain(cp.read_files().map(|r| r.data.clone())).collect();
         for r in reads[..cp.reads()].iter().filter(|r| changed.contains(&r.name)) {
-            let still_open = r.data.as_ref().and_then(|d| open.iter().position(|o| self.fs.is_same_or_later_version(d, o)));
+            let still_open =
+                r.data.as_ref().and_then(|d| open.iter().position(|o| self.fs.is_same_or_later_version(d, o)));
             match still_open {
                 Some(i) => {
                     open.swap_remove(i);
@@ -556,8 +563,7 @@ impl Engine {
         let first_used = reused.iter().flat_map(|p| &p.items).filter_map(|i| i.span).map(|id| id.0.get());
         let first_used = first_used.min().unwrap_or(u32::MAX);
         let detached = rec.spans.from_id(first_used);
-        let spans_moved =
-            self.spans.reattach(&detached, |file, pos| shifts.iter().fold(pos, |p, s| s.apply(file, p)));
+        let spans_moved = self.spans.reattach(&detached, |file, pos| shifts.iter().fold(pos, |p, s| s.apply(file, p)));
         let (mut pages, mut page_errors) =
             self.display.as_deref().map_or((Vec::new(), Vec::new()), |d| (d.pages.clone(), d.errors.clone()));
         pages.extend(rec.out.pages[old.pages..].iter().map(|p| rebased(p, &spans_moved)));
@@ -595,7 +601,8 @@ impl Engine {
         let line_numbers_read = n.line_numbers_read + (rec.line_numbers_read - old_marks[o].line_numbers_read);
 
         let lines_shift = n.line_numbers_read as i64 - old_marks[o].line_numbers_read as i64;
-        let mut marks: Vec<Mark> = old_marks.into_iter().enumerate().filter_map(|(i, m)| (i <= k || i > o).then_some(m)).collect();
+        let mut marks: Vec<Mark> =
+            old_marks.into_iter().enumerate().filter_map(|(i, m)| (i <= k || i > o).then_some(m)).collect();
         let later: Vec<Mark> = marks.split_off(k + 1);
         marks.extend(fresh);
         let caught_up_to = marks.len();
@@ -689,7 +696,12 @@ fn rebased(page: &Arc<Page>, rebase: &Rebase) -> Arc<Page> {
 
 /// The first page that differs between two runs' pages, comparing each item's
 /// source position through its run's span table rather than by span id.
-pub fn first_differing_page(a: &[Arc<Page>], a_spans: &SpanTable, b: &[Arc<Page>], b_spans: &SpanTable) -> Option<usize> {
+pub fn first_differing_page(
+    a: &[Arc<Page>],
+    a_spans: &SpanTable,
+    b: &[Arc<Page>],
+    b_spans: &SpanTable,
+) -> Option<usize> {
     let source = |table: &SpanTable, item: &fastex_display::Item| {
         item.span.and_then(|id| table.get(id)).map(|s| (table.path(s.file).map(|p| p.to_path_buf()), s.line, s.column))
     };

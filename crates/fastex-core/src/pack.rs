@@ -134,7 +134,11 @@ impl Engine {
                         target.extend(a.list.iter().cloned());
                     }
                     Node::Ins(_) | Node::Mark(_) => {
-                        self.lists.adjust.as_mut().expect("hpack moves insertions only while collecting adjustments").push(p);
+                        self.lists
+                            .adjust
+                            .as_mut()
+                            .expect("hpack moves insertions only while collecting adjustments")
+                            .push(p);
                     }
                     p => {
                         measure(self, &p);
@@ -194,7 +198,12 @@ impl Engine {
                 if excess > hfuzz || self.int_par(codes::HBADNESS_CODE) < 100 {
                     let overfull_rule = self.st.eqtb.dimen(codes::OVERFULL_RULE_CODE);
                     if overfull_rule > 0 && excess > hfuzz {
-                        list.push(Node::Rule { width: overfull_rule, height: NULL_FLAG, depth: NULL_FLAG, span: Span::NONE });
+                        list.push(Node::Rule {
+                            width: overfull_rule,
+                            height: NULL_FLAG,
+                            depth: NULL_FLAG,
+                            span: Span::NONE,
+                        });
                     }
                     self.print_ln();
                     self.print_nl("Overfull \\hbox (");
@@ -638,7 +647,10 @@ impl Engine {
                 let n = self.cur_val as usize;
                 if !self.scan_keyword("to")? {
                     self.print_err("Missing `to' inserted");
-                    self.help(&["I'm working on `\\vsplit<box number> to <dimen>';", "will look for the <dimen> next."]);
+                    self.help(&[
+                        "I'm working on `\\vsplit<box number> to <dimen>';",
+                        "will look for the <dimen> next.",
+                    ]);
                     self.error()?;
                 }
                 self.scan_normal_dimen()?;
@@ -687,7 +699,8 @@ impl Engine {
         self.get_nonblank_nonrelax_noncall()?;
         if self.cur_cmd == Cmd::MAKE_BOX {
             self.begin_box(box_context)
-        } else if box_context >= codes::LEADER_FLAG as i32 && (self.cur_cmd == Cmd::HRULE || self.cur_cmd == Cmd::VRULE) {
+        } else if box_context >= codes::LEADER_FLAG as i32 && (self.cur_cmd == Cmd::HRULE || self.cur_cmd == Cmd::VRULE)
+        {
             let r = self.scan_rule_spec()?;
             self.box_end(box_context, Some(r))
         } else {

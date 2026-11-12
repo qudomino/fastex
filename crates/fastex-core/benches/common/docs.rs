@@ -2,10 +2,54 @@ use super::SplitMix;
 use std::ops::Range;
 
 pub const WORDS: &[&str] = &[
-    "the", "of", "a", "state", "engine", "paragraph", "token", "list", "macro", "expansion", "is", "and", "to", "in",
-    "that", "we", "for", "with", "page", "box", "glue", "which", "every", "document", "cache", "checkpoint", "hash",
-    "journal", "restore", "segment", "line", "break", "font", "counter", "label", "reference", "section", "figure",
-    "brown", "quick", "lazy", "dog", "jumps", "over", "typesetting", "hyphenation", "measure", "kerning",
+    "the",
+    "of",
+    "a",
+    "state",
+    "engine",
+    "paragraph",
+    "token",
+    "list",
+    "macro",
+    "expansion",
+    "is",
+    "and",
+    "to",
+    "in",
+    "that",
+    "we",
+    "for",
+    "with",
+    "page",
+    "box",
+    "glue",
+    "which",
+    "every",
+    "document",
+    "cache",
+    "checkpoint",
+    "hash",
+    "journal",
+    "restore",
+    "segment",
+    "line",
+    "break",
+    "font",
+    "counter",
+    "label",
+    "reference",
+    "section",
+    "figure",
+    "brown",
+    "quick",
+    "lazy",
+    "dog",
+    "jumps",
+    "over",
+    "typesetting",
+    "hyphenation",
+    "measure",
+    "kerning",
 ];
 
 pub struct Generated {
@@ -131,14 +175,21 @@ fn word_at(text: &str, from: usize) -> Option<Range<usize>> {
     while i < bytes.len() && bytes[i].is_ascii_lowercase() {
         i += 1;
     }
-    let preceded_by_letter_or_escape = start > 0 && (bytes[start - 1].is_ascii_alphabetic() || bytes[start - 1] == b'\\');
+    let preceded_by_letter_or_escape =
+        start > 0 && (bytes[start - 1].is_ascii_alphabetic() || bytes[start - 1] == b'\\');
     let followed_by_command_char = i < bytes.len() && matches!(bytes[i], b'{' | b'}' | b'[' | b':');
     (i > start && !preceded_by_letter_or_escape && !followed_by_command_char).then_some(start..i)
 }
 
 /// An edit of `kind` at a random paragraph of a generated document; `section`
 /// formats an inserted section heading.
-pub fn random_edit(rng: &mut SplitMix, text: &str, paragraphs: &[usize], kind: EditKind, section: &str) -> TextEditSpec {
+pub fn random_edit(
+    rng: &mut SplitMix,
+    text: &str,
+    paragraphs: &[usize],
+    kind: EditKind,
+    section: &str,
+) -> TextEditSpec {
     let p = paragraphs[rng.below(paragraphs.len() as u64) as usize];
     let paragraph_end = p + text[p..].find("\n\n").unwrap_or(text.len() - p);
     let word = |rng: &mut SplitMix| {

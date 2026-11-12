@@ -74,12 +74,7 @@ fn placed(page: &Page, index: usize, source: &dyn GlyphSource) -> Option<Placed>
             Some((outline.advance as f64 * f.matrix[0]).round() as Sp)
         })
         .unwrap_or(0);
-    Some(Placed {
-        x,
-        y,
-        size,
-        advance,
-    })
+    Some(Placed { x, y, size, advance })
 }
 
 fn starts_new_line(previous: &Placed, next: &Placed) -> bool {
@@ -243,12 +238,7 @@ fn merge_overprinted(letters: &mut Vec<Letter>) {
     }
 }
 
-fn run_text(
-    page: &Page,
-    items: Range<usize>,
-    (ox, oy): (Sp, Sp),
-    source: &dyn GlyphText,
-) -> Vec<TextSpan> {
+fn run_text(page: &Page, items: Range<usize>, (ox, oy): (Sp, Sp), source: &dyn GlyphText) -> Vec<TextSpan> {
     let mut letters = Vec::new();
     for index in items {
         let ItemKind::Glyph { font, glyph, .. } = page.items[index].kind else {
@@ -257,11 +247,8 @@ fn run_text(
         let Some(place) = placed(page, index, source) else {
             continue;
         };
-        let text = source
-            .font(font)
-            .and_then(|f| source.glyph_text(f.face, glyph))
-            .map(Cow::into_owned)
-            .unwrap_or_default();
+        let text =
+            source.font(font).and_then(|f| source.glyph_text(f.face, glyph)).map(Cow::into_owned).unwrap_or_default();
         letters.push(Letter { place, text });
     }
     merge_overprinted(&mut letters);
@@ -288,18 +275,10 @@ fn run_text(
             continue;
         }
         let (dx, dy) = (place.x - ox, place.y - oy);
-        let continues = gap <= SPAN_BREAK
-            && spans
-                .last()
-                .is_some_and(|s| s.dy == dy && s.size == place.size && dx >= s.dx);
+        let continues =
+            gap <= SPAN_BREAK && spans.last().is_some_and(|s| s.dy == dy && s.size == place.size && dx >= s.dx);
         if !continues {
-            spans.push(TextSpan {
-                dx,
-                dy,
-                size: place.size,
-                text: String::new(),
-                width: 0,
-            });
+            spans.push(TextSpan { dx, dy, size: place.size, text: String::new(), width: 0 });
         }
         let span = spans.last_mut().unwrap();
         span.text.push_str(&letter.text);
@@ -342,15 +321,7 @@ mod tests {
             Fake {
                 outlines: glyphs
                     .iter()
-                    .map(|&(g, _, advance)| {
-                        (
-                            g,
-                            Outline {
-                                commands: Vec::new(),
-                                advance,
-                            },
-                        )
-                    })
+                    .map(|&(g, _, advance)| (g, Outline { commands: Vec::new(), advance }))
                     .collect(),
                 names: glyphs.iter().map(|&(g, t, _)| (g, t)).collect(),
             }
@@ -410,59 +381,34 @@ mod tests {
         assert_eq!(page_text(&runs), "ab afi\nb\n");
         let first = &runs[0].text[0];
         assert_eq!(first.dx, 0);
-        assert_eq!(
-            first.width,
-            (23.8 * 65536.0) as Sp,
-            "from the a to where fi ends"
-        );
+        assert_eq!(first.width, (23.8 * 65536.0) as Sp, "from the a to where fi ends");
     }
 
     #[test]
     fn wide_gaps_end_spans() {
         let fake = Fake::new(&[(1, "a", 500.0)]);
-        let page = page(vec![
-            glyph(1, 100.0, 100.0),
-            glyph(1, 105.0, 100.0),
-            glyph(1, 200.0, 100.0),
-        ]);
+        let page = page(vec![glyph(1, 100.0, 100.0), glyph(1, 105.0, 100.0), glyph(1, 200.0, 100.0)]);
         let runs = runs(&page, &fake);
         assert_eq!(page_text(&runs), "aa a\n");
-        let spans: Vec<(&str, Sp)> = runs[0]
-            .text
-            .iter()
-            .map(|s| (s.text.as_str(), s.dx))
-            .collect();
+        let spans: Vec<(&str, Sp)> = runs[0].text.iter().map(|s| (s.text.as_str(), s.dx)).collect();
         assert_eq!(spans, [("aa ", 0), ("a", 100 * 65536)]);
     }
 
     #[test]
     fn shifted_runs_keep_their_hash() {
         let fake = Fake::new(&[(1, "a", 500.0)]);
-        let a = runs(
-            &page(vec![glyph(1, 100.0, 100.0), glyph(1, 105.0, 100.0)]),
-            &fake,
-        );
-        let b = runs(
-            &page(vec![glyph(1, 100.0, 140.0), glyph(1, 105.0, 140.0)]),
-            &fake,
-        );
+        let a = runs(&page(vec![glyph(1, 100.0, 100.0), glyph(1, 105.0, 100.0)]), &fake);
+        let b = runs(&page(vec![glyph(1, 100.0, 140.0), glyph(1, 105.0, 140.0)]), &fake);
         assert_eq!(a[0].hash, b[0].hash);
         assert_ne!(a[0].origin, b[0].origin);
-        let c = runs(
-            &page(vec![glyph(1, 100.0, 100.0), glyph(1, 106.0, 100.0)]),
-            &fake,
-        );
+        let c = runs(&page(vec![glyph(1, 100.0, 100.0), glyph(1, 106.0, 100.0)]), &fake);
         assert_ne!(a[0].hash, c[0].hash);
     }
 
     #[test]
     fn superscripts_stay_on_the_line() {
         let fake = Fake::new(&[(1, "a", 500.0), (2, "2", 500.0)]);
-        let page = page(vec![
-            glyph(1, 100.0, 100.0),
-            glyph(2, 105.0, 96.4),
-            glyph(1, 112.0, 100.0),
-        ]);
+        let page = page(vec![glyph(1, 100.0, 100.0), glyph(2, 105.0, 96.4), glyph(1, 112.0, 100.0)]);
         let runs = runs(&page, &fake);
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].text.len(), 3, "a span per baseline change");
@@ -496,9 +442,7 @@ mod tests {
     #[test]
     fn long_lines_split() {
         let fake = Fake::new(&[(1, "a", 1.0)]);
-        let items = (0..MAX_RUN_ITEMS + 5)
-            .map(|i| glyph(1, i as f64 * 0.01, 0.0))
-            .collect();
+        let items = (0..MAX_RUN_ITEMS + 5).map(|i| glyph(1, i as f64 * 0.01, 0.0)).collect();
         let runs = runs(&page(items), &fake);
         assert_eq!(runs.len(), 2);
         assert_eq!(runs[0].items, 0..MAX_RUN_ITEMS);

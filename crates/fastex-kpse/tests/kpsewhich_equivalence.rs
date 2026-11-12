@@ -7,10 +7,7 @@ use fastex_kpse::{Format, Kpse};
 const PROGNAMES: [&str; 4] = ["pdftex", "pdflatex", "etex", "tex"];
 
 fn kpsewhich_available() -> bool {
-    Command::new("kpsewhich")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
+    Command::new("kpsewhich").arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
 fn format_of(name: &str) -> Format {
@@ -62,10 +59,7 @@ impl Cases {
         if name.is_empty() || name.starts_with('-') || name.chars().any(char::is_control) {
             return;
         }
-        self.by_format
-            .entry(FormatKey::of(format))
-            .or_default()
-            .insert(name);
+        self.by_format.entry(FormatKey::of(format)).or_default().insert(name);
     }
 
     fn add_with_variants(&mut self, name: &str) {
@@ -79,10 +73,7 @@ impl Cases {
     fn add_all(&mut self, format: Format, name: impl Into<String>) {
         let name = name.into();
         self.add(format, name.clone());
-        self.all
-            .entry(FormatKey::of(format))
-            .or_default()
-            .insert(name);
+        self.all.entry(FormatKey::of(format)).or_default().insert(name);
     }
 
     fn count(&self) -> usize {
@@ -95,8 +86,7 @@ struct LsR {
 }
 
 fn parse_ls_r(path: &Path) -> LsR {
-    let text =
-        std::fs::read(path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+    let text = std::fs::read(path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
     let mut names: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut dir: Option<String> = None;
     for line in String::from_utf8_lossy(&text).lines() {
@@ -111,26 +101,19 @@ fn parse_ls_r(path: &Path) -> LsR {
     LsR { names }
 }
 
-const SAMPLED_EXTENSIONS: [&str; 14] = [
-    "tex", "sty", "cls", "def", "cfg", "fd", "clo", "ldf", "tfm", "vf", "pfb", "pfa", "enc", "map",
-];
+const SAMPLED_EXTENSIONS: [&str; 14] =
+    ["tex", "sty", "cls", "def", "cfg", "fd", "clo", "ldf", "tfm", "vf", "pfb", "pfa", "enc", "map"];
 
 fn evenly<T: Clone>(items: &[T], at_most: usize) -> Vec<T> {
     if items.len() <= at_most {
         return items.to_vec();
     }
     let step = items.len() as f64 / at_most as f64;
-    (0..at_most)
-        .map(|i| items[(i as f64 * step) as usize].clone())
-        .collect()
+    (0..at_most).map(|i| items[(i as f64 * step) as usize].clone()).collect()
 }
 
 fn add_database_samples(cases: &mut Cases, kpse: &Kpse) {
-    let trees: Vec<LsR> = kpse
-        .database_files()
-        .iter()
-        .map(|p| parse_ls_r(p))
-        .collect();
+    let trees: Vec<LsR> = kpse.database_files().iter().map(|p| parse_ls_r(p)).collect();
     let mut tree_count: BTreeMap<&str, usize> = BTreeMap::new();
     for tree in &trees {
         for name in tree.names.keys() {
@@ -143,25 +126,14 @@ fn add_database_samples(cases: &mut Cases, kpse: &Kpse) {
             cases.add_all(format_of(name), name.to_string());
         }
     }
-    let largest = trees
-        .iter()
-        .max_by_key(|t| t.names.len())
-        .expect("no ls-R databases");
+    let largest = trees.iter().max_by_key(|t| t.names.len()).expect("no ls-R databases");
     for ext in SAMPLED_EXTENSIONS {
         let suffix = format!(".{ext}");
-        let with_ext: Vec<&String> = largest
-            .names
-            .keys()
-            .filter(|n| n.ends_with(&suffix))
-            .collect();
+        let with_ext: Vec<&String> = largest.names.keys().filter(|n| n.ends_with(&suffix)).collect();
         for name in evenly(&with_ext, 60) {
             cases.add_with_variants(name);
         }
-        let duplicated: Vec<&String> = with_ext
-            .iter()
-            .copied()
-            .filter(|n| largest.names[*n].len() > 1)
-            .collect();
+        let duplicated: Vec<&String> = with_ext.iter().copied().filter(|n| largest.names[*n].len() > 1).collect();
         for name in evenly(&duplicated, 40) {
             cases.add_all(format_of(name), name.to_string());
         }
@@ -169,17 +141,12 @@ fn add_database_samples(cases: &mut Cases, kpse: &Kpse) {
 }
 
 fn add_font_map_samples(cases: &mut Cases, kpse: &Kpse) {
-    let map = kpse
-        .find("pdftex.map", Format::Map)
-        .expect("pdftex.map not found");
+    let map = kpse.find("pdftex.map", Format::Map).expect("pdftex.map not found");
     let text = std::fs::read_to_string(&map).unwrap();
     let mut tfms = Vec::new();
     let mut encs = BTreeSet::new();
     let mut outlines = BTreeSet::new();
-    for line in text
-        .lines()
-        .filter(|l| !l.starts_with('%') && !l.is_empty())
-    {
+    for line in text.lines().filter(|l| !l.starts_with('%') && !l.is_empty()) {
         let mut fields = line.split_whitespace();
         if let Some(tfm) = fields.next() {
             tfms.push(tfm.to_string());
@@ -242,41 +209,21 @@ fn add_handwritten(cases: &mut Cases) {
         cases.add(Format::Tex, name);
     }
     for format in Format::ALL {
-        for name in [
-            "cmr10",
-            "cmr10.tfm",
-            "cmr10.pfb",
-            "8r",
-            "8r.enc",
-            "pdftex",
-            "pdftex.map",
-            "ptmr7t",
-            "ec-lmr10",
-        ] {
+        for name in ["cmr10", "cmr10.tfm", "cmr10.pfb", "8r", "8r.enc", "pdftex", "pdftex.map", "ptmr7t", "ec-lmr10"] {
             cases.add(format, name);
         }
     }
-    for name in [
-        "psfonts.map",
-        "dvipdfm.map",
-        "texfonts.map",
-        "updmap.map",
-        "lm.map",
-    ] {
+    for name in ["psfonts.map", "dvipdfm.map", "texfonts.map", "updmap.map", "lm.map"] {
         cases.add_all(Format::Map, name);
     }
-    for name in [
-        "cmr10", "cmmi10", "ecrm1000", "ecssdc10", "ptmr7t", "phvr7t", "ptmr8r",
-    ] {
+    for name in ["cmr10", "cmmi10", "ecrm1000", "ecssdc10", "ptmr7t", "phvr7t", "ptmr8r"] {
         cases.add_all(Format::Tfm, name);
     }
 }
 
 fn kpsewhich_command(progname: &str, env: &[(String, String)], cwd: &Path) -> Command {
     let mut command = Command::new("kpsewhich");
-    command
-        .arg(format!("-progname={progname}"))
-        .current_dir(cwd);
+    command.arg(format!("-progname={progname}")).current_dir(cwd);
     for (k, v) in env {
         command.env(k, v);
     }
@@ -285,22 +232,13 @@ fn kpsewhich_command(progname: &str, env: &[(String, String)], cwd: &Path) -> Co
 
 fn run_lines(mut command: Command) -> Vec<String> {
     let output = command.output().expect("cannot run kpsewhich");
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(str::to_string)
-        .collect()
+    String::from_utf8_lossy(&output.stdout).lines().map(str::to_string).collect()
 }
 
 /// One kpsewhich process answers many names: each name is followed by an absolute sentinel
 /// file, whose echo marks where the name's answer ends. kpsewhich 6.4.1 prints an empty line
 /// for a miss that follows a hit, so empty lines are dropped.
-fn kpsewhich_batch(
-    setup: &Setup,
-    progname: &str,
-    format: Format,
-    names: &[String],
-    all: bool,
-) -> Vec<Vec<String>> {
+fn kpsewhich_batch(setup: &Setup, progname: &str, format: Format, names: &[String], all: bool) -> Vec<Vec<String>> {
     let sentinel = setup.sentinel(format);
     let mut results = Vec::with_capacity(names.len());
     for chunk in names.chunks(400) {
@@ -324,21 +262,11 @@ fn kpsewhich_batch(
             }
         }
     }
-    assert_eq!(
-        results.len(),
-        names.len(),
-        "sentinel framing broke for {progname} {format:?}"
-    );
+    assert_eq!(results.len(), names.len(), "sentinel framing broke for {progname} {format:?}");
     results
 }
 
-fn kpsewhich_single(
-    setup: &Setup,
-    progname: &str,
-    format: Format,
-    name: &str,
-    all: bool,
-) -> Vec<String> {
+fn kpsewhich_single(setup: &Setup, progname: &str, format: Format, name: &str, all: bool) -> Vec<String> {
     let mut command = kpsewhich_command(progname, &setup.env, &setup.cwd);
     command.arg(format!("-format={}", format.kpsewhich_name()));
     if all {
@@ -366,10 +294,7 @@ impl Setup {
             Format::Map => "map",
             Format::Web2c => "tcx",
         };
-        self.sentinels
-            .join(format!("fastex-kpse-sentinel.{ext}"))
-            .to_string_lossy()
-            .into_owned()
+        self.sentinels.join(format!("fastex-kpse-sentinel.{ext}")).to_string_lossy().into_owned()
     }
 
     fn kpse(&self, progname: &str) -> Kpse {
@@ -397,14 +322,11 @@ fn compare(setup: &Setup, cases: &Cases, progname: &str, tally: &mut Tally) {
             let names: Vec<String> = names.iter().cloned().collect();
             let expected = kpsewhich_batch(setup, progname, format, &names, all);
             for (name, expected) in names.iter().zip(expected) {
-                let ours: Vec<String> = if all {
-                    kpse.find_all(name, format)
-                } else {
-                    kpse.find(name, format).into_iter().collect()
-                }
-                .into_iter()
-                .map(|p| p.to_string_lossy().into_owned())
-                .collect();
+                let ours: Vec<String> =
+                    if all { kpse.find_all(name, format) } else { kpse.find(name, format).into_iter().collect() }
+                        .into_iter()
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .collect();
                 tally.checked += 1;
                 if !ours.is_empty() {
                     tally.found += 1;
@@ -487,16 +409,7 @@ fn document_cases() -> Cases {
         cases.add_all(Format::Tex, name);
     }
     for format in Format::ALL {
-        for name in [
-            "cmr10",
-            "cmr10.tfm",
-            "cmr10.pfb",
-            "8r",
-            "8r.enc",
-            "pdftex",
-            "pdftex.map",
-            "texfonts.map",
-        ] {
+        for name in ["cmr10", "cmr10.tfm", "cmr10.pfb", "8r", "8r.enc", "pdftex", "pdftex.map", "texfonts.map"] {
             cases.add_all(format, name);
         }
     }
@@ -513,24 +426,13 @@ fn make_env_trees(root: &Path) -> (PathBuf, PathBuf, PathBuf) {
     let home = root.join("home");
     write(&home.join("tex/latex/x/homefile.sty"), "% synthetic\n");
     write(&home.join("tex/latex/article.cls"), "% synthetic\n");
-    write(
-        &home.join("tex/generic/y/generic-home.tex"),
-        "% synthetic\n",
-    );
+    write(&home.join("tex/generic/y/generic-home.tex"), "% synthetic\n");
     (inputs, fonts, home)
 }
 
 fn env_cases() -> Cases {
     let mut cases = Cases::default();
-    for name in [
-        "article.cls",
-        "local.sty",
-        "local",
-        "homefile.sty",
-        "generic-home",
-        "size10.clo",
-        "foo",
-    ] {
+    for name in ["article.cls", "local.sty", "local", "homefile.sty", "generic-home", "size10.clo", "foo"] {
         cases.add_all(Format::Tex, name);
     }
     for name in ["cmr10", "fastexlocal", "cmmi10"] {
@@ -549,10 +451,7 @@ fn lookups_match_kpsewhich() {
     let root = scratch.path().canonicalize().unwrap();
     let sentinels = root.join("sentinels");
     for ext in ["tex", "tfm", "vf", "pfb", "enc", "map", "tcx"] {
-        write(
-            &sentinels.join(format!("fastex-kpse-sentinel.{ext}")),
-            "sentinel",
-        );
+        write(&sentinels.join(format!("fastex-kpse-sentinel.{ext}")), "sentinel");
     }
     let empty_cwd = root.join("empty");
     std::fs::create_dir_all(&empty_cwd).unwrap();
@@ -586,11 +485,7 @@ fn lookups_match_kpsewhich() {
         (plain("texlive", &empty_cwd, vec![]), &corpus, &PROGNAMES),
         (plain("document dir", &doc, vec![]), &document, &PROGNAMES),
         (
-            plain(
-                "TEXINPUTS=inputs//:",
-                &empty_cwd,
-                vec![("TEXINPUTS".into(), format!("{}//:", s(&inputs)))],
-            ),
+            plain("TEXINPUTS=inputs//:", &empty_cwd, vec![("TEXINPUTS".into(), format!("{}//:", s(&inputs)))]),
             &env_cases,
             &["pdftex", "pdflatex"],
         ),
@@ -604,29 +499,17 @@ fn lookups_match_kpsewhich() {
             &["pdftex", "pdflatex"],
         ),
         (
-            plain(
-                "TFMFONTS=:fonts",
-                &empty_cwd,
-                vec![("TFMFONTS".into(), format!(":{}", s(&fonts)))],
-            ),
+            plain("TFMFONTS=:fonts", &empty_cwd, vec![("TFMFONTS".into(), format!(":{}", s(&fonts)))]),
             &env_cases,
             &["pdftex", "pdflatex"],
         ),
         (
-            plain(
-                "TEXFONTS=fonts::",
-                &empty_cwd,
-                vec![("TEXFONTS".into(), format!("{}::", s(&fonts)))],
-            ),
+            plain("TEXFONTS=fonts::", &empty_cwd, vec![("TEXFONTS".into(), format!("{}::", s(&fonts)))]),
             &env_cases,
             &["pdftex", "pdflatex"],
         ),
         (
-            plain(
-                "TEXMFHOME=home",
-                &empty_cwd,
-                vec![("TEXMFHOME".into(), s(&home))],
-            ),
+            plain("TEXMFHOME=home", &empty_cwd, vec![("TEXMFHOME".into(), s(&home))]),
             &env_cases,
             &["pdftex", "pdflatex"],
         ),
@@ -661,15 +544,8 @@ fn lookups_match_kpsewhich() {
         checked += tally.checked;
         mismatches.extend(tally.mismatches.iter().cloned());
     }
-    eprintln!(
-        "total: {checked} lookups compared, {} mismatches",
-        mismatches.len()
-    );
-    assert!(
-        mismatches.is_empty(),
-        "differences from kpsewhich:\n{}",
-        mismatches.join("\n")
-    );
+    eprintln!("total: {checked} lookups compared, {} mismatches", mismatches.len());
+    assert!(mismatches.is_empty(), "differences from kpsewhich:\n{}", mismatches.join("\n"));
 }
 
 #[test]
@@ -728,15 +604,9 @@ fn search_paths_and_variables_match_kpsewhich() {
             let expected = run_lines(command).join("\n");
             let ours = kpse.var_value(var).unwrap_or_default();
             if ours != expected {
-                mismatches.push(format!(
-                    "{progname} -var-value={var}: kpsewhich {expected:?}, ours {ours:?}"
-                ));
+                mismatches.push(format!("{progname} -var-value={var}: kpsewhich {expected:?}, ours {ours:?}"));
             }
         }
     }
-    assert!(
-        mismatches.is_empty(),
-        "differences from kpsewhich:\n{}",
-        mismatches.join("\n")
-    );
+    assert!(mismatches.is_empty(), "differences from kpsewhich:\n{}", mismatches.join("\n"));
 }
