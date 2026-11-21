@@ -401,11 +401,11 @@ impl Engine {
             (Frozen::Relax, Meaning::Simple(Cmd::RELAX, RELAX_CHR)),
             (
                 Frozen::EndWrite,
-                Meaning::Macro(Rc::new(crate::token::Macro::new(
+                Meaning::new_macro(crate::token::Macro::new(
                     vec![Token::char(Cmd::END_MATCH, 0)],
                     1,
                     crate::token::MacroFlags(crate::token::MacroFlags::OUTER),
-                ))),
+                )),
             ),
             (Frozen::DontExpand, Meaning::Simple(Cmd::DONT_EXPAND, 0)),
             (Frozen::Primitive, Meaning::Simple(Cmd::IGNORE_SPACES, 1)),

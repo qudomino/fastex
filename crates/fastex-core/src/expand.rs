@@ -697,7 +697,8 @@ impl Engine {
                         let second = self.cur_cs.map(|cs| self.meaning(cs).clone());
                         match (first, second) {
                             (Some(Meaning::Macro(a)), Some(Meaning::Macro(c))) => {
-                                Rc::ptr_eq(&a, &c) || (a.toks == c.toks && a.flags.protected() == c.flags.protected())
+                                Rc::ptr_eq(a.rc(), c.rc())
+                                    || (a.toks == c.toks && a.flags.protected() == c.flags.protected())
                             }
                             _ => false,
                         }

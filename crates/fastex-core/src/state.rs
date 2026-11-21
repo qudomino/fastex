@@ -71,20 +71,47 @@ impl Glue {
     }
 }
 
+/// A macro with its command code beside the pointer, so that dispatching on a meaning
+/// does not read the macro.
+#[derive(Clone)]
+pub struct MacroRef {
+    cmd: Cmd,
+    mac: Rc<Macro>,
+}
+
+impl MacroRef {
+    pub fn rc(&self) -> &Rc<Macro> {
+        &self.mac
+    }
+}
+
+impl std::ops::Deref for MacroRef {
+    type Target = Macro;
+
+    #[inline]
+    fn deref(&self) -> &Macro {
+        &self.mac
+    }
+}
+
 #[derive(Clone)]
 pub enum Meaning {
     Simple(Cmd, u32),
-    Macro(Rc<Macro>),
+    Macro(MacroRef),
 }
 
 impl Meaning {
     pub const UNDEFINED: Meaning = Meaning::Simple(Cmd::UNDEFINED_CS, 0);
 
+    pub fn new_macro(mac: Macro) -> Meaning {
+        Meaning::Macro(MacroRef { cmd: mac.cmd(), mac: Rc::new(mac) })
+    }
+
     #[inline]
     pub fn cmd(&self) -> Cmd {
         match self {
             Meaning::Simple(c, _) => *c,
-            Meaning::Macro(m) => m.cmd(),
+            Meaning::Macro(m) => m.cmd,
         }
     }
 
@@ -99,7 +126,7 @@ impl Meaning {
     pub fn same(&self, o: &Meaning) -> bool {
         match (self, o) {
             (Meaning::Simple(a, b), Meaning::Simple(c, d)) => a == c && b == d,
-            (Meaning::Macro(a), Meaning::Macro(b)) => Rc::ptr_eq(a, b),
+            (Meaning::Macro(a), Meaning::Macro(b)) => Rc::ptr_eq(&a.mac, &b.mac),
             _ => false,
         }
     }

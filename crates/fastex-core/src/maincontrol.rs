@@ -6,7 +6,6 @@ use crate::print::{REGISTER_FLAG, Selector};
 use crate::scan::{SPACE_TOKEN, other_token};
 use crate::state::{Glue, Loc, Meaning, ParShape};
 use crate::token::{Macro, MacroFlags, TokList, Token};
-use std::rc::Rc;
 
 const PREFIX_LONG: u32 = 1;
 const PREFIX_OUTER: u32 = 2;
@@ -355,7 +354,7 @@ impl Engine {
                 if protected {
                     flags |= MacroFlags::PROTECTED;
                 }
-                let m = Meaning::Macro(Rc::new(Macro::new(toks, body_start, MacroFlags(flags))));
+                let m = Meaning::new_macro(Macro::new(toks, body_start, MacroFlags(flags)));
                 self.define(Loc::Meaning(p), m, global(a));
             }
             Cmd::LET => {
@@ -431,7 +430,7 @@ impl Engine {
                 self.get_r_token()?;
                 let p = self.cur_cs.unwrap();
                 let t = self.read_toks(n, p, j)?;
-                let m = Meaning::Macro(Rc::new(Macro::new(t.toks.to_vec(), 1, MacroFlags(0))));
+                let m = Meaning::new_macro(Macro::new(t.toks.to_vec(), 1, MacroFlags(0)));
                 self.define(Loc::Meaning(p), m, global(a));
             }
             Cmd::TOKS_REGISTER | Cmd::ASSIGN_TOKS => {
