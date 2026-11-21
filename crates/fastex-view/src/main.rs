@@ -2,6 +2,7 @@ mod compare;
 mod fastex;
 mod format;
 mod incremental;
+mod language;
 mod lsp_preview;
 mod server;
 mod sourcemap;

@@ -20,6 +20,8 @@ use fastex_font::FontStore;
 
 use crate::format::Format;
 use crate::incremental::Sessions;
+use crate::language::{FormatSites, format_sites};
+use fastex_lsp::analysis::Analysis;
 
 /// The `-translate-file` TeX Live's fmtutil.cnf gives every pdfTeX format, which
 /// makes characters 128-255 print as themselves in logs and `\write` files.
@@ -41,6 +43,8 @@ pub struct Job {
     pub buffers: Vec<(PathBuf, Arc<str>)>,
     pub format: Format,
     pub store: FontStore,
+    /// Record the run for the language server.
+    pub language: bool,
 }
 
 #[derive(Debug)]
@@ -79,6 +83,7 @@ pub struct Done {
 enum Message {
     Job(Job),
     Idle(FontStore),
+    Export(Sender<Option<Analysis>>),
 }
 
 /// A handle on the engine thread.
@@ -120,6 +125,16 @@ impl FastexEngine {
                     };
                     match message {
                         Message::Idle(store) => idle_store = Some(store),
+                        Message::Export(reply) => {
+                            let analysis = catch_unwind(AssertUnwindSafe(|| worker.sessions.export()));
+                            let _ = reply.send(analysis.unwrap_or_else(|payload| {
+                                eprintln!(
+                                    "fastex: recording the build for the language server panicked: {}",
+                                    panic_message(payload.as_ref())
+                                );
+                                None
+                            }));
+                        }
                         Message::Job(mut job) => {
                             if let Some(store) = idle_store.take() {
                                 job.store = store;
@@ -162,10 +177,17 @@ impl FastexEngine {
     pub fn idle(&self, store: FontStore) {
         let _ = self.jobs.send(Message::Idle(store));
     }
+
+    /// The language server's analysis of the last build, when it recorded one.
+    pub fn export(&self) -> Option<Analysis> {
+        let (reply, answer) = crossbeam_channel::bounded(1);
+        self.jobs.send(Message::Export(reply)).ok()?;
+        answer.recv().ok().flatten()
+    }
 }
 
 enum Loaded {
-    Ready(Box<Dumped>),
+    Ready(Box<Dumped>, Arc<FormatSites>),
     Failed(String),
 }
 
@@ -188,6 +210,7 @@ fn dump(format: Format, scratch: &Path) -> Loaded {
     let mut engine = Tex::new(FileSystem::with_progname(scratch, format.progname()));
     engine.interaction = Interaction::Nonstop;
     engine.st.journaling = false;
+    engine.prov.enabled = true;
     if let Err(e) = engine.read_tcx_file(TRANSLATE_FILE) {
         return Loaded::Failed(format!("{ini}: {e}"));
     }
@@ -202,7 +225,7 @@ fn dump(format: Format, scratch: &Path) -> Loaded {
     };
     match dumped {
         Ok(Ok(format)) => match missing {
-            None => Loaded::Ready(Box::new(format)),
+            None => Loaded::Ready(Box::new(format), Arc::new(format_sites(&mut engine, scratch))),
             Some(_) => failed("the format was made despite errors from missing engine features".to_string()),
         },
         Ok(Err(error)) => failed(error.to_string()),
@@ -236,14 +259,14 @@ impl Worker {
             spans: None,
             incremental: None,
         };
-        let format = match &self.formats[&job.format] {
-            Loaded::Ready(format) => format,
+        let (format, sites) = match &self.formats[&job.format] {
+            Loaded::Ready(format, sites) => (format, sites),
             Loaded::Failed(reason) => {
                 done.outcome = Outcome::FormatFailed(reason.clone());
                 return done;
             }
         };
-        self.sessions.build(&job, format, interrupt, &mut done);
+        self.sessions.build(&job, format, sites, interrupt, &mut done);
         done
     }
 }

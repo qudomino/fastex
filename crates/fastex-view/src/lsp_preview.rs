@@ -13,9 +13,14 @@ use tokio::sync::watch;
 
 use crate::fastex::{Done, FastexEngine, Job, Outcome};
 use crate::format::Format;
+use crate::language::{ItemTexts, PagesTypeset};
 use crate::server::{self, Pages, Report, Snapshot};
 use crate::sourcemap::SourceMap;
 use crate::texlive::{Engine, Output, RunResult};
+use fastex_display::runs::GlyphText;
+use fastex_display::spans::SpanTable;
+use fastex_display::{FaceId, GlyphId, GlyphSource, ItemKind, Outline, Page};
+use fastex_lsp::analysis::Analysis;
 
 /// Which engine builds the preview.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
@@ -103,6 +108,11 @@ pub struct PreviewBuilder {
     pages: Pages,
     current: Arc<Snapshot>,
     publish: watch::Sender<Arc<Snapshot>>,
+    language: bool,
+    /// What the last build's analysis needs of its pages, until it is exported.
+    typeset: Option<(u64, PagesTypeset)>,
+    page_texts: HashMap<u64, ItemTexts>,
+    outlines: HashMap<(FaceId, GlyphId), Arc<Outline>>,
 }
 
 impl PreviewBuilder {
@@ -124,6 +134,10 @@ impl PreviewBuilder {
             pages: Pages::default(),
             current: Arc::new(Snapshot::default()),
             publish,
+            language: false,
+            typeset: None,
+            page_texts: HashMap::new(),
+            outlines: HashMap::new(),
         })
     }
 
@@ -162,6 +176,7 @@ impl PreviewBuilder {
             buffers: project.buffers.iter().map(|(path, text)| (path.clone(), text.clone())).collect(),
             format,
             store: std::mem::take(&mut self.pages.store),
+            language: self.language,
         };
         let done: Done = match fastex.build(job, cancelled) {
             Ok(done) => done,
@@ -195,9 +210,14 @@ impl PreviewBuilder {
         };
         let snapshot = self.pages.snapshot_of_pages(&done.pages, report, &self.current);
         let summary = self.publish(snapshot, project);
+        let typeset = match (&done.spans, self.language) {
+            (Some(spans), true) => Some(self.typeset(project.dir(), &done.pages, spans)),
+            _ => None,
+        };
         if let Some(fastex) = &self.fastex {
             fastex.idle(std::mem::take(&mut self.pages.store));
         }
+        self.typeset = typeset.map(|t| (project.generation, t));
         let incremental = done.incremental.map(|i| format!("; {i}")).unwrap_or_default();
         let lacking = lacking.map(|feature| format!("; fastex lacks a feature this document needs: {feature}"));
         Attempt::Published(format!(
@@ -205,6 +225,49 @@ impl PreviewBuilder {
             millis(done.start),
             lacking.unwrap_or_default()
         ))
+    }
+
+    /// What the language server needs of the pages, with the glyphs' text and
+    /// outlines taken from the font store while the builder holds it.
+    fn typeset(&mut self, dir: PathBuf, pages: &[Arc<Page>], spans: &SpanTable) -> PagesTypeset {
+        let store = &self.pages.store;
+        let mut fonts = HashMap::new();
+        let mut texts = HashMap::new();
+        let mut entries = Vec::with_capacity(pages.len());
+        for page in pages {
+            for item in &page.items {
+                if let ItemKind::Glyph { font, glyph, .. } = item.kind
+                    && let Some(instance) = store.font(font)
+                {
+                    fonts.insert(font, instance);
+                    self.outlines
+                        .entry((instance.face, glyph))
+                        .or_insert_with(|| Arc::new(store.outline(instance.face, glyph).cloned().unwrap_or_default()));
+                }
+            }
+            let hash = page.content_hash();
+            let page_texts = self
+                .page_texts
+                .entry(hash)
+                .or_insert_with(|| {
+                    page.items
+                        .iter()
+                        .map(|item| match item.kind {
+                            ItemKind::Glyph { font, glyph, .. } => {
+                                let face = store.font(font)?.face;
+                                store.glyph_text(face, glyph).map(|t| Arc::from(t.as_ref()))
+                            }
+                            _ => None,
+                        })
+                        .collect()
+                })
+                .clone();
+            texts.insert(hash, page_texts.clone());
+            entries.push((page.clone(), page_texts));
+        }
+        self.page_texts = texts;
+        let outlines = self.outlines.clone();
+        PagesTypeset { dir, pages: entries, spans: spans.clone(), fonts, outlines }
     }
 
     fn texlive(&mut self, project: &Project, format: Format, cancelled: &dyn Fn() -> bool) -> Result<Option<String>> {
@@ -225,6 +288,18 @@ impl PreviewBuilder {
 }
 
 impl Builder for PreviewBuilder {
+    fn record_for_language_features(&mut self) {
+        self.language = true;
+    }
+
+    fn analysis(&mut self) -> Option<Analysis> {
+        let (generation, typeset) = self.typeset.take()?;
+        let mut analysis = self.fastex.as_ref()?.export()?;
+        analysis.generation = generation;
+        analysis.typeset = Some(Arc::new(typeset));
+        Some(analysis)
+    }
+
     fn build(&mut self, project: &Project, cancelled: &dyn Fn() -> bool) -> BuildOutcome {
         let format = self.format_of(project);
         match self.choice {
