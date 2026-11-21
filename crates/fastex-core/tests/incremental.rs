@@ -293,7 +293,33 @@ fn put_store(e: &mut Engine, store: FontStore) {
     e.display.as_mut().unwrap().store = store;
 }
 
-fn check_edit_sequence(case: &mut Case, seed: u64, edits: usize, tally: &mut Tally) -> Result<(), String> {
+/// The order of the positions edited in a sequence. A re-run after an edit placed before
+/// an earlier one compares its states with marks recorded before the earlier edit.
+#[derive(Clone, Copy, Debug)]
+enum Order {
+    Ascending,
+    Descending,
+    Random,
+}
+
+impl Order {
+    fn paragraph(self, rng: &mut SplitMix, paragraphs: &[usize], edit: usize, edits: usize) -> usize {
+        let at = |i: usize| paragraphs[(i * paragraphs.len() / (edits + 1)).min(paragraphs.len() - 1)];
+        match self {
+            Order::Ascending => at(edit + 1),
+            Order::Descending => at(edits - edit),
+            Order::Random => paragraphs[rng.below(paragraphs.len() as u64) as usize],
+        }
+    }
+}
+
+fn check_edit_sequence(
+    case: &mut Case,
+    seed: u64,
+    order: Order,
+    edits: usize,
+    tally: &mut Tally,
+) -> Result<(), String> {
     let mut rng = SplitMix::new(seed);
     let mut e = case.engine();
     e.enable_display(FontStore::new());
@@ -311,7 +337,8 @@ fn check_edit_sequence(case: &mut Case, seed: u64, edits: usize, tally: &mut Tal
     for i in 0..edits {
         let kind = EDIT_KINDS[rng.below(EDIT_KINDS.len() as u64) as usize];
         let current = case.files[&case.edited].clone();
-        let edit = docs::random_edit(&mut rng, &current, &case.paragraphs, kind, case.section);
+        let p = order.paragraph(&mut rng, &case.paragraphs, i, edits);
+        let edit = docs::edit_in_paragraph(&mut rng, &current, p, kind, case.section);
         let mut next = current.clone();
         next.replace_range(edit.range.clone(), &edit.insert);
         case.paragraphs = docs::shift_paragraphs(&case.paragraphs, &edit, &next);
@@ -349,7 +376,7 @@ fn check_edit_sequence(case: &mut Case, seed: u64, edits: usize, tally: &mut Tal
         let problems = differences(&expected, &rec.out, &e.span_table());
         if !problems.is_empty() {
             return Err(format!(
-                "{} (seed {seed:#x}), edit {} of {edits}, {kind:?} at {:?} inserting {:?} ({report:?}):\n{}",
+                "{} (seed {seed:#x}, {order:?}), edit {} of {edits}, {kind:?} at {:?} inserting {:?} ({report:?}):\n{}",
                 case.name,
                 i + 1,
                 edit.range,
@@ -365,12 +392,12 @@ fn with_deep_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) ->
     std::thread::Builder::new().stack_size(1 << 30).spawn(f).unwrap().join().unwrap()
 }
 
-fn run_cases(make: impl FnOnce() -> Vec<Case> + Send + 'static, seeds: &'static [u64], edits: usize) {
+fn run_cases(make: impl FnOnce() -> Vec<Case> + Send + 'static, seeds: &'static [(u64, Order)], edits: usize) {
     let (failures, tally) = with_deep_stack(move || {
         let mut tally = Tally::default();
         let mut failures = Vec::new();
         for mut case in make() {
-            for &seed in seeds {
+            for &(seed, order) in seeds {
                 let mut case_copy = Case {
                     name: case.name,
                     files: case.files.clone(),
@@ -379,7 +406,7 @@ fn run_cases(make: impl FnOnce() -> Vec<Case> + Send + 'static, seeds: &'static 
                     section: case.section,
                     format: case.format.clone(),
                 };
-                if let Err(e) = check_edit_sequence(&mut case_copy, seed, edits, &mut tally) {
+                if let Err(e) = check_edit_sequence(&mut case_copy, seed, order, edits, &mut tally) {
                     failures.push(e);
                 }
             }
@@ -409,7 +436,13 @@ fn incremental_plain_builds_equal_builds_from_scratch_under_random_edits() {
                 chapters(2),
             ]
         },
-        &[0x1, 0x2, 0x3],
+        &[
+            (0x1, Order::Random),
+            (0x2, Order::Random),
+            (0x3, Order::Random),
+            (0x4, Order::Ascending),
+            (0x5, Order::Descending),
+        ],
         10,
     );
 }
@@ -425,7 +458,7 @@ fn incremental_pdf_mode_builds_from_tex_live_formats_equal_builds_from_scratch_u
                 pdf_plain(format("pdfetex.ini", "pdftex")),
             ]
         },
-        &[0x11, 0x12],
+        &[(0x11, Order::Random), (0x12, Order::Random), (0x13, Order::Ascending), (0x14, Order::Descending)],
         8,
     );
 }
@@ -480,6 +513,40 @@ fn a_shifted_line_number_cuts_off_only_when_nothing_later_reads_one() {
         let (report, problems) = insert_a_line(reader);
         assert!(problems.is_empty(), "{reader}: {problems:?}");
         assert!(report.cut_off.is_none() && report.blocked.line_numbers_read_later > 0, "{reader}: {report:?}");
+    }
+}
+
+#[test]
+fn an_edit_before_an_earlier_one_cuts_off_within_a_few_marks() {
+    let reports = with_deep_stack(|| {
+        let mut case = generated("earlier", docs::plain_document(90, 7), PLAIN_SECTION, None);
+        let mut e = case.engine();
+        e.enable_display(FontStore::new());
+        e.paragraph_pause_spacing = 1;
+        let mut rec = e.run_recorded("earlier").unwrap();
+        let mut reports = Vec::new();
+        for paragraph in [70, 50, 30, 10] {
+            let mut text = case.files["earlier.tex"].clone();
+            let at = case.paragraphs[paragraph];
+            let word = at + text[at..].find(' ').unwrap();
+            e.fs.apply_edit("earlier.tex", word..word, b" inserted").unwrap();
+            text.insert_str(word, " inserted");
+            case.files.insert("earlier.tex".into(), text);
+            let report = e.rerun_recorded(&mut rec, &["earlier.tex".to_string()]);
+            let (expected, store) = fresh_outputs(&case, store_of(&mut e));
+            put_store(&mut e, store);
+            let problems = differences(&expected, &rec.out, &e.span_table());
+            assert!(problems.is_empty(), "after the edit in paragraph {paragraph}: {problems:?}");
+            reports.push((paragraph, report));
+        }
+        reports
+    });
+    for (paragraph, report) in reports {
+        assert!(
+            report.cut_off.is_some() && report.marks_taken <= 10,
+            "a word inserted in paragraph {paragraph} stops within ten paragraph ends, not at the previous edit twenty \
+             paragraphs later: {report:?}"
+        );
     }
 }
 

@@ -872,6 +872,8 @@ pub struct StateHashes {
     pub grouping: H128,
     pub conditions: H128,
     pub input: H128,
+    /// Which text each open file, input or `\openin`, has left to read.
+    pub positions: H128,
     pub scanner: H128,
     pub diagnostics: H128,
     pub printer: H128,
@@ -888,13 +890,14 @@ pub struct StateHashes {
 }
 
 impl StateHashes {
-    pub fn components(&self) -> [(&'static str, H128); 18] {
+    pub fn components(&self) -> [(&'static str, H128); 19] {
         [
             ("eqtb", self.eqtb),
             ("hyphenation", self.hyphenation),
             ("grouping", self.grouping),
             ("conditions", self.conditions),
             ("input", self.input),
+            ("positions", self.positions),
             ("scanner", self.scanner),
             ("diagnostics", self.diagnostics),
             ("printer", self.printer),
@@ -919,6 +922,12 @@ impl StateHashes {
         self.combined_except(&["dvi_layout", "lines"])
     }
 
+    /// The state apart from line numbers and from where the open files are in their texts,
+    /// which a mark's position key identifies instead.
+    pub fn without_lines_or_positions(&self) -> H128 {
+        self.combined_except(&["dvi_layout", "lines", "positions"])
+    }
+
     fn combined_except(&self, left_out: &[&str]) -> H128 {
         let mut s = Sink::new("state");
         for (name, h) in self.components() {
@@ -932,6 +941,14 @@ impl StateHashes {
     pub fn differing(&self, o: &StateHashes) -> Vec<&'static str> {
         self.components().iter().zip(o.components()).filter(|(a, b)| a.1 != b.1).map(|(a, _)| a.0).collect()
     }
+}
+
+/// Where a run is in its input, from the input stack's hash and the open texts' positions.
+pub fn position_key(input: H128, positions: H128) -> H128 {
+    let mut s = Sink::new("position");
+    s.h(input);
+    s.h(positions);
+    s.finish()
 }
 
 fn file_name(s: &mut Sink, n: &FileName) {
@@ -953,6 +970,7 @@ impl Engine {
             grouping: self.grouping_hash(),
             conditions: self.conditions_hash(),
             input: self.input_hash(),
+            positions: self.positions_hash(&self.open_texts()),
             scanner: self.scanner_hash(),
             diagnostics: self.diagnostics_hash(),
             printer: self.printer_hash(),
@@ -1021,12 +1039,7 @@ impl Engine {
                 s.bool(f.eof_seen);
                 match &f.source {
                     Source::None => s.u32(0),
-                    Source::Text { data, pos } => {
-                        s.u32(1);
-                        let (origin, remaining) = self.fs.suffix_identity(data, *pos);
-                        s.h(origin);
-                        s.usize(remaining);
-                    }
+                    Source::Text { .. } => s.u32(1),
                     Source::Pseudo(lines) => {
                         s.u32(2);
                         s.usize(lines.len());
@@ -1037,6 +1050,33 @@ impl Engine {
                 }
             }
         }
+    }
+
+    /// Each open text with its read position: the input stack's files, innermost last, then
+    /// the files open for `\read`.
+    pub fn open_texts(&self) -> Vec<(Rc<[u8]>, usize)> {
+        let levels = self.input_stack.iter().chain(std::iter::once(&self.cur));
+        let inputs = levels.filter_map(|level| match level {
+            InputLevel::File(f) => match &f.source {
+                Source::Text { data, pos } => Some((data.clone(), *pos)),
+                _ => None,
+            },
+            _ => None,
+        });
+        let reads = self.read_files.iter().flatten().map(|r| (r.data.clone(), r.pos));
+        inputs.chain(reads).collect()
+    }
+
+    /// Identifies the text each of `texts` has left to read, so that a position after an
+    /// edit hashes as the same position before it.
+    pub fn positions_hash(&self, texts: &[(Rc<[u8]>, usize)]) -> H128 {
+        let mut s = Sink::new("positions");
+        for (data, pos) in texts {
+            let (origin, remaining) = self.fs.suffix_identity(data, *pos);
+            s.h(origin);
+            s.usize(remaining);
+        }
+        s.finish()
     }
 
     fn input_hash(&self) -> H128 {
@@ -1130,12 +1170,7 @@ impl Engine {
         for r in &self.read_files {
             match r {
                 None => s.u32(0),
-                Some(r) => {
-                    s.u32(1);
-                    let (origin, remaining) = self.fs.suffix_identity(&r.data, r.pos);
-                    s.h(origin);
-                    s.usize(remaining);
-                }
+                Some(_) => s.u32(1),
             }
         }
         for (w, name) in self.out.writes.iter().zip(&self.write_names) {

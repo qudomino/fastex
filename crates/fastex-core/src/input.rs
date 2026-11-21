@@ -150,6 +150,8 @@ pub struct FileSystem {
     contents: RefCell<FxHashMap<String, Rc<[u8]>>>,
     pub kpse: Option<Kpse>,
     edits: Vec<TextEdit>,
+    edit_from: FxHashMap<usize, usize>,
+    edit_to: FxHashMap<usize, usize>,
     written_overlays: Vec<(String, Option<Rc<[u8]>>)>,
     content_hashes: RefCell<HashesByAddress>,
     reads: RefCell<Vec<FileRead>>,
@@ -215,6 +217,10 @@ impl std::fmt::Display for EditError {
     }
 }
 
+fn address(data: &Rc<[u8]>) -> usize {
+    Rc::as_ptr(data) as *const u8 as usize
+}
+
 const KPATHSEA_TEX_SUFFIXES: &[&str] = &[".tex", ".sty", ".cls", ".fd", ".aux", ".bbl", ".def", ".clo", ".ldf"];
 
 pub fn shared_kpse(progname: &str) -> Kpse {
@@ -246,6 +252,8 @@ impl FileSystem {
             contents: RefCell::default(),
             kpse,
             edits: Vec::new(),
+            edit_from: FxHashMap::default(),
+            edit_to: FxHashMap::default(),
             written_overlays: Vec::new(),
             content_hashes: RefCell::default(),
             reads: RefCell::default(),
@@ -366,6 +374,9 @@ impl FileSystem {
         }
         self.overlay.insert(file.to_string(), to.clone());
         self.found.borrow_mut().clear();
+        let i = self.edits.len();
+        self.edit_from.entry(address(&from)).or_insert(i);
+        self.edit_to.entry(address(&to)).or_insert(i);
         self.edits.push(TextEdit { file: file.to_string(), from, to, range, new_len: new_text.len() });
         Ok(())
     }
@@ -374,13 +385,42 @@ impl FileSystem {
         &self.edits
     }
 
+    /// The edit made to this version of a text, if any.
+    pub fn edit_of(&self, data: &Rc<[u8]>) -> Option<&TextEdit> {
+        self.edit_from.get(&address(data)).map(|&i| &self.edits[i])
+    }
+
+    /// The edit that produced this version of a text, if any.
+    fn edit_producing(&self, data: &Rc<[u8]>) -> Option<&TextEdit> {
+        self.edit_to.get(&address(data)).map(|&i| &self.edits[i])
+    }
+
+    /// Moves a read position in `data` through the edits made since, to the same place in
+    /// the latest version. Returns `None` when an edit replaced text around the position,
+    /// and otherwise whether some edit came after the position, which changes the text
+    /// left to read.
+    pub fn follow_edits(&self, data: &mut Rc<[u8]>, pos: &mut usize) -> Option<bool> {
+        let mut text_left_changed = false;
+        while let Some(e) = self.edit_of(data) {
+            if *pos <= e.range.start {
+                text_left_changed = true;
+            } else if let Some(shifted) = e.shift(*pos) {
+                *pos = shifted;
+            } else {
+                return None;
+            }
+            *data = e.to.clone();
+        }
+        Some(text_left_changed)
+    }
+
     pub fn is_same_or_later_version(&self, earlier: &Rc<[u8]>, later: &Rc<[u8]>) -> bool {
         let mut data = earlier.clone();
         loop {
             if Rc::ptr_eq(&data, later) {
                 return true;
             }
-            match self.edits.iter().find(|e| Rc::ptr_eq(&e.from, &data)) {
+            match self.edit_of(&data) {
                 Some(e) => data = e.to.clone(),
                 None => return false,
             }
@@ -399,7 +439,7 @@ impl FileSystem {
 
     pub fn current_version(&self, data: &Rc<[u8]>, pos: usize) -> Result<(Rc<[u8]>, usize), AnchorError> {
         let mut data = data.clone();
-        while let Some(e) = self.edits.iter().find(|e| Rc::ptr_eq(&e.from, &data)) {
+        while let Some(e) = self.edit_of(&data) {
             if e.range.start < pos {
                 return Err(AnchorError::EditBeforePosition {
                     file: e.file.clone(),
@@ -414,7 +454,7 @@ impl FileSystem {
 
     pub fn suffix_identity(&self, data: &Rc<[u8]>, pos: usize) -> (H128, usize) {
         let (mut data, mut pos) = (data.clone(), pos);
-        while let Some(e) = self.edits.iter().find(|e| Rc::ptr_eq(&e.to, &data)) {
+        while let Some(e) = self.edit_producing(&data) {
             if pos < e.range.start + e.new_len {
                 break;
             }
@@ -425,7 +465,7 @@ impl FileSystem {
     }
 
     pub fn content_hash(&self, data: &Rc<[u8]>) -> H128 {
-        let key = Rc::as_ptr(data) as *const u8 as usize;
+        let key = address(data);
         if let Some((_, h)) = self.content_hashes.borrow().get(&key) {
             return *h;
         }

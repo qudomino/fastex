@@ -191,6 +191,11 @@ pub fn random_edit(
     section: &str,
 ) -> TextEditSpec {
     let p = paragraphs[rng.below(paragraphs.len() as u64) as usize];
+    edit_in_paragraph(rng, text, p, kind, section)
+}
+
+/// An edit of `kind` in the paragraph that starts at byte `p`.
+pub fn edit_in_paragraph(rng: &mut SplitMix, text: &str, p: usize, kind: EditKind, section: &str) -> TextEditSpec {
     let paragraph_end = p + text[p..].find("\n\n").unwrap_or(text.len() - p);
     let word = |rng: &mut SplitMix| {
         for _ in 0..50 {

@@ -1,4 +1,4 @@
-use crate::checkpoint::EngineCheckpoint;
+use crate::checkpoint::{EngineCheckpoint, position_key};
 use crate::codes;
 use crate::engine::{Engine, History, R, Unsupported};
 use crate::hash::H128;
@@ -44,12 +44,17 @@ pub struct OutputLengths {
 }
 
 pub struct Mark {
+    /// Where the run is in its input: the input stack and the text each open file has left
+    /// to read. A re-run compares states only at marks with the same position.
     pub position: H128,
+    /// The state apart from the position and the line numbers.
     pub state: H128,
     pub lines: H128,
     pub line_numbers_read: u64,
     pub out: OutputLengths,
     pub checkpoint: Option<EngineCheckpoint>,
+    input: H128,
+    texts: Vec<(Rc<[u8]>, usize)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -262,12 +267,30 @@ impl Engine {
         let checkpoint = self.checkpoint();
         let hashes = self.state_hashes();
         Mark {
-            position: hashes.input,
-            state: hashes.without_lines(),
+            position: position_key(hashes.input, hashes.positions),
+            state: hashes.without_lines_or_positions(),
             lines: hashes.lines,
             line_numbers_read: self.line_numbers_read,
             out: self.output_lengths(),
             checkpoint: Some(checkpoint),
+            input: hashes.input,
+            texts: self.open_texts(),
+        }
+    }
+
+    /// Re-keys marks kept from before the edits made since they were keyed, so that their
+    /// positions name the files' latest versions. Called once `rec` describes a run over
+    /// those versions: each kept mark before an edit is a state the new text also reaches,
+    /// and the recording's continuation from it is the new text's.
+    fn follow_edits(&self, rec: &mut Recorded) {
+        for m in &mut rec.marks {
+            let mut text_left_changed = false;
+            for (data, pos) in &mut m.texts {
+                text_left_changed |= self.fs.follow_edits(data, pos).unwrap_or(false);
+            }
+            if text_left_changed {
+                m.position = position_key(m.input, self.positions_hash(&m.texts));
+            }
         }
     }
 
@@ -430,6 +453,7 @@ impl Engine {
         marks.extend(fresh);
         let abandoned = std::mem::take(&mut rec.abandoned);
         *rec = Recorded { abandoned, ..self.recorded(marks, &r) };
+        self.follow_edits(rec);
         report
     }
 
@@ -641,6 +665,7 @@ impl Engine {
             catch_up: Some(caught_up_to),
             abandoned: std::mem::take(&mut rec.abandoned),
         };
+        self.follow_edits(rec);
     }
 
     fn spliced_dvi(
