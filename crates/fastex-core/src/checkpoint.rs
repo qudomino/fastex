@@ -252,6 +252,7 @@ pub struct EngineCheckpoint {
     start_time: std::time::Instant,
     math: MathState,
     spans: SpansMark,
+    prov: crate::provenance::ProvenanceMark,
 }
 
 impl EngineCheckpoint {
@@ -277,6 +278,10 @@ impl EngineCheckpoint {
 
     pub fn spans(&self) -> &SpansMark {
         &self.spans
+    }
+
+    pub fn provenance(&self) -> &crate::provenance::ProvenanceMark {
+        &self.prov
     }
 
     pub fn reads(&self) -> usize {
@@ -405,6 +410,7 @@ impl Engine {
             paused: _,
             lineage,
             spans,
+            prov,
             unsupported,
         } = self;
         let writes = out
@@ -557,6 +563,7 @@ impl Engine {
             start_time: *start_time,
             math: math.clone(),
             spans: spans.mark(),
+            prov: prov.mark(),
         }
     }
 
@@ -703,6 +710,7 @@ impl Engine {
         self.start_time = cp.start_time;
         self.math = cp.math.clone();
         self.spans.truncate(&cp.spans);
+        self.prov.truncate(&cp.prov);
         self.paused = false;
         Ok(())
     }

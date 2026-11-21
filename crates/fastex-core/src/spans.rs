@@ -140,6 +140,10 @@ impl Spans {
         self.files.get((file as usize).checked_sub(1)?).map(|n| &**n)
     }
 
+    pub fn file_names(&self) -> Vec<Rc<str>> {
+        self.files.clone()
+    }
+
     pub fn len(&self) -> usize {
         self.positions.len()
     }

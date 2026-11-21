@@ -361,6 +361,7 @@ impl Engine {
             self.ins_error()?;
             return self.get_r_token_for_font();
         }
+        self.note_name_site();
         Ok(())
     }
 

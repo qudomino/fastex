@@ -110,6 +110,7 @@ Every field of `Engine` is classified in the exhaustive destructuring at the top
 - the interner, never truncated: ids are never reused, so a re-run gets the same ids for the same names;
 - `FileSystem` edits, never undone: they are input.
 - the source-span table (`Spans`: positions and file names), truncated to its length at the checkpoint; the call site is restored with it.
+- the provenance record (`Provenance`, see "Provenance"), truncated to its lengths at the checkpoint.
 
 **(d) Not part of the state.** Constant after `Engine::new`: `prim_names`, `prim_lookup`, `date`, `start_date` (hashed as constants). Rebuilt before every read: `def_buf`, `arg_buf` and `hold_buf` are cleared at the start of each definition, macro call and preamble; `node_prefix` is balanced inside `show_box`; `lists.breaker` is `line_break`'s workspace. Caches: the PDF backend's display fonts, virtual-font expansions and map lookups, font glue, `FileSystem` lookups, read files and content hashes, kpathsea, the display converter and font store. Bookkeeping: `pause_at_step`, `paused`, `lineage`, the stats counters. `spans.shipped`, the span side channel of the page being shipped out, is cleared at every `bop`. Host control: `interrupt`, the cancellation flag.
 
@@ -213,6 +214,34 @@ Recording is on by default and costs one comparison per word and per shipped cha
 ### Checkpoints and incremental builds
 
 The table is append-only output like the display pages: a checkpoint holds its length, and restore truncates it, so a re-run from a checkpoint gives the same ids as a run from scratch. Spans are excluded from every state hash, so moving text without changing it does not block early cut-off. Pages reused from the abandoned run after cut-off refer to entries the restore dropped: a recorded run keeps its whole table (`Spans::detach_all`), and after convergence `Spans::reattach` appends the entries after the restored checkpoint again, moved through the edit (`spans::shift_through(&TextEdit, ..)` shifts the lines and columns of positions after the edit), and returns a `Rebase` that renumbers the reused items' span ids.
+
+## Provenance
+
+The language server answers from a record the engine keeps of the run that builds the preview (`provenance.rs`). It is off unless the host sets `Engine::prov.enabled`, and every hook is behind that flag.
+
+### What is recorded
+
+Each entry carries a *site* or a *read position*, both a file, line and byte column. A site is where the command that caused the entry comes from: the innermost file's read position when that file is the innermost input level, otherwise the call site of "Source spans". A read position is that of the innermost level that reads a file: the next character it will tokenise. Files are numbered as in the span table, and the record keeps their names.
+
+| entry | recorded in | holds |
+|---|---|---|
+| `Define` | `Engine::define` for a meaning, and the derived-font assignments that bypass it | the control sequence; the site right after its name's token, which `get_r_token` notes when the name was read from a file; the level (1 when global); the meaning; whether it is the `\relax` that `\csname` gives an undefined name |
+| `Restore` | `restore_saved` for a meaning | whether the saved meaning was restored or retained |
+| `Catcodes` | `define` and `restore_saved` for the catcodes of characters 0–255 | the whole table, at the read position; consecutive changes at one position share an entry |
+| `Line` | `next_line` and `start_input` | the file and line loaded into the buffer |
+| `Call` | `macro_call`, for macros read straight from a file | the macro, its site, whether in math mode |
+| `Lookup` | `\csname`, `\ifcsname` | the name built (interned, which nothing observes), whether it was defined, the site, and the read position after the call's arguments |
+| `Open` | `\input`, `\openin` | the name found, site and read position |
+| `Write` | `write_out` to an open stream | the file, a hash of the line, and the site of the `\write`: immediate writes take the current site, whatsits carry the span of the site where they were made |
+| `Message` | `error`, the box warnings of `hpack` and `vpack`, `\message`, `\write` to the terminal, constructs fastex does not implement | TeX's classification, the text (an error's message and help), the site, an end (for box warnings the source of the box's first and last characters), and every file level's read position |
+| `Math` | `init_math`, `after_math` | the read position where a formula starts and ends |
+| `Count` | `define` for a global `\count` assignment outside the output routine | the register, its value and the site |
+
+Meanings are kept as they were assigned; a font's meaning is kept as its text, since a restore may unload the font.
+
+### Checkpoints and incremental builds
+
+The record is append-only output like the span table: a checkpoint holds its lengths (`ProvenanceMark`), a restore truncates it, and `RunOutputs::provenance` holds a run's whole record. At a cut-off the recorded run's entries after the matched mark are appended to this run's, their positions moved through the edits with the spans' `LineShift`, their file numbers mapped by name and their side-table indices offset; the engine's own record is then truncated back to the mark, so that catching up appends to it as before. A recorded run's record therefore equals a run from scratch's, entry for entry with names and meanings spelt out (`Engine::describe_provenance`), which the random-edit identity tests check. Nothing in the record is part of any state hash.
 
 ## Known differences from pdfTeX
 

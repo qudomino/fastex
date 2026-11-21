@@ -596,6 +596,7 @@ impl Engine {
 
     pub fn print_err(&mut self, s: &str) {
         self.print_nl("! ");
+        self.begin_message_capture();
         self.print_raw(s);
     }
 
@@ -635,6 +636,17 @@ impl Engine {
     pub fn error(&mut self) -> R<()> {
         if self.history < History::ErrorMessageIssued {
             self.history = History::ErrorMessageIssued;
+        }
+        if self.prov.enabled
+            && let Some(message) = self.captured_message()
+        {
+            let mut text = format!("{message}.");
+            for line in &self.help_lines {
+                text.push('\n');
+                text.push_str(line);
+            }
+            let (site, end) = (self.prov_site(), self.read_position());
+            self.note_message(crate::provenance::MessageKind::Error, text, site, end);
         }
         self.print_char(b'.' as u32);
         self.show_context();
@@ -713,6 +725,10 @@ impl Engine {
     }
 
     pub fn record_unsupported(&mut self, what: String) {
+        if self.prov.enabled {
+            let (site, end) = (self.prov_site(), self.read_position());
+            self.note_message(crate::provenance::MessageKind::Unsupported, what.clone(), site, end);
+        }
         self.unsupported.push(crate::engine::Unsupported { what, line: self.line });
     }
 

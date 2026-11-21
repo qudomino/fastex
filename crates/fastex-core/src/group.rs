@@ -323,6 +323,9 @@ impl Engine {
             self.assign_trace(loc, "globally changing");
             self.st.write(loc, v, LEVEL_ONE);
             self.assign_trace(loc, "into");
+            if self.prov.enabled {
+                self.note_assignment(loc, LEVEL_ONE);
+            }
             return;
         }
         let (same, level) = {
@@ -341,6 +344,9 @@ impl Engine {
         let cur_level = self.cur_level;
         self.st.write(loc, v, cur_level);
         self.assign_trace(loc, "into");
+        if self.prov.enabled {
+            self.note_assignment(loc, cur_level);
+        }
     }
 
     pub fn save_for_after(&mut self, t: Token) {
@@ -406,6 +412,9 @@ impl Engine {
         };
         if self.int_par(codes::TRACING_RESTORES_CODE) > 0 {
             self.restore_trace(loc, what);
+        }
+        if self.prov.enabled {
+            self.note_restore(loc, cur_level == LEVEL_ONE);
         }
     }
 

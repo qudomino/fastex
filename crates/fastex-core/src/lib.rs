@@ -44,6 +44,7 @@ pub mod posthyph;
 #[rustfmt::skip]
 pub mod primitives;
 pub mod print;
+pub mod provenance;
 pub mod scan;
 pub mod shipout;
 pub mod spans;

@@ -647,7 +647,7 @@ impl Engine {
         self.grp_stack[self.in_open] = self.cur_boundary;
         self.if_stack[self.in_open] = self.cond_stack.len();
         let span_file = match &name {
-            FileName::File(file) if self.spans.enabled => self.spans.file(file),
+            FileName::File(file) if self.spans.enabled || self.prov.enabled => self.spans.file(file),
             _ => 0,
         };
         let level = FileLevel {
@@ -1008,6 +1008,10 @@ impl Engine {
                 };
                 if got {
                     Self::firm_up_line(f, elc, inactive);
+                    if self.prov.enabled && f.span_file != 0 {
+                        let (file, line) = (f.span_file, f.line as u32);
+                        self.note(crate::provenance::Event::Line { file, line });
+                    }
                     return Ok(FileStep::Token);
                 }
                 let every_eof = self.st.eqtb.toks_pars[codes::EVERY_EOF_LOC as usize].v.clone();

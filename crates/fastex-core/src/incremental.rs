@@ -5,6 +5,7 @@ use crate::hash::H128;
 use crate::input::{FileName, FileRead, InputLevel, Source};
 use crate::maincontrol::RunState;
 use crate::pdfmode::PageMarks;
+use crate::provenance::{ProvenanceLog, ProvenanceMark};
 use crate::spans::{DetachedSpans, LineShift, Rebase};
 use fastex_display::Page;
 use fastex_display::spans::SpanTable;
@@ -41,6 +42,7 @@ pub struct OutputLengths {
     pub dvi: usize,
     pub last_bop: i32,
     pub reads: usize,
+    pub provenance: ProvenanceMark,
 }
 
 pub struct Mark {
@@ -78,6 +80,7 @@ pub struct RunOutputs {
     pub dvi: Option<DviOutput>,
     pub history: History,
     pub fatal: bool,
+    pub provenance: ProvenanceLog,
 }
 
 pub struct Recorded {
@@ -255,6 +258,7 @@ impl Engine {
             dvi: self.dvi.pos(),
             last_bop: self.dvi.last_bop,
             reads: self.fs.reads_mark(),
+            provenance: self.prov.mark(),
         }
     }
 
@@ -306,6 +310,7 @@ impl Engine {
             dvi,
             history: self.history,
             fatal,
+            provenance: self.provenance_log(),
         }
     }
 
@@ -577,6 +582,14 @@ impl Engine {
         page_marks.extend(rec.out.page_marks[old.page_marks..].iter().cloned());
         let mut unsupported = self.unsupported.clone();
         unsupported.extend(rec.out.unsupported[old.unsupported..].iter().cloned());
+        let provenance = if self.prov.enabled {
+            self.reattach_provenance(&rec.out.provenance, &old.provenance, &shifts);
+            let log = self.provenance_log();
+            self.prov.truncate(&new.provenance);
+            log
+        } else {
+            ProvenanceLog::default()
+        };
 
         let mut written = self.written_files();
         let mut dvi = None;
@@ -632,6 +645,7 @@ impl Engine {
                 dvi,
                 history: rec.out.history,
                 fatal: rec.out.fatal,
+                provenance,
             },
             reads,
             line_numbers_read,
@@ -776,5 +790,6 @@ fn rebase(m: &OutputLengths, old: &OutputLengths, new: &OutputLengths, written: 
         dvi: (m.dvi as i64 + delta) as usize,
         last_bop: if m.last_bop == old.last_bop { new.last_bop } else { (m.last_bop as i64 + delta) as i32 },
         reads: shift(m.reads, old.reads, new.reads),
+        provenance: m.provenance.rebased(&old.provenance, &new.provenance),
     }
 }

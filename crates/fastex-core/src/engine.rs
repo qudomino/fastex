@@ -170,6 +170,7 @@ pub struct Engine {
     pub lineage: crate::checkpoint::Lineage,
     pub pdf: Box<crate::pdfmode::PdfState>,
     pub spans: Box<crate::spans::Spans>,
+    pub prov: Box<crate::provenance::Provenance>,
     /// Each construct fastex met that it does not implement, and each internal
     /// inconsistency, in the order they occurred.
     pub unsupported: Vec<Unsupported>,
@@ -329,6 +330,7 @@ impl Engine {
             lineage: crate::checkpoint::Lineage::default(),
             pdf: Box::default(),
             spans: Box::default(),
+            prov: Box::default(),
             unsupported: Vec::new(),
         };
         e.par_loc = e.cs.multi("par");

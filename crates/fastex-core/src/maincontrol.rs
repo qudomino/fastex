@@ -248,6 +248,7 @@ impl Engine {
             }
             match self.cur_cs {
                 Some(cs) if cs == self.frozen(Frozen::Protection) || !self.cs.is_frozen(cs) => {
+                    self.note_name_site();
                     return Ok(());
                 }
                 _ => {
@@ -870,6 +871,10 @@ impl Engine {
             if let Some(found) = self.fs.find(&name)
                 && let Some(data) = self.fs.read(&found)
             {
+                if self.prov.enabled {
+                    let (site, end) = (self.prov_site(), self.read_position());
+                    self.note_open(&found, crate::provenance::OpenKind::Read, site, end);
+                }
                 self.read_files[n] = Some(crate::engine::ReadFile { data, pos: 0 });
             }
         }
@@ -889,6 +894,10 @@ impl Engine {
                 self.print_char(b' ' as u32);
             }
             self.slow_print(&s);
+            if self.prov.enabled {
+                let (site, end) = (self.prov_site(), self.read_position());
+                self.note_message(crate::provenance::MessageKind::Terminal, s, site, end);
+            }
         } else {
             self.print_err("");
             self.slow_print(&s);
@@ -1102,8 +1111,9 @@ impl Engine {
                 let k = self.cur_cs;
                 let j = self.scan_write_stream()?;
                 self.cur_cs = k;
+                let site = self.prov_site();
                 let (toks, _) = self.scan_toks(false, false)?;
-                self.write_out(j, &TokList::new(toks))?;
+                self.write_out(j, &TokList::new(toks), site)?;
             }
             _ => {
                 self.scan_four_bit_int()?;
@@ -1143,22 +1153,43 @@ impl Engine {
         Ok(expanded)
     }
 
-    pub fn write_out(&mut self, j: i32, toks: &TokList) -> R<()> {
+    /// Writes `toks` to stream `j`, for a `\write` given at `site`.
+    pub fn write_out(&mut self, j: i32, toks: &TokList, site: crate::spans::SourcePos) -> R<()> {
         let expanded = self.expand_write_tokens(toks)?;
         let old = self.out.selector;
+        let mut to_file = None;
+        let mut terminal = false;
         if j == 18 {
             self.out.selector = Selector::NEW_STRING;
         } else if (0..16).contains(&j) && self.out.writes[j as usize].is_some() {
             self.out.selector = Selector(j as u8);
+            to_file = Some(self.out.writes[j as usize].as_ref().map_or(0, |w| w.len()));
         } else {
             if j == WRITE_STREAM_LOG_AND_TERM && self.out.selector == Selector::TERM_AND_LOG {
                 self.out.selector = Selector::LOG_ONLY;
             }
+            terminal = self.out.selector == Selector::TERM_AND_LOG || self.out.selector == Selector::TERM_ONLY;
             self.print_nl("");
         }
         let string_base = self.out.string.len();
         self.token_show(&expanded);
         self.print_ln();
+        if self.prov.enabled {
+            if let Some(start) = to_file {
+                let written = self.out.writes[j as usize].as_deref().unwrap_or_default();
+                let line = written.get(start..).unwrap_or_default();
+                let hash = crate::provenance::line_hash(line.strip_suffix(b"\n").unwrap_or(line));
+                let name = self.write_names[j as usize].clone().unwrap_or_default();
+                let file = self.prov.text(name);
+                self.note(crate::provenance::Event::Write { file, hash, site });
+            } else if terminal {
+                let ns = self.begin_new_string();
+                self.token_show(&expanded);
+                let text: String = self.end_new_string(ns).into_iter().filter_map(char::from_u32).collect();
+                let end = self.read_position();
+                self.note_message(crate::provenance::MessageKind::Terminal, text, site, end);
+            }
+        }
         if j == 18 {
             let command = self.out.string.split_off(string_base);
             self.out.selector =
