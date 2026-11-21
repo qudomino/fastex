@@ -177,6 +177,18 @@ impl Load for bool {
     }
 }
 
+impl Save for crate::cmd::Cmd {
+    fn save(&self, w: &mut Writer) {
+        self.0.save(w);
+    }
+}
+
+impl Load for crate::cmd::Cmd {
+    fn load(r: &mut Reader) -> Loaded<crate::cmd::Cmd> {
+        Ok(crate::cmd::Cmd(r.load()?))
+    }
+}
+
 impl Save for H128 {
     fn save(&self, w: &mut Writer) {
         self.0.save(w);
