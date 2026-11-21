@@ -181,6 +181,10 @@ impl ChangedNames<'_> {
 
 const MARKING_BUDGET: f64 = 0.03;
 const MAX_PARAGRAPH_PAUSE_SPACING: u32 = 32;
+/// How many paragraph ends a re-run checks at the spacing of the checkpoint it
+/// restored before it spaces its checkpoints out by the marking budget. Most edits
+/// that converge do so within a few, and are checked at every one the recording was.
+const MARKS_BEFORE_WIDENING: usize = 16;
 
 const DVI_TRAILER_BYTE: u8 = 223;
 const BOP_BACK_POINTER: usize = 41;
@@ -350,6 +354,17 @@ impl Engine {
         }
     }
 
+    /// Raises `paragraph_pause_spacing` to the power of two that keeps `marks` marks,
+    /// which took `marking`, within `MARKING_BUDGET` of a run that took `elapsed` over
+    /// `paragraph_ends` paragraph ends.
+    fn widen_pause_spacing(&mut self, marking: Duration, marks: usize, elapsed: Duration, paragraph_ends: u64) {
+        let per_mark = marking.as_secs_f64() / marks.max(1) as f64;
+        let per_paragraph = elapsed.as_secs_f64() / paragraph_ends.max(1) as f64;
+        let wanted = (per_mark / (MARKING_BUDGET * per_paragraph)).ceil() as u32;
+        self.paragraph_pause_spacing =
+            self.paragraph_pause_spacing.max(wanted.next_power_of_two()).min(MAX_PARAGRAPH_PAUSE_SPACING);
+    }
+
     /// Runs the job from the start, checkpointing at every paragraph end. Returns
     /// `None` when the host interrupted the run.
     ///
@@ -374,11 +389,7 @@ impl Engine {
                 continue;
             }
             marking += t.elapsed();
-            let per_mark = marking.as_secs_f64() / (marks.len() - 1) as f64;
-            let per_paragraph = started.elapsed().as_secs_f64() / self.paragraph_ends_seen.max(1) as f64;
-            let wanted = (per_mark / (MARKING_BUDGET * per_paragraph)).ceil() as u32;
-            self.paragraph_pause_spacing =
-                self.paragraph_pause_spacing.max(wanted.next_power_of_two()).min(MAX_PARAGRAPH_PAUSE_SPACING);
+            self.widen_pause_spacing(marking, marks.len() - 1, started.elapsed(), self.paragraph_ends_seen);
             r = self.resume();
         }
         (!self.interrupted()).then(|| self.recorded(marks, &r))
@@ -419,6 +430,7 @@ impl Engine {
             candidates.entry(m.position).or_default().push(i);
         }
         self.pause_at_paragraph_ends = true;
+        let paragraph_ends_before = self.paragraph_ends_seen;
         let rerun_started = Instant::now();
         let r = loop {
             let r = self.resume();
@@ -429,6 +441,10 @@ impl Engine {
             let n = self.mark();
             report.marking += marking.elapsed();
             report.marks_taken += 1;
+            if report.marks_taken > MARKS_BEFORE_WIDENING {
+                let paragraph_ends = self.paragraph_ends_seen - paragraph_ends_before;
+                self.widen_pause_spacing(report.marking, report.marks_taken, rerun_started.elapsed(), paragraph_ends);
+            }
             let Some(old) = candidates.get(&n.position) else {
                 fresh.push(n);
                 continue;
