@@ -101,7 +101,8 @@ impl FastexEngine {
             .stack_size(256 << 20)
             .spawn(move || {
                 let sessions = Sessions::new(scratch.clone());
-                let mut worker = Worker { scratch, formats: HashMap::new(), sessions };
+                let mut worker =
+                    Worker { scratch, saved_formats: saved_formats_dir(), formats: HashMap::new(), sessions };
                 let mut idle_store = None;
                 loop {
                     let message = match &mut idle_store {
@@ -171,6 +172,7 @@ enum Loaded {
 
 struct Worker {
     scratch: PathBuf,
+    saved_formats: Option<PathBuf>,
     formats: HashMap<Format, Loaded>,
     sessions: Sessions,
 }
@@ -181,6 +183,65 @@ pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
         .map(|s| s.to_string())
         .or_else(|| payload.downcast_ref::<String>().cloned())
         .unwrap_or_else(|| "a panic without a message".to_string())
+}
+
+/// Where formats are saved between runs: `$FASTEX_FORMAT_CACHE`, which an empty value
+/// turns off, or else `fastex/formats` in the user's cache directory.
+fn saved_formats_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("FASTEX_FORMAT_CACHE") {
+        return (!dir.is_empty()).then(|| PathBuf::from(dir));
+    }
+    let cache = match std::env::var_os("XDG_CACHE_HOME").filter(|d| !d.is_empty()) {
+        Some(dir) => PathBuf::from(dir),
+        None => {
+            let home = PathBuf::from(std::env::var_os("HOME")?);
+            if cfg!(target_os = "macos") { home.join("Library/Caches") } else { home.join(".cache") }
+        }
+    };
+    Some(cache.join("fastex/formats"))
+}
+
+/// The saved format's file, named by the format and the engine build, so that builds
+/// of fastex side by side keep their own.
+fn saved_format_path(dir: &Path, format: Format) -> PathBuf {
+    let build = fastex_core::format::engine_build();
+    dir.join(format!("{}-{:016x}.fmt", format.progname(), build.0))
+}
+
+fn load_saved(format: Format, scratch: &Path, path: &Path) -> Option<Dumped> {
+    let bytes = std::fs::read(path).ok()?;
+    match Dumped::load(&bytes, &FileSystem::with_progname(scratch, format.progname())) {
+        Ok(loaded) => Some(loaded),
+        Err(e) => {
+            eprintln!("fastex: not using the saved format {}: {e}", path.display());
+            None
+        }
+    }
+}
+
+fn save(format: &Dumped, path: &Path) {
+    let saved = format.save().map_err(|e| e.to_string()).and_then(|bytes| {
+        let dir = path.parent().expect("a saved format's path has a directory");
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        let partial = path.with_extension(format!("fmt.{}", std::process::id()));
+        std::fs::write(&partial, bytes).map_err(|e| e.to_string())?;
+        std::fs::rename(&partial, path).map_err(|e| e.to_string())
+    });
+    if let Err(e) = saved {
+        eprintln!("fastex: cannot save the format to {}: {e}", path.display());
+    }
+}
+
+fn load_or_dump(format: Format, scratch: &Path, saved: Option<&Path>) -> Loaded {
+    let path = saved.map(|dir| saved_format_path(dir, format));
+    if let Some(loaded) = path.as_deref().and_then(|p| load_saved(format, scratch, p)) {
+        return Loaded::Ready(Box::new(loaded));
+    }
+    let made = dump(format, scratch);
+    if let (Loaded::Ready(dumped), Some(path)) = (&made, &path) {
+        save(dumped, path);
+    }
+    made
 }
 
 fn dump(format: Format, scratch: &Path) -> Loaded {
@@ -219,7 +280,7 @@ impl Worker {
         let format_started = Instant::now();
         let mut format_load = None;
         if !self.formats.contains_key(&job.format) {
-            let loaded = dump(job.format, &self.scratch);
+            let loaded = load_or_dump(job.format, &self.scratch, self.saved_formats.as_deref());
             format_load = Some(format_started.elapsed());
             self.formats.insert(job.format, loaded);
         }

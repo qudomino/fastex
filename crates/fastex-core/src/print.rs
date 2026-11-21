@@ -777,13 +777,8 @@ impl Engine {
     pub fn read_tcx_file(&mut self, name: &str) -> Result<(), String> {
         let has_suffix = name.rsplit('/').next().is_some_and(|n| n.contains('.'));
         let name = if has_suffix { name.to_string() } else { format!("{name}.tcx") };
-        let path = self
-            .fs
-            .kpse
-            .as_ref()
-            .and_then(|k| k.find_must_exist(&name, fastex_kpse::Format::Web2c))
-            .ok_or_else(|| format!("Could not open char translation file `{name}'"))?;
-        let data = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let path = self.fs.find_web2c(&name).ok_or_else(|| format!("Could not open char translation file `{name}'"))?;
+        let data = self.fs.read(&path).ok_or_else(|| format!("cannot read {path}"))?;
         for line in data.split(|&b| b == b'\n') {
             let line = line.split(|&b| b == b'%').next().unwrap_or_default();
             let Some((first, rest)) = tcx_number(line, 255) else { continue };
@@ -796,8 +791,7 @@ impl Engine {
             };
             if first != second {
                 return Err(format!(
-                    "{}: fastex supports only identity translations, but character {first} is mapped to {second}",
-                    path.display()
+                    "{path}: fastex supports only identity translations, but character {first} is mapped to {second}"
                 ));
             }
             self.out.printable[second as usize] = printable;

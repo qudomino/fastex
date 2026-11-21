@@ -1230,6 +1230,13 @@ impl State {
         f
     }
 
+    /// Drops the undo journal and the segment it belongs to, as a format does: an engine
+    /// started from it never restores past its start.
+    pub fn forget_journal(&mut self) {
+        self.journal = Vec::new();
+        self.segment = None;
+    }
+
     pub fn journal_len(&self) -> usize {
         self.journal.len()
     }
@@ -1391,5 +1398,207 @@ mod tests {
         s.write(Loc::FontDimen(1, 6), 60, LEVEL_ONE);
         s.write(Loc::FontIdText(1), Rc::from(""), LEVEL_ONE);
         assert_eq!(s.hash(), loaded);
+    }
+}
+
+mod saved {
+    use super::*;
+    use crate::fmtfile::{Load, LoadError, Loaded, Reader, Save, Writer};
+
+    impl Save for SpecId {
+        fn save(&self, w: &mut Writer) {
+            self.0.save(w);
+        }
+    }
+
+    impl Load for SpecId {
+        fn load(r: &mut Reader) -> Loaded<SpecId> {
+            Ok(SpecId(r.load()?))
+        }
+    }
+
+    crate::saved_fields!(Glue { width, stretch, shrink, stretch_order, shrink_order, spec });
+
+    impl Save for MacroRef {
+        fn save(&self, w: &mut Writer) {
+            w.shared(&self.mac, |w| (*self.mac).save(w));
+        }
+    }
+
+    impl Load for MacroRef {
+        fn load(r: &mut Reader) -> Loaded<MacroRef> {
+            let mac: Rc<Macro> = r.shared(|r| Ok(Rc::new(r.load::<Macro>()?)))?;
+            Ok(MacroRef { cmd: mac.cmd(), mac })
+        }
+    }
+
+    impl Save for Meaning {
+        fn save(&self, w: &mut Writer) {
+            match self {
+                Meaning::Simple(c, v) => {
+                    false.save(w);
+                    c.save(w);
+                    v.save(w);
+                }
+                Meaning::Macro(m) => {
+                    true.save(w);
+                    m.save(w);
+                }
+            }
+        }
+    }
+
+    impl Load for Meaning {
+        fn load(r: &mut Reader) -> Loaded<Meaning> {
+            Ok(if r.load::<bool>()? { Meaning::Macro(r.load()?) } else { Meaning::Simple(r.load()?, r.load()?) })
+        }
+    }
+
+    impl Save for ParShape {
+        fn save(&self, w: &mut Writer) {
+            self.0.save(w);
+        }
+    }
+
+    impl Load for ParShape {
+        fn load(r: &mut Reader) -> Loaded<ParShape> {
+            Ok(ParShape(r.load()?))
+        }
+    }
+
+    impl<T: Save> Save for Cell<T> {
+        fn save(&self, w: &mut Writer) {
+            self.v.save(w);
+            self.level.save(w);
+            self.epoch.save(w);
+        }
+    }
+
+    impl<T: Load> Load for Cell<T> {
+        fn load(r: &mut Reader) -> Loaded<Cell<T>> {
+            Ok(Cell { v: r.load()?, level: r.load()?, epoch: r.load()? })
+        }
+    }
+
+    impl<T: Save> Save for CharTable<T> {
+        fn save(&self, w: &mut Writer) {
+            let pages: Vec<(usize, &[Cell<T>])> =
+                self.pages.iter().enumerate().filter_map(|(i, p)| Some((i, &p.as_ref()?[..]))).collect();
+            pages.len().save(w);
+            for (i, cells) in pages {
+                i.save(w);
+                cells.save(w);
+            }
+        }
+    }
+
+    impl<T: Load + Clone> CharTable<T> {
+        /// Replaces the pages of a fresh table, which knows its defaults, with saved ones.
+        fn load_pages(&mut self, r: &mut Reader) -> Loaded<()> {
+            self.pages.iter_mut().for_each(|p| *p = None);
+            let n: usize = r.load()?;
+            for _ in 0..n {
+                let i: usize = r.load()?;
+                let cells: Box<[Cell<T>]> = r.load()?;
+                if cells.len() != PAGE {
+                    return Err(LoadError::Invalid("character table page"));
+                }
+                *self.pages.get_mut(i).ok_or(LoadError::Invalid("character table page"))? = Some(cells);
+            }
+            Ok(())
+        }
+    }
+
+    crate::saved_fields!(FontDefaults { params, hyphen_char, skew_char, id_text });
+    crate::saved_fields!(FontCells {
+        params,
+        param_count,
+        hyphen_char,
+        skew_char,
+        id_text,
+        expansion,
+        char_codes,
+        loaded
+    });
+
+    impl Save for Eqtb {
+        fn save(&self, w: &mut Writer) {
+            w.save(&self.meanings);
+            w.save(&self.int_pars);
+            w.save(&self.dimen_pars);
+            w.save(&self.glue_pars);
+            w.save(&self.toks_pars);
+            w.save(&self.counts);
+            w.save(&self.dimens);
+            w.save(&self.skips);
+            w.save(&self.muskips);
+            w.save(&self.toks);
+            w.save(&self.boxes);
+            for t in [&self.cat, &self.lc, &self.uc, &self.sf, &self.math, &self.del] {
+                w.save(t);
+            }
+            w.save(&self.cur_font);
+            w.save(&self.math_fonts);
+            w.save(&self.par_shape);
+            w.save(&self.etex_pens);
+            w.save(&self.fonts);
+        }
+    }
+
+    impl Load for Eqtb {
+        fn load(r: &mut Reader) -> Loaded<Eqtb> {
+            let mut e = Eqtb::new();
+            e.meanings = r.load()?;
+            e.int_pars = r.load()?;
+            e.dimen_pars = r.load()?;
+            e.glue_pars = r.load()?;
+            e.toks_pars = r.load()?;
+            e.counts = r.load()?;
+            e.dimens = r.load()?;
+            e.skips = r.load()?;
+            e.muskips = r.load()?;
+            e.toks = r.load()?;
+            e.boxes = r.load()?;
+            for t in [&mut e.cat, &mut e.lc, &mut e.uc, &mut e.sf, &mut e.math, &mut e.del] {
+                t.load_pages(r)?;
+            }
+            e.cur_font = r.load()?;
+            e.math_fonts = r.load()?;
+            e.par_shape = r.load()?;
+            e.etex_pens = r.load()?;
+            e.fonts = r.load()?;
+            Ok(e)
+        }
+    }
+
+    impl Save for State {
+        fn save(&self, w: &mut Writer) {
+            if !self.journal.is_empty() || self.segment.is_some() {
+                w.refuse("an undo journal");
+            }
+            w.save(&self.eqtb);
+            w.save(&self.epoch);
+            w.save(&self.font_contents);
+            w.save(&self.next_spec);
+            w.save(&self.journaling);
+            let mut line_number_meanings: Vec<CsId> = self.line_number_meanings.iter().copied().collect();
+            line_number_meanings.sort_unstable_by_key(|cs| cs.0);
+            w.save(&line_number_meanings);
+        }
+    }
+
+    impl Load for State {
+        fn load(r: &mut Reader) -> Loaded<State> {
+            Ok(State {
+                eqtb: r.load()?,
+                journal: Vec::new(),
+                epoch: r.load()?,
+                segment: None,
+                font_contents: r.load()?,
+                next_spec: r.load()?,
+                journaling: r.load()?,
+                line_number_meanings: r.load::<Vec<CsId>>()?.into_iter().collect(),
+            })
+        }
     }
 }

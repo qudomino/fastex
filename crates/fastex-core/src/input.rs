@@ -155,12 +155,22 @@ pub struct FileSystem {
     written_overlays: Vec<(String, Option<Rc<[u8]>>)>,
     content_hashes: RefCell<HashesByAddress>,
     reads: RefCell<Vec<FileRead>>,
+    lookups: RefCell<Vec<Lookup>>,
+}
+
+/// A name looked up and what it resolved to, `None` when nothing was found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lookup {
+    pub key: String,
+    pub found: Option<String>,
 }
 
 #[derive(Clone, Debug)]
 pub struct FileRead {
     pub name: String,
     pub data: Option<Rc<[u8]>>,
+    /// Whether the job wrote the file it read.
+    pub written: bool,
 }
 
 pub struct TextEdit {
@@ -257,6 +267,7 @@ impl FileSystem {
             written_overlays: Vec::new(),
             content_hashes: RefCell::default(),
             reads: RefCell::default(),
+            lookups: RefCell::default(),
         }
     }
 
@@ -265,8 +276,46 @@ impl FileSystem {
             return r.clone();
         }
         let r = find();
+        if !r.as_deref().is_some_and(|f| self.written_by_job(f)) {
+            self.lookups.borrow_mut().push(Lookup { key: key.clone(), found: r.clone() });
+        }
         self.found.borrow_mut().insert(key, r.clone());
         r
+    }
+
+    fn written_by_job(&self, name: &str) -> bool {
+        self.written_overlays.iter().any(|(n, _)| n == name)
+    }
+
+    /// Every name looked up so far, found or not, in order, apart from those that found
+    /// a file the job wrote.
+    pub fn lookups(&self) -> Vec<Lookup> {
+        self.lookups.borrow().clone()
+    }
+
+    /// What a [`Lookup`]'s key resolves to now; `None` for a key of no known kind.
+    pub fn look_up_again(&self, key: &str) -> Option<Option<String>> {
+        let (kind, name) = key.split_once(':')?;
+        match kind {
+            "tex" => Some(self.find(name)),
+            "tfm" => Some(self.find_tfm(name)),
+            "web2c" => Some(self.find_web2c(name)),
+            _ => None,
+        }
+    }
+
+    /// A configuration file of web2c's, such as a `-translate-file`.
+    pub fn find_web2c(&self, name: &str) -> Option<String> {
+        self.cached(format!("web2c:{name}"), || {
+            let path = self.kpse.as_ref()?.find_must_exist(name, Format::Web2c)?;
+            Some(path.to_string_lossy().into_owned())
+        })
+    }
+
+    /// The contents of a file as [`FileSystem::read`] would give them, without
+    /// recording the read.
+    pub fn contents(&self, found: &str) -> Option<Rc<[u8]>> {
+        self.read_unlogged(found)
     }
 
     fn overlay_hit(&self, candidates: &[String]) -> Option<String> {
@@ -475,7 +524,8 @@ impl FileSystem {
 
     pub fn read(&self, found: &str) -> Option<Rc<[u8]>> {
         let data = self.read_unlogged(found);
-        self.reads.borrow_mut().push(FileRead { name: found.to_string(), data: data.clone() });
+        let written = self.written_by_job(found);
+        self.reads.borrow_mut().push(FileRead { name: found.to_string(), data: data.clone(), written });
         data
     }
 

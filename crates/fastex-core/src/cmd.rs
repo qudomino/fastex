@@ -142,3 +142,20 @@ impl Cmd {
     pub const BOX_REF: Cmd = Cmd(121);
     pub const DATA: Cmd = Cmd(122);
 }
+
+mod saved {
+    use super::Cmd;
+    use crate::fmtfile::{Load, Loaded, Reader, Save, Writer};
+
+    impl Save for Cmd {
+        fn save(&self, w: &mut Writer) {
+            self.0.save(w);
+        }
+    }
+
+    impl Load for Cmd {
+        fn load(r: &mut Reader) -> Loaded<Cmd> {
+            Ok(Cmd(r.load()?))
+        }
+    }
+}

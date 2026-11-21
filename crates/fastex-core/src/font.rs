@@ -537,3 +537,34 @@ mod tests {
         assert_eq!(e.font_param_count(1), NULL_FONT_PARAMS);
     }
 }
+
+mod saved {
+    use super::*;
+    crate::saved_fields!(Font {
+        name,
+        area,
+        size,
+        dsize,
+        check,
+        bc,
+        ec,
+        chars,
+        lig_kern,
+        kerns,
+        exten,
+        bchar_label,
+        bchar,
+        false_bchar,
+        glue,
+        id_cs,
+        mem_base,
+        mem_words,
+        loaded_params,
+        width_count,
+        italic_count,
+        param_font,
+        char_info_of,
+        loaded_tags,
+        letterspace_base
+    });
+}

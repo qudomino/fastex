@@ -232,3 +232,76 @@ fn name_hash(name: &CsName) -> u64 {
     let H128(a, _) = s.finish();
     a
 }
+
+mod saved {
+    use super::*;
+    use crate::fmtfile::{Load, LoadError, Loaded, Reader, Save, Writer};
+
+    impl Save for Interner {
+        fn save(&self, w: &mut Writer) {
+            self.names.len().save(w);
+            for name in &self.names {
+                match name {
+                    CsName::Active(c) => (0u8, *c).save(w),
+                    CsName::Single(c) => (1u8, *c).save(w),
+                    CsName::Multi(s) => (2u8, s).save(w),
+                    CsName::Frozen(f, _) => (3u8, FROZEN.iter().position(|&(g, _)| g == *f).unwrap()).save(w),
+                    CsName::FontId(font, text) => (4u8, *font, text).save(w),
+                }
+            }
+            w.save(&self.frozen_base);
+            w.save(&self.null_cs);
+        }
+    }
+
+    /// Rebuilds the maps from the names in the order they were made, so that every
+    /// control sequence keeps its id.
+    impl Load for Interner {
+        fn load(r: &mut Reader) -> Loaded<Interner> {
+            let mut i = Interner {
+                names: Vec::new(),
+                name_hashes: Vec::new(),
+                multi: FxHashMap::default(),
+                active_low: Vec::new(),
+                single_low: Vec::new(),
+                active_high: FxHashMap::default(),
+                single_high: FxHashMap::default(),
+                font_ids: FxHashMap::default(),
+                frozen_base: 0,
+                null_cs: CsId(0),
+            };
+            let n: usize = r.load()?;
+            for _ in 0..n {
+                let name = match r.load::<u8>()? {
+                    0 => CsName::Active(r.load()?),
+                    1 => CsName::Single(r.load()?),
+                    2 => CsName::Multi(r.load()?),
+                    3 => {
+                        let k: usize = r.load()?;
+                        let &(f, s) = FROZEN.get(k).ok_or(LoadError::Invalid("frozen control sequence"))?;
+                        CsName::Frozen(f, s)
+                    }
+                    4 => CsName::FontId(r.load()?, r.load()?),
+                    _ => return Err(LoadError::Invalid("control sequence name")),
+                };
+                let id = CsId(i.names.len() as u32);
+                match &name {
+                    CsName::Active(c) if *c < LOW => i.active_low.push(id),
+                    CsName::Active(c) => drop(i.active_high.insert(*c, id)),
+                    CsName::Single(c) if *c < LOW => i.single_low.push(id),
+                    CsName::Single(c) => drop(i.single_high.insert(*c, id)),
+                    CsName::Multi(s) => drop(i.multi.insert(s.clone(), id)),
+                    CsName::Frozen(..) => {}
+                    CsName::FontId(font, _) => drop(i.font_ids.insert(*font, id)),
+                }
+                i.push(name);
+            }
+            i.frozen_base = r.load()?;
+            i.null_cs = r.load()?;
+            if i.active_low.len() != LOW as usize || i.single_low.len() != LOW as usize {
+                return Err(LoadError::Invalid("control sequence table"));
+            }
+            Ok(i)
+        }
+    }
+}
