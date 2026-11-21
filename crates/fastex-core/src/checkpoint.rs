@@ -399,6 +399,7 @@ impl Engine {
             interrupt: _,
             steps,
             line_numbers_read,
+            input_line_numbers_scanned: _,
             pause_at_step: _,
             pause_at_paragraph_ends: _,
             paragraph_pause_spacing,
@@ -1369,11 +1370,20 @@ impl Engine {
         }
         s.i32(self.lists.mode_line);
         s.i32(self.lists.pack_begin_line);
+        s.h(self.st.line_number_meanings_hash());
+        s.h(self.save.line_number_hash());
         s.finish()
     }
 
     pub fn line_number_read(&mut self) {
         self.line_numbers_read += 1;
+    }
+
+    /// Counts using a macro body expanded from a line number as reading one.
+    pub fn note_macro_body_read(&mut self, m: &crate::token::Macro) {
+        if m.holds_line_number {
+            self.line_number_read();
+        }
     }
 
     fn constants_hash(&self) -> H128 {

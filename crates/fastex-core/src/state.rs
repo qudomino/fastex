@@ -134,9 +134,25 @@ impl Meaning {
     pub fn hash64(&self) -> u64 {
         match self {
             Meaning::Simple(c, v) => ((c.0 as u64) << 32) | *v as u64,
-            Meaning::Macro(m) => m.hash.0 ^ m.hash.1.rotate_left(7),
+            Meaning::Macro(m) if m.holds_line_number => LINE_NUMBER_MACRO ^ m.flags.0 as u64,
+            Meaning::Macro(m) => macro_hash64(m),
         }
     }
+
+    /// The hash of a body expanded from a line number, which [`Meaning::hash64`] leaves
+    /// out and the line-number state takes in.
+    pub fn line_number_hash64(&self) -> Option<u64> {
+        match self {
+            Meaning::Macro(m) if m.holds_line_number => Some(macro_hash64(m)),
+            _ => None,
+        }
+    }
+}
+
+const LINE_NUMBER_MACRO: u64 = 0x6c69_6e65_6d61_6372 << 8;
+
+fn macro_hash64(m: &Macro) -> u64 {
+    m.hash.0 ^ m.hash.1.rotate_left(7)
 }
 
 #[derive(Clone, PartialEq)]
@@ -144,6 +160,9 @@ pub struct ParShape(pub Rc<[i32]>);
 
 pub trait Val: Clone {
     fn hash64(&self) -> u64;
+    fn holds_line_number(&self) -> bool {
+        false
+    }
     fn same(&self, o: &Self) -> bool;
     fn same_value(&self, o: &Self) -> bool {
         self.same(o)
@@ -181,6 +200,9 @@ impl Val for Glue {
 impl Val for Meaning {
     fn hash64(&self) -> u64 {
         Meaning::hash64(self)
+    }
+    fn holds_line_number(&self) -> bool {
+        self.line_number_hash64().is_some()
     }
     fn same(&self, o: &Meaning) -> bool {
         Meaning::same(self, o)
@@ -975,6 +997,7 @@ pub struct State {
     font_contents: Vec<H128>,
     next_spec: u32,
     pub journaling: bool,
+    line_number_meanings: rustc_hash::FxHashSet<CsId>,
 }
 
 #[derive(Clone, Copy)]
@@ -1092,7 +1115,21 @@ impl State {
             font_contents: vec![H128::default()],
             next_spec: SpecId::FIRST_FRESH,
             journaling: true,
+            line_number_meanings: rustc_hash::FxHashSet::default(),
         }
+    }
+
+    /// The control sequences whose meanings are bodies expanded from a line number,
+    /// hashed as line-number state.
+    pub fn line_number_meanings_hash(&self) -> H128 {
+        let mut h = H128::default();
+        for &cs in &self.line_number_meanings {
+            let Some(c) = self.eqtb.meanings.get(cs.0 as usize) else { continue };
+            if let Some(v) = c.v.line_number_hash64() {
+                h ^= term(Loc::Meaning(cs), v, c.level);
+            }
+        }
+        h
     }
 
     pub fn full_hash(&self) -> H128 {
@@ -1136,6 +1173,11 @@ impl State {
         bump(Counter::Assignment);
         let epoch = self.epoch;
         let journaling = !cfg!(feature = "no-journal") && self.journaling;
+        if v.holds_line_number()
+            && let Loc::Meaning(cs) = loc
+        {
+            self.line_number_meanings.insert(cs);
+        }
         let c = <Slots as Slot<T>>::cell(&mut self.eqtb, loc);
         let old = std::mem::replace(&mut c.v, v);
         let old_level = std::mem::replace(&mut c.level, level);

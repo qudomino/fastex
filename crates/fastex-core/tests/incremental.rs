@@ -550,14 +550,14 @@ fn an_edit_before_an_earlier_one_cuts_off_within_a_few_marks() {
     }
 }
 
-#[test]
-fn a_line_number_a_latex_environment_stores_keeps_later_states_apart() {
-    let report = with_deep_stack(|| {
+fn insert_a_comment_line_before_an_environment(closing: &str) -> RerunReport {
+    let closing = closing.to_string();
+    with_deep_stack(move || {
         let latex = format("pdflatex.ini", "pdflatex");
         let g = docs::latex_document(40, 3);
         let end = g.text.rfind("\\end{document}").unwrap();
         let mut text = g.text.clone();
-        text.insert_str(end, "\\begin{center}A centred closing line.\\end{center}\n\n");
+        text.insert_str(end, &closing);
         let at = g.paragraph_starts[5];
         let mut case = Case {
             name: "envlines",
@@ -570,19 +570,31 @@ fn a_line_number_a_latex_environment_stores_keeps_later_states_apart() {
         let mut e = case.engine();
         e.enable_display(FontStore::new());
         let mut rec = e.run_recorded("envlines").unwrap();
-        let inserted = "An inserted line.\n";
+        let inserted = "% An inserted comment line.\n";
         e.fs.apply_edit("envlines.tex", at..at, inserted.as_bytes()).unwrap();
         text.insert_str(at, inserted);
         case.files.insert("envlines.tex".into(), text);
         let report = e.rerun_recorded(&mut rec, &["envlines.tex".to_string()]);
         let (expected, _) = fresh_outputs(&case, store_of(&mut e));
         let problems = differences(&expected, &rec.out, &e.span_table());
-        assert!(problems.is_empty(), "{problems:?}");
+        assert!(problems.is_empty(), "{closing}: {problems:?}");
         report
-    });
+    })
+}
+
+#[test]
+fn a_line_number_a_latex_environment_stores_is_read_only_when_used() {
+    let unused = insert_a_comment_line_before_an_environment("\\begin{center}A centred closing line.\\end{center}\n\n");
     assert!(
-        report.cut_off.is_none() && report.blocked.state > 0,
-        "\\begin stores \\inputlineno in \\@currenvline, so states after it differ: {report:?}"
+        unused.cut_off.is_some(),
+        "\\begin stores \\inputlineno in \\@currenvline, which nothing later uses: {unused:?}"
+    );
+    let used = insert_a_comment_line_before_an_environment(
+        "\\begin{center}A centred closing line.\\makeatletter\\typeout{\\@currenvline}\\makeatother\\end{center}\n\n",
+    );
+    assert!(
+        used.blocked.line_numbers_read_later > 0 && used.cut_off.is_none_or(|o| o > unused.cut_off.unwrap()),
+        "\\typeout prints \\@currenvline, whose line number has moved, so the re-run goes past it: {used:?}"
     );
 }
 

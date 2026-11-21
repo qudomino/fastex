@@ -560,6 +560,7 @@ impl Engine {
         match m {
             Meaning::Macro(mac) => {
                 let mac = mac.clone();
+                self.note_macro_body_read(&mac);
                 self.print_macro_prefix(&mac);
                 self.print_raw("macro");
                 self.print_char(b':' as u32);

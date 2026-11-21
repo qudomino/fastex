@@ -989,6 +989,7 @@ impl Engine {
         self.cur_val = match m {
             codes::INPUT_LINE_NO_CODE => {
                 self.line_number_read();
+                self.input_line_numbers_scanned += 1;
                 self.line
             }
             codes::BADNESS_CODE => self.last_badness,

@@ -286,6 +286,7 @@ impl Engine {
         let Meaning::Macro(mac) = self.meaning(cs).clone() else {
             unreachable!("call command without a macro meaning")
         };
+        self.note_macro_body_read(&mac);
         if self.int_par(codes::TRACING_MACROS_CODE) > 0 {
             self.begin_diagnostic();
             let stack_levels = self.int_par(TRACING_STACK_LEVELS_CODE);
@@ -697,6 +698,8 @@ impl Engine {
                         let second = self.cur_cs.map(|cs| self.meaning(cs).clone());
                         match (first, second) {
                             (Some(Meaning::Macro(a)), Some(Meaning::Macro(c))) => {
+                                self.note_macro_body_read(&a);
+                                self.note_macro_body_read(&c);
                                 Rc::ptr_eq(a.rc(), c.rc())
                                     || (a.toks == c.toks && a.flags.protected() == c.flags.protected())
                             }

@@ -163,6 +163,9 @@ pub struct Engine {
     pub interrupt: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub steps: u64,
     pub line_numbers_read: u64,
+    /// How many times `\inputlineno` was read. An `\edef` whose body these reads went
+    /// into, and nowhere else, counts them as read only when the body is used.
+    pub input_line_numbers_scanned: u64,
     pub pause_at_step: u64,
     pub pause_at_paragraph_ends: bool,
     pub paragraph_pause_spacing: u32,
@@ -326,6 +329,7 @@ impl Engine {
             interrupt: None,
             steps: 0,
             line_numbers_read: 0,
+            input_line_numbers_scanned: 0,
             pause_at_step: u64::MAX,
             pause_at_paragraph_ends: false,
             paragraph_pause_spacing: 1,

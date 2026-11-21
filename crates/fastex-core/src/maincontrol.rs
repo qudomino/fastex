@@ -343,7 +343,14 @@ impl Engine {
                 let e = self.cur_chr >= 2;
                 self.get_r_token()?;
                 let p = self.cur_cs.unwrap();
+                let before = (self.input_line_numbers_scanned, self.out.log.len(), self.out.term.len());
                 let (toks, body_start) = self.scan_toks(true, e)?;
+                let scanned = self.input_line_numbers_scanned - before.0;
+                let printed = (self.out.log.len(), self.out.term.len()) != (before.1, before.2);
+                let holds_line_number = e && scanned > 0 && !printed;
+                if holds_line_number {
+                    self.line_numbers_read -= scanned;
+                }
                 let mut flags = 0u8;
                 if a & PREFIX_LONG != 0 {
                     flags |= MacroFlags::LONG;
@@ -354,7 +361,8 @@ impl Engine {
                 if protected {
                     flags |= MacroFlags::PROTECTED;
                 }
-                let m = Meaning::new_macro(Macro::new(toks, body_start, MacroFlags(flags)));
+                let m =
+                    Meaning::new_macro(Macro { holds_line_number, ..Macro::new(toks, body_start, MacroFlags(flags)) });
                 self.define(Loc::Meaning(p), m, global(a));
             }
             Cmd::LET => {
