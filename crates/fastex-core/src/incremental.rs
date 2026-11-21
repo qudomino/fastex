@@ -583,10 +583,8 @@ impl Engine {
         let mut unsupported = self.unsupported.clone();
         unsupported.extend(rec.out.unsupported[old.unsupported..].iter().cloned());
         let provenance = if self.prov.enabled {
-            self.reattach_provenance(&rec.out.provenance, &old.provenance, &shifts);
-            let log = self.provenance_log();
-            self.prov.truncate(&new.provenance);
-            log
+            let recorded = std::mem::take(&mut rec.out.provenance);
+            self.splice_provenance(recorded, &old_marks[k].out.provenance, &old.provenance, &shifts)
         } else {
             ProvenanceLog::default()
         };

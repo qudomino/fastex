@@ -154,6 +154,26 @@ pub struct ProvenanceLog {
 }
 
 impl ProvenanceLog {
+    /// Removes and returns the entries after `mark`, with the file names.
+    fn split_off(&mut self, mark: &ProvenanceMark) -> ProvenanceLog {
+        ProvenanceLog {
+            events: self.events.split_off(mark.events),
+            meanings: self.meanings.split_off(mark.meanings),
+            catcodes: self.catcodes.split_off(mark.catcodes),
+            texts: self.texts.split_off(mark.texts),
+            stacks: self.stacks.split_off(mark.stacks),
+            files: self.files.clone(),
+        }
+    }
+
+    fn truncate(&mut self, mark: &ProvenanceMark) {
+        self.events.truncate(mark.events);
+        self.meanings.truncate(mark.meanings);
+        self.catcodes.truncate(mark.catcodes);
+        self.texts.truncate(mark.texts);
+        self.stacks.truncate(mark.stacks);
+    }
+
     pub fn file_name(&self, file: u32) -> Option<&str> {
         self.files.get((file as usize).checked_sub(1)?).map(|n| &**n)
     }
@@ -416,74 +436,130 @@ impl Engine {
         ProvenanceLog { files: self.spans.file_names(), ..self.prov.log.clone() }
     }
 
-    /// Appends the entries `old` recorded after `mark`, moved through `shifts`,
-    /// with their file indices and side-table indices renumbered.
-    pub(crate) fn reattach_provenance(&mut self, old: &ProvenanceLog, mark: &ProvenanceMark, shifts: &[LineShift]) {
-        let mut files: Vec<Option<u32>> = vec![None; old.files.len()];
-        let new = self.prov.mark();
-        let spans = &mut self.spans;
-        let mut pos = |p: SourcePos| -> SourcePos {
+    /// The record of a run cut off against `old`: `old`'s entries up to `kept`,
+    /// the mark this run restored and shares with `old`; this run's entries
+    /// after it; and `old`'s entries after `matched`, moved through `shifts`.
+    /// Only this run's part is copied: `old`'s parts are moved, and its file
+    /// numbers kept, with this run's mapped to them by name.
+    pub(crate) fn splice_provenance(
+        &self,
+        mut old: ProvenanceLog,
+        kept: &ProvenanceMark,
+        matched: &ProvenanceMark,
+        shifts: &[LineShift],
+    ) -> ProvenanceLog {
+        let tail = old.split_off(matched);
+        old.truncate(kept);
+        let live = &self.prov.log;
+        let now = self.prov.mark();
+        let names = self.spans.file_names();
+        let mut by_name: rustc_hash::FxHashMap<Rc<str>, u32> =
+            old.files.iter().enumerate().map(|(i, n)| (n.clone(), i as u32 + 1)).collect();
+        let mut renumbered: Vec<Option<u32>> = vec![None; names.len()];
+        let mut files = std::mem::take(&mut old.files);
+        let mut ours = |p: SourcePos| -> SourcePos {
             if p.file == 0 {
                 return p;
             }
-            let name = &old.files[p.file as usize - 1];
-            let file = *files[p.file as usize - 1].get_or_insert_with(|| spans.file(name));
-            let moved = shifts.iter().fold(p, |q, s| s.apply(name, q));
-            SourcePos { file, ..moved }
+            let file = *renumbered[p.file as usize - 1].get_or_insert_with(|| {
+                let name = &names[p.file as usize - 1];
+                *by_name.entry(name.clone()).or_insert_with(|| {
+                    files.push(name.clone());
+                    files.len() as u32
+                })
+            });
+            SourcePos { file, ..p }
         };
-        let offset = |i: u32, from: usize, to: usize| (i as usize - from + to) as u32;
-        let log = &mut self.prov.log;
-        log.meanings.extend_from_slice(&old.meanings[mark.meanings..]);
-        log.catcodes.extend_from_slice(&old.catcodes[mark.catcodes..]);
-        log.texts.extend_from_slice(&old.texts[mark.texts..]);
-        for stack in &old.stacks[mark.stacks..] {
-            let moved: Rc<[SourcePos]> = stack.iter().map(|&p| pos(p)).collect();
-            log.stacks.push(moved);
+        old.meanings.extend_from_slice(&live.meanings[kept.meanings..now.meanings]);
+        old.catcodes.extend_from_slice(&live.catcodes[kept.catcodes..now.catcodes]);
+        old.texts.extend_from_slice(&live.texts[kept.texts..now.texts]);
+        for stack in &live.stacks[kept.stacks..now.stacks] {
+            old.stacks.push(stack.iter().map(|&p| ours(p)).collect());
         }
-        for e in &old.events[mark.events..] {
-            let moved = match *e {
-                Event::Define { cs, site, level, meaning, implicit } => Event::Define {
-                    cs,
-                    site: pos(site),
-                    level,
-                    meaning: offset(meaning, mark.meanings, new.meanings),
-                    implicit,
-                },
-                Event::Restore { .. } => *e,
-                Event::Catcodes { at, table } => {
-                    Event::Catcodes { at: pos(at), table: offset(table, mark.catcodes, new.catcodes) }
-                }
-                Event::Line { file, line } => {
-                    let p = pos(SourcePos { file, line, column: 0 });
-                    Event::Line { file: p.file, line: p.line }
-                }
-                Event::Call { cs, site, math } => Event::Call { cs, site: pos(site), math },
-                Event::Lookup { cs, site, end, defined } => {
-                    Event::Lookup { cs, site: pos(site), end: pos(end), defined }
-                }
-                Event::Open { name, kind, site, end } => {
-                    Event::Open { name: offset(name, mark.texts, new.texts), kind, site: pos(site), end: pos(end) }
-                }
-                Event::Write { file, hash, site } => {
-                    Event::Write { file: offset(file, mark.texts, new.texts), hash, site: pos(site) }
-                }
-                Event::Message { kind, text, site, end, stack } => Event::Message {
-                    kind,
-                    text: offset(text, mark.texts, new.texts),
-                    site: pos(site),
-                    end: pos(end),
-                    stack: offset(stack, mark.stacks, new.stacks),
-                },
-                Event::Math { at, entering } => Event::Math { at: pos(at), entering },
-                Event::Count { register, value, level, site, end } => {
-                    Event::Count { register, value, level, site: pos(site), end: pos(end) }
-                }
-                Event::Group { open, level, site, at } => Event::Group { open, level, site: pos(site), at: pos(at) },
-                Event::Outline { count, title, site } => {
-                    Event::Outline { count, title: offset(title, mark.texts, new.texts), site: pos(site) }
-                }
+        for e in &live.events[kept.events..now.events] {
+            old.events.push(renumber(*e, &mut ours, &|i, _| i));
+        }
+        let spliced = ProvenanceMark {
+            events: old.events.len(),
+            meanings: old.meanings.len(),
+            catcodes: old.catcodes.len(),
+            texts: old.texts.len(),
+            stacks: old.stacks.len(),
+        };
+        let moved = |p: SourcePos| -> SourcePos {
+            if p.file == 0 {
+                return p;
+            }
+            let name = &tail.files[p.file as usize - 1];
+            shifts.iter().fold(p, |q, s| s.apply(name, q))
+        };
+        let mut moved = moved;
+        let offset = |i: u32, table: Table| {
+            let (from, to) = match table {
+                Table::Meanings => (matched.meanings, spliced.meanings),
+                Table::Catcodes => (matched.catcodes, spliced.catcodes),
+                Table::Texts => (matched.texts, spliced.texts),
+                Table::Stacks => (matched.stacks, spliced.stacks),
             };
-            log.events.push(moved);
+            (i as usize - from + to) as u32
+        };
+        old.meanings.extend(tail.meanings);
+        old.catcodes.extend(tail.catcodes);
+        old.texts.extend(tail.texts);
+        for stack in &tail.stacks {
+            old.stacks.push(stack.iter().map(|&p| moved(p)).collect());
+        }
+        old.events.reserve(tail.events.len());
+        for e in &tail.events {
+            old.events.push(renumber(*e, &mut moved, &offset));
+        }
+        old.files = files;
+        old
+    }
+}
+
+/// The side tables entries index into.
+#[derive(Clone, Copy)]
+enum Table {
+    Meanings,
+    Catcodes,
+    Texts,
+    Stacks,
+}
+
+/// `e` with its positions passed through `pos` and its side-table indices
+/// through `index`.
+fn renumber(e: Event, pos: &mut impl FnMut(SourcePos) -> SourcePos, index: &impl Fn(u32, Table) -> u32) -> Event {
+    match e {
+        Event::Define { cs, site, level, meaning, implicit } => {
+            Event::Define { cs, site: pos(site), level, meaning: index(meaning, Table::Meanings), implicit }
+        }
+        Event::Restore { .. } => e,
+        Event::Catcodes { at, table } => Event::Catcodes { at: pos(at), table: index(table, Table::Catcodes) },
+        Event::Line { file, line } => {
+            let p = pos(SourcePos { file, line, column: 0 });
+            Event::Line { file: p.file, line: p.line }
+        }
+        Event::Call { cs, site, math } => Event::Call { cs, site: pos(site), math },
+        Event::Lookup { cs, site, end, defined } => Event::Lookup { cs, site: pos(site), end: pos(end), defined },
+        Event::Open { name, kind, site, end } => {
+            Event::Open { name: index(name, Table::Texts), kind, site: pos(site), end: pos(end) }
+        }
+        Event::Write { file, hash, site } => Event::Write { file: index(file, Table::Texts), hash, site: pos(site) },
+        Event::Message { kind, text, site, end, stack } => Event::Message {
+            kind,
+            text: index(text, Table::Texts),
+            site: pos(site),
+            end: pos(end),
+            stack: index(stack, Table::Stacks),
+        },
+        Event::Math { at, entering } => Event::Math { at: pos(at), entering },
+        Event::Count { register, value, level, site, end } => {
+            Event::Count { register, value, level, site: pos(site), end: pos(end) }
+        }
+        Event::Group { open, level, site, at } => Event::Group { open, level, site: pos(site), at: pos(at) },
+        Event::Outline { count, title, site } => {
+            Event::Outline { count, title: index(title, Table::Texts), site: pos(site) }
         }
     }
 }
