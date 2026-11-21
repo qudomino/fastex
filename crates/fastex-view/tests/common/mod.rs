@@ -19,6 +19,7 @@ pub struct Server {
     incoming: mpsc::Receiver<Value>,
     next_id: i64,
     pub logs: Vec<String>,
+    pub diagnostics: HashMap<String, Value>,
 }
 
 impl Drop for Server {
@@ -54,11 +55,22 @@ impl Server {
     }
 
     pub fn start_with(root: &Path, initialization_options: Value, args: &[&str]) -> (Server, String) {
+        let verify = std::env::var("FASTEX_VERIFY_INCREMENTAL").unwrap_or_else(|_| "1".into());
+        Server::start_in(root, initialization_options, args, &verify)
+    }
+
+    /// Starts the server without checking incremental builds against builds from
+    /// scratch, for measuring how long builds take.
+    pub fn start_unverified(root: &Path, initialization_options: Value) -> (Server, String) {
+        Server::start_in(root, initialization_options, &[], "0")
+    }
+
+    fn start_in(root: &Path, initialization_options: Value, args: &[&str], verify: &str) -> (Server, String) {
         let mut child = Command::new(env!("CARGO_BIN_EXE_fastex"))
             .arg("lsp")
             .arg("--stdio")
             .args(args)
-            .env("FASTEX_VERIFY_INCREMENTAL", std::env::var("FASTEX_VERIFY_INCREMENTAL").unwrap_or_else(|_| "1".into()))
+            .env("FASTEX_VERIFY_INCREMENTAL", verify)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -80,7 +92,7 @@ impl Server {
                 }
             }
         });
-        let mut server = Server { child, stdin, incoming, next_id: 1, logs: Vec::new() };
+        let mut server = Server { child, stdin, incoming, next_id: 1, logs: Vec::new(), diagnostics: HashMap::new() };
         let root_uri = uri(root);
         let result = server.request(
             "initialize",
@@ -92,11 +104,15 @@ impl Server {
             }),
         );
         let capabilities = &result["capabilities"];
-        assert_eq!(
-            capabilities.as_object().unwrap().keys().collect::<Vec<_>>(),
-            ["positionEncoding", "textDocumentSync"],
-            "only document synchronisation is advertised: {capabilities}"
-        );
+        if initialization_options["languageFeatures"] == json!(false) {
+            assert_eq!(
+                capabilities.as_object().unwrap().keys().collect::<Vec<_>>(),
+                ["positionEncoding", "textDocumentSync"],
+                "with the language features off only document synchronisation is advertised: {capabilities}"
+            );
+        } else {
+            assert_eq!(capabilities["hoverProvider"], true, "the language features are on: {capabilities}");
+        }
         assert_eq!(capabilities["textDocumentSync"]["change"], 2);
         server.notify("initialized", json!({}));
         let logged = server.wait_for_log("fastex: preview at ");
@@ -116,14 +132,59 @@ impl Server {
     }
 
     pub fn request(&mut self, method: &str, params: Value) -> Value {
+        let reply = self.request_reply(method, params);
+        assert!(reply.get("error").is_none(), "{method} failed: {reply}");
+        reply["result"].clone()
+    }
+
+    /// The whole reply to a request, error included.
+    pub fn request_reply(&mut self, method: &str, params: Value) -> Value {
         let id = self.next_id;
         self.next_id += 1;
         self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
         loop {
             let message = self.next_message();
             if message["id"] == id && message.get("method").is_none() {
-                assert!(message.get("error").is_none(), "{method} failed: {message}");
-                return message["result"].clone();
+                return message;
+            }
+            if message["method"] == "textDocument/publishDiagnostics" {
+                self.diagnostics.insert(
+                    message["params"]["uri"].as_str().unwrap().to_string(),
+                    message["params"]["diagnostics"].clone(),
+                );
+            }
+        }
+    }
+
+    /// Waits until the server has published diagnostics after a build of
+    /// `generation` documents' worth of changes, and returns those for `path`.
+    pub fn wait_for_diagnostics(&mut self, path: &Path) -> Value {
+        loop {
+            let message = self.next_message();
+            if message["method"] == "textDocument/publishDiagnostics" {
+                let at = message["params"]["uri"].as_str().unwrap().to_string();
+                self.diagnostics.insert(at.clone(), message["params"]["diagnostics"].clone());
+                if at == uri(path) {
+                    return message["params"]["diagnostics"].clone();
+                }
+            }
+        }
+    }
+
+    /// Waits for the next build's language index.
+    pub fn wait_for_index(&mut self) {
+        loop {
+            let message = self.next_message();
+            if message["method"] == "window/logMessage"
+                && message["params"]["message"].as_str().is_some_and(|m| m.starts_with("fastex: language index"))
+            {
+                return;
+            }
+            if message["method"] == "textDocument/publishDiagnostics" {
+                self.diagnostics.insert(
+                    message["params"]["uri"].as_str().unwrap().to_string(),
+                    message["params"]["diagnostics"].clone(),
+                );
             }
         }
     }
@@ -156,12 +217,22 @@ impl Server {
         }
     }
 
+    /// Reads what the server has sent until it has been quiet for a moment, so
+    /// that the log of a build whose pages just arrived is in [`Server::logs`]:
+    /// the server logs a build after publishing its pages.
     pub fn drain_logs(&mut self) {
-        while let Ok(message) = self.incoming.try_recv() {
-            if message["method"] == "window/logMessage" {
-                let text = message["params"]["message"].as_str().unwrap().to_string();
-                eprintln!("[log] {text}");
-                self.logs.push(text);
+        while let Ok(message) = self.incoming.recv_timeout(Duration::from_millis(300)) {
+            match message["method"].as_str() {
+                Some("window/logMessage") => {
+                    let text = message["params"]["message"].as_str().unwrap().to_string();
+                    eprintln!("[log] {text}");
+                    self.logs.push(text);
+                }
+                Some("textDocument/publishDiagnostics") => {
+                    let at = message["params"]["uri"].as_str().unwrap().to_string();
+                    self.diagnostics.insert(at, message["params"]["diagnostics"].clone());
+                }
+                _ => {}
             }
         }
     }

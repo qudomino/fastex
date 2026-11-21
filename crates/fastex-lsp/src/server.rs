@@ -1,5 +1,6 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -7,18 +8,28 @@ use anyhow::{Context, Result, bail};
 use crossbeam_channel::Sender;
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types::notification::{
-    DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, LogMessage, Notification as _,
+    DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, LogMessage, Notification as _, PublishDiagnostics,
 };
 use lsp_types::{
-    DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams, InitializeParams,
-    InitializeResult, LogMessageParams, MessageType, ServerCapabilities, ServerInfo, TextDocumentSyncCapability,
-    TextDocumentSyncKind, TextDocumentSyncOptions, Url,
+    CompletionOptions, CompletionParams, CompletionResponse, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
+    DidOpenTextDocumentParams, DocumentHighlightParams, DocumentLinkOptions, DocumentLinkParams, DocumentSymbolParams,
+    DocumentSymbolResponse, FoldingRangeParams, FoldingRangeProviderCapability, GotoDefinitionParams, HoverParams,
+    HoverProviderCapability, InitializeParams, InitializeResult, InlayHintParams, LogMessageParams, MessageType, OneOf,
+    PublishDiagnosticsParams, ReferenceParams, RenameOptions, RenameParams, SemanticTokenType, SemanticTokens,
+    SemanticTokensFullOptions, SemanticTokensLegend, SemanticTokensOptions, SemanticTokensParams,
+    SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo, SignatureHelpOptions, SignatureHelpParams,
+    TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions, Url,
+    WorkspaceSymbolParams,
 };
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::analysis::Index;
+use crate::bib;
 use crate::documents::{Encoding, apply_change};
+use crate::features::{self, BibFile, TOKEN_TYPES};
 use crate::root::{normalise, root_of};
+use crate::source::Text;
 use crate::{BuildOutcome, Builder, Project};
 
 /// The request that answers with the preview's address, as `{"url": …}`.
@@ -38,6 +49,7 @@ pub struct Options {
 struct InitializationOptions {
     debounce_ms: Option<u64>,
     main: Option<PathBuf>,
+    language_features: Option<bool>,
 }
 
 pub fn serve_stdio(builder: impl Builder, options: Options) -> Result<()> {
@@ -48,31 +60,38 @@ pub fn serve_stdio(builder: impl Builder, options: Options) -> Result<()> {
 }
 
 /// Runs the server until the client shuts it down or disconnects.
-pub fn serve(connection: Connection, builder: impl Builder, mut options: Options) -> Result<()> {
+pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Options) -> Result<()> {
     let (id, params) = connection.initialize_start().context("the client did not initialize")?;
     let params: InitializeParams = serde_json::from_value(params).context("malformed initialize parameters")?;
+    let mut language = true;
     if let Some(value) = params.initialization_options {
-        let overrides: InitializationOptions = serde_json::from_value(value)
-            .context("initializationOptions must look like {\"debounceMs\": 80, \"main\": \"path/to/main.tex\"}")?;
+        let overrides: InitializationOptions = serde_json::from_value(value).context(
+            "initializationOptions must look like {\"debounceMs\": 80, \"main\": \"path/to/main.tex\", \"languageFeatures\": true}",
+        )?;
         if let Some(ms) = overrides.debounce_ms {
             options.debounce = Duration::from_millis(ms);
         }
         if overrides.main.is_some() {
             options.main = overrides.main;
         }
+        language = overrides.language_features.unwrap_or(true);
     }
     let encoding =
         Encoding::negotiate(params.capabilities.general.as_ref().and_then(|g| g.position_encodings.as_deref()));
+    let sync = ServerCapabilities {
+        position_encoding: Some(encoding.kind()),
+        text_document_sync: Some(TextDocumentSyncCapability::Options(TextDocumentSyncOptions {
+            open_close: Some(true),
+            change: Some(TextDocumentSyncKind::INCREMENTAL),
+            ..TextDocumentSyncOptions::default()
+        })),
+        ..ServerCapabilities::default()
+    };
+    if language {
+        builder.record_for_language_features();
+    }
     let result = InitializeResult {
-        capabilities: ServerCapabilities {
-            position_encoding: Some(encoding.kind()),
-            text_document_sync: Some(TextDocumentSyncCapability::Options(TextDocumentSyncOptions {
-                open_close: Some(true),
-                change: Some(TextDocumentSyncKind::INCREMENTAL),
-                ..TextDocumentSyncOptions::default()
-            })),
-            ..ServerCapabilities::default()
-        },
+        capabilities: if language { language_capabilities(sync) } else { sync },
         server_info: Some(ServerInfo {
             name: "fastex".to_string(),
             version: Some(env!("CARGO_PKG_VERSION").to_string()),
@@ -83,7 +102,8 @@ pub fn serve(connection: Connection, builder: impl Builder, mut options: Options
         .context("the client did not complete initialization")?;
     log(&connection.sender, MessageType::INFO, format!("fastex: preview at {}", options.preview_url));
 
-    let scheduler = Scheduler::start(builder, options.debounce, connection.sender.clone());
+    let (indexes, built) = crossbeam_channel::unbounded();
+    let scheduler = Scheduler::start(builder, options.debounce, connection.sender.clone(), indexes);
     let mut session = Session {
         documents: HashMap::new(),
         fixed_main: options.main.as_deref().map(normalise),
@@ -91,40 +111,279 @@ pub fn serve(connection: Connection, builder: impl Builder, mut options: Options
         encoding,
         generation: 0,
     };
-    for message in &connection.receiver {
-        match message {
-            Message::Request(request) => {
-                if connection.handle_shutdown(&request)? {
-                    break;
-                }
-                let response = respond(&request, &options);
-                connection.sender.send(response.into())?;
-            }
-            Message::Notification(notification) => match session.notify(notification) {
-                Ok(true) => {
-                    if let Some(project) = session.project() {
-                        scheduler.submit(project);
+    let mut language = Language { enabled: language, ..Language::default() };
+    loop {
+        crossbeam_channel::select! {
+            recv(connection.receiver) -> message => {
+                let Ok(message) = message else { break };
+                match message {
+                    Message::Request(request) => {
+                        if connection.handle_shutdown(&request)? {
+                            break;
+                        }
+                        while let Ok(index) = built.try_recv() {
+                            language.adopt(index, &connection.sender, &session);
+                        }
+                        let response = respond(&request, &options, &session, &language);
+                        connection.sender.send(response.into())?;
                     }
+                    Message::Notification(notification) => match session.notify(notification) {
+                        Ok(Some(path)) => {
+                            if path.extension().is_some_and(|e| e == "bib") {
+                                language.refresh_bibs(&session);
+                            }
+                            if let Some(project) = session.project() {
+                                scheduler.submit(project);
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(error) => log(&connection.sender, MessageType::WARNING, format!("{error:#}")),
+                    },
+                    Message::Response(_) => {}
                 }
-                Ok(false) => {}
-                Err(error) => log(&connection.sender, MessageType::WARNING, format!("{error:#}")),
-            },
-            Message::Response(_) => {}
+            }
+            recv(built) -> index => {
+                let Ok(index) = index else { continue };
+                language.adopt(index, &connection.sender, &session);
+            }
         }
     }
     scheduler.stop();
     Ok(())
 }
 
-fn respond(request: &Request, options: &Options) -> Response {
+/// What the language features keep between requests.
+#[derive(Default)]
+struct Language {
+    enabled: bool,
+    index: Option<Arc<Index>>,
+    bibs: Vec<BibFile>,
+    diagnosed: HashSet<PathBuf>,
+}
+
+impl Language {
+    fn context<'a>(&'a self, session: &'a Session) -> features::Context<'a> {
+        features::Context {
+            index: self.index.as_deref(),
+            open: &session.documents,
+            encoding: session.encoding,
+            bibs: &self.bibs,
+        }
+    }
+
+    fn adopt(&mut self, index: Arc<Index>, sender: &Sender<Message>, session: &Session) {
+        self.index = Some(index);
+        self.refresh_bibs(session);
+        self.publish_diagnostics(sender, session);
+        refresh(sender);
+    }
+
+    /// Reads the `.bib` files of the document's directory, open buffers first.
+    fn refresh_bibs(&mut self, session: &Session) {
+        let Some(dir) =
+            self.index.as_ref().map(|i| i.analysis.dir.clone()).or_else(|| session.project().map(|p| p.dir()))
+        else {
+            return;
+        };
+        let mut paths: Vec<PathBuf> =
+            session.documents.keys().filter(|p| p.extension().is_some_and(|e| e == "bib")).cloned().collect();
+        let mut stack = vec![(dir, 0)];
+        while let Some((d, depth)) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&d) else { continue };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() && depth < 3 && !path.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))
+                {
+                    stack.push((path, depth + 1));
+                } else if path.extension().is_some_and(|e| e == "bib") {
+                    paths.push(normalise(&path));
+                }
+            }
+        }
+        paths.sort();
+        paths.dedup();
+        self.bibs = paths
+            .into_iter()
+            .filter_map(|path| {
+                let text: Arc<str> = match session.documents.get(&path) {
+                    Some(t) => t.clone(),
+                    None => String::from_utf8_lossy(&std::fs::read(&path).ok()?).as_ref().into(),
+                };
+                let entries = bib::entries(&text);
+                Some(BibFile { path, text: Text::new(text), entries })
+            })
+            .collect();
+    }
+
+    fn publish_diagnostics(&mut self, sender: &Sender<Message>, session: &Session) {
+        let found = self.context(session).diagnostics();
+        let mut published = HashSet::new();
+        for (path, diagnostics) in found
+            .iter()
+            .map(|(p, d)| (p.clone(), d.clone()))
+            .chain(self.diagnosed.iter().filter(|p| !found.contains_key(*p)).map(|p| (p.clone(), Vec::new())))
+        {
+            let Ok(uri) = Url::from_file_path(&path) else { continue };
+            let params = PublishDiagnosticsParams { uri, diagnostics, version: None };
+            let _ = sender.send(Notification::new(PublishDiagnostics::METHOD.to_string(), params).into());
+            published.insert(path);
+        }
+        self.diagnosed = found.into_keys().collect();
+    }
+}
+
+/// Asks the client to request the features that depend on the build again.
+fn refresh(sender: &Sender<Message>) {
+    for (i, method) in ["workspace/semanticTokens/refresh", "workspace/inlayHint/refresh"].iter().enumerate() {
+        let id =
+            lsp_server::RequestId::from(format!("fastex-refresh-{i}-{}", REFRESHES.fetch_add(1, Ordering::Relaxed)));
+        let _ = sender.send(Request::new(id, method.to_string(), serde_json::Value::Null).into());
+    }
+}
+
+static REFRESHES: AtomicU64 = AtomicU64::new(0);
+
+fn language_capabilities(sync: ServerCapabilities) -> ServerCapabilities {
+    ServerCapabilities {
+        hover_provider: Some(HoverProviderCapability::Simple(true)),
+        definition_provider: Some(OneOf::Left(true)),
+        references_provider: Some(OneOf::Left(true)),
+        document_highlight_provider: Some(OneOf::Left(true)),
+        document_symbol_provider: Some(OneOf::Left(true)),
+        workspace_symbol_provider: Some(OneOf::Left(true)),
+        completion_provider: Some(CompletionOptions {
+            trigger_characters: Some(vec!["\\".to_string(), "{".to_string(), ",".to_string()]),
+            ..CompletionOptions::default()
+        }),
+        signature_help_provider: Some(SignatureHelpOptions {
+            trigger_characters: Some(vec!["{".to_string(), "}".to_string()]),
+            ..SignatureHelpOptions::default()
+        }),
+        semantic_tokens_provider: Some(SemanticTokensServerCapabilities::SemanticTokensOptions(
+            SemanticTokensOptions {
+                legend: SemanticTokensLegend {
+                    token_types: TOKEN_TYPES.iter().map(|t| SemanticTokenType::new(t)).collect(),
+                    token_modifiers: Vec::new(),
+                },
+                full: Some(SemanticTokensFullOptions::Bool(true)),
+                ..SemanticTokensOptions::default()
+            },
+        )),
+        folding_range_provider: Some(FoldingRangeProviderCapability::Simple(true)),
+        document_link_provider: Some(DocumentLinkOptions {
+            resolve_provider: Some(false),
+            work_done_progress_options: Default::default(),
+        }),
+        rename_provider: Some(OneOf::Right(RenameOptions {
+            prepare_provider: Some(true),
+            work_done_progress_options: Default::default(),
+        })),
+        inlay_hint_provider: Some(OneOf::Left(true)),
+        ..sync
+    }
+}
+
+fn respond(request: &Request, options: &Options, session: &Session, language: &Language) -> Response {
     if request.method == PREVIEW_REQUEST {
-        Response::new_ok(request.id.clone(), json!({ "url": options.preview_url }))
-    } else {
-        Response::new_err(
+        return Response::new_ok(request.id.clone(), json!({ "url": options.preview_url }));
+    }
+    if !language.enabled {
+        return Response::new_err(
             request.id.clone(),
             ErrorCode::MethodNotFound as i32,
-            format!("fastex only synchronises documents for its preview; it does not handle {}", request.method),
-        )
+            format!("fastex's language features are off; it does not handle {}", request.method),
+        );
+    }
+    match answer(request, &language.context(session)) {
+        Ok(value) => Response::new_ok(request.id.clone(), value),
+        Err(error) => Response::new_err(request.id.clone(), error.0 as i32, error.1),
+    }
+}
+
+struct Failure(ErrorCode, String);
+
+fn parse<P: serde::de::DeserializeOwned>(request: &Request) -> Result<P, Failure> {
+    serde_json::from_value(request.params.clone()).map_err(|e| Failure(ErrorCode::InvalidParams, e.to_string()))
+}
+
+fn path_of(uri: &Url) -> Result<PathBuf, Failure> {
+    file_path(uri).map_err(|e| Failure(ErrorCode::InvalidParams, e.to_string()))
+}
+
+fn answer(request: &Request, cx: &features::Context) -> Result<serde_json::Value, Failure> {
+    let ok = |v: serde_json::Value| Ok(v);
+    match request.method.as_str() {
+        "textDocument/hover" => {
+            let p: HoverParams = parse(request)?;
+            let tp = p.text_document_position_params;
+            ok(json!(cx.hover(&path_of(&tp.text_document.uri)?, tp.position)))
+        }
+        "textDocument/definition" => {
+            let p: GotoDefinitionParams = parse(request)?;
+            let tp = p.text_document_position_params;
+            ok(json!(cx.definition(&path_of(&tp.text_document.uri)?, tp.position)))
+        }
+        "textDocument/references" => {
+            let p: ReferenceParams = parse(request)?;
+            let tp = p.text_document_position;
+            ok(json!(cx.references(&path_of(&tp.text_document.uri)?, tp.position, p.context.include_declaration)))
+        }
+        "textDocument/documentHighlight" => {
+            let p: DocumentHighlightParams = parse(request)?;
+            let tp = p.text_document_position_params;
+            ok(json!(cx.highlights(&path_of(&tp.text_document.uri)?, tp.position)))
+        }
+        "textDocument/completion" => {
+            let p: CompletionParams = parse(request)?;
+            let tp = p.text_document_position;
+            ok(json!(CompletionResponse::Array(cx.completion(&path_of(&tp.text_document.uri)?, tp.position))))
+        }
+        "textDocument/signatureHelp" => {
+            let p: SignatureHelpParams = parse(request)?;
+            let tp = p.text_document_position_params;
+            ok(json!(cx.signature_help(&path_of(&tp.text_document.uri)?, tp.position)))
+        }
+        "textDocument/semanticTokens/full" => {
+            let p: SemanticTokensParams = parse(request)?;
+            let data = cx.semantic_tokens(&path_of(&p.text_document.uri)?);
+            ok(json!(SemanticTokens { result_id: None, data }))
+        }
+        "textDocument/documentSymbol" => {
+            let p: DocumentSymbolParams = parse(request)?;
+            ok(json!(DocumentSymbolResponse::Nested(cx.document_symbols(&path_of(&p.text_document.uri)?))))
+        }
+        "workspace/symbol" => {
+            let p: WorkspaceSymbolParams = parse(request)?;
+            ok(json!(cx.workspace_symbols(&p.query)))
+        }
+        "textDocument/foldingRange" => {
+            let p: FoldingRangeParams = parse(request)?;
+            ok(json!(cx.folding_ranges(&path_of(&p.text_document.uri)?)))
+        }
+        "textDocument/documentLink" => {
+            let p: DocumentLinkParams = parse(request)?;
+            ok(json!(cx.document_links(&path_of(&p.text_document.uri)?)))
+        }
+        "textDocument/inlayHint" => {
+            let p: InlayHintParams = parse(request)?;
+            ok(json!(cx.inlay_hints(&path_of(&p.text_document.uri)?, p.range)))
+        }
+        "textDocument/prepareRename" => {
+            let p: TextDocumentPositionParams = parse(request)?;
+            match cx.prepare_rename(&path_of(&p.text_document.uri)?, p.position) {
+                Ok(range) => ok(json!(range)),
+                Err(why) => Err(Failure(ErrorCode::RequestFailed, why)),
+            }
+        }
+        "textDocument/rename" => {
+            let p: RenameParams = parse(request)?;
+            let tp = p.text_document_position;
+            match cx.rename(&path_of(&tp.text_document.uri)?, tp.position, &p.new_name) {
+                Ok(edit) => ok(json!(edit)),
+                Err(why) => Err(Failure(ErrorCode::RequestFailed, why)),
+            }
+        }
+        other => Err(Failure(ErrorCode::MethodNotFound, format!("fastex does not handle {other}"))),
     }
 }
 
@@ -149,14 +408,14 @@ fn file_path(uri: &Url) -> Result<PathBuf> {
 }
 
 impl Session {
-    /// Applies a notification, reporting whether the sources changed.
-    fn notify(&mut self, notification: Notification) -> Result<bool> {
+    /// Applies a notification, reporting which document changed, if any.
+    fn notify(&mut self, notification: Notification) -> Result<Option<PathBuf>> {
         match notification.method.as_str() {
             DidOpenTextDocument::METHOD => {
                 let params: DidOpenTextDocumentParams = notification.extract(DidOpenTextDocument::METHOD)?;
                 let path = file_path(&params.text_document.uri)?;
-                self.update(path, params.text_document.text.into());
-                Ok(true)
+                self.update(path.clone(), params.text_document.text.into());
+                Ok(Some(path))
             }
             DidChangeTextDocument::METHOD => {
                 let params: DidChangeTextDocumentParams = notification.extract(DidChangeTextDocument::METHOD)?;
@@ -169,8 +428,8 @@ impl Session {
                     apply_change(&mut text, change, self.encoding)
                         .with_context(|| format!("cannot apply a change to {}", path.display()))?;
                 }
-                self.update(path, text.into());
-                Ok(true)
+                self.update(path.clone(), text.into());
+                Ok(Some(path))
             }
             DidCloseTextDocument::METHOD => {
                 let params: DidCloseTextDocumentParams = notification.extract(DidCloseTextDocument::METHOD)?;
@@ -179,13 +438,19 @@ impl Session {
                 if removed {
                     self.generation += 1;
                 }
-                Ok(removed)
+                Ok(removed.then_some(path))
             }
-            _ => Ok(false),
+            _ => Ok(None),
         }
     }
 
     fn update(&mut self, path: PathBuf, text: Arc<str>) {
+        let tex = !path.extension().is_some_and(|e| e == "bib");
+        if !tex {
+            self.documents.insert(path, text);
+            self.generation += 1;
+            return;
+        }
         if let Some(root) = root_of(&path, &text) {
             self.inferred_main = Some(root);
         } else if self.inferred_main.is_none() {
@@ -234,13 +499,18 @@ struct Scheduler {
 }
 
 impl Scheduler {
-    fn start(builder: impl Builder, debounce: Duration, sender: Sender<Message>) -> Scheduler {
+    fn start(
+        builder: impl Builder,
+        debounce: Duration,
+        sender: Sender<Message>,
+        indexes: Sender<Arc<Index>>,
+    ) -> Scheduler {
         let shared = Arc::new(Shared { pending: Mutex::new(Pending::default()), wake: Condvar::new(), debounce });
         let thread = {
             let shared = shared.clone();
             std::thread::Builder::new()
                 .name("fastex-build".to_string())
-                .spawn(move || build_loop(builder, &shared, &sender))
+                .spawn(move || build_loop(builder, &shared, &sender, &indexes))
                 .expect("cannot start the build thread")
         };
         Scheduler { shared, thread }
@@ -260,7 +530,7 @@ impl Scheduler {
     }
 }
 
-fn build_loop(mut builder: impl Builder, shared: &Shared, sender: &Sender<Message>) {
+fn build_loop(mut builder: impl Builder, shared: &Shared, sender: &Sender<Message>, indexes: &Sender<Arc<Index>>) {
     let mut built = 0;
     loop {
         let project = {
@@ -298,11 +568,21 @@ fn build_loop(mut builder: impl Builder, shared: &Shared, sender: &Sender<Messag
         built = project.generation;
         let elapsed = started.elapsed().as_secs_f64() * 1000.0;
         match outcome {
-            BuildOutcome::Built(summary) => log(
-                sender,
-                MessageType::LOG,
-                format!("fastex: built {} in {elapsed:.0} ms: {summary}", project.main.display()),
-            ),
+            BuildOutcome::Built(summary) => {
+                log(
+                    sender,
+                    MessageType::LOG,
+                    format!("fastex: built {} in {elapsed:.0} ms: {summary}", project.main.display()),
+                );
+                let indexing = Instant::now();
+                if let Some(analysis) = builder.analysis() {
+                    let events = analysis.events.len();
+                    let index = Arc::new(Index::new(Arc::new(analysis)));
+                    let _ = indexes.send(index);
+                    let ms = indexing.elapsed().as_secs_f64() * 1000.0;
+                    log(sender, MessageType::LOG, format!("fastex: language index of {events} entries in {ms:.1} ms"));
+                }
+            }
             BuildOutcome::Cancelled => {
                 log(sender, MessageType::LOG, format!("fastex: superseded a build after {elapsed:.0} ms"))
             }

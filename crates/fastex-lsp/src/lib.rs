@@ -8,6 +8,7 @@
 pub mod analysis;
 pub mod bib;
 pub mod documents;
+pub mod features;
 pub mod root;
 mod server;
 pub mod shadow;
