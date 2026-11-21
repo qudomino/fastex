@@ -36,7 +36,9 @@ fn book(dir: &Path) -> (PathBuf, Vec<(PathBuf, String)>) {
                 if p == 1 {
                     let back = if s > 1 { format!("{c}:{}", s - 1) } else { format!("{c}:{s}") };
                     text.push_str(&format!(" As Section~\\ref{{sec:{back}}} shows, \\keyword{{norms}} satisfy"));
-                    text.push_str(&format!("\n\\begin{{equation}}\\norm{{x_{s}}} \\le \\norm{{y}}\\label{{eq:{c}:{s}}}\\end{{equation}}\n"));
+                    text.push_str(&format!(
+                        "\n\\begin{{equation}}\\norm{{x_{s}}} \\le \\norm{{y}}\\label{{eq:{c}:{s}}}\\end{{equation}}\n"
+                    ));
                 }
                 text.push_str("\n\n");
             }
@@ -134,7 +136,9 @@ async fn edit_latency(language: bool, edits: usize) -> Vec<Duration> {
     let (path, text) = &chapters[CHAPTERS / 2];
     server.open(path, text);
     preview.next_build().await;
-    let line = text.lines().position(|l| l.starts_with("The engine")).unwrap() + 40;
+    let paragraphs: Vec<usize> =
+        text.lines().enumerate().filter(|(_, l)| l.starts_with("The engine")).map(|(n, _)| n).collect();
+    let line = paragraphs[paragraphs.len() / 2];
     let column = text.lines().nth(line).unwrap().find("engine").unwrap();
     let mut times = Vec::new();
     for k in 0..edits {

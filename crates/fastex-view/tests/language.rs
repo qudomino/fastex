@@ -30,6 +30,7 @@ Text in a note.
 \subsection{Details}
 \remember{deep}As \ref{mem:deep} says, \cite{knuth84}.
 \undefinedthing
+\message{}
 \end{document}
 ";
 
@@ -197,6 +198,17 @@ fn completion_offers_what_is_defined_at_the_cursor() {
     assert!(!names.contains(&"vect".to_string()), "\\vect has no \\endvect: {names:?}");
     let names = labels(&server.request("textDocument/completion", at(&main, find(DOC, "\\cite{knuth84}", 0, 6))));
     assert!(names.contains(&"lamport86".to_string()), "an uncited .bib key: {names:?}");
+
+    let line = find(DOC, "\\undefinedthing", 0, 0).0;
+    server.change(&main, 4, insert(line, 0, "Again \\ref{ and \\pageref{\n"));
+    let names = labels(&server.request("textDocument/completion", at(&main, (line, 11))));
+    assert!(names.contains(&"sec:intro".to_string()), "a brace group still being typed: {names:?}");
+    let names = labels(&server.request("textDocument/completion", at(&main, (line, 26))));
+    assert!(
+        names.contains(&"sec:intro".to_string()),
+        "\\pageref, never called, builds r@ in its definition: {names:?}"
+    );
+    assert!(!names.iter().any(|n| n.starts_with('@')), "only the document's labels: {names:?}");
     server.shutdown();
 }
 
@@ -207,6 +219,7 @@ fn diagnostics_come_from_the_run_at_their_source() {
     let error = diagnostics.iter().find(|d| d["severity"] == 1).expect("an error");
     assert!(error["message"].as_str().unwrap().starts_with("Undefined control sequence."), "{error}");
     assert_eq!(error["range"]["start"]["line"], find(DOC, "\\undefinedthing", 0, 0).0);
+    assert!(diagnostics.iter().all(|d| !d["message"].as_str().unwrap().is_empty()), "clients reject empty messages");
     server.shutdown();
 }
 
