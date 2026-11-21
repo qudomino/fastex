@@ -15,7 +15,6 @@ use lsp_types::{
 };
 
 use crate::analysis::{Event, Index, MeaningInfo, MeaningKind, MessageKind, NameId, Origin, Pos};
-use crate::bib;
 use crate::documents::Encoding;
 use crate::source::{Doc, Text};
 use crate::syntax::{self, Group, LineTok, Tok, TokKind};
@@ -35,7 +34,7 @@ const CONTEXT_LINES: u32 = 30;
 pub struct BibFile {
     pub path: PathBuf,
     pub text: Text,
-    pub entries: Vec<bib::Entry>,
+    pub entries: Vec<fastex_bib::Entry>,
 }
 
 /// Everything a request can look at.
@@ -248,11 +247,11 @@ impl<'a> Context<'a> {
         names
     }
 
-    fn bib_entry(&self, key: &str) -> Option<(&BibFile, &bib::Entry)> {
+    fn bib_entry(&self, key: &str) -> Option<(&BibFile, &fastex_bib::Entry)> {
         self.bibs.iter().find_map(|f| f.entries.iter().find(|e| e.key == key).map(|e| (f, e)))
     }
 
-    fn bib_location(&self, file: &BibFile, entry: &bib::Entry) -> Option<Location> {
+    fn bib_location(&self, file: &BibFile, entry: &fastex_bib::Entry) -> Option<Location> {
         let from = file.text.at(entry.key_span.start);
         let to = file.text.at(entry.key_span.end);
         let doc = Doc::new(&file.path, file.text.text.clone(), None, None, self.encoding);
@@ -1709,7 +1708,7 @@ fn in_math(index: &Index, time: u32) -> bool {
         .unwrap_or(false)
 }
 
-fn bib_markdown(e: &bib::Entry) -> String {
+fn bib_markdown(e: &fastex_bib::Entry) -> String {
     let mut s = format!("**@{}** `{}`", e.kind, e.key);
     for f in &e.fields {
         s.push_str(&format!("\n\n*{}*: {}", f.name, escape_markdown(&f.value)));

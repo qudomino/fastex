@@ -6,7 +6,6 @@
 //! `fastex lsp`, fastex's own engine or TeX Live's pdfTeX.
 
 pub mod analysis;
-pub mod bib;
 pub mod documents;
 pub mod features;
 pub mod root;

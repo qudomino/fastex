@@ -1,5 +1,7 @@
 //! A reader for BibTeX databases: entries, their keys and fields, with their
-//! byte offsets, tolerant of the half-typed entry being edited.
+//! byte offsets, tolerant of the half-typed entry being edited. The language
+//! server uses it for citation keys; in-process bibliography processing will
+//! build on it.
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Field {

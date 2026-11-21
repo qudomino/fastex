@@ -25,7 +25,6 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::analysis::Index;
-use crate::bib;
 use crate::documents::{Encoding, apply_change};
 use crate::features::{self, BibFile, TOKEN_TYPES};
 use crate::root::{normalise, root_of};
@@ -209,7 +208,7 @@ impl Language {
                     Some(t) => t.clone(),
                     None => String::from_utf8_lossy(&std::fs::read(&path).ok()?).as_ref().into(),
                 };
-                let entries = bib::entries(&text);
+                let entries = fastex_bib::entries(&text);
                 Some(BibFile { path, text: Text::new(text), entries })
             })
             .collect();
