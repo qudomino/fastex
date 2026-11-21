@@ -469,3 +469,28 @@ pub(crate) mod tests {
         assert_eq!(load(&d, &r, &mut Arith::default()).result.unwrap_err(), Fault::NoRoom);
     }
 }
+
+mod saved {
+    use super::*;
+    use crate::fmtfile::{Load, LoadError, Loaded, Reader, Save, Writer};
+
+    impl Save for CharTag {
+        fn save(&self, w: &mut Writer) {
+            (*self as u8).save(w);
+        }
+    }
+
+    impl Load for CharTag {
+        fn load(r: &mut Reader) -> Loaded<CharTag> {
+            let b: u8 = r.load()?;
+            if b > 3 {
+                return Err(LoadError::Invalid("character tag"));
+            }
+            Ok(CharTag::from_bits(b))
+        }
+    }
+
+    crate::saved_fields!(CharInfo { exists, width, height, depth, italic, tag, remainder });
+    crate::saved_fields!(LigKern { skip, next, op, remainder });
+    crate::saved_fields!(ExtRecipe { top, mid, bot, rep });
+}

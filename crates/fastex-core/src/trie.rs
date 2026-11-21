@@ -926,3 +926,65 @@ mod tests {
         assert_eq!(show("hyphenation", &h.hyphenate(b"hyphenation", 0, 2, 3)), "hy-phen-ation");
     }
 }
+
+mod saved {
+    use super::*;
+    use crate::fmtfile::{Load, Loaded, Reader, Save, Writer};
+
+    impl<T: Clone + Save> Save for JVec<T> {
+        fn save(&self, w: &mut Writer) {
+            w.save(&self.v);
+            w.save(&self.undo);
+            w.save(&self.base);
+        }
+    }
+
+    impl<T: Clone + Load> Load for JVec<T> {
+        fn load(r: &mut Reader) -> Loaded<JVec<T>> {
+            Ok(JVec { v: r.load()?, undo: r.load()?, base: r.load()? })
+        }
+    }
+
+    crate::saved_fields!(TrieOp { distance, num, next, lang, val });
+    crate::saved_fields!(Exception { word, positions });
+    crate::saved_fields!(PackedTrie {
+        link,
+        chr,
+        op,
+        hyf_distance,
+        hyf_num,
+        hyf_next,
+        op_start,
+        hyph_start,
+        trie_max,
+        op_count
+    });
+
+    impl Save for Rc<PackedTrie> {
+        fn save(&self, w: &mut Writer) {
+            w.shared(self, |w| (**self).save(w));
+        }
+    }
+
+    impl Load for Rc<PackedTrie> {
+        fn load(r: &mut Reader) -> Loaded<Rc<PackedTrie>> {
+            r.shared(|r| Ok(Rc::new(r.load::<PackedTrie>()?)))
+        }
+    }
+
+    crate::saved_fields!(Hyphenation {
+        trie_c,
+        trie_o,
+        trie_l,
+        trie_r,
+        op_hash,
+        trie_used,
+        ops,
+        hyph,
+        hyph_link,
+        hyph_count,
+        hyph_next,
+        packed,
+        hash
+    });
+}

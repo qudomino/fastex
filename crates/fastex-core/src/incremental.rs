@@ -1,4 +1,4 @@
-use crate::checkpoint::EngineCheckpoint;
+use crate::checkpoint::{EngineCheckpoint, position_key};
 use crate::codes;
 use crate::engine::{Engine, History, R, Unsupported};
 use crate::hash::H128;
@@ -46,12 +46,20 @@ pub struct OutputLengths {
 }
 
 pub struct Mark {
+    /// Where the run is in its input: the input stack and the text each open file has left
+    /// to read. A re-run compares states only at marks with the same position.
     pub position: H128,
+    /// The state apart from the position and the line numbers.
     pub state: H128,
     pub lines: H128,
     pub line_numbers_read: u64,
+    /// How many paragraph ends the run had passed, which orders marks as the run met
+    /// them whichever spacing chose them.
+    pub paragraph_end: u64,
     pub out: OutputLengths,
     pub checkpoint: Option<EngineCheckpoint>,
+    input: H128,
+    texts: Vec<(Rc<[u8]>, usize)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -176,6 +184,10 @@ impl ChangedNames<'_> {
 
 const MARKING_BUDGET: f64 = 0.03;
 const MAX_PARAGRAPH_PAUSE_SPACING: u32 = 32;
+/// How many paragraph ends a re-run checks at the spacing of the checkpoint it
+/// restored before it spaces its checkpoints out by the marking budget. Most edits
+/// that converge do so within a few, and are checked at every one the recording was.
+const MARKS_BEFORE_WIDENING: usize = 16;
 
 const DVI_TRAILER_BYTE: u8 = 223;
 const BOP_BACK_POINTER: usize = 41;
@@ -266,12 +278,31 @@ impl Engine {
         let checkpoint = self.checkpoint();
         let hashes = self.state_hashes();
         Mark {
-            position: hashes.input,
-            state: hashes.without_lines(),
+            position: position_key(hashes.input, hashes.positions),
+            state: hashes.without_lines_or_positions(),
             lines: hashes.lines,
             line_numbers_read: self.line_numbers_read,
+            paragraph_end: self.paragraph_ends_seen,
             out: self.output_lengths(),
             checkpoint: Some(checkpoint),
+            input: hashes.input,
+            texts: self.open_texts(),
+        }
+    }
+
+    /// Re-keys marks kept from before the edits made since they were keyed, so that their
+    /// positions name the files' latest versions. Called once `rec` describes a run over
+    /// those versions: each kept mark before an edit is a state the new text also reaches,
+    /// and the recording's continuation from it is the new text's.
+    fn follow_edits(&self, rec: &mut Recorded) {
+        for m in &mut rec.marks {
+            let mut text_left_changed = false;
+            for (data, pos) in &mut m.texts {
+                text_left_changed |= self.fs.follow_edits(data, pos).unwrap_or(false);
+            }
+            if text_left_changed {
+                m.position = position_key(m.input, self.positions_hash(&m.texts));
+            }
         }
     }
 
@@ -328,6 +359,17 @@ impl Engine {
         }
     }
 
+    /// Raises `paragraph_pause_spacing` to the power of two that keeps `marks` marks,
+    /// which took `marking`, within `MARKING_BUDGET` of a run that took `elapsed` over
+    /// `paragraph_ends` paragraph ends.
+    fn widen_pause_spacing(&mut self, marking: Duration, marks: usize, elapsed: Duration, paragraph_ends: u64) {
+        let per_mark = marking.as_secs_f64() / marks.max(1) as f64;
+        let per_paragraph = elapsed.as_secs_f64() / paragraph_ends.max(1) as f64;
+        let wanted = (per_mark / (MARKING_BUDGET * per_paragraph)).ceil() as u32;
+        self.paragraph_pause_spacing =
+            self.paragraph_pause_spacing.max(wanted.next_power_of_two()).min(MAX_PARAGRAPH_PAUSE_SPACING);
+    }
+
     /// Runs the job from the start, checkpointing at every paragraph end. Returns
     /// `None` when the host interrupted the run.
     ///
@@ -352,11 +394,7 @@ impl Engine {
                 continue;
             }
             marking += t.elapsed();
-            let per_mark = marking.as_secs_f64() / (marks.len() - 1) as f64;
-            let per_paragraph = started.elapsed().as_secs_f64() / self.paragraph_ends_seen.max(1) as f64;
-            let wanted = (per_mark / (MARKING_BUDGET * per_paragraph)).ceil() as u32;
-            self.paragraph_pause_spacing =
-                self.paragraph_pause_spacing.max(wanted.next_power_of_two()).min(MAX_PARAGRAPH_PAUSE_SPACING);
+            self.widen_pause_spacing(marking, marks.len() - 1, started.elapsed(), self.paragraph_ends_seen);
             r = self.resume();
         }
         (!self.interrupted()).then(|| self.recorded(marks, &r))
@@ -397,6 +435,7 @@ impl Engine {
             candidates.entry(m.position).or_default().push(i);
         }
         self.pause_at_paragraph_ends = true;
+        let paragraph_ends_before = self.paragraph_ends_seen;
         let rerun_started = Instant::now();
         let r = loop {
             let r = self.resume();
@@ -407,6 +446,10 @@ impl Engine {
             let n = self.mark();
             report.marking += marking.elapsed();
             report.marks_taken += 1;
+            if report.marks_taken > MARKS_BEFORE_WIDENING {
+                let paragraph_ends = self.paragraph_ends_seen - paragraph_ends_before;
+                self.widen_pause_spacing(report.marking, report.marks_taken, rerun_started.elapsed(), paragraph_ends);
+            }
             let Some(old) = candidates.get(&n.position) else {
                 fresh.push(n);
                 continue;
@@ -435,6 +478,7 @@ impl Engine {
         marks.extend(fresh);
         let abandoned = std::mem::take(&mut rec.abandoned);
         *rec = Recorded { abandoned, ..self.recorded(marks, &r) };
+        self.follow_edits(rec);
         report
     }
 
@@ -465,10 +509,17 @@ impl Engine {
             return CatchUp::Finished { agrees };
         }
         let n = self.mark();
-        let next = at + 1;
+        let mut next = at + 1;
+        while rec.marks.get(next).is_some_and(|m| m.paragraph_end < n.paragraph_end) {
+            next += 1;
+        }
         match rec.marks.get(next) {
-            Some(m) if m.position == n.position => {
-                if m.state != n.state || m.out.log != n.out.log || m.out.pages != n.out.pages {
+            Some(m) if m.paragraph_end == n.paragraph_end => {
+                if m.position != n.position
+                    || m.state != n.state
+                    || m.out.log != n.out.log
+                    || m.out.pages != n.out.pages
+                {
                     rec.catch_up = None;
                     return CatchUp::Diverged;
                 }
@@ -619,6 +670,7 @@ impl Engine {
         let line_numbers_read = n.line_numbers_read + (rec.line_numbers_read - old_marks[o].line_numbers_read);
 
         let lines_shift = n.line_numbers_read as i64 - old_marks[o].line_numbers_read as i64;
+        let paragraph_shift = n.paragraph_end as i64 - old_marks[o].paragraph_end as i64;
         let mut marks: Vec<Mark> =
             old_marks.into_iter().enumerate().filter_map(|(i, m)| (i <= k || i > o).then_some(m)).collect();
         let later: Vec<Mark> = marks.split_off(k + 1);
@@ -628,7 +680,8 @@ impl Engine {
         for m in later {
             let out = rebase(&m.out, &old, &new, &rec.out.written);
             let line_numbers_read = (m.line_numbers_read as i64 + lines_shift) as u64;
-            marks.push(Mark { out, line_numbers_read, checkpoint: None, ..m });
+            let paragraph_end = (m.paragraph_end as i64 + paragraph_shift) as u64;
+            marks.push(Mark { out, line_numbers_read, paragraph_end, checkpoint: None, ..m });
         }
         *rec = Recorded {
             marks,
@@ -653,6 +706,7 @@ impl Engine {
             catch_up: Some(caught_up_to),
             abandoned: std::mem::take(&mut rec.abandoned),
         };
+        self.follow_edits(rec);
     }
 
     fn spliced_dvi(

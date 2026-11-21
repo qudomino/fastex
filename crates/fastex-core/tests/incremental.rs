@@ -307,7 +307,50 @@ fn put_store(e: &mut Engine, store: FontStore) {
     e.display.as_mut().unwrap().store = store;
 }
 
-fn check_edit_sequence(case: &mut Case, seed: u64, edits: usize, tally: &mut Tally) -> Result<(), String> {
+/// The order of the positions edited in a sequence. A re-run after an edit placed before
+/// an earlier one compares its states with marks recorded before the earlier edit.
+#[derive(Clone, Copy, Debug)]
+enum Order {
+    Ascending,
+    Descending,
+    Random,
+}
+
+impl Order {
+    fn paragraph(self, rng: &mut SplitMix, paragraphs: &[usize], edit: usize, edits: usize) -> usize {
+        let at = |i: usize| paragraphs[(i * paragraphs.len() / (edits + 1)).min(paragraphs.len() - 1)];
+        match self {
+            Order::Ascending => at(edit + 1),
+            Order::Descending => at(edits - edit),
+            Order::Random => paragraphs[rng.below(paragraphs.len() as u64) as usize],
+        }
+    }
+}
+
+/// The recorded marks in the order the run met them: strictly increasing paragraph
+/// ends, and outputs that only grow.
+fn marks_out_of_order(rec: &Recorded) -> Option<String> {
+    let pair = rec.marks.windows(2).enumerate().find(|(_, w)| {
+        w[1].paragraph_end <= w[0].paragraph_end || w[1].out.log < w[0].out.log || w[1].out.dvi < w[0].out.dvi
+    })?;
+    let (i, w) = pair;
+    Some(format!(
+        "marks {i} and {} are out of order: paragraph ends {} and {}, log lengths {} and {}",
+        i + 1,
+        w[0].paragraph_end,
+        w[1].paragraph_end,
+        w[0].out.log,
+        w[1].out.log
+    ))
+}
+
+fn check_edit_sequence(
+    case: &mut Case,
+    seed: u64,
+    order: Order,
+    edits: usize,
+    tally: &mut Tally,
+) -> Result<(), String> {
     let mut rng = SplitMix::new(seed);
     let mut e = case.engine();
     e.enable_display(FontStore::new());
@@ -325,7 +368,8 @@ fn check_edit_sequence(case: &mut Case, seed: u64, edits: usize, tally: &mut Tal
     for i in 0..edits {
         let kind = EDIT_KINDS[rng.below(EDIT_KINDS.len() as u64) as usize];
         let current = case.files[&case.edited].clone();
-        let edit = docs::random_edit(&mut rng, &current, &case.paragraphs, kind, case.section);
+        let p = order.paragraph(&mut rng, &case.paragraphs, i, edits);
+        let edit = docs::edit_in_paragraph(&mut rng, &current, p, kind, case.section);
         let mut next = current.clone();
         next.replace_range(edit.range.clone(), &edit.insert);
         case.paragraphs = docs::shift_paragraphs(&case.paragraphs, &edit, &next);
@@ -347,10 +391,16 @@ fn check_edit_sequence(case: &mut Case, seed: u64, edits: usize, tally: &mut Tal
                     ));
                 }
             }
+            if let Some(problem) = marks_out_of_order(&rec) {
+                return Err(format!("{} (seed {seed:#x}), catching up before edit {}: {problem}", case.name, i + 1));
+            }
         }
         e.fs.apply_edit(&case.edited, edit.range.clone(), edit.insert.as_bytes()).map_err(|err| err.to_string())?;
         let report = e.rerun_recorded(&mut rec, std::slice::from_ref(&case.edited));
         record(tally, kind, &report);
+        if let Some(problem) = marks_out_of_order(&rec) {
+            return Err(format!("{} (seed {seed:#x}), re-running edit {}: {problem}", case.name, i + 1));
+        }
         if report.restored.is_none() {
             let store = store_of(&mut e);
             e = case.engine();
@@ -363,7 +413,7 @@ fn check_edit_sequence(case: &mut Case, seed: u64, edits: usize, tally: &mut Tal
         let problems = differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
         if !problems.is_empty() {
             return Err(format!(
-                "{} (seed {seed:#x}), edit {} of {edits}, {kind:?} at {:?} inserting {:?} ({report:?}):\n{}",
+                "{} (seed {seed:#x}, {order:?}), edit {} of {edits}, {kind:?} at {:?} inserting {:?} ({report:?}):\n{}",
                 case.name,
                 i + 1,
                 edit.range,
@@ -379,12 +429,12 @@ fn with_deep_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) ->
     std::thread::Builder::new().stack_size(1 << 30).spawn(f).unwrap().join().unwrap()
 }
 
-fn run_cases(make: impl FnOnce() -> Vec<Case> + Send + 'static, seeds: &'static [u64], edits: usize) {
+fn run_cases(make: impl FnOnce() -> Vec<Case> + Send + 'static, seeds: &'static [(u64, Order)], edits: usize) {
     let (failures, tally) = with_deep_stack(move || {
         let mut tally = Tally::default();
         let mut failures = Vec::new();
         for mut case in make() {
-            for &seed in seeds {
+            for &(seed, order) in seeds {
                 let mut case_copy = Case {
                     name: case.name,
                     files: case.files.clone(),
@@ -393,7 +443,7 @@ fn run_cases(make: impl FnOnce() -> Vec<Case> + Send + 'static, seeds: &'static 
                     section: case.section,
                     format: case.format.clone(),
                 };
-                if let Err(e) = check_edit_sequence(&mut case_copy, seed, edits, &mut tally) {
+                if let Err(e) = check_edit_sequence(&mut case_copy, seed, order, edits, &mut tally) {
                     failures.push(e);
                 }
             }
@@ -423,7 +473,13 @@ fn incremental_plain_builds_equal_builds_from_scratch_under_random_edits() {
                 chapters(2),
             ]
         },
-        &[0x1, 0x2, 0x3],
+        &[
+            (0x1, Order::Random),
+            (0x2, Order::Random),
+            (0x3, Order::Random),
+            (0x4, Order::Ascending),
+            (0x5, Order::Descending),
+        ],
         10,
     );
 }
@@ -439,7 +495,7 @@ fn incremental_pdf_mode_builds_from_tex_live_formats_equal_builds_from_scratch_u
                 pdf_plain(format("pdfetex.ini", "pdftex")),
             ]
         },
-        &[0x11, 0x12],
+        &[(0x11, Order::Random), (0x12, Order::Random), (0x13, Order::Ascending), (0x14, Order::Descending)],
         8,
     );
 }
@@ -498,13 +554,48 @@ fn a_shifted_line_number_cuts_off_only_when_nothing_later_reads_one() {
 }
 
 #[test]
-fn a_line_number_a_latex_environment_stores_keeps_later_states_apart() {
-    let report = with_deep_stack(|| {
+fn an_edit_before_an_earlier_one_cuts_off_within_a_few_marks() {
+    let reports = with_deep_stack(|| {
+        let mut case = generated("earlier", docs::plain_document(90, 7), PLAIN_SECTION, None);
+        let mut e = case.engine();
+        e.enable_display(FontStore::new());
+        e.paragraph_pause_spacing = 1;
+        let mut rec = e.run_recorded("earlier").unwrap();
+        let mut reports = Vec::new();
+        for paragraph in [70, 50, 30, 10] {
+            let mut text = case.files["earlier.tex"].clone();
+            let at = case.paragraphs[paragraph];
+            let word = at + text[at..].find(' ').unwrap();
+            e.fs.apply_edit("earlier.tex", word..word, b" inserted").unwrap();
+            text.insert_str(word, " inserted");
+            case.files.insert("earlier.tex".into(), text);
+            let report = e.rerun_recorded(&mut rec, &["earlier.tex".to_string()]);
+            let (expected, store) = fresh_outputs(&case, store_of(&mut e));
+            put_store(&mut e, store);
+            let problems =
+                differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+            assert!(problems.is_empty(), "after the edit in paragraph {paragraph}: {problems:?}");
+            reports.push((paragraph, report));
+        }
+        reports
+    });
+    for (paragraph, report) in reports {
+        assert!(
+            report.cut_off.is_some() && report.marks_taken <= 10,
+            "a word inserted in paragraph {paragraph} stops within ten paragraph ends, not at the previous edit twenty \
+             paragraphs later: {report:?}"
+        );
+    }
+}
+
+fn insert_a_comment_line_before_an_environment(closing: &str) -> RerunReport {
+    let closing = closing.to_string();
+    with_deep_stack(move || {
         let latex = format("pdflatex.ini", "pdflatex");
         let g = docs::latex_document(40, 3);
         let end = g.text.rfind("\\end{document}").unwrap();
         let mut text = g.text.clone();
-        text.insert_str(end, "\\begin{center}A centred closing line.\\end{center}\n\n");
+        text.insert_str(end, &closing);
         let at = g.paragraph_starts[5];
         let mut case = Case {
             name: "envlines",
@@ -517,19 +608,31 @@ fn a_line_number_a_latex_environment_stores_keeps_later_states_apart() {
         let mut e = case.engine();
         e.enable_display(FontStore::new());
         let mut rec = e.run_recorded("envlines").unwrap();
-        let inserted = "An inserted line.\n";
+        let inserted = "% An inserted comment line.\n";
         e.fs.apply_edit("envlines.tex", at..at, inserted.as_bytes()).unwrap();
         text.insert_str(at, inserted);
         case.files.insert("envlines.tex".into(), text);
         let report = e.rerun_recorded(&mut rec, &["envlines.tex".to_string()]);
         let (expected, _) = fresh_outputs(&case, store_of(&mut e));
         let problems = differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
-        assert!(problems.is_empty(), "{problems:?}");
+        assert!(problems.is_empty(), "{closing}: {problems:?}");
         report
-    });
+    })
+}
+
+#[test]
+fn a_line_number_a_latex_environment_stores_is_read_only_when_used() {
+    let unused = insert_a_comment_line_before_an_environment("\\begin{center}A centred closing line.\\end{center}\n\n");
     assert!(
-        report.cut_off.is_none() && report.blocked.state > 0,
-        "\\begin stores \\inputlineno in \\@currenvline, so states after it differ: {report:?}"
+        unused.cut_off.is_some(),
+        "\\begin stores \\inputlineno in \\@currenvline, which nothing later uses: {unused:?}"
+    );
+    let used = insert_a_comment_line_before_an_environment(
+        "\\begin{center}A centred closing line.\\makeatletter\\typeout{\\@currenvline}\\makeatother\\end{center}\n\n",
+    );
+    assert!(
+        used.blocked.line_numbers_read_later > 0 && used.cut_off.is_none_or(|o| o > unused.cut_off.unwrap()),
+        "\\typeout prints \\@currenvline, whose line number has moved, so the re-run goes past it: {used:?}"
     );
 }
 

@@ -71,6 +71,7 @@ impl Server {
             .arg("--stdio")
             .args(args)
             .env("FASTEX_VERIFY_INCREMENTAL", verify)
+            .env("FASTEX_FORMAT_CACHE", Path::new(env!("CARGO_TARGET_TMPDIR")).join("formats"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

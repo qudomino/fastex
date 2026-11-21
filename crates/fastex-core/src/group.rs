@@ -117,6 +117,20 @@ impl SaveStack {
         self.sa_chain.push(SparseSave { loc, old, level });
     }
 
+    /// The saved meanings whose bodies were expanded from a line number, which
+    /// [`SaveStack::hash`] leaves out. Sparse saves hold registers only.
+    pub fn line_number_hash(&self) -> H128 {
+        let mut h = H128::default();
+        for (depth, e) in self.entries.iter().enumerate() {
+            if let SaveEntry::Restore { loc, old: Value::Meaning(m), level } = e
+                && let Some(v) = m.line_number_hash64()
+            {
+                h ^= h3(depth as u64, loc.key(), v ^ ((*level as u64) << 48));
+            }
+        }
+        h
+    }
+
     pub fn boundary_lines(&self) -> impl Iterator<Item = i32> + '_ {
         self.entries.iter().filter_map(|e| match e {
             SaveEntry::Boundary { line, .. } => Some(*line),
@@ -460,6 +474,7 @@ impl Engine {
                 let m = self.st.eqtb.meaning(cs).clone();
                 match &m {
                     Meaning::Macro(mac) => {
+                        self.note_macro_body_read(mac);
                         self.print_macro_prefix(mac);
                         self.print_raw("macro");
                         self.print_char(b':' as u32);

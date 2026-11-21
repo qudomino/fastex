@@ -72,6 +72,8 @@ pub struct Engine {
     pub warning_index: Option<CsId>,
     pub def_buf: Vec<Token>,
     pub arg_buf: Vec<Token>,
+    pub(crate) name_buf: Vec<u32>,
+    pub(crate) lig_buf: Vec<crate::hmode::LigItem>,
     pub fs: FileSystem,
 
     pub interaction: Interaction,
@@ -161,6 +163,9 @@ pub struct Engine {
     pub interrupt: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub steps: u64,
     pub line_numbers_read: u64,
+    /// How many times `\inputlineno` was read. An `\edef` whose body these reads went
+    /// into, and nowhere else, counts them as read only when the body is used.
+    pub input_line_numbers_scanned: u64,
     pub pause_at_step: u64,
     pub pause_at_paragraph_ends: bool,
     pub paragraph_pause_spacing: u32,
@@ -206,11 +211,13 @@ impl Engine {
     /// exhausted whatever the build profile and the host thread's stack size.
     #[inline]
     pub(crate) fn with_stack_for_expansion<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        if self.expand_depth.is_multiple_of(STACK_CHECK_INTERVAL) {
-            stacker::maybe_grow(STACK_RED_ZONE, STACK_SEGMENT, || f(self))
-        } else {
-            f(self)
-        }
+        if self.expand_depth.is_multiple_of(STACK_CHECK_INTERVAL) { self.with_stack_checked(f) } else { f(self) }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn with_stack_checked<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        stacker::maybe_grow(STACK_RED_ZONE, STACK_SEGMENT, || f(self))
     }
 }
 
@@ -239,6 +246,8 @@ impl Engine {
             warning_index: None,
             def_buf: Vec::new(),
             arg_buf: Vec::new(),
+            name_buf: Vec::new(),
+            lig_buf: Vec::new(),
             fs,
             interaction: Interaction::ErrorStop,
             history: History::Spotless,
@@ -321,6 +330,7 @@ impl Engine {
             interrupt: None,
             steps: 0,
             line_numbers_read: 0,
+            input_line_numbers_scanned: 0,
             pause_at_step: u64::MAX,
             pause_at_paragraph_ends: false,
             paragraph_pause_spacing: 1,
@@ -397,11 +407,11 @@ impl Engine {
             (Frozen::Relax, Meaning::Simple(Cmd::RELAX, RELAX_CHR)),
             (
                 Frozen::EndWrite,
-                Meaning::Macro(Rc::new(crate::token::Macro::new(
+                Meaning::new_macro(crate::token::Macro::new(
                     vec![Token::char(Cmd::END_MATCH, 0)],
                     1,
                     crate::token::MacroFlags(crate::token::MacroFlags::OUTER),
-                ))),
+                )),
             ),
             (Frozen::DontExpand, Meaning::Simple(Cmd::DONT_EXPAND, 0)),
             (Frozen::Primitive, Meaning::Simple(Cmd::IGNORE_SPACES, 1)),

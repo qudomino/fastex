@@ -453,3 +453,133 @@ mod tests {
         assert_eq!(before, a.hash);
     }
 }
+
+mod saved {
+    use super::*;
+    use crate::fmtfile::{Load, LoadError, Loaded, Reader, Save, Writer};
+
+    impl Save for Span {
+        fn save(&self, w: &mut Writer) {
+            self.0.save(w);
+        }
+    }
+
+    impl Load for Span {
+        fn load(r: &mut Reader) -> Loaded<Span> {
+            Ok(Span(r.load()?))
+        }
+    }
+
+    impl Save for BoxKind {
+        fn save(&self, w: &mut Writer) {
+            (*self == BoxKind::V).save(w);
+        }
+    }
+
+    impl Load for BoxKind {
+        fn load(r: &mut Reader) -> Loaded<BoxKind> {
+            Ok(if r.load::<bool>()? { BoxKind::V } else { BoxKind::H })
+        }
+    }
+
+    crate::saved_fields!(BoxNode {
+        kind,
+        width,
+        height,
+        depth,
+        shift,
+        glue_set,
+        glue_sign,
+        glue_order,
+        lr_mode,
+        list,
+        list_hash,
+        hash
+    });
+
+    impl Save for Rc<BoxNode> {
+        fn save(&self, w: &mut Writer) {
+            w.shared(self, |w| (**self).save(w));
+        }
+    }
+
+    impl Load for Rc<BoxNode> {
+        fn load(r: &mut Reader) -> Loaded<Rc<BoxNode>> {
+            r.shared(|r| Ok(Rc::new(r.load::<BoxNode>()?)))
+        }
+    }
+
+    crate::saved_fields!(LigatureNode { font, c, subtype, orig, span });
+
+    impl Save for Rc<LigatureNode> {
+        fn save(&self, w: &mut Writer) {
+            w.shared(self, |w| (**self).save(w));
+        }
+    }
+
+    impl Load for Rc<LigatureNode> {
+        fn load(r: &mut Reader) -> Loaded<Rc<LigatureNode>> {
+            r.shared(|r| Ok(Rc::new(r.load::<LigatureNode>()?)))
+        }
+    }
+
+    impl Save for Node {
+        fn save(&self, w: &mut Writer) {
+            match self {
+                Node::Char { font, c, span } => {
+                    0u8.save(w);
+                    (font, c, span).save(w);
+                }
+                Node::Box(b) => {
+                    1u8.save(w);
+                    b.save(w);
+                }
+                Node::Rule { width, height, depth, span } => {
+                    2u8.save(w);
+                    (width, height, depth, span).save(w);
+                }
+                Node::Math { width, subtype } => {
+                    3u8.save(w);
+                    (width, subtype).save(w);
+                }
+                Node::Glue(GlueNode { spec, subtype, leader: None, is_zero_glue }) => {
+                    4u8.save(w);
+                    (spec, subtype, is_zero_glue).save(w);
+                }
+                Node::Kern { width, subtype } => {
+                    5u8.save(w);
+                    (width, subtype).save(w);
+                }
+                Node::Penalty(p) => {
+                    6u8.save(w);
+                    p.save(w);
+                }
+                Node::Ligature(l) => {
+                    7u8.save(w);
+                    l.save(w);
+                }
+                _ => {
+                    w.refuse("a box holding a node other than a character, box, rule, glue, kern, penalty or ligature")
+                }
+            }
+        }
+    }
+
+    impl Load for Node {
+        fn load(r: &mut Reader) -> Loaded<Node> {
+            Ok(match r.load::<u8>()? {
+                0 => Node::Char { font: r.load()?, c: r.load()?, span: r.load()? },
+                1 => Node::Box(r.load()?),
+                2 => Node::Rule { width: r.load()?, height: r.load()?, depth: r.load()?, span: r.load()? },
+                3 => Node::Math { width: r.load()?, subtype: r.load()? },
+                4 => {
+                    Node::Glue(GlueNode { spec: r.load()?, subtype: r.load()?, leader: None, is_zero_glue: r.load()? })
+                }
+                5 => Node::Kern { width: r.load()?, subtype: r.load()? },
+                6 => Node::Penalty(r.load()?),
+                7 => Node::Ligature(r.load()?),
+                _ => return Err(LoadError::Invalid("node")),
+            })
+        }
+    }
+}

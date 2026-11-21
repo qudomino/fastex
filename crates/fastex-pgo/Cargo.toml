@@ -1,0 +1,15 @@
+[package]
+name = "fastex-pgo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "The training run of tools/pgo.sh"
+
+[[bin]]
+name = "fastex-pgo-train"
+path = "src/main.rs"
+
+[dependencies]
+fastex-core.workspace = true
+fastex-font.workspace = true

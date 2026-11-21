@@ -168,12 +168,12 @@ impl Exporter {
         }
         match &m.meaning {
             Meaning::Macro(mac) => {
-                let key = Rc::as_ptr(mac) as usize;
+                let key = Rc::as_ptr(mac.rc()) as usize;
                 if let Some((_, id)) = self.macros.get(&key) {
                     return *id;
                 }
                 let id = self.push(engine, m);
-                self.macros.insert(key, (mac.clone(), id));
+                self.macros.insert(key, (mac.rc().clone(), id));
                 id
             }
             Meaning::Simple(cmd, chr) => {
