@@ -722,7 +722,41 @@ impl Engine {
         f.loc = 0;
     }
 
+    /// TeX's `get_next`. A token from a token list that needs no expansion, alignment or
+    /// parameter handling is taken inline; everything else goes to [`Self::get_next_slow`].
+    #[inline(always)]
     pub fn get_next(&mut self) -> R<()> {
+        if let InputLevel::Tokens(tl) = &mut self.cur
+            && let Some(&t) = tl.toks.get(tl.loc)
+        {
+            let (cs, cmd, chr) = if t.is_cs() {
+                let cs = t.cs_id();
+                let m = self.st.eqtb.meaning(cs);
+                (Some(cs), m.cmd(), m.chr())
+            } else {
+                (None, t.cmd(), t.chr())
+            };
+            if cmd < Cmd::OUTER_CALL && !(Cmd::TAB_MARK..=Cmd::CAR_RET).contains(&cmd) {
+                crate::stats::bump(crate::stats::Counter::GetNext);
+                tl.loc += 1;
+                self.cur_cs = cs;
+                self.cur_cmd = cmd;
+                self.cur_chr = chr;
+                if cs.is_none() {
+                    if cmd == Cmd::LEFT_BRACE {
+                        self.align_state += 1;
+                    } else if cmd == Cmd::RIGHT_BRACE {
+                        self.align_state -= 1;
+                    }
+                }
+                return Ok(());
+            }
+        }
+        self.get_next_slow()
+    }
+
+    #[inline(never)]
+    fn get_next_slow(&mut self) -> R<()> {
         crate::stats::bump(crate::stats::Counter::GetNext);
         'restart: loop {
             self.cur_cs = None;
