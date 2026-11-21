@@ -597,6 +597,29 @@ impl Engine {
         }
     }
 
+    /// A meaning spelt out token by token, with names in place of control
+    /// sequence numbers: unlike [`Engine::meaning_text`], it does not depend on
+    /// the catcodes and `\\escapechar` in force when it is made.
+    fn meaning_key(&self, m: &RecordedMeaning) -> String {
+        if let Some(text) = &m.text {
+            return text.to_string();
+        }
+        match &m.meaning {
+            Meaning::Macro(mac) => {
+                let mut key = format!("macro {} {}:", mac.flags.0, mac.body_start);
+                for t in mac.toks.iter() {
+                    if t.is_cs() {
+                        key.push_str(&format!(" \\{}", self.cs_text(t.cs_id())));
+                    } else {
+                        key.push_str(&format!(" {}/{}", t.cmd().0, t.chr()));
+                    }
+                }
+                key
+            }
+            Meaning::Simple(cmd, chr) => format!("{}/{chr}", cmd.0),
+        }
+    }
+
     /// One line per entry of `log`, with names, files and meanings spelt out, so
     /// that the records of two engines with different interners can be compared.
     pub fn describe_provenance(&mut self, log: &ProvenanceLog) -> Vec<String> {
@@ -605,7 +628,7 @@ impl Engine {
         for e in &log.events {
             let line = match *e {
                 Event::Define { cs, site, level, meaning, implicit } => {
-                    let text = self.recorded_meaning_text(&log.meanings[meaning as usize], usize::MAX);
+                    let text = self.meaning_key(&log.meanings[meaning as usize]);
                     format!("define {} at {} level {level} implicit {implicit}: {text}", self.cs_text(cs), at(site))
                 }
                 Event::Restore { cs, retained } => format!("restore {} retained {retained}", self.cs_text(cs)),
