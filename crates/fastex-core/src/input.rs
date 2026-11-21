@@ -80,6 +80,8 @@ pub struct FileLevel {
     pub eof_seen: bool,
     pub source: Source,
     pub span_file: u32,
+    /// The file lies in the job's directory rather than in TeX's library.
+    pub document: bool,
 }
 
 impl FileLevel {
@@ -119,6 +121,7 @@ impl InputLevel {
             eof_seen: false,
             source: Source::None,
             span_file: 0,
+            document: false,
         }))
     }
 
@@ -650,7 +653,15 @@ impl Engine {
             FileName::File(file) if self.spans.enabled || self.prov.enabled => self.spans.file(file),
             _ => 0,
         };
+        let document = match &name {
+            FileName::File(file) if self.prov.enabled => {
+                let path = std::path::Path::new(&**file);
+                !path.is_absolute() || path.starts_with(&self.fs.cwd)
+            }
+            _ => false,
+        };
         let level = FileLevel {
+            document,
             buf: Vec::new(),
             loc: 0,
             limit: -1,

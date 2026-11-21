@@ -273,7 +273,7 @@ impl Engine {
     pub(crate) fn note_call_site(&mut self) {
         if let InputLevel::File(f) = &self.cur
             && f.span_file != 0
-            && self.spans.enabled
+            && (self.spans.enabled || self.prov.enabled)
         {
             self.spans.call_site = SourcePos { file: f.span_file, line: f.line as u32, column: f.loc as u32 };
         }

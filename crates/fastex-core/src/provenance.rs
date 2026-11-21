@@ -106,10 +106,27 @@ pub enum Event {
         at: SourcePos,
         entering: bool,
     },
-    /// A global assignment to `\count<register>` outside the output routine.
+    /// A global assignment to `\count<register>` outside the output routine,
+    /// made at group level `level`; `end` is the read position then.
     Count {
         register: u16,
         value: i32,
+        level: Level,
+        site: SourcePos,
+        end: SourcePos,
+    },
+    /// A group began (`open`) or ended at `level`, the level inside it, while
+    /// a document file was the innermost one read.
+    Group {
+        open: bool,
+        level: Level,
+        site: SourcePos,
+        at: SourcePos,
+    },
+    /// `\pdfoutline` with its `count` and title.
+    Outline {
+        count: i32,
+        title: u32,
         site: SourcePos,
     },
 }
@@ -273,8 +290,9 @@ impl Engine {
             Loc::Cat(c) if c < 256 => self.note_catcodes(),
             Loc::Count(register) if level == LEVEL_ONE && !self.output_active => {
                 let value = self.st.eqtb.counts.get(register as usize).map_or(0, |c| c.v);
-                let site = self.prov_site();
-                self.note(Event::Count { register, value, site });
+                let (site, end) = (self.prov_site(), self.read_position());
+                let level = self.cur_level;
+                self.note(Event::Count { register, value, level, site, end });
             }
             _ => {}
         }
@@ -312,6 +330,32 @@ impl Engine {
         log.catcodes.push(Rc::new(table));
         let table = (log.catcodes.len() - 1) as u32;
         self.note(Event::Catcodes { at, table });
+    }
+
+    /// Records a group's beginning or end when the innermost file read is part of
+    /// the document.
+    pub(crate) fn note_group(&mut self, open: bool) {
+        let mut levels = std::iter::once(&self.cur).chain(self.input_stack.iter().rev());
+        let document = levels.find_map(|l| match l {
+            InputLevel::File(f) if f.span_file != 0 => Some(f.document),
+            _ => None,
+        });
+        if document == Some(true) {
+            let (site, at) = (self.prov_site(), self.read_position());
+            let level = if open { self.cur_level } else { self.cur_level + 1 };
+            self.note(Event::Group { open, level, site, at });
+        }
+    }
+
+    pub(crate) fn note_outline(&mut self, count: i32, title: &[crate::token::Token]) {
+        let tally = self.out.tally;
+        let ns = self.begin_new_string();
+        self.token_show(title);
+        let text: String = self.end_new_string(ns).into_iter().filter_map(char::from_u32).collect();
+        self.out.tally = tally;
+        let title = self.prov.text(text);
+        let site = self.prov_site();
+        self.note(Event::Outline { count, title, site });
     }
 
     pub(crate) fn note_lookup(&mut self, cs: CsId, defined: bool) {
@@ -423,7 +467,13 @@ impl Engine {
                     stack: offset(stack, mark.stacks, new.stacks),
                 },
                 Event::Math { at, entering } => Event::Math { at: pos(at), entering },
-                Event::Count { register, value, site } => Event::Count { register, value, site: pos(site) },
+                Event::Count { register, value, level, site, end } => {
+                    Event::Count { register, value, level, site: pos(site), end: pos(end) }
+                }
+                Event::Group { open, level, site, at } => Event::Group { open, level, site: pos(site), at: pos(at) },
+                Event::Outline { count, title, site } => {
+                    Event::Outline { count, title: offset(title, mark.texts, new.texts), site: pos(site) }
+                }
             };
             log.events.push(moved);
         }
@@ -492,7 +542,15 @@ impl Engine {
                     format!("message {kind:?} at {}..{} in {stack:?}: {}", at(site), at(end), log.text(text))
                 }
                 Event::Math { at: p, entering } => format!("math {entering} at {}", at(p)),
-                Event::Count { register, value, site } => format!("count{register}={value} at {}", at(site)),
+                Event::Count { register, value, level, site, end } => {
+                    format!("count{register}={value} level {level} at {}..{}", at(site), at(end))
+                }
+                Event::Group { open, level, site, at: p } => {
+                    format!("group {open} {level} at {} read {}", at(site), at(p))
+                }
+                Event::Outline { count, title, site } => {
+                    format!("outline {count} at {}: {}", at(site), log.text(title))
+                }
             };
             lines.push(line);
         }

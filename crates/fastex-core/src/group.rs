@@ -144,6 +144,9 @@ impl Engine {
             self.group_trace(false);
         }
         self.cur_level += 1;
+        if self.prov.enabled {
+            self.note_group(true);
+        }
         Ok(())
     }
 
@@ -360,6 +363,9 @@ impl Engine {
             return Err(self.confusion("curlevel"));
         }
         self.cur_level -= 1;
+        if self.prov.enabled {
+            self.note_group(false);
+        }
         let mut after: Vec<Token> = Vec::new();
         loop {
             let e = self.save.pop().expect("save stack holds a boundary for every open group");

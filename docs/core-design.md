@@ -235,7 +235,9 @@ Each entry carries a *site* or a *read position*, both a file, line and byte col
 | `Write` | `write_out` to an open stream | the file, a hash of the line, and the site of the `\write`: immediate writes take the current site, whatsits carry the span of the site where they were made |
 | `Message` | `error`, the box warnings of `hpack` and `vpack`, `\message`, `\write` to the terminal, constructs fastex does not implement | TeX's classification, the text (an error's message and help), the site, an end (for box warnings the source of the box's first and last characters), and every file level's read position |
 | `Math` | `init_math`, `after_math` | the read position where a formula starts and ends |
-| `Count` | `define` for a global `\count` assignment outside the output routine | the register, its value and the site |
+| `Count` | `define` for a global `\count` assignment outside the output routine | the register, its value, the group level, the site and the read position |
+| `Group` | `new_save_level`, `unsave`, while the innermost file read lies in the job's directory | whether it began or ended, its level, site and read position |
+| `Outline` | `\pdfoutline` | its `count`, its title and the site |
 
 Meanings are kept as they were assigned; a font's meaning is kept as its text, since a restore may unload the font.
 

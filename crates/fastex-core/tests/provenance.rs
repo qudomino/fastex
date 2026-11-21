@@ -135,6 +135,25 @@ fn the_record_says_where_meanings_catcodes_files_and_messages_came_from() {
         .collect();
     assert_eq!(calls, vec![("foo".to_string(), true), ("foo".to_string(), false)]);
 
+    let groups: Vec<(bool, u16, u32, u32)> = log
+        .events
+        .iter()
+        .filter_map(|ev| match *ev {
+            Event::Group { open, level, at, .. } if at.line == 3 => Some((open, level, at.line, at.column)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(groups, vec![(true, 2, 3, 1), (false, 2, 3, 17)], "a group read from the document");
+    let steps: Vec<(u16, i32, u16)> = log
+        .events
+        .iter()
+        .filter_map(|ev| match *ev {
+            Event::Count { register, value, level, .. } => Some((register, value, level)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(steps, vec![(9, 4, 1)]);
+
     let described = e.describe_provenance(&log);
     assert!(
         described.iter().any(|l| l.starts_with("define foo at main.tex:2:8 level 1 implicit false: macro:#1->(#1)"))
