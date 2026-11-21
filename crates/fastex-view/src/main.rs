@@ -81,6 +81,9 @@ enum Command {
         /// Place glyphs exactly instead of imitating poppler's quarter-pixel glyph cache.
         #[arg(long)]
         exact_glyphs: bool,
+        /// Draw the pages fastex's own engine builds in PDF mode instead of TeX Live's DVI.
+        #[arg(long)]
+        fastex: bool,
     },
     /// Compare a PNG of one page, such as a viewer screenshot, against pdftoppm's rendering of a PDF.
     CompareImage {
@@ -169,9 +172,10 @@ fn main() -> Result<()> {
         Command::Render { source, page, output, dpi, format, out_dir, no_snap_rules } => {
             render(&source, page, &output, dpi, format, out_dir, !no_snap_rules)
         }
-        Command::Compare { sources, dpi, work_dir, no_snap_rules, exact_glyphs } => {
+        Command::Compare { sources, dpi, work_dir, no_snap_rules, exact_glyphs, fastex } => {
             let glyph_placement = if exact_glyphs { GlyphPlacement::Exact } else { GlyphPlacement::SplashCompatible };
-            compare::run(&sources, dpi, &work_dir, RasterOptions { dpi, snap_rules: !no_snap_rules, glyph_placement })
+            let options = RasterOptions { dpi, snap_rules: !no_snap_rules, glyph_placement };
+            compare::run(&sources, dpi, &work_dir, options, fastex)
         }
         Command::CompareImage { image, pdf, page, dpi, diff } => {
             compare::image(&image, &pdf, page, dpi, diff.as_deref())

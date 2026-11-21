@@ -41,7 +41,7 @@ pub struct FontStore {
     faces: Vec<Face>,
     face_index: HashMap<(PathBuf, u64, u64), FaceId>,
     fonts: Vec<FontInstance>,
-    font_index: HashMap<(FaceId, i32), FontId>,
+    font_index: HashMap<(FaceId, i32, i32), FontId>,
     pub warnings: Vec<String>,
 }
 
@@ -252,14 +252,22 @@ impl FontStore {
     }
 
     pub fn instance(&mut self, face: FaceId, size: i32) -> FontId {
-        if let Some(&id) = self.font_index.get(&(face, size)) {
+        self.expanded_instance(face, size, 0)
+    }
+
+    /// `face` at `size`, widened by `expand` thousandths as pdfTeX draws a font that
+    /// `\pdffontexpand ... autoexpand` expanded: with the text matrix `Tm`
+    /// scaling horizontally by (1000 + `expand`) / 1000.
+    pub fn expanded_instance(&mut self, face: FaceId, size: i32, expand: i32) -> FontId {
+        if let Some(&id) = self.font_index.get(&(face, size, expand)) {
             return id;
         }
         let [a, b, c, d] = self.faces[face.0 as usize].matrix;
         let s = size as f64;
+        let k = (1000 + expand) as f64 / 1000.0;
         let id = FontId(self.fonts.len() as u32);
-        self.fonts.push(FontInstance { face, size, matrix: [s * a, -s * b, s * c, -s * d] });
-        self.font_index.insert((face, size), id);
+        self.fonts.push(FontInstance { face, size, matrix: [k * s * a, -s * b, k * s * c, -s * d] });
+        self.font_index.insert((face, size, expand), id);
         id
     }
 

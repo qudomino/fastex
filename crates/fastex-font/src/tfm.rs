@@ -100,6 +100,36 @@ impl Tfm {
     }
 }
 
+/// The result of [`round_xn_over_d`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rounded {
+    pub value: i32,
+    /// Whether the quotient did not fit, which pdfTeX reports as an arithmetic error.
+    pub overflowed: bool,
+}
+
+/// pdftex.web's `round_xn_over_d`: `x * n / d` rounded to the nearest integer, ties
+/// away from zero, computed as tex.web's `xn_over_d` does. On overflow `value` is the
+/// undivided intermediate, as pdfTeX returns it.
+pub fn round_xn_over_d(x: i32, n: i32, d: i32) -> Rounded {
+    let positive = x >= 0;
+    let x = x.unsigned_abs() as i64;
+    let (n, d) = (n as i64, d as i64);
+    let t = (x % 0o100000) * n;
+    let mut u = (x / 0o100000) * n + (t / 0o100000);
+    let mut v = (u % d) * 0o100000 + (t % 0o100000);
+    let overflowed = u / d >= 0o100000;
+    if !overflowed {
+        u = 0o100000 * (u / d) + (v / d);
+    }
+    v %= d;
+    if 2 * v >= d {
+        u += 1;
+    }
+    let u = u as i32;
+    Rounded { value: if positive { u } else { -u }, overflowed }
+}
+
 /// Multiplies a fix_word by a scaled size using TeX's `store_scaled` algorithm
 /// (tex.web §571–572), which pdfTeX also uses for virtual font packets.
 pub fn scale_fix_word(fix_word: i32, size: i32) -> i32 {
@@ -144,5 +174,16 @@ mod tests {
         let fw = 0x0008_0001;
         let exact = ((fw as i64 * size as i64) >> 20) as i32;
         assert!((scale_fix_word(fw, size) - exact).abs() <= 1);
+    }
+
+    #[test]
+    fn round_xn_over_d_rounds_ties_away_from_zero() {
+        assert_eq!(round_xn_over_d(3, 1, 2), Rounded { value: 2, overflowed: false });
+        assert_eq!(round_xn_over_d(-3, 1, 2), Rounded { value: -2, overflowed: false });
+    }
+
+    #[test]
+    fn round_xn_over_d_keeps_the_undivided_value_on_overflow() {
+        assert_eq!(round_xn_over_d(0x3fff_ffff, 2, 1), Rounded { value: 65535, overflowed: true });
     }
 }

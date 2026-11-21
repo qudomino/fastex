@@ -2,12 +2,16 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
+use fastex_display::Page;
 use fastex_dvi::Converter;
 use fastex_font::FontStore;
 use fastex_render::{RasterOptions, Rasterizer, to_gray};
 
+use crate::fastex::{FastexEngine, Job, Outcome};
+use crate::format::Format;
 use crate::texlive::{Engine, Output};
 
 const INK: u8 = 128;
@@ -248,11 +252,42 @@ fn percent(part: usize, whole: usize) -> f64 {
     if whole == 0 { 0.0 } else { 100.0 * part as f64 / whole as f64 }
 }
 
-pub fn run(sources: &[PathBuf], dpi: f64, work_dir: &Path, options: RasterOptions) -> Result<()> {
+fn fastex_pages(engine: &FastexEngine, source: &Path, store: &mut FontStore) -> Result<Vec<Arc<Page>>> {
+    let source = source.canonicalize().with_context(|| format!("cannot find {}", source.display()))?;
+    let dir = source.parent().context("the source has no directory")?.to_path_buf();
+    let main = source.file_name().context("the source has no file name")?.to_string_lossy().into_owned();
+    let job = Job {
+        dir,
+        main,
+        buffers: Vec::new(),
+        format: Format::detect(&source)?,
+        store: std::mem::take(store),
+        language: false,
+    };
+    let done = engine.build(job, &|| false)?;
+    *store = done.store;
+    match done.outcome {
+        Outcome::Finished { success: true } => Ok(done.pages),
+        outcome => bail!("fastex did not build {}: {outcome:?} {:?}", source.display(), done.errors),
+    }
+}
+
+/// Compares each page of each source, drawn either from TeX Live's DVI or, with
+/// `fastex`, by fastex's own engine in PDF mode, with pdftoppm's rendering of
+/// pdfTeX's PDF.
+pub fn run(sources: &[PathBuf], dpi: f64, work_dir: &Path, options: RasterOptions, fastex: bool) -> Result<()> {
     std::fs::create_dir_all(work_dir)?;
     let mut store = FontStore::new();
     let mut converter = Converter::new();
     let mut rasterizer = Rasterizer::new();
+    let fastex = match fastex {
+        false => None,
+        true => {
+            let scratch = work_dir.join("fastex-formats");
+            std::fs::create_dir_all(&scratch)?;
+            Some(FastexEngine::start(scratch)?)
+        }
+    };
     println!(
         "dpi {dpi}; ink = reference pixels darker than {INK}; strict = |diff| > {TOLERANCE}; tolerant = no pixel within 1px in the other image is within {TOLERANCE}"
     );
@@ -265,18 +300,24 @@ pub fn run(sources: &[PathBuf], dpi: f64, work_dir: &Path, options: RasterOption
     println!("|---|---|---|---|---|---|---|");
     for source in sources {
         let stem = source.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        let dvi_engine = Engine::new(source, None, work_dir.join(format!("{stem}-dvi")))?;
-        let pdf_engine = Engine::new(source, Some(dvi_engine.format), work_dir.join(format!("{stem}-pdf")))?;
-        let dvi = run_twice(&dvi_engine, Output::Dvi)?;
+        let pdf_engine = Engine::new(source, None, work_dir.join(format!("{stem}-pdf")))?;
         let pdf = run_twice(&pdf_engine, Output::Pdf)?;
-        let conversion = crate::convert_file(&dvi, &mut converter, &mut store)?;
-        for warning in &conversion.warnings {
-            eprintln!("{stem}: warning: {warning}");
-        }
-        if !conversion.stats.ignored_specials.is_empty() {
-            eprintln!("{stem}: ignored specials {:?}", conversion.stats.ignored_specials);
-        }
-        for (index, page) in conversion.document.pages.iter().enumerate() {
+        let pages = match &fastex {
+            Some(engine) => fastex_pages(engine, source, &mut store)?,
+            None => {
+                let dvi_engine = Engine::new(source, Some(pdf_engine.format), work_dir.join(format!("{stem}-dvi")))?;
+                let dvi = run_twice(&dvi_engine, Output::Dvi)?;
+                let conversion = crate::convert_file(&dvi, &mut converter, &mut store)?;
+                for warning in &conversion.warnings {
+                    eprintln!("{stem}: warning: {warning}");
+                }
+                if !conversion.stats.ignored_specials.is_empty() {
+                    eprintln!("{stem}: ignored specials {:?}", conversion.stats.ignored_specials);
+                }
+                conversion.document.pages.into_iter().map(Arc::new).collect()
+            }
+        };
+        for (index, page) in pages.iter().enumerate() {
             let number = index + 1;
             let base = work_dir.join(format!("{stem}-p{number}"));
             let reference = rasterise_reference(&pdf, number, dpi, &base.with_extension("ref.pgm"))?;
