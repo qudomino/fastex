@@ -401,6 +401,7 @@ fn clone_file_level(f: &FileLevel) -> FileLevel {
         source,
         span_file: f.span_file,
         document: f.document,
+        outer_call_site: f.outer_call_site,
     }
 }
 

@@ -82,6 +82,9 @@ pub struct FileLevel {
     pub span_file: u32,
     /// The file lies in the job's directory rather than in TeX's library.
     pub document: bool,
+    /// The call site when the file was opened, put back when it ends, since the
+    /// expansion that opened it is still the one above the file below.
+    pub outer_call_site: crate::spans::SourcePos,
 }
 
 impl FileLevel {
@@ -122,6 +125,7 @@ impl InputLevel {
             source: Source::None,
             span_file: 0,
             document: false,
+            outer_call_site: crate::spans::SourcePos::default(),
         }))
     }
 
@@ -662,6 +666,7 @@ impl Engine {
         };
         let level = FileLevel {
             document,
+            outer_call_site: self.spans.call_site,
             buf: Vec::new(),
             loc: 0,
             limit: -1,
@@ -680,6 +685,7 @@ impl Engine {
     pub fn end_file_reading(&mut self) {
         if let InputLevel::File(f) = &self.cur {
             self.line = f.saved_line;
+            self.spans.call_site = f.outer_call_site;
         }
         self.pop_input();
         self.in_open -= 1;
