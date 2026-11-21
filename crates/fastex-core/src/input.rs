@@ -404,10 +404,8 @@ impl FileSystem {
         while let Some(e) = self.edit_of(data) {
             if *pos <= e.range.start {
                 text_left_changed = true;
-            } else if let Some(shifted) = e.shift(*pos) {
-                *pos = shifted;
             } else {
-                return None;
+                *pos = e.shift(*pos)?;
             }
             *data = e.to.clone();
         }
