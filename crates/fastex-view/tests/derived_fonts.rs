@@ -1,0 +1,89 @@
+use std::path::Path;
+use std::process::Command;
+
+const LETTERSPACED: &str = r"\letterspacefont\spaced\tenrm 160
+\letterspacefont\tight\tenit -60
+\letterspacefont\wide\tenbf 300
+\pdfcopyfont\copied\tenrm
+\hsize=4in
+{\spaced LETTERSPACED CAPITALS and lower case letters} spaced by 160 thousandths of an em.
+{\tight Tightened italic text, set closer than usual,} and {\copied text in a copied font}.
+{\wide BOLD WIDE} and {\spaced fi fl ff ligatures}.
+
+\pdffontexpand\tenrm 30 20 5 autoexpand
+\pdffontexpand\spaced 30 20 5 autoexpand
+\pdfadjustspacing=2
+\count1=0
+\loop\ifnum\count1<6 Expanded text in a paragraph whose lines stretch and shrink
+{\spaced with letterspaced words inside} so that both kinds of derived font appear.
+\advance\count1 by 1 \repeat
+\par
+\bye
+";
+
+fn with_microtype(corpus: &str, after: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus").join(corpus);
+    let text = std::fs::read_to_string(path).unwrap();
+    let at = text.find(after).unwrap_or_else(|| panic!("{corpus} has no `{after}`")) + after.len();
+    format!("{}\n\\usepackage{{microtype}}{}", &text[..at], &text[at..])
+}
+
+struct Row {
+    document: String,
+    layout: String,
+    tolerant_pct: f64,
+}
+
+fn rows(output: &str) -> Vec<Row> {
+    output
+        .lines()
+        .filter(|l| l.starts_with("| ") && !l.starts_with("| document"))
+        .map(|line| {
+            let cells: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
+            let tolerant = cells[5];
+            let pct = tolerant[tolerant.find('(').unwrap() + 1..tolerant.find('%').unwrap()].parse().unwrap();
+            Row { document: cells[0].to_string(), layout: cells[2].to_string(), tolerant_pct: pct }
+        })
+        .collect()
+}
+
+/// The derived-font pages, drawn by fastex in PDF mode, must match pdftoppm's
+/// rendering of pdfTeX's PDF as closely as pages without derived fonts do: every
+/// glyph present, named as in the PDF, within 0.1bp of its origin there, and at
+/// most 0.5% of the ink outside the comparison's 1px tolerance.
+#[test]
+fn fonts_derived_by_expansion_and_letterspacing_render_like_pdftex() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let documents = [
+        ("microtype-ams.tex", with_microtype("latex-ams.tex", "\\usepackage{amsmath,amssymb,amsthm}")),
+        ("microtype-times.tex", with_microtype("times-vf.tex", "\\usepackage{mathptmx}")),
+        ("letterspaced.tex", LETTERSPACED.to_string()),
+    ];
+    for (name, text) in &documents {
+        std::fs::write(root.join(name), text).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_fastex"))
+        .arg("compare")
+        .arg("--fastex")
+        .arg("--work-dir")
+        .arg(root.join("work"))
+        .args(documents.iter().map(|(name, _)| root.join(name)))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "fastex compare failed:\n{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
+    eprintln!("{stdout}");
+    let rows = rows(&stdout);
+    assert_eq!(rows.len(), documents.len(), "one page per document:\n{stdout}");
+    for row in &rows {
+        assert_ne!(row.layout, "n/a", "{}: the layout check needs mutool", row.document);
+        let layout: Vec<&str> = row.layout.split(", ").collect();
+        let (ours, theirs) = layout[0].split_once('/').unwrap();
+        assert_eq!(ours, theirs, "{}: glyphs drawn by fastex and in pdfTeX's PDF", row.document);
+        assert_eq!(layout[1], "0 names", "{}: glyph names agree with pdfTeX's PDF", row.document);
+        let error: f64 = layout[2].parse().unwrap();
+        assert!(error <= 0.1, "{}: glyph origins are {error}bp from pdfTeX's", row.document);
+        assert!(row.tolerant_pct <= 0.5, "{}: {}% of the ink differs", row.document, row.tolerant_pct);
+    }
+}

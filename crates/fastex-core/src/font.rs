@@ -42,7 +42,15 @@ pub struct Font {
     pub param_font: usize,
     pub char_info_of: usize,
     pub loaded_tags: Option<Rc<[CharTag]>>,
-    pub letterspace_base: Option<usize>,
+    pub letterspace: Option<Letterspace>,
+}
+
+/// What `\letterspacefont` derived a font from: pdfTeX draws each of its characters
+/// with `base`'s glyph, moved right by `shift`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Letterspace {
+    pub base: usize,
+    pub shift: i32,
 }
 
 impl Font {
@@ -72,7 +80,7 @@ impl Font {
             param_font: 0,
             char_info_of: 0,
             loaded_tags: None,
-            letterspace_base: None,
+            letterspace: None,
         }
     }
 
@@ -102,7 +110,7 @@ impl Font {
             param_font: f,
             char_info_of: f,
             loaded_tags: None,
-            letterspace_base: None,
+            letterspace: None,
         }
     }
 

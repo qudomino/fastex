@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use fastex_display::{Color, ColorIndex, Document, FontId, GlyphId, Item, ItemKind, Page, SP_PER_INCH, Sp, SpanId};
+use fastex_font::tfm::round_xn_over_d;
 use fastex_font::{FontStore, Tfm, scale_fix_word};
 
 use crate::color::{ColorSpecial, NamedColors, parse_color_special};
@@ -31,8 +32,8 @@ pub struct Conversion {
 }
 
 enum Font {
-    Native { tfm: Arc<Tfm>, size: i32, outline: Option<(FontId, Arc<[Option<GlyphId>; 256]>)> },
-    Virtual { tfm: Arc<Tfm>, size: i32, vf: Arc<VirtualFont>, locals: Vec<(u32, Rc<Font>)> },
+    Native { tfm: Arc<Tfm>, size: i32, expand: i32, outline: Option<(FontId, Arc<[Option<GlyphId>; 256]>)> },
+    Virtual { tfm: Arc<Tfm>, size: i32, expand: i32, vf: Arc<VirtualFont>, locals: Vec<(u32, Rc<Font>)> },
     Missing { size: i32 },
 }
 
@@ -50,12 +51,23 @@ impl Font {
         }
     }
 
-    fn width(&self, code: u32) -> i32 {
+    fn expand(&self) -> i32 {
         match self {
+            Font::Native { expand, .. } | Font::Virtual { expand, .. } => *expand,
+            Font::Missing { .. } => 0,
+        }
+    }
+
+    fn width(&self, code: u32) -> i32 {
+        let width = match self {
             Font::Virtual { vf, size, tfm, .. } if !tfm.has_char(code) => {
                 vf.chars.get(&code).map_or(0, |c| scale_fix_word(c.tfm_width, *size))
             }
             _ => self.tfm().and_then(|t| t.scaled_width(code, self.size())).unwrap_or(0),
+        };
+        match self.expand() {
+            0 => width,
+            expand => round_xn_over_d(width, 1000 + expand, 1000).value,
         }
     }
 }
@@ -91,7 +103,7 @@ struct Run<'s> {
     color_stack: Vec<Color>,
     page_size: (Sp, Sp),
     unit: Option<f64>,
-    resolved: HashMap<(String, i32), Rc<Font>>,
+    resolved: HashMap<(String, i32, i32), Rc<Font>>,
 }
 
 impl Converter {
@@ -141,13 +153,16 @@ impl Converter {
     }
 
     /// The items one character of the TeX font `name` at `size` draws, expanding
-    /// virtual fonts, with positions relative to the character's origin.
+    /// virtual fonts, with positions relative to the character's origin. A nonzero
+    /// `expand` draws the font as pdfTeX draws its instance that
+    /// `\pdffontexpand ... autoexpand` expanded by that many thousandths.
     pub fn char_items(
         &mut self,
         stream: &mut PageStream,
         store: &mut FontStore,
         name: &str,
         size: i32,
+        expand: i32,
         code: u32,
     ) -> Vec<Item> {
         let mut run = Run {
@@ -159,7 +174,7 @@ impl Converter {
             unit: None,
             resolved: std::mem::take(&mut stream.resolved),
         };
-        let font = run.resolve(self, name, size, 0);
+        let font = run.resolve(self, name, size, expand, 0);
         let mut page = Page::new(0, 0);
         let origin = -Run::origin();
         let regs = Registers { h: origin, v: origin, ..Registers::default() };
@@ -246,7 +261,7 @@ pub struct PageStream {
     color_stack: Vec<Color>,
     page_size: (Sp, Sp),
     unit: Option<f64>,
-    resolved: HashMap<(String, i32), Rc<Font>>,
+    resolved: HashMap<(String, i32, i32), Rc<Font>>,
     fonts: HashMap<u32, Rc<Font>>,
 }
 
@@ -293,7 +308,7 @@ impl Run<'_> {
             let op = reader.next_op()?;
             match op {
                 Op::FontDef(def) => {
-                    let font = self.resolve(converter, &def.name, def.scale, 0);
+                    let font = self.resolve(converter, &def.name, def.scale, 0, 0);
                     fonts.insert(def.number, font);
                 }
                 Op::Font(n) => {
@@ -335,16 +350,24 @@ impl Run<'_> {
         }
     }
 
-    fn resolve(&mut self, converter: &mut Converter, name: &str, size: i32, depth: usize) -> Rc<Font> {
-        if let Some(font) = self.resolved.get(&(name.to_string(), size)) {
+    fn resolve(&mut self, converter: &mut Converter, name: &str, size: i32, expand: i32, depth: usize) -> Rc<Font> {
+        let key = (name.to_string(), size, expand);
+        if let Some(font) = self.resolved.get(&key) {
             return font.clone();
         }
-        let font = Rc::new(self.resolve_uncached(converter, name, size, depth));
-        self.resolved.insert((name.to_string(), size), font.clone());
+        let font = Rc::new(self.resolve_uncached(converter, name, size, expand, depth));
+        self.resolved.insert(key, font.clone());
         font
     }
 
-    fn resolve_uncached(&mut self, converter: &mut Converter, name: &str, size: i32, depth: usize) -> Font {
+    fn resolve_uncached(
+        &mut self,
+        converter: &mut Converter,
+        name: &str,
+        size: i32,
+        expand: i32,
+        depth: usize,
+    ) -> Font {
         let tfm = self.store.tfm(name);
         let vf = if depth < MAX_VF_DEPTH {
             converter.virtual_font(self.store, name, &mut self.warnings)
@@ -359,17 +382,17 @@ impl Run<'_> {
                     .iter()
                     .map(|def| {
                         let local_size = scale_fix_word(def.scale, size);
-                        (def.number, self.resolve(converter, &def.name, local_size, depth + 1))
+                        (def.number, self.resolve(converter, &def.name, local_size, expand, depth + 1))
                     })
                     .collect();
-                Font::Virtual { tfm, size, vf, locals }
+                Font::Virtual { tfm, size, expand, vf, locals }
             }
             (Some(tfm), None) => {
                 let outline = self.store.native(name).map(|native| {
-                    let id = self.store.instance(native.face, self.to_sp(size));
+                    let id = self.store.expanded_instance(native.face, self.to_sp(size), expand);
                     (id, native.glyphs)
                 });
-                Font::Native { tfm, size, outline }
+                Font::Native { tfm, size, expand, outline }
             }
             (None, _) => Font::Missing { size },
         }
@@ -445,7 +468,7 @@ impl Run<'_> {
         depth: usize,
     ) -> Result<(), DviError> {
         match font {
-            Font::Native { tfm, size, outline } => {
+            Font::Native { tfm, size, outline, .. } => {
                 let glyph = outline.as_ref().and_then(|(id, glyphs)| Some((*id, (*glyphs.get(code as usize)?)?)));
                 let (x, y) = (self.to_sp(regs.h) + Self::origin(), self.to_sp(regs.v) + Self::origin());
                 let color = self.current_color(page);

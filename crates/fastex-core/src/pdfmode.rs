@@ -11,6 +11,7 @@ use crate::node::*;
 use crate::pack::end_lr_type;
 use crate::pdfobj::{Ident as ObjKey, ObjType, PdfObjects};
 use crate::pdfwhatsit::*;
+use crate::state::FontExpansionField;
 use crate::token::TokList;
 use fastex_display::graphics::{Canvas, ImageRef, Matrix, user_to_device};
 use fastex_display::{FontId, GlyphId, Page};
@@ -112,8 +113,15 @@ struct FontRecord {
 #[derive(Clone)]
 enum DisplayFont {
     Native(FontId, std::sync::Arc<[Option<GlyphId>; 256]>),
-    Virtual,
+    Virtual { name: String, size: i32, expand: i32 },
     None,
+}
+
+/// How a font's characters are drawn: by `font`, moved right by `shift`.
+#[derive(Clone)]
+struct DisplaySource {
+    font: DisplayFont,
+    shift: i32,
 }
 
 /// What a shipped page carries besides its drawing: annotations, links and
@@ -153,7 +161,7 @@ struct LinkLevel {
 #[derive(Default)]
 struct PdfCaches {
     font_store: Option<fastex_font::FontStore>,
-    display_fonts: Vec<Option<DisplayFont>>,
+    display_fonts: Vec<Option<DisplaySource>>,
     vf_items: HashMap<(u32, u32), Vec<fastex_display::Item>>,
     vf_stream: Option<fastex_dvi::convert::PageStream>,
 }
@@ -1149,7 +1157,20 @@ impl Engine {
         (l - margin, t - margin, r + margin, b + margin)
     }
 
-    fn display_font(&mut self, f: u32) -> DisplayFont {
+    /// The font `f` was expanded from and by how many thousandths, when pdfTeX draws
+    /// it as that font scaled horizontally (`get_font_auto_expand_ratio`).
+    fn auto_expanded_from(&self, f: usize) -> Option<(usize, i32)> {
+        let base = self.font_expansion(f, FontExpansionField::BaseFont);
+        let expand = self.font_expand_ratio(f as u32);
+        let auto = self.font_expansion(f, FontExpansionField::AutoExpand) != 0;
+        (auto && base != 0 && expand != 0).then_some((base as usize, expand))
+    }
+
+    fn is_derived_font(&self, f: usize) -> bool {
+        self.fonts[f].letterspace.is_some() || self.auto_expanded_from(f).is_some()
+    }
+
+    fn display_font(&mut self, f: u32) -> DisplaySource {
         let fi = f as usize;
         if self.pdf.caches.display_fonts.len() <= fi {
             self.pdf.caches.display_fonts.resize(fi + 1, None);
@@ -1157,23 +1178,35 @@ impl Engine {
         if let Some(d) = &self.pdf.caches.display_fonts[fi] {
             return d.clone();
         }
-        let name = self.fonts[fi].name.clone();
-        let size = self.fonts[fi].size;
-        let resolved = match self.display.as_deref_mut() {
+        let (base, expand) = self.auto_expanded_from(fi).unwrap_or((fi, 0));
+        let resolved = self.resolve_display_font(base, expand);
+        self.pdf.caches.display_fonts[fi] = Some(resolved.clone());
+        resolved
+    }
+
+    fn resolve_display_font(&mut self, f: usize, expand: i32) -> DisplaySource {
+        if let Some(letterspace) = self.fonts[f].letterspace {
+            let inner = self.resolve_display_font(letterspace.base, expand);
+            return DisplaySource { font: inner.font, shift: inner.shift + letterspace.shift };
+        }
+        let name = self.fonts[f].name.clone();
+        let size = self.fonts[f].size;
+        let font = match self.display.as_deref_mut() {
             None => DisplayFont::None,
             Some(d) => {
                 if d.store.virtual_font(&name).is_some() {
-                    DisplayFont::Virtual
+                    DisplayFont::Virtual { name, size, expand }
                 } else {
                     match d.store.native(&name) {
-                        Some(native) => DisplayFont::Native(d.store.instance(native.face, size), native.glyphs),
+                        Some(native) => {
+                            DisplayFont::Native(d.store.expanded_instance(native.face, size, expand), native.glyphs)
+                        }
                         None => DisplayFont::None,
                     }
                 }
             }
         };
-        self.pdf.caches.display_fonts[fi] = Some(resolved.clone());
-        resolved
+        DisplaySource { font, shift: 0 }
     }
 
     fn draw_char(&mut self, s: &mut Ship, f: u32, c: u32) {
@@ -1188,19 +1221,18 @@ impl Engine {
     fn paint_char(&mut self, s: &mut Ship, f: u32, c: u32) {
         let ux = s.cur_h - s.origin_h;
         let uy = s.origin_v - s.cur_v;
-        match self.display_font(f) {
+        let DisplaySource { font, shift } = self.display_font(f);
+        match font {
             DisplayFont::Native(font, glyphs) => {
                 if let Some(Some(g)) = glyphs.get(c as usize)
                     && let (Some(canvas), Some(page)) = (s.canvas.as_mut(), s.page.as_mut())
                 {
-                    canvas.glyph(page, font, *g, ux, uy);
+                    canvas.glyph(page, font, *g, ux + shift, uy);
                 }
             }
-            DisplayFont::Virtual => {
+            DisplayFont::Virtual { name, size, expand } => {
                 let key = (f, c);
                 if !self.pdf.caches.vf_items.contains_key(&key) {
-                    let name = self.fonts[f as usize].name.clone();
-                    let size = self.fonts[f as usize].size;
                     let items = match self.display.as_deref_mut() {
                         Some(d) => {
                             let stream = self
@@ -1208,7 +1240,7 @@ impl Engine {
                                 .caches
                                 .vf_stream
                                 .get_or_insert_with(|| d.converter.stream(25_400_000, 473_628_672, 1000));
-                            d.converter.char_items(stream, &mut d.store, &name, size, c)
+                            d.converter.char_items(stream, &mut d.store, &name, size, expand, c)
                         }
                         None => Vec::new(),
                     };
@@ -1216,7 +1248,7 @@ impl Engine {
                 }
                 let items = self.pdf.caches.vf_items[&key].clone();
                 if let (Some(canvas), Some(page)) = (s.canvas.as_mut(), s.page.as_mut()) {
-                    canvas.place(page, &items, ux, uy);
+                    canvas.place(page, &items, ux + shift, uy);
                 }
             }
             DisplayFont::None => {
@@ -1394,7 +1426,8 @@ impl Engine {
     }
 
     fn output_char(&mut self, s: &mut Ship, f: u32, c: u32) {
-        let is_vf = matches!(self.display_font(f), DisplayFont::Virtual);
+        let is_vf =
+            !self.is_derived_font(f as usize) && matches!(self.display_font(f).font, DisplayFont::Virtual { .. });
         if !is_vf {
             if !s.doing_text {
                 self.pdf_begin_text(s);

@@ -1,5 +1,6 @@
 use fastex_core::engine::{Engine, Interaction};
 use fastex_core::input::FileSystem;
+use fastex_display::{GlyphSource, ItemKind};
 use fastex_dvi::Converter;
 use fastex_font::FontStore;
 use std::path::Path;
@@ -96,4 +97,59 @@ fn reversed_segments_keep_their_spans() {
     assert!(lines.iter().all(Option::is_some), "every item has a span: {lines:?}");
     let on_line_3 = lines.iter().filter(|l| **l == Some(3)).count();
     assert!(on_line_3 >= 25, "the line's glyphs, reversed or not, map to line 3: {lines:?}");
+}
+
+fn with_deep_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    std::thread::Builder::new().stack_size(1 << 30).spawn(f).unwrap().join().unwrap()
+}
+
+#[test]
+fn glyphs_of_fonts_expanded_by_microtype_use_their_base_face_widened() {
+    with_deep_stack(|| {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("display").join("microtype");
+        std::fs::create_dir_all(&dir).unwrap();
+        let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus/latex-ams.tex");
+        let text = std::fs::read_to_string(corpus).unwrap().replacen(
+            "\\usepackage{amsmath,amssymb,amsthm}",
+            "\\usepackage{amsmath,amssymb,amsthm}\n\\usepackage{microtype}",
+            1,
+        );
+        std::fs::write(dir.join("microtype.tex"), text).unwrap();
+        let mut maker = Engine::new(FileSystem::with_progname(&dir, "pdflatex"));
+        maker.interaction = Interaction::Nonstop;
+        maker.st.journaling = false;
+        let format = maker.dump_format("pdflatex.ini").expect("TeX Live's pdflatex.ini builds");
+        let mut engine = Engine::from_format(&format, FileSystem::with_progname(&dir, "pdflatex"));
+        engine.interaction = Interaction::Nonstop;
+        engine.enable_display(FontStore::new());
+        let _ = engine.run("microtype.tex");
+        let pages = engine.shipped_pages().to_vec();
+        let mut store = std::mem::take(&mut engine.display.as_mut().unwrap().store);
+        let items: Vec<_> = pages.iter().flat_map(|p| p.items.iter()).collect();
+        assert!(items.len() > 500, "the page carries the document: {} items", items.len());
+        let placeholders = items.iter().filter(|i| matches!(i.kind, ItemKind::Placeholder { .. })).count();
+        assert_eq!(placeholders, 0, "every character is drawn with a glyph");
+        let mut widened = 0;
+        for item in &items {
+            let ItemKind::Glyph { font, .. } = item.kind else { continue };
+            let instance = store.font(font).unwrap();
+            let unexpanded = store.instance(instance.face, instance.size);
+            let base = store.font(unexpanded).unwrap().matrix;
+            if instance.matrix == base {
+                continue;
+            }
+            widened += 1;
+            let factor = instance.matrix[0] / base[0];
+            let expand = (factor - 1.0) * 1000.0;
+            assert!(
+                (expand - expand.round()).abs() < 1e-9 && expand.round() != 0.0 && expand.abs() <= 40.0,
+                "an expanded glyph is widened by 1 + e/1000 for whole thousandths e: {factor}"
+            );
+            assert_eq!(instance.matrix[2], base[2] * factor, "the whole first column is scaled");
+            assert_eq!([instance.matrix[1], instance.matrix[3]], [base[1], base[3]], "the vertical column is kept");
+            let face = store.face_info(instance.face).unwrap();
+            assert!(face.ps_name.starts_with("CM"), "expanded glyphs use Computer Modern outlines: {}", face.ps_name);
+        }
+        assert!(widened > 50, "microtype expands many lines: {widened} widened glyphs");
+    })
 }

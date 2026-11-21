@@ -48,7 +48,14 @@ fn plain(paragraphs: usize) -> (Vec<String>, usize) {
 }
 
 fn latex(paragraphs: usize) -> (Vec<String>, usize) {
-    let mut lines = vec!["\\documentclass{article}".to_string(), "\\begin{document}".into(), String::new()];
+    latex_with(paragraphs, &[], &[])
+}
+
+fn latex_with(paragraphs: usize, preamble: &[&str], opening: &[&str]) -> (Vec<String>, usize) {
+    let mut lines = vec!["\\documentclass{article}".to_string()];
+    lines.extend(preamble.iter().map(|l| l.to_string()));
+    lines.extend(["\\begin{document}".into(), String::new()]);
+    lines.extend(opening.iter().map(|l| l.to_string()));
     let start = lines.len();
     lines.extend(body(&mut Rng(2), paragraphs, "\\section{Part N}\\label{sec:N}"));
     lines.push("See Section~\\ref{sec:2}.".into());
@@ -124,6 +131,12 @@ async fn edit_and_verify(name: &str, (mut lines, from): (Vec<String>, usize), ed
 async fn incremental_preview_builds_equal_builds_from_scratch() {
     edit_and_verify("long-plain.tex", plain(120), 12).await;
     edit_and_verify("long-latex.tex", latex(80), 10).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn incremental_preview_builds_with_expanded_and_letterspaced_fonts_equal_builds_from_scratch() {
+    let opening = ["\\textls[200]{Letterspaced words} open the document.", ""];
+    edit_and_verify("microtype.tex", latex_with(80, &["\\usepackage{microtype}"], &opening), 10).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
