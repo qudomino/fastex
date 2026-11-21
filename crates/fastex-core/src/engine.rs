@@ -207,11 +207,13 @@ impl Engine {
     /// exhausted whatever the build profile and the host thread's stack size.
     #[inline]
     pub(crate) fn with_stack_for_expansion<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        if self.expand_depth.is_multiple_of(STACK_CHECK_INTERVAL) {
-            stacker::maybe_grow(STACK_RED_ZONE, STACK_SEGMENT, || f(self))
-        } else {
-            f(self)
-        }
+        if self.expand_depth.is_multiple_of(STACK_CHECK_INTERVAL) { self.with_stack_checked(f) } else { f(self) }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn with_stack_checked<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        stacker::maybe_grow(STACK_RED_ZONE, STACK_SEGMENT, || f(self))
     }
 }
 
