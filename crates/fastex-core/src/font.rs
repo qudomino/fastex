@@ -573,6 +573,7 @@ mod saved {
         param_font,
         char_info_of,
         loaded_tags,
-        letterspace_base
+        letterspace
     });
+    crate::saved_fields!(Letterspace { base, shift });
 }
