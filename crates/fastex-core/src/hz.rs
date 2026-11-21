@@ -2,7 +2,7 @@ use crate::arith::{Arith, ext_xn_over_d};
 use crate::cmd::Cmd;
 use crate::codes;
 use crate::engine::{Engine, R};
-use crate::font::{FONT_MAX, FONT_MEM_SIZE, Font};
+use crate::font::{FONT_MAX, FONT_MEM_SIZE, Font, Letterspace};
 use crate::hash::h3;
 use crate::node::{DiscNode, Node};
 use crate::state::{FontCharCodeKind, FontDefaults, FontExpansionField, LEVEL_ONE, Loc, Meaning};
@@ -282,7 +282,7 @@ impl Engine {
         font.check = [0; 4];
         font.glue = None;
         font.id_cs = None;
-        font.letterspace_base = None;
+        font.letterspace = None;
         for i in &mut font.chars {
             i.width = self.ar.round_xn_over_d(i.width, 1000 + e, 1000);
             i.italic = self.ar.round_xn_over_d(i.italic, 1000 + e, 1000);
@@ -409,7 +409,7 @@ impl Engine {
     }
 
     fn vf_expand_local_fonts(&mut self, f: usize) -> R<()> {
-        let Some(lf) = self.fonts[f].letterspace_base else { return Ok(()) };
+        let Some(lf) = self.fonts[f].letterspace.map(|l| l.base) else { return Ok(()) };
         let auto = self.font_expansion(f, FontExpansionField::AutoExpand) != 0;
         let stretch = self.font_expand_ratio(self.font_stretch_font(f as u32));
         let shrink = -self.font_expand_ratio(self.font_shrink_font(f as u32));
@@ -484,7 +484,7 @@ impl Engine {
             }
         } else {
             self.set_expand_params(f, auto, stretch_limit, shrink_limit, step, 0)?;
-            if self.fonts[f].letterspace_base.is_some() {
+            if self.fonts[f].letterspace.is_some() {
                 self.vf_expand_local_fonts(f)?;
             }
         }
@@ -662,12 +662,15 @@ impl Engine {
         let q = self.font_quad(k as u32);
         let delta = self.ar.round_xn_over_d(q, e, 1000);
         if k != 0 {
+            let base_quad = self.font_quad(f as u32);
+            let half = self.ar.round_xn_over_d(base_quad, e, 2000);
+            let shift = letterspace_packet_move(half, self.fonts[f].size);
             let font = &mut self.fonts[k];
             for i in &mut font.chars {
                 i.width += delta;
             }
             font.name = format!("{}{}{}ls", font.name, if e > 0 { "+" } else { "" }, e);
-            font.letterspace_base = Some(f);
+            font.letterspace = Some(Letterspace { base: f, shift });
         }
         Ok(k)
     }
@@ -685,7 +688,7 @@ impl Engine {
         if self.font_expand_ratio(f as u32) != 0 || self.font_expansion(f, FontExpansionField::Step) != 0 {
             return Err(self.pdf_error("\\pdfcopyfont", "cannot copy an expanded font"));
         }
-        if self.fonts[f].letterspace_base.is_some() {
+        if self.fonts[f].letterspace.is_some() {
             return Err(self.pdf_error("\\pdfcopyfont", "cannot copy a letterspaced font"));
         }
         let mut font = self.fonts[f].clone();
@@ -703,6 +706,37 @@ impl Engine {
         let defaults = self.current_font_defaults(f);
         self.push_derived_font(font, defaults, COPIED_FONT_KEY, f, 0)
     }
+}
+
+/// The movement `right` makes in the virtual font pdfTeX's `letter_space_font`
+/// builds: `w` written as a fix_word relative to `size`, then read back by
+/// `store_scaled_f`.
+fn letterspace_packet_move(w: i32, size: i32) -> i32 {
+    if size <= 0 {
+        return 0;
+    }
+    let mut z = size as i64;
+    let mut alpha = 16i64;
+    while z >= 0o40000000 {
+        z /= 2;
+        alpha += alpha;
+    }
+    let beta = 256 / alpha;
+    let alpha = alpha * z;
+    let (b0, w) = if w >= 0 { (0u8, w as i64) } else { (255u8, alpha + w as i64) };
+    let mut r = w * beta;
+    let b1 = r / z;
+    r %= z;
+    let b2 = if r == 0 {
+        0
+    } else {
+        r *= 256;
+        let b = r / z;
+        r %= z;
+        b
+    };
+    let b3 = if r == 0 { 0 } else { r * 256 / z };
+    fastex_font::scale_fix_word(i32::from_be_bytes([b0, b1 as u8, b2 as u8, b3 as u8]), size)
 }
 
 fn char_of(n: &Node) -> Option<(u32, u32)> {

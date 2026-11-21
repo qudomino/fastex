@@ -60,26 +60,13 @@ impl Arith {
         r
     }
 
-    /// pdftex.web's `round_xn_over_d`: `x * n / d` rounded to the nearest integer. On
-    /// overflow it sets `error` and returns the undivided intermediate, as pdfTeX does.
+    /// pdftex.web's `round_xn_over_d`, which sets `error` when the quotient overflows.
     pub fn round_xn_over_d(&mut self, x: i32, n: i32, d: i32) -> i32 {
-        let positive = x >= 0;
-        let x = x.unsigned_abs() as i64;
-        let (n, d) = (n as i64, d as i64);
-        let t = (x % 0o100000) * n;
-        let mut u = (x / 0o100000) * n + (t / 0o100000);
-        let mut v = (u % d) * 0o100000 + (t % 0o100000);
-        if u / d >= 0o100000 {
+        let rounded = fastex_font::tfm::round_xn_over_d(x, n, d);
+        if rounded.overflowed {
             self.error = true;
-        } else {
-            u = 0o100000 * (u / d) + (v / d);
         }
-        v %= d;
-        if 2 * v >= d {
-            u += 1;
-        }
-        let u = u as i32;
-        if positive { u } else { -u }
+        rounded.value
     }
 
     pub fn xn_over_d(&mut self, mut x: i32, n: i32, d: i32) -> i32 {
