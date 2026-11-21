@@ -2,7 +2,7 @@
 
 fastex is a TeX engine meant to replace pdfLaTeX and later LuaLaTeX. It comes with its own language server and an incremental preview: while you edit, it typesets again only what the edit affects, and the preview follows the editor's unsaved buffers. Its pages are meant to be identical to pdfTeX's.
 
-`cargo build --release` builds `fastex`, which runs the language server (`fastex lsp`), and `fastex-tex`, the engine on the command line. The VS Code extension is built from `editors/vscode`.
+`cargo build --release` builds `fastex`, which runs the language server (`fastex lsp`), and `fastex-tex`, the engine on the command line. The VS Code extension is built from `editors/vscode`. `tools/pgo.sh` builds both with profile-guided optimisation, which makes the engine about a sixth faster ([docs/pgo.md](docs/pgo.md)).
 
 ## Links
 

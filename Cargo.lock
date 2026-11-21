@@ -396,6 +396,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fastex-pgo"
+version = "0.1.0"
+dependencies = [
+ "fastex-core",
+ "fastex-font",
+]
+
+[[package]]
 name = "fastex-render"
 version = "0.1.0"
 dependencies = [
