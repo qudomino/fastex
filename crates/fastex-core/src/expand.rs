@@ -137,6 +137,7 @@ impl Engine {
                 Cmd::CS_NAME => {
                     let chars = self.scan_cs_name_chars()?;
                     let cs = self.cs.from_chars(&chars);
+                    self.name_buf = chars;
                     if self.meaning(cs).cmd() == Cmd::UNDEFINED_CS {
                         self.define(Loc::Meaning(cs), Meaning::Simple(Cmd::RELAX, RELAX_CHR), false);
                     }
@@ -253,10 +254,13 @@ impl Engine {
         self.back_error()
     }
 
+    /// The characters of a name up to `\endcsname`, in the buffer the caller gives back
+    /// to `name_buf` for the next name.
     fn scan_cs_name_chars(&mut self) -> R<Vec<u32>> {
         let b = self.is_in_csname;
         self.is_in_csname = true;
-        let mut chars = Vec::new();
+        let mut chars = std::mem::take(&mut self.name_buf);
+        chars.clear();
         loop {
             self.get_x_token()?;
             if self.cur_cs.is_some() {
@@ -304,7 +308,8 @@ impl Engine {
             self.end_diagnostic(false);
         }
         let toks = &mac.toks;
-        let mut args: Vec<Rc<[Token]>> = Vec::new();
+        let mut args: [Option<Rc<[Token]>>; 9] = Default::default();
+        let mut arg_count = 0;
         let mut r = 0usize;
         if !is_char(toks[r], Cmd::END_MATCH) {
             self.scanner_status = ScannerStatus::Matching;
@@ -459,19 +464,20 @@ impl Engine {
                         } else {
                             self.arg_buf[..].into()
                         };
-                    args.push(arg.clone());
-                    let stack_levels = self.int_par(TRACING_STACK_LEVELS_CODE);
-                    if self.int_par(codes::TRACING_MACROS_CODE) > 0
-                        && (stack_levels == 0 || (self.input_stack.len() as i32) < stack_levels)
-                    {
-                        self.begin_diagnostic();
-                        self.print_nl("");
-                        self.print(match_chr);
-                        self.print_int(args.len() as i32);
-                        self.print_raw("<-");
-                        self.show_token_list(&arg, None, 1000);
-                        self.end_diagnostic(false);
+                    arg_count += 1;
+                    if self.int_par(codes::TRACING_MACROS_CODE) > 0 {
+                        let stack_levels = self.int_par(TRACING_STACK_LEVELS_CODE);
+                        if stack_levels == 0 || (self.input_stack.len() as i32) < stack_levels {
+                            self.begin_diagnostic();
+                            self.print_nl("");
+                            self.print(match_chr);
+                            self.print_int(arg_count as i32);
+                            self.print_raw("<-");
+                            self.show_token_list(&arg, None, 1000);
+                            self.end_diagnostic(false);
+                        }
                     }
+                    args[arg_count - 1] = Some(arg);
                 }
                 if is_char(toks[r], Cmd::END_MATCH) {
                     break;
@@ -483,11 +489,11 @@ impl Engine {
         }
         let param_start = self.param_stack.len();
         self.begin_macro_list(mac.toks.clone(), r + 1, cs, param_start)?;
-        if !args.is_empty() {
-            if self.param_stack.len() + args.len() > crate::engine::PARAM_SIZE {
+        if arg_count > 0 {
+            if self.param_stack.len() + arg_count > crate::engine::PARAM_SIZE {
                 return Err(self.overflow("parameter stack size", crate::engine::PARAM_SIZE));
             }
-            self.param_stack.extend(args);
+            self.param_stack.extend(args.into_iter().flatten());
         }
         self.scanner_status = save_scanner_status;
         self.warning_index = save_warning_index;
@@ -722,24 +728,12 @@ impl Engine {
                     self.scanner_status = s;
                 }
                 codes::IF_CS_CODE => {
-                    let e = self.is_in_csname;
-                    self.is_in_csname = true;
-                    let mut chars = Vec::new();
-                    loop {
-                        self.get_x_token()?;
-                        if self.cur_cs.is_some() {
-                            break;
-                        }
-                        chars.push(self.cur_tok.chr());
-                    }
-                    if self.cur_cmd != Cmd::END_CS_NAME {
-                        self.missing_endcsname()?;
-                    }
+                    let chars = self.scan_cs_name_chars()?;
                     b = match self.cs.lookup_chars(&chars) {
                         Some(cs) => self.meaning(cs).cmd() != Cmd::UNDEFINED_CS,
                         None => false,
                     };
-                    self.is_in_csname = e;
+                    self.name_buf = chars;
                 }
                 codes::IF_IN_CSNAME_CODE => b = self.is_in_csname,
                 codes::IF_FONT_CHAR_CODE => {

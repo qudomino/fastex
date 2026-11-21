@@ -313,6 +313,8 @@ impl Engine {
             warning_index,
             def_buf: _,
             arg_buf: _,
+            name_buf: _,
+            lig_buf: _,
             fs,
             interaction,
             history,

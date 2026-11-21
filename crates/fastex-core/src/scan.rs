@@ -21,6 +21,9 @@ fn is_char(t: Token, cmd: Cmd) -> bool {
     !t.is_cs() && t.cmd() == cmd
 }
 
+const LONGEST_KEYWORD: usize = 16;
+const TOKEN_LIST_ROOM: usize = 128;
+
 impl Engine {
     #[inline]
     pub fn set_cur_tok(&mut self) {
@@ -113,20 +116,21 @@ impl Engine {
     }
 
     pub fn scan_keyword(&mut self, s: &str) -> R<bool> {
-        let mut backup: Vec<Token> = Vec::new();
+        let mut backup = [Token(0); LONGEST_KEYWORD];
         let save_cur_cs = self.cur_cs;
         let bytes = s.as_bytes();
+        assert!(bytes.len() <= LONGEST_KEYWORD, "the keyword {s} is longer than {LONGEST_KEYWORD} characters");
         let mut k = 0;
         while k < bytes.len() {
             self.get_x_token()?;
             let want = bytes[k] as u32;
             if self.cur_cs.is_none() && (self.cur_chr == want || self.cur_chr == want - b'a' as u32 + b'A' as u32) {
-                backup.push(self.cur_tok);
+                backup[k] = self.cur_tok;
                 k += 1;
-            } else if self.cur_cmd != Cmd::SPACER || !backup.is_empty() {
+            } else if self.cur_cmd != Cmd::SPACER || k > 0 {
                 self.back_input()?;
-                if !backup.is_empty() {
-                    self.back_list(backup)?;
+                if k > 0 {
+                    self.back_list(backup[..k].to_vec())?;
                 }
                 self.cur_cs = save_cur_cs;
                 return Ok(false);
@@ -1387,7 +1391,7 @@ impl Engine {
     pub fn scan_general_text(&mut self) -> R<Vec<Token>> {
         let s = self.scanner_status;
         let w = self.warning_index;
-        let saved_def = std::mem::take(&mut self.def_buf);
+        let saved_def = std::mem::replace(&mut self.def_buf, Vec::with_capacity(TOKEN_LIST_ROOM));
         self.scanner_status = ScannerStatus::Absorbing;
         self.warning_index = self.cur_cs;
         self.scan_left_brace()?;
@@ -1438,6 +1442,7 @@ impl Engine {
         self.scanner_status = if macro_def { ScannerStatus::Defining } else { ScannerStatus::Absorbing };
         self.warning_index = self.cur_cs;
         self.def_buf.clear();
+        self.def_buf.reserve(TOKEN_LIST_ROOM);
         let mut hash_brace: Option<Token> = None;
         let mut t = b'0' as u32;
         let mut body_start = 0;

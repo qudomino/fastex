@@ -145,10 +145,7 @@ impl Interner {
         match chars {
             [] => self.null_cs,
             [c] => self.single(*c),
-            _ => {
-                let s: String = chars.iter().map(|&c| char::from_u32(c).unwrap_or('\u{fffd}')).collect();
-                self.multi(&s)
-            }
+            _ => with_name(chars, |s| self.multi(s)),
         }
     }
 
@@ -157,10 +154,7 @@ impl Interner {
             [] => Some(self.null_cs),
             [c] if *c < LOW => Some(self.single_low[*c as usize]),
             [c] => self.single_high.get(c).copied(),
-            _ => {
-                let s: String = chars.iter().map(|&c| char::from_u32(c).unwrap_or('\u{fffd}')).collect();
-                self.multi.get(s.as_str()).copied()
-            }
+            _ => with_name(chars, |s| self.multi.get(s).copied()),
         }
     }
 
@@ -206,6 +200,23 @@ impl Interner {
 
     pub fn is_empty(&self) -> bool {
         self.names.is_empty()
+    }
+}
+
+const LONGEST_NAME_ON_STACK: usize = 128;
+
+/// Calls `f` with `chars` as a string, spelled as `char::from_u32` reads them, without
+/// allocating when the name is short and ASCII.
+fn with_name<T>(chars: &[u32], f: impl FnOnce(&str) -> T) -> T {
+    if chars.len() <= LONGEST_NAME_ON_STACK && chars.iter().all(|&c| c < 0x80) {
+        let mut bytes = [0u8; LONGEST_NAME_ON_STACK];
+        for (b, &c) in bytes.iter_mut().zip(chars) {
+            *b = c as u8;
+        }
+        f(std::str::from_utf8(&bytes[..chars.len()]).expect("ASCII is UTF-8"))
+    } else {
+        let s: String = chars.iter().map(|&c| char::from_u32(c).unwrap_or('\u{fffd}')).collect();
+        f(&s)
     }
 }
 

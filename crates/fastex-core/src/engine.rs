@@ -72,6 +72,8 @@ pub struct Engine {
     pub warning_index: Option<CsId>,
     pub def_buf: Vec<Token>,
     pub arg_buf: Vec<Token>,
+    pub(crate) name_buf: Vec<u32>,
+    pub(crate) lig_buf: Vec<crate::hmode::LigItem>,
     pub fs: FileSystem,
 
     pub interaction: Interaction,
@@ -238,6 +240,8 @@ impl Engine {
             warning_index: None,
             def_buf: Vec::new(),
             arg_buf: Vec::new(),
+            name_buf: Vec::new(),
+            lig_buf: Vec::new(),
             fs,
             interaction: Interaction::ErrorStop,
             history: History::Spotless,
