@@ -712,7 +712,12 @@ impl Engine {
         self.succumb()
     }
 
+    pub fn record_unsupported(&mut self, what: String) {
+        self.unsupported.push(crate::engine::Unsupported { what, line: self.line });
+    }
+
     pub fn confusion(&mut self, s: &str) -> Stop {
+        self.record_unsupported(format!("This can't happen ({s})"));
         self.normalize_selector();
         if self.history < History::ErrorMessageIssued {
             self.print_err("This can't happen (");

@@ -13,15 +13,14 @@ fastex-kpse.workspace = true
 fastex-display.workspace = true
 fastex-dvi.workspace = true
 fastex-font.workspace = true
-rustc-hash = "2"
-md5 = { package = "md-5", version = "0.10" }
+rustc-hash.workspace = true
+md5.workspace = true
 xxhash-rust.workspace = true
 libc.workspace = true
 hayro-syntax.workspace = true
-stacker = "0.1"
+stacker.workspace = true
 
 [dev-dependencies]
-libc.workspace = true
 fastex-render.workspace = true
 
 [[test]]

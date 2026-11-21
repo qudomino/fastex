@@ -142,6 +142,7 @@ struct Diagnostics {
     deletions_allowed: bool,
     diag_old_selector: Selector,
     long_help_seen: bool,
+    unsupported: usize,
 }
 
 struct Printer {
@@ -256,10 +257,6 @@ pub struct EngineCheckpoint {
 impl EngineCheckpoint {
     pub fn journal_len(&self) -> usize {
         self.st.journal_len()
-    }
-
-    pub fn eqtb_hash(&self) -> H128 {
-        self.st.hash()
     }
 
     pub fn steps(&self) -> u64 {
@@ -408,6 +405,7 @@ impl Engine {
             paused: _,
             lineage,
             spans,
+            unsupported,
         } = self;
         let writes = out
             .writes
@@ -486,6 +484,7 @@ impl Engine {
                 deletions_allowed: *deletions_allowed,
                 diag_old_selector: *diag_old_selector,
                 long_help_seen: *long_help_seen,
+                unsupported: unsupported.len(),
             },
             printer: Printer {
                 selector: out.selector,
@@ -648,6 +647,7 @@ impl Engine {
         self.deletions_allowed = d.deletions_allowed;
         self.diag_old_selector = d.diag_old_selector;
         self.long_help_seen = d.long_help_seen;
+        self.unsupported.truncate(d.unsupported);
 
         let p = &cp.printer;
         self.out.selector = p.selector;

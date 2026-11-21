@@ -657,14 +657,6 @@ impl Canvas {
         self.state.ctm
     }
 
-    pub fn fill_color(&self) -> Color {
-        self.state.fill
-    }
-
-    pub fn stroke_color(&self) -> Color {
-        self.state.stroke
-    }
-
     pub fn save(&mut self) {
         self.stack.push(self.state.clone());
     }

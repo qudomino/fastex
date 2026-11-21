@@ -110,10 +110,6 @@ impl DviWriter {
         self.down.iter().chain(&self.right).map(|m| (m.width, m.location, m.info))
     }
 
-    pub fn movement_depths(&self) -> (usize, usize) {
-        (self.down.len(), self.right.len())
-    }
-
     #[inline]
     pub fn pos(&self) -> usize {
         self.bytes.len()

@@ -88,6 +88,10 @@ function mainDocument(configured: string): string | undefined {
   return folder ? path.join(folder.uri.fsPath, configured) : configured;
 }
 
+function formatArguments(configured: string): string[] {
+  return configured === "" ? [] : ["--format", configured];
+}
+
 function isExecutable(file: string): boolean {
   try {
     accessSync(file, constants.X_OK);
@@ -125,7 +129,8 @@ async function startServer(): Promise<void> {
       "--port",
       String(config.get<number>("port", 0)),
       "--engine",
-      config.get<string>("engine", "auto"),
+      config.get<string>("engine", "fastex"),
+      ...formatArguments(config.get<string>("format", "")),
     ],
     transport: TransportKind.stdio,
   };

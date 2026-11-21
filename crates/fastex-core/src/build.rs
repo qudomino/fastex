@@ -167,11 +167,12 @@ impl Engine {
     }
 
     pub(crate) fn not_yet(&mut self, what: &str) -> R<()> {
+        self.record_unsupported(format!("fastex does not implement {what} yet"));
         self.print_err("fastex does not implement ");
         self.print_raw(what);
         self.print_raw(" yet: ");
         self.print_cmd_chr(self.cur_cmd, self.cur_chr);
-        self.help(&["This part of TeX belongs to a later slice of fastex; the command is ignored."]);
+        self.help(&["fastex does not implement this command here yet, so it ignores it."]);
         self.error()
     }
 

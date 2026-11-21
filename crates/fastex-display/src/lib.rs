@@ -1,5 +1,5 @@
 //! Backend-neutral display list: what the engine ships out, and what the PDF writer,
-//! the live view and the test renderer all consume.
+//! the preview and the test renderer all consume.
 //!
 //! Coordinates are TeX scaled points (65536 sp = 1 pt) measured from the top-left
 //! corner of the page, with y growing downwards.
@@ -19,7 +19,6 @@ pub use graphics::{ClipIndex, GroupIndex, ImageIndex, ShapeIndex, TransformIndex
 
 pub type Sp = i32;
 
-pub const SP_PER_PT: f64 = 65536.0;
 pub const SP_PER_BP: f64 = 65536.0 * 72.27 / 72.0;
 pub const SP_PER_INCH: f64 = 65536.0 * 72.27;
 

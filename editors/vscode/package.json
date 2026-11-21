@@ -63,17 +63,30 @@
         "fastex.engine": {
           "type": "string",
           "enum": [
-            "auto",
             "fastex",
             "texlive"
           ],
           "enumDescriptions": [
-            "fastex's own engine, falling back to TeX Live for a build that needs a feature fastex lacks.",
-            "fastex's own engine only; a build that needs a feature fastex lacks fails and says why.",
-            "TeX Live's pdftex or pdflatex in DVI mode."
+            "fastex's own engine. A build that needs a feature fastex lacks shows fastex's error.",
+            "TeX Live's pdftex or pdflatex in DVI mode, for comparison with fastex."
           ],
-          "default": "auto",
+          "default": "fastex",
           "description": "The engine that builds the preview. Restart the server after changing it."
+        },
+        "fastex.format": {
+          "type": "string",
+          "enum": [
+            "",
+            "plain",
+            "latex"
+          ],
+          "enumDescriptions": [
+            "The format a `%&pdftex` or `%&pdflatex` first line names; without one, LaTeX if the root document has \\documentclass outside a comment, plain TeX otherwise.",
+            "Plain TeX (TeX Live's pdftex format).",
+            "LaTeX (TeX Live's pdflatex format)."
+          ],
+          "default": "",
+          "description": "The format the preview builds the root document with. Restart the server after changing it."
         },
         "fastex.port": {
           "type": "number",

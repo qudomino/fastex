@@ -238,6 +238,9 @@ fn differences(fresh: &Fresh, got: &RunOutputs, got_spans: &SpanTable) -> Vec<St
     if format!("{:?}", expected.page_marks) != format!("{:?}", got.page_marks) {
         out.push(format!("page marks differ: {} vs {} pages of them", expected.page_marks.len(), got.page_marks.len()));
     }
+    if expected.unsupported != got.unsupported {
+        out.push(format!("unsupported features {:?} vs {:?}", expected.unsupported, got.unsupported));
+    }
     if expected.page_errors != got.page_errors {
         out.push(format!("page errors {:?} vs {:?}", expected.page_errors, got.page_errors));
     }

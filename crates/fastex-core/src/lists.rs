@@ -2,7 +2,6 @@ use crate::cmd::Cmd;
 use crate::codes;
 use crate::engine::Engine;
 use crate::node::*;
-use crate::state::Glue;
 use crate::token::TokList;
 use std::rc::Rc;
 
@@ -708,8 +707,4 @@ pub fn tex_round(r: f64) -> i32 {
     } else {
         (r - 0.5) as i32
     }
-}
-
-pub fn glue_is_zero(g: &Glue) -> bool {
-    g.width == 0 && g.stretch == 0 && g.shrink == 0
 }

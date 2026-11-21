@@ -3,7 +3,7 @@
 //! objects that pdfTeX tracks, and paints the display list as the PDF it would write
 //! would look. No PDF file is written.
 
-use crate::arith::MAX_DIMEN;
+use crate::arith::{Arith, MAX_DIMEN, ext_xn_over_d};
 use crate::codes;
 use crate::engine::{Engine, R};
 use crate::lists::tex_round;
@@ -53,28 +53,6 @@ pub fn divide_scaled(s: i32, m: i32, dd: usize) -> (i32, i32) {
     }
     let out = sign * (s - r / TEN_POW[dd.min(9)] as i64);
     ((sign * q) as i32, out as i32)
-}
-
-pub fn round_xn_over_d(x: i32, n: i32, d: i32) -> i32 {
-    let positive = x >= 0;
-    let x = (x as i64).abs();
-    let (n, d) = (n as i64, d as i64);
-    let t = (x % 0o100000) * n;
-    let mut u = (x / 0o100000) * n + t / 0o100000;
-    let mut v = (u % d) * 0o100000 + t % 0o100000;
-    u = 0o100000 * (u / d) + v / d;
-    v %= d;
-    if 2 * v >= d {
-        u += 1;
-    }
-    if positive { u as i32 } else { -u as i32 }
-}
-
-/// `ext_xn_over_d` from pdfTeX's utils.c: `x * n / d` rounded, with a 64-bit intermediate.
-pub fn ext_xn_over_d(x: i32, n: i32, d: i32) -> i32 {
-    let r = (x as f64) * (n as f64) / (d as f64);
-    let r = if r > 0.0 { r + 0.5 } else { r - 0.5 };
-    r as i32
 }
 
 /// The leading integer of `s` as C's `strtol` reads it, and the rest of `s`.
@@ -648,11 +626,6 @@ impl Engine {
         Ok(())
     }
 
-    /// Whether the job ships out in PDF mode.
-    pub fn pdf_mode(&self) -> bool {
-        self.pdf.fixed_pdfoutput.unwrap_or(self.int_par(codes::PDF_OUTPUT_CODE)) > 0
-    }
-
     /// The shipped pages' annotations, links and destinations.
     pub fn pdf_page_marks(&self) -> &[PageMarks] {
         &self.pdf.marks
@@ -801,7 +774,7 @@ impl Engine {
             ship.form_height = height;
         }
         if self.display.is_some() {
-            let scaled = |v: i32| if mag == 1000 { v } else { round_xn_over_d(v, mag, 1000) };
+            let scaled = |v: i32| if mag == 1000 { v } else { Arith::default().round_xn_over_d(v, mag, 1000) };
             let page = Page::new(scaled(width), scaled(height));
             let mut base = user_to_device();
             if mag != 1000 && shipping_page {
@@ -1576,7 +1549,9 @@ impl Engine {
                     } else {
                         s.lr.push(end_lr_type(*subtype));
                         if *subtype as u32 / codes::R_CODE != 0 {
-                            self.print_err("fastex does not reverse right-to-left text at shipout yet");
+                            const REVERSAL: &str = "fastex does not reverse right-to-left text at shipout yet";
+                            self.record_unsupported(REVERSAL.to_string());
+                            self.print_err(REVERSAL);
                             self.help(&["TeXXeT's \\beginR segments are shipped out left to right; this page differs from pdfTeX's."]);
                             self.error()?;
                         }

@@ -11,18 +11,19 @@ use fastex_lsp::shadow::{Overlay, ShadowTree};
 use fastex_lsp::{BuildOutcome, Builder, Options, Project};
 use tokio::sync::watch;
 
-use crate::engine::{Engine, Format, Output, RunResult, detect_format_in};
-use crate::engine_builder::{Done, FastexEngine, Job, Outcome};
+use crate::fastex::{Done, FastexEngine, Job, Outcome};
+use crate::format::Format;
 use crate::server::{self, Pages, Report, Snapshot};
 use crate::sourcemap::SourceMap;
+use crate::texlive::{Engine, Output, RunResult};
 
 /// Which engine builds the preview.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum EngineChoice {
-    /// fastex, falling back to TeX Live for a build that needs a feature fastex lacks.
-    Auto,
-    /// fastex only; a build that needs a feature fastex lacks fails instead of falling back.
+    /// fastex's own engine, in process; a build that needs a feature fastex lacks
+    /// shows fastex's pages and errors.
     Fastex,
+    /// TeX Live's pdfTeX, run as a separate process, for comparing the two engines.
     Texlive,
 }
 
@@ -89,12 +90,10 @@ fn millis(duration: Duration) -> String {
 enum Attempt {
     Published(String),
     Cancelled,
-    Fallback(String),
+    Failed(String),
 }
 
-/// Builds each project with the chosen engine and publishes its pages. When
-/// fastex meets a construct it does not implement yet, that build is redone by
-/// TeX Live.
+/// Builds each project with the chosen engine and publishes its pages.
 pub struct PreviewBuilder {
     _session: tempfile::TempDir,
     choice: EngineChoice,
@@ -113,8 +112,8 @@ impl PreviewBuilder {
         let formats = session.path().join("formats");
         std::fs::create_dir_all(&formats).with_context(|| format!("cannot create {}", formats.display()))?;
         let fastex = match choice {
+            EngineChoice::Fastex => Some(FastexEngine::start(formats)?),
             EngineChoice::Texlive => None,
-            _ => Some(FastexEngine::start(formats)?),
         };
         Ok(PreviewBuilder {
             texlive: TexLive { session: session.path().to_path_buf(), jobs: HashMap::new() },
@@ -133,8 +132,8 @@ impl PreviewBuilder {
             return format;
         }
         match project.buffers.get(&project.main) {
-            Some(text) => detect_format_in(text),
-            None => crate::engine::detect_format(&project.main).unwrap_or(Format::Plain),
+            Some(text) => Format::detect_in(text),
+            None => Format::detect(&project.main).unwrap_or(Format::Plain),
         }
     }
 
@@ -148,7 +147,7 @@ impl PreviewBuilder {
 
     fn try_fastex(&mut self, project: &Project, format: Format, cancelled: &dyn Fn() -> bool) -> Attempt {
         let Some(fastex) = &self.fastex else {
-            return Attempt::Fallback("fastex is not running".to_string());
+            return Attempt::Failed("fastex is not running".to_string());
         };
         let dir = project.dir();
         let main = project
@@ -166,25 +165,21 @@ impl PreviewBuilder {
         };
         let done: Done = match fastex.build(job, cancelled) {
             Ok(done) => done,
-            Err(error) => return Attempt::Fallback(format!("fastex failed: {error:#}")),
+            Err(error) => return Attempt::Failed(format!("fastex failed: {error:#}")),
         };
         self.pages.store = done.store;
         let format_part = match done.format_load {
             Some(load) => format!("format made in {}", millis(load)),
             None => "format reused".to_string(),
         };
-        let success = match done.outcome {
-            Outcome::Finished { success } => success,
+        let (success, lacking) = match done.outcome {
+            Outcome::Finished { success } => (success, None),
             Outcome::Interrupted => return Attempt::Cancelled,
-            Outcome::Unsupported(feature) => {
-                return Attempt::Fallback(format!("fastex stopped at a feature it lacks: {feature}"));
-            }
+            Outcome::Unsupported(feature) => (false, Some(feature)),
             Outcome::FormatFailed(reason) => {
-                return Attempt::Fallback(format!("fastex cannot make the format: {reason}"));
+                return Attempt::Failed(format!("fastex cannot make the format: {reason}"));
             }
-            Outcome::Panicked(message) => {
-                return Attempt::Fallback(format!("fastex panicked: {message}"));
-            }
+            Outcome::Panicked(message) => return Attempt::Failed(format!("fastex panicked: {message}")),
         };
         let report = Report {
             engine: "fastex",
@@ -204,25 +199,18 @@ impl PreviewBuilder {
             fastex.idle(std::mem::take(&mut self.pages.store));
         }
         let incremental = done.incremental.map(|i| format!("; {i}")).unwrap_or_default();
-        Attempt::Published(format!("{summary}; {format_part}, engine start {}{incremental}", millis(done.start)))
+        let lacking = lacking.map(|feature| format!("; fastex lacks a feature this document needs: {feature}"));
+        Attempt::Published(format!(
+            "{summary}; {format_part}, engine start {}{incremental}{}",
+            millis(done.start),
+            lacking.unwrap_or_default()
+        ))
     }
 
-    fn texlive(
-        &mut self,
-        project: &Project,
-        format: Format,
-        note: Option<String>,
-        cancelled: &dyn Fn() -> bool,
-    ) -> Result<Option<String>> {
+    fn texlive(&mut self, project: &Project, format: Format, cancelled: &dyn Fn() -> bool) -> Result<Option<String>> {
         let Some((run, overlay)) = self.texlive.run(project, format, cancelled)? else {
             return Ok(None);
         };
-        let run = run.map(|mut run| {
-            if let Some(note) = &note {
-                run.log = format!("{note}\n\n{}", run.log);
-            }
-            run
-        });
         let snapshot = self.pages.snapshot(run, &self.current);
         let mut summary = self.publish(snapshot, project);
         if !overlay.outside.is_empty() {
@@ -232,9 +220,6 @@ impl PreviewBuilder {
                 project.dir().display()
             ));
         }
-        if let Some(note) = note {
-            summary = format!("{note}: {summary}");
-        }
         Ok(Some(summary))
     }
 }
@@ -242,25 +227,19 @@ impl PreviewBuilder {
 impl Builder for PreviewBuilder {
     fn build(&mut self, project: &Project, cancelled: &dyn Fn() -> bool) -> BuildOutcome {
         let format = self.format_of(project);
-        let mut note = None;
-        if self.choice != EngineChoice::Texlive {
-            match self.try_fastex(project, format, cancelled) {
-                Attempt::Published(summary) => return BuildOutcome::Built(summary),
-                Attempt::Cancelled => return BuildOutcome::Cancelled,
-                Attempt::Fallback(reason) if self.choice == EngineChoice::Fastex => {
-                    return BuildOutcome::Failed(format!("fastex could not build this document: {reason}"));
+        match self.choice {
+            EngineChoice::Fastex => match self.try_fastex(project, format, cancelled) {
+                Attempt::Published(summary) => BuildOutcome::Built(summary),
+                Attempt::Cancelled => BuildOutcome::Cancelled,
+                Attempt::Failed(reason) => {
+                    BuildOutcome::Failed(format!("fastex could not build this document: {reason}"))
                 }
-                Attempt::Fallback(reason) => {
-                    let message = format!("falling back to TeX Live for this build: {reason}");
-                    eprintln!("fastex: {message}");
-                    note = Some(message);
-                }
-            }
-        }
-        match self.texlive(project, format, note, cancelled) {
-            Ok(Some(summary)) => BuildOutcome::Built(summary),
-            Ok(None) => BuildOutcome::Cancelled,
-            Err(error) => BuildOutcome::Failed(format!("{error:#}")),
+            },
+            EngineChoice::Texlive => match self.texlive(project, format, cancelled) {
+                Ok(Some(summary)) => BuildOutcome::Built(summary),
+                Ok(None) => BuildOutcome::Cancelled,
+                Err(error) => BuildOutcome::Failed(format!("{error:#}")),
+            },
         }
     }
 }

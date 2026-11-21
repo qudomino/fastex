@@ -11,54 +11,27 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TryRecvError};
-use fastex_core::engine::{Engine as Tex, Interaction};
+use fastex_core::engine::{Engine as Tex, Interaction, Unsupported};
 use fastex_core::format::Format as Dumped;
 use fastex_core::input::FileSystem;
 use fastex_display::Page;
 use fastex_display::spans::SpanTable;
 use fastex_font::FontStore;
 
-use crate::engine::Format;
+use crate::format::Format;
 use crate::incremental::Sessions;
-
-/// The `.ini` file TeX Live's fmtutil builds each format from.
-pub fn ini_file(format: Format) -> &'static str {
-    match format {
-        Format::Plain => "pdfetex.ini",
-        Format::Latex => "pdflatex.ini",
-    }
-}
-
-/// The program name TeX Live runs each format as, which selects the kpathsea
-/// search paths (`TEXINPUTS.pdflatex` and the like) and names the program in
-/// pdfTeX warnings.
-pub fn progname(format: Format) -> &'static str {
-    match format {
-        Format::Plain => "pdftex",
-        Format::Latex => "pdflatex",
-    }
-}
 
 /// The `-translate-file` TeX Live's fmtutil.cnf gives every pdfTeX format, which
 /// makes characters 128-255 print as themselves in logs and `\write` files.
 pub const TRANSLATE_FILE: &str = "cp227.tcx";
 
-/// Log messages by which fastex reports a construct it does not implement yet, or
-/// an internal inconsistency.
-const UNSUPPORTED: &[&str] = &["fastex does not ", "not supported yet", "not implemented yet", "This can't happen"];
-
-/// The first error in `log` that reports a missing engine feature, with the line it occurred on.
-pub fn unsupported_feature(log: &str) -> Option<String> {
-    let mut lines = log.lines();
-    while let Some(line) = lines.next() {
-        if line.starts_with("! ") && UNSUPPORTED.iter().any(|m| line.contains(m)) {
-            let place = lines.find(|l| l.starts_with("l.") || l.starts_with("<")).unwrap_or("");
-            let count = log.lines().filter(|l| *l == line).count();
-            let times = if count > 1 { format!(", {count} times") } else { String::new() };
-            return Some(format!("{} [{}{times}]", line.trim_start_matches("! "), place.trim_end()));
-        }
-    }
-    None
+/// The first construct in `unsupported` that fastex does not implement, with its
+/// line and how often the run met it.
+pub fn describe_unsupported(unsupported: &[Unsupported]) -> Option<String> {
+    let first = unsupported.first()?;
+    let count = unsupported.iter().filter(|u| u.what == first.what).count();
+    let times = if count > 1 { format!(", {count} times") } else { String::new() };
+    Some(format!("{} [line {}{times}]", first.what, first.line))
 }
 
 pub struct Job {
@@ -211,8 +184,8 @@ pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
 }
 
 fn dump(format: Format, scratch: &Path) -> Loaded {
-    let ini = ini_file(format);
-    let mut engine = Tex::new(FileSystem::with_progname(scratch, progname(format)));
+    let ini = format.ini_file();
+    let mut engine = Tex::new(FileSystem::with_progname(scratch, format.progname()));
     engine.interaction = Interaction::Nonstop;
     engine.st.journaling = false;
     if let Err(e) = engine.read_tcx_file(TRANSLATE_FILE) {
@@ -222,13 +195,13 @@ fn dump(format: Format, scratch: &Path) -> Loaded {
     let log = String::from_utf8_lossy(&engine.out.log).into_owned();
     let log_file = scratch.join(format!("{}.log", ini.trim_end_matches(".ini")));
     let _ = std::fs::write(&log_file, &log);
+    let missing = describe_unsupported(&engine.unsupported);
     let failed = |reason: String| {
-        let feature =
-            unsupported_feature(&log).map(|f| format!("; the first missing feature: {f}")).unwrap_or_default();
+        let feature = missing.as_ref().map(|f| format!("; the first missing feature: {f}")).unwrap_or_default();
         Loaded::Failed(format!("{ini}: {reason}{feature}; its log is {}", log_file.display()))
     };
     match dumped {
-        Ok(Ok(format)) => match unsupported_feature(&log) {
+        Ok(Ok(format)) => match missing {
             None => Loaded::Ready(Box::new(format)),
             Some(_) => failed("the format was made despite errors from missing engine features".to_string()),
         },

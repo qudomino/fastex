@@ -145,10 +145,6 @@ impl Font {
     pub fn char_kern(&self, step: &LigKern) -> i32 {
         self.kerns[step.kern_index()]
     }
-
-    pub fn ext_recipe(&self, i: &CharInfo) -> Option<ExtRecipe> {
-        (i.tag == CharTag::Ext).then(|| self.exten[i.remainder as usize])
-    }
 }
 
 struct FileName {

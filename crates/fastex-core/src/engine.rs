@@ -170,6 +170,18 @@ pub struct Engine {
     pub lineage: crate::checkpoint::Lineage,
     pub pdf: Box<crate::pdfmode::PdfState>,
     pub spans: Box<crate::spans::Spans>,
+    /// Each construct fastex met that it does not implement, and each internal
+    /// inconsistency, in the order they occurred.
+    pub unsupported: Vec<Unsupported>,
+}
+
+/// A construct fastex does not implement, or an internal inconsistency
+/// (`confusion`), met during a run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unsupported {
+    pub what: String,
+    /// The line of the current input file at the time.
+    pub line: i32,
 }
 
 #[derive(Clone)]
@@ -317,6 +329,7 @@ impl Engine {
             lineage: crate::checkpoint::Lineage::default(),
             pdf: Box::default(),
             spans: Box::default(),
+            unsupported: Vec::new(),
         };
         e.par_loc = e.cs.multi("par");
         e.write_loc = e.cs.multi("write");
@@ -415,10 +428,6 @@ impl Engine {
     #[inline]
     pub fn int_par(&self, code: u32) -> i32 {
         self.st.eqtb.int(code)
-    }
-
-    pub fn primitive_cs(&mut self, name: &str) -> CsId {
-        self.cs.multi(name)
     }
 }
 

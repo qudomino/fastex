@@ -285,10 +285,6 @@ impl Node {
         matches!(self, Node::Char { .. })
     }
 
-    pub fn new_rule() -> Node {
-        Node::Rule { width: NULL_FLAG, height: NULL_FLAG, depth: NULL_FLAG, span: Span::NONE }
-    }
-
     pub fn kern(width: i32, subtype: u8) -> Node {
         Node::Kern { width, subtype }
     }

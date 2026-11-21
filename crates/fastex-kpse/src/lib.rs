@@ -149,12 +149,6 @@ impl KpseBuilder {
         self
     }
 
-    /// Hides one environment variable from kpathsea.
-    pub fn remove_env_var(mut self, name: &str) -> Self {
-        self.env.remove(name);
-        self
-    }
-
     /// Replaces the whole environment seen by kpathsea.
     pub fn env(mut self, env: HashMap<String, String>) -> Self {
         self.env = env;

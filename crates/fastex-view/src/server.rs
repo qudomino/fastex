@@ -1,5 +1,5 @@
-//! The live view: rebuilds on source changes and pushes pages to browsers over a
-//! WebSocket. A page is a list of placed runs (see [`fastex_display::runs`]), each
+//! The preview server: pushes the pages of each build to browsers and editor
+//! webviews over a WebSocket. A page is a list of placed runs (see [`fastex_display::runs`]), each
 //! named by the hash of its position-independent content. Each connection tracks
 //! which fonts, glyph outlines, runs and pages its client holds, so a rebuild sends
 //! only the runs that are new; a client keeps the DOM of every run it already shows
@@ -24,7 +24,6 @@ use std::fmt::Write;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -39,12 +38,11 @@ use fastex_display::shading::GradientKind;
 use fastex_display::{ClipIndex, Color, FaceId, FontId, FontInstance, GlyphId, GlyphSource, Item, ItemKind, Page};
 use fastex_dvi::Converter;
 use fastex_font::FontStore;
-use notify::{RecursiveMode, Watcher};
 use serde_json::json;
 use tokio::sync::watch;
 
-use crate::engine::{Engine, Format, Output, RunResult};
 use crate::sourcemap::SourceMap;
+use crate::texlive::RunResult;
 
 const CLIENT_HTML: &str = include_str!("client.html");
 const CLIENT_CSS: &str = include_str!("client.css");
@@ -272,41 +270,6 @@ pub struct Pages {
     generation: u64,
 }
 
-struct Builder {
-    engine: Engine,
-    pages: Pages,
-    inputs: HashSet<PathBuf>,
-    fingerprints: HashMap<PathBuf, Fingerprint>,
-}
-
-type Fingerprint = Option<(std::time::SystemTime, u64)>;
-
-fn fingerprint(path: &Path) -> Fingerprint {
-    let metadata = std::fs::metadata(path).ok()?;
-    Some((metadata.modified().ok()?, metadata.len()))
-}
-
-impl Builder {
-    fn build(&mut self, previous: &Snapshot) -> Snapshot {
-        let watched_dir = self.engine.source.parent().map(Path::to_path_buf).unwrap_or_default();
-        self.fingerprints = self
-            .inputs
-            .iter()
-            .chain(std::iter::once(&self.engine.source))
-            .filter(|p| p.starts_with(&watched_dir))
-            .map(|p| (p.clone(), fingerprint(p)))
-            .collect();
-        let run = self.engine.run(Output::Dvi);
-        let source = self.engine.source.clone();
-        if let Ok(run) = &run
-            && !run.inputs.is_empty()
-        {
-            self.inputs = run.inputs.iter().cloned().collect();
-        }
-        self.pages.snapshot(run, previous).with_document(&source)
-    }
-}
-
 impl Pages {
     pub fn snapshot(&mut self, run: Result<RunResult>, previous: &Snapshot) -> Snapshot {
         self.generation += 1;
@@ -462,40 +425,6 @@ impl Pages {
 pub fn tail(text: &str, lines: usize) -> String {
     let last: Vec<&str> = text.lines().rev().take(lines).collect();
     last.into_iter().rev().collect::<Vec<_>>().join("\n")
-}
-
-impl Builder {
-    fn is_relevant(&self, path: &Path) -> bool {
-        if path.starts_with(&self.engine.out_dir) {
-            return false;
-        }
-        let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-        if let Some(seen) = self.fingerprints.get(&path) {
-            return *seen != fingerprint(&path);
-        }
-        if path == self.engine.source || self.inputs.contains(&path) {
-            return true;
-        }
-        self.inputs.is_empty()
-            && path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| matches!(e, "tex" | "sty" | "cls" | "bib" | "bst" | "def"))
-    }
-}
-
-fn build_loop(mut builder: Builder, changes: mpsc::Receiver<PathBuf>, publish: watch::Sender<Arc<Snapshot>>) {
-    let mut current = Arc::new(builder.build(&Snapshot::default()));
-    let _ = publish.send(current.clone());
-    while let Ok(path) = changes.recv() {
-        if !builder.is_relevant(&path) {
-            continue;
-        }
-        std::thread::sleep(Duration::from_millis(25));
-        while changes.try_recv().is_ok() {}
-        current = Arc::new(builder.build(&current));
-        let _ = publish.send(current.clone());
-    }
 }
 
 async fn index() -> Html<&'static str> {
@@ -744,38 +673,6 @@ async fn serve_client(mut socket: WebSocket, mut snapshots: watch::Receiver<Arc<
             },
         }
     }
-}
-
-pub fn run(source: &Path, format: Option<Format>, port: u16, out_dir: PathBuf) -> Result<()> {
-    let engine = Engine::new(source, format, out_dir)?;
-    eprintln!("fastex: {} as {:?}, TeX output in {}", engine.source.display(), engine.format, engine.out_dir.display());
-    let watch_dir = engine.source.parent().context("source file has no parent directory")?.to_path_buf();
-    let (change_tx, change_rx) = mpsc::channel();
-    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-        if let Ok(event) = event {
-            if matches!(event.kind, notify::EventKind::Access(_)) {
-                return;
-            }
-            for path in event.paths {
-                let _ = change_tx.send(path);
-            }
-        }
-    })
-    .context("cannot start the file watcher")?;
-    watcher
-        .watch(&watch_dir, RecursiveMode::Recursive)
-        .with_context(|| format!("cannot watch {}", watch_dir.display()))?;
-    let (publish, snapshots) = watch::channel(Arc::new(Snapshot::default()));
-    let builder = Builder { engine, pages: Pages::default(), inputs: HashSet::new(), fingerprints: HashMap::new() };
-    std::thread::spawn(move || build_loop(builder, change_rx, publish));
-    let runtime = tokio::runtime::Runtime::new()?;
-    runtime.block_on(async move {
-        let listener = bind(port).await?;
-        eprintln!("fastex: serving http://{}", listener.local_addr()?);
-        serve(listener, snapshots).await?;
-        drop(watcher);
-        Ok(())
-    })
 }
 
 pub async fn bind(port: u16) -> Result<tokio::net::TcpListener> {

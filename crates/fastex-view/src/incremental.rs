@@ -25,8 +25,8 @@ use fastex_core::input::FileSystem;
 use fastex_display::spans::SpanTable;
 use fastex_font::FontStore;
 
-use crate::engine::Format;
-use crate::engine_builder::{Done, Job, Outcome, errors_in, panic_message, progname, unsupported_feature};
+use crate::fastex::{Done, Job, Outcome, describe_unsupported, errors_in, panic_message};
+use crate::format::Format;
 
 type Texts = BTreeMap<String, Rc<[u8]>>;
 
@@ -58,7 +58,7 @@ impl Inputs {
     }
 
     fn file_system(&self, job: &Job) -> FileSystem {
-        let mut fs = FileSystem::with_progname(&job.dir, progname(job.format));
+        let mut fs = FileSystem::with_progname(&job.dir, job.format.progname());
         for (name, data) in &self.texts {
             fs.add_overlay(name.clone(), data.clone());
         }
@@ -128,7 +128,7 @@ struct Session {
 
 impl Session {
     fn new(format: &Dumped, scratch: &Path, job_format: Format) -> Session {
-        let mut engine = Tex::from_format(format, FileSystem::with_progname(scratch, progname(job_format)));
+        let mut engine = Tex::from_format(format, FileSystem::with_progname(scratch, job_format.progname()));
         engine.interaction = Interaction::Nonstop;
         engine.enable_display(FontStore::default());
         let (date, seed) = (engine.date, engine.random_seed);
@@ -330,7 +330,7 @@ fn publish(done: &mut Done, out: &RunOutputs, engine: &Tex, report: Option<&Reru
         None => "built from the start".to_string(),
         Some(r) => describe(r),
     });
-    done.outcome = match unsupported_feature(&done.log) {
+    done.outcome = match describe_unsupported(&out.unsupported) {
         Some(feature) => Outcome::Unsupported(feature),
         None => Outcome::Finished { success: out.history <= History::WarningIssued && !out.fatal },
     };
@@ -403,6 +403,9 @@ fn differences(
     }
     if format!("{:?}", expected.page_marks) != format!("{:?}", got.page_marks) {
         out.push("the pages' links and annotations".to_string());
+    }
+    if expected.unsupported != got.unsupported {
+        out.push("the constructs fastex reported as unsupported".to_string());
     }
     if (expected.history, expected.fatal) != (got.history, got.fatal) {
         out.push("the run's outcome".to_string());

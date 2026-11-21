@@ -37,7 +37,7 @@ Correctness is not negotiable. The cached path must produce exactly what a from-
 | M2: interpreter matches pdfTeX | done: 856-case differential suite (855 pass, 1 expected difference: the engine's banner) |
 | M3: benchmark gate | done: caching design costs 1.6% on the hot path after M5's hashing changes (`m3-benchmark-gate.md`) |
 | M4: typesetting matches pdfTeX | done: fonts, boxes, line breaking, hyphenation, page builder and output, math, alignments, PDF mode and graphics, microtype, TeXXeT; trip and etrip pass; 380 of 396 public LaTeX documents byte-identical to pdfLaTeX |
-| Preview on fastex's own engine | done: default engine, TeX Live as fallback; engine source spans for sync |
+| Preview on fastex's own engine | done: the only engine by default, with TeX Live's pdfTeX as an explicit choice for comparison; engine source spans for sync |
 | M5: checkpoints and early cut-off | incremental builds in the preview: paragraph-end checkpoints, triage by read log and read position, cut-off with the line-number read rule, splicing of pages, log, written files, DVI and spans, verified against builds from scratch (`core-design.md`, "Incremental runs"); not yet: line numbers stored in token lists, liveness, re-tokenising triage, viewport-first scheduling |
 | M9: single-pass speed | profiling and PGO in progress |
 | M6–M8, M10 | not started |
@@ -57,7 +57,7 @@ The preview updates from unsaved buffers, inside VS Code. `fastex lsp` advertise
 The interpreter is byte-identical to `pdftex -ini -etex` on a corpus of several hundred focused cases: tokenizer, expansion, conditionals, scanning, assignments, tracing, error recovery and context display.
 
 **Exit:**
-- The harness runs in CI as `cargo test -p fastex-core --test diff`.
+- The harness runs as `cargo test -p fastex-core --test diff`, and `tools/check.sh` runs it with the rest of the workspace's tests, `cargo fmt --check` and clippy. There is no CI server, so the script is run by hand.
 - Every case passes, or carries a reason it is expected to fail.
 
 ### M3 — Benchmark gate

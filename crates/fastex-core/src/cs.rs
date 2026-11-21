@@ -141,10 +141,6 @@ impl Interner {
         id
     }
 
-    pub fn lookup_multi(&self, name: &str) -> Option<CsId> {
-        self.multi.get(name).copied()
-    }
-
     pub fn from_chars(&mut self, chars: &[u32]) -> CsId {
         match chars {
             [] => self.null_cs,

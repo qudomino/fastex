@@ -3,8 +3,8 @@
 //! nothing but document synchronisation, so it runs beside a full language server
 //! such as texlab.
 //!
-//! What turns buffers into pages is a [`Builder`]: today one that runs TeX Live,
-//! later the incremental engine.
+//! What turns buffers into pages is a [`Builder`], supplied by the host: in
+//! `fastex lsp`, fastex's own engine or TeX Live's pdfTeX.
 
 pub mod documents;
 pub mod root;

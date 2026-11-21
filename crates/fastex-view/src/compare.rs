@@ -8,7 +8,7 @@ use fastex_dvi::Converter;
 use fastex_font::FontStore;
 use fastex_render::{RasterOptions, Rasterizer, to_gray};
 
-use crate::engine::{Engine, Output};
+use crate::texlive::{Engine, Output};
 
 const INK: u8 = 128;
 const TOLERANCE: i32 = 64;

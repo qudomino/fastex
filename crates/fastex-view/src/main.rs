@@ -1,11 +1,12 @@
 mod compare;
-mod engine;
-mod engine_builder;
+mod fastex;
+mod format;
 mod incremental;
 mod lsp_preview;
 mod server;
 mod sourcemap;
 mod synctex;
+mod texlive;
 
 use std::path::{Path, PathBuf};
 
@@ -15,11 +16,12 @@ use fastex_dvi::{Conversion, Converter};
 use fastex_font::FontStore;
 use fastex_render::{GlyphPlacement, RasterOptions, Rasterizer};
 
-use crate::engine::{Engine, Format, Output};
+use crate::format::Format;
 use crate::lsp_preview::EngineChoice;
+use crate::texlive::{Engine, Output};
 
 #[derive(Parser)]
-#[command(name = "fastex", about = "Live TeX preview (milestone 1: fed by DVI from stock pdfTeX)")]
+#[command(name = "fastex", about = "Live preview of TeX documents, built by fastex's own engine")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -27,26 +29,17 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Serve a live view of a document, rebuilding whenever its sources change.
-    View {
-        source: PathBuf,
-        #[arg(long, value_enum)]
-        format: Option<Format>,
-        #[arg(long, default_value_t = 4711)]
-        port: u16,
-        /// Where TeX writes its output; defaults to a private temporary directory.
-        #[arg(long)]
-        out_dir: Option<PathBuf>,
-    },
     /// Run a language server on stdio that previews the editor's unsaved buffers.
     Lsp {
         /// The root document; inferred from the open buffers when omitted.
         #[arg(long)]
         main: Option<PathBuf>,
+        /// The format; when omitted, the one a `%&pdftex` or `%&pdflatex` first line
+        /// names, and otherwise LaTeX if the root document has `\documentclass`.
         #[arg(long, value_enum)]
         format: Option<Format>,
-        /// The engine that builds the preview; `auto` uses fastex for plain TeX and TeX Live for LaTeX.
-        #[arg(long, value_enum, default_value_t = EngineChoice::Auto)]
+        /// The engine that builds the preview: fastex, or TeX Live's pdfTeX for comparison.
+        #[arg(long, value_enum, default_value_t = EngineChoice::Fastex)]
         engine: EngineChoice,
         /// Port for the preview; 0 picks a free one.
         #[arg(long, default_value_t = 0)]
@@ -169,10 +162,6 @@ fn render(
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
-        Command::View { source, format, port, out_dir } => {
-            let out_dir = out_dir.unwrap_or_else(|| default_out_dir(&source));
-            server::run(&source, format, port, out_dir)
-        }
         Command::Lsp { main, format, engine, port, debounce_ms, stdio: _ } => {
             lsp_preview::run(main, format, engine, port, std::time::Duration::from_millis(debounce_ms))
         }

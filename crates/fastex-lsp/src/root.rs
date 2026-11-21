@@ -28,9 +28,28 @@ fn magic_root(text: &str) -> Option<&str> {
 }
 
 fn is_complete_document(text: &str) -> bool {
-    text.lines().any(|line| {
-        let code = line.split('%').next().unwrap_or("");
-        code.contains("\\documentclass") || code.contains("\\documentstyle") || code.contains("\\bye")
+    declares_document_class(text) || code_lines(text).any(|code| code.contains("\\bye"))
+}
+
+/// Whether `text` uses `\documentclass` or `\documentstyle` outside a comment.
+pub fn declares_document_class(text: &str) -> bool {
+    code_lines(text).any(|code| code.contains("\\documentclass") || code.contains("\\documentstyle"))
+}
+
+/// Each line of `text` up to its first `%` that no backslash escapes, under the
+/// catcodes of plain TeX and LaTeX.
+fn code_lines(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().map(|line| {
+        let bytes = line.as_bytes();
+        let mut escaped = false;
+        for (i, &b) in bytes.iter().enumerate() {
+            match b {
+                b'%' if !escaped => return &line[..i],
+                b'\\' => escaped = !escaped,
+                _ => escaped = false,
+            }
+        }
+        line
     })
 }
 
@@ -81,5 +100,11 @@ mod tests {
         assert_eq!(root_of(path, "text\n\\bye\n"), Some(path.to_path_buf()));
         assert_eq!(root_of(path, "% \\documentclass{article}\n"), None);
         assert_eq!(root_of(path, "\\section{A chapter}\n"), None);
+    }
+
+    #[test]
+    fn an_escaped_percent_sign_does_not_start_a_comment() {
+        assert!(declares_document_class("50\\% off \\documentclass{article}\n"));
+        assert!(!declares_document_class("50\\\\% \\documentclass{article}\n"));
     }
 }

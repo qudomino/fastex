@@ -1,4 +1,4 @@
-use crate::arith::Arith;
+use crate::arith::{Arith, ext_xn_over_d};
 use crate::cmd::Cmd;
 use crate::codes;
 use crate::engine::{Engine, R};
@@ -9,44 +9,12 @@ use crate::state::{FontCharCodeKind, FontDefaults, FontExpansionField, LEVEL_ONE
 use crate::tfm::{CharTag, STOP_FLAG};
 use std::rc::Rc;
 
-pub const CAL_EXPAND_RATIO: i32 = 2;
-pub const SUBST_EX_FONT: i32 = 3;
 pub const LEFT_SIDE: u8 = 0;
 pub const RIGHT_SIDE: u8 = 1;
 pub const NON_EXISTENT_PATH: &str = "///...";
 
 const EXPANDED_FONT_KEY: u64 = 0x6578_7061_6e64_6564;
 const COPIED_FONT_KEY: u64 = 0x636f_7069_6564_666e;
-
-pub fn round_xn_over_d(ar: &mut Arith, x: i32, n: i32, d: i32) -> i32 {
-    let positive = x >= 0;
-    let x = x.unsigned_abs() as i64;
-    let (n, d) = (n as i64, d as i64);
-    let t = (x % 0o100000) * n;
-    let mut u = (x / 0o100000) * n + (t / 0o100000);
-    let mut v = (u % d) * 0o100000 + (t % 0o100000);
-    if u / d >= 0o100000 {
-        ar.error = true;
-    } else {
-        u = 0o100000 * (u / d) + (v / d);
-    }
-    v %= d;
-    if 2 * v >= d {
-        u += 1;
-    }
-    let u = u as i32;
-    if positive { u } else { -u }
-}
-
-pub fn ext_xn_over_d(x: i32, n: i32, d: i32) -> i32 {
-    let mut r = (x as f64) * (n as f64) / (d as f64);
-    if r > f64::EPSILON {
-        r += 0.5;
-    } else {
-        r -= 0.5;
-    }
-    r as i32
-}
 
 pub fn divide_scaled(s: i32, m: i32) -> Result<i32, &'static str> {
     let mut sign = 1;
@@ -316,11 +284,11 @@ impl Engine {
         font.id_cs = None;
         font.letterspace_base = None;
         for i in &mut font.chars {
-            i.width = round_xn_over_d(&mut self.ar, i.width, 1000 + e, 1000);
-            i.italic = round_xn_over_d(&mut self.ar, i.italic, 1000 + e, 1000);
+            i.width = self.ar.round_xn_over_d(i.width, 1000 + e, 1000);
+            i.italic = self.ar.round_xn_over_d(i.italic, 1000 + e, 1000);
         }
         for k in &mut font.kerns {
-            *k = round_xn_over_d(&mut self.ar, *k, 1000 + e, 1000);
+            *k = self.ar.round_xn_over_d(*k, 1000 + e, 1000);
         }
         let defaults = self.current_font_defaults(f);
         self.push_derived_font(font, defaults, EXPANDED_FONT_KEY, f, e)
@@ -378,7 +346,7 @@ impl Engine {
         } else {
             let step = self.font_expansion(f, FontExpansionField::Step);
             if e % step > 0 {
-                e = step * round_xn_over_d(&mut self.ar, e, 1, step);
+                e = step * self.ar.round_xn_over_d(e, 1, step);
             }
         }
         if neg { -e } else { e }
@@ -574,7 +542,7 @@ impl Engine {
             return 0;
         }
         let dw = self.char_width(k, c) - self.char_width(f, c);
-        if dw > 0 { round_xn_over_d(&mut Arith::default(), dw, ef, 1000) } else { 0 }
+        if dw > 0 { Arith::default().round_xn_over_d(dw, ef, 1000) } else { 0 }
     }
 
     pub fn char_shrink(&self, f: u32, c: u32) -> i32 {
@@ -584,7 +552,7 @@ impl Engine {
             return 0;
         }
         let dw = self.char_width(f, c) - self.char_width(k, c);
-        if dw > 0 { round_xn_over_d(&mut Arith::default(), dw, ef, 1000) } else { 0 }
+        if dw > 0 { Arith::default().round_xn_over_d(dw, ef, 1000) } else { 0 }
     }
 
     pub fn kern_stretch(&self, l: (u32, u32), width: i32, r: (u32, u32)) -> i32 {
@@ -594,7 +562,7 @@ impl Engine {
             return 0;
         }
         let d = self.get_kern(self.font_stretch_font(lf), lc, rc);
-        round_xn_over_d(&mut Arith::default(), d - width, self.ef_code(lf, lc), 1000)
+        Arith::default().round_xn_over_d(d - width, self.ef_code(lf, lc), 1000)
     }
 
     pub fn kern_shrink(&self, l: (u32, u32), width: i32, r: (u32, u32)) -> i32 {
@@ -604,7 +572,7 @@ impl Engine {
             return 0;
         }
         let d = self.get_kern(self.font_shrink_font(lf), lc, rc);
-        round_xn_over_d(&mut Arith::default(), width - d, self.ef_code(lf, lc), 1000)
+        Arith::default().round_xn_over_d(width - d, self.ef_code(lf, lc), 1000)
     }
 
     pub fn char_pw(&mut self, ch: Option<(u32, u32)>, side: u8) -> i32 {
@@ -615,7 +583,7 @@ impl Engine {
             return 0;
         }
         let q = self.font_quad(f);
-        round_xn_over_d(&mut self.ar, q, code, 1000)
+        self.ar.round_xn_over_d(q, code, 1000)
     }
 
     pub fn get_auto_kern(&mut self, f: u32, l: u32, r: u32) -> Option<Node> {
@@ -629,14 +597,14 @@ impl Engine {
             let k = self.font_char_code(f, FontCharCodeKind::KnAc, l);
             if k != 0 {
                 let q = self.font_quad(f);
-                w = round_xn_over_d(&mut self.ar, q, k, 1000);
+                w = self.ar.round_xn_over_d(q, k, 1000);
             }
         }
         if prepend > 0 && r < crate::tfm::NON_CHAR {
             let k = self.font_char_code(f, FontCharCodeKind::KnBc, r);
             if k != 0 {
                 let q = self.font_quad(f);
-                w += round_xn_over_d(&mut self.ar, q, k, 1000);
+                w += self.ar.round_xn_over_d(q, k, 1000);
             }
         }
         (w != 0).then_some(Node::Kern { width: w, subtype: crate::node::AUTO_KERN })
@@ -649,9 +617,9 @@ impl Engine {
         let sh = self.font_char_code(f, FontCharCodeKind::ShBs, c);
         if kn != 0 || st != 0 || sh != 0 {
             let q = self.font_quad(f);
-            g.spec.width += round_xn_over_d(&mut self.ar, q, kn, 1000);
-            g.spec.stretch += round_xn_over_d(&mut self.ar, q, st, 1000);
-            g.spec.shrink += round_xn_over_d(&mut self.ar, q, sh, 1000);
+            g.spec.width += self.ar.round_xn_over_d(q, kn, 1000);
+            g.spec.stretch += self.ar.round_xn_over_d(q, st, 1000);
+            g.spec.shrink += self.ar.round_xn_over_d(q, sh, 1000);
             g.is_zero_glue = false;
         }
     }
@@ -692,7 +660,7 @@ impl Engine {
             self.pdf_warning("\\letterspacefont", "font has zero em size (\\fontdimen6)", true, true);
         }
         let q = self.font_quad(k as u32);
-        let delta = round_xn_over_d(&mut self.ar, q, e, 1000);
+        let delta = self.ar.round_xn_over_d(q, e, 1000);
         if k != 0 {
             let font = &mut self.fonts[k];
             for i in &mut font.chars {

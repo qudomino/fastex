@@ -19,7 +19,6 @@ serde_json.workspace = true
 tiny-skia.workspace = true
 tokio.workspace = true
 axum.workspace = true
-notify.workspace = true
 clap.workspace = true
 fastex-lsp.workspace = true
 fastex-core.workspace = true
@@ -27,6 +26,5 @@ crossbeam-channel.workspace = true
 tempfile.workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true
 tokio-tungstenite = "0.28"
 futures-util = "0.3"

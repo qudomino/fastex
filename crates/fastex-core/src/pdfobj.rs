@@ -9,7 +9,6 @@ use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
 pub const MAX_HALFWORD: i32 = 0xFFF_FFFF;
-pub const OBJ_TAB_SIZE: i32 = 1000;
 pub const PDFMEM_OBJ_SIZE: i32 = 4;
 pub const PDFMEM_XFORM_SIZE: i32 = 6;
 pub const PDFMEM_XIMAGE_SIZE: i32 = 5;
@@ -194,10 +193,6 @@ impl PdfObjects {
 
     pub fn info(&self, n: i32) -> Option<&Ident> {
         self.entry(n).map(|e| &e.info)
-    }
-
-    pub fn obj_type(&self, n: i32) -> Option<ObjType> {
-        self.entry(n).map(|e| e.typ)
     }
 
     pub fn is_scheduled(&self, n: i32) -> bool {

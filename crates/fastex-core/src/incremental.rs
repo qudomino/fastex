@@ -1,6 +1,6 @@
 use crate::checkpoint::EngineCheckpoint;
 use crate::codes;
-use crate::engine::{Engine, History, R};
+use crate::engine::{Engine, History, R, Unsupported};
 use crate::hash::H128;
 use crate::input::{FileName, FileRead, InputLevel, Source};
 use crate::maincontrol::RunState;
@@ -35,6 +35,7 @@ pub struct OutputLengths {
     pub pages: usize,
     pub page_errors: usize,
     pub page_marks: usize,
+    pub unsupported: usize,
     pub written: usize,
     pub streams: Vec<Option<OpenStream>>,
     pub dvi: usize,
@@ -73,6 +74,7 @@ pub struct RunOutputs {
     pub pages: Vec<Arc<Page>>,
     pub page_errors: Vec<String>,
     pub page_marks: Vec<PageMarks>,
+    pub unsupported: Vec<Unsupported>,
     pub dvi: Option<DviOutput>,
     pub history: History,
     pub fatal: bool,
@@ -247,6 +249,7 @@ impl Engine {
             pages,
             page_errors,
             page_marks: self.pdf_page_marks().len(),
+            unsupported: self.unsupported.len(),
             written: self.written.len(),
             streams,
             dvi: self.dvi.pos(),
@@ -299,6 +302,7 @@ impl Engine {
             pages,
             page_errors,
             page_marks: self.pdf_page_marks().to_vec(),
+            unsupported: self.unsupported.clone(),
             dvi,
             history: self.history,
             fatal,
@@ -446,6 +450,7 @@ impl Engine {
             }
             let own = self.run_outputs(r.is_err());
             let agrees = own.log == rec.out.log
+                && own.unsupported == rec.out.unsupported
                 && own.pages.len() == rec.out.pages.len()
                 && own.written.iter().map(|w| (&w.name, &w.data)).eq(rec
                     .out
@@ -570,6 +575,8 @@ impl Engine {
         page_errors.extend(rec.out.page_errors[old.page_errors..].iter().cloned());
         let mut page_marks = self.pdf_page_marks().to_vec();
         page_marks.extend(rec.out.page_marks[old.page_marks..].iter().cloned());
+        let mut unsupported = self.unsupported.clone();
+        unsupported.extend(rec.out.unsupported[old.unsupported..].iter().cloned());
 
         let mut written = self.written_files();
         let mut dvi = None;
@@ -621,6 +628,7 @@ impl Engine {
                 pages,
                 page_errors,
                 page_marks,
+                unsupported,
                 dvi,
                 history: rec.out.history,
                 fatal: rec.out.fatal,
@@ -762,6 +770,7 @@ fn rebase(m: &OutputLengths, old: &OutputLengths, new: &OutputLengths, written: 
         pages: shift(m.pages, old.pages, new.pages),
         page_errors: shift(m.page_errors, old.page_errors, new.page_errors),
         page_marks: shift(m.page_marks, old.page_marks, new.page_marks),
+        unsupported: shift(m.unsupported, old.unsupported, new.unsupported),
         written: shift(m.written, old.written, new.written),
         streams,
         dvi: (m.dvi as i64 + delta) as usize,

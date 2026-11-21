@@ -482,10 +482,6 @@ impl FontCells {
         self.char_codes.get(kind as usize * 256 + c as usize).map_or(kind.default_value(), |cell| cell.v)
     }
 
-    pub fn has_char_codes(&self) -> bool {
-        !self.char_codes.is_empty()
-    }
-
     fn char_code_cell(&mut self, kind: FontCharCodeKind, c: u8) -> &mut Cell<i32> {
         if self.char_codes.is_empty() {
             self.char_codes = (0..FONT_CHAR_CODE_KINDS * 256)
@@ -1103,18 +1099,6 @@ impl State {
         let spec = SpecId(self.next_spec);
         self.next_spec += 1;
         Glue { spec, ..g }
-    }
-
-    pub fn journal_started(&self) -> bool {
-        self.segment.is_some()
-    }
-
-    #[inline]
-    pub fn get_level<T: Clone>(&mut self, loc: Loc) -> Level
-    where
-        Slots: Slot<T>,
-    {
-        <Slots as Slot<T>>::cell(&mut self.eqtb, loc).level
     }
 
     #[inline]

@@ -60,6 +60,28 @@ impl Arith {
         r
     }
 
+    /// pdftex.web's `round_xn_over_d`: `x * n / d` rounded to the nearest integer. On
+    /// overflow it sets `error` and returns the undivided intermediate, as pdfTeX does.
+    pub fn round_xn_over_d(&mut self, x: i32, n: i32, d: i32) -> i32 {
+        let positive = x >= 0;
+        let x = x.unsigned_abs() as i64;
+        let (n, d) = (n as i64, d as i64);
+        let t = (x % 0o100000) * n;
+        let mut u = (x / 0o100000) * n + (t / 0o100000);
+        let mut v = (u % d) * 0o100000 + (t % 0o100000);
+        if u / d >= 0o100000 {
+            self.error = true;
+        } else {
+            u = 0o100000 * (u / d) + (v / d);
+        }
+        v %= d;
+        if 2 * v >= d {
+            u += 1;
+        }
+        let u = u as i32;
+        if positive { u } else { -u }
+    }
+
     pub fn xn_over_d(&mut self, mut x: i32, n: i32, d: i32) -> i32 {
         let positive = x >= 0;
         if !positive {
@@ -403,6 +425,14 @@ impl Randoms {
             }
         }
     }
+}
+
+/// `ext_xn_over_d` from pdfTeX's utils.c: `x * n / d` rounded, computed in floating
+/// point.
+pub fn ext_xn_over_d(x: i32, n: i32, d: i32) -> i32 {
+    let r = (x as f64) * (n as f64) / (d as f64);
+    let r = if r > f64::EPSILON { r + 0.5 } else { r - 0.5 };
+    r as i32
 }
 
 #[cfg(test)]

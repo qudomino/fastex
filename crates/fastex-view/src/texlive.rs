@@ -1,6 +1,6 @@
-//! Runs stock TeX Live as a stand-in for our own engine.
+//! Runs TeX Live's pdfTeX as a separate process: for `fastex render` and
+//! `fastex compare`, and for the preview when it is asked for with `--engine texlive`.
 
-use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -8,32 +8,13 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 
+use crate::format::Format;
 use crate::sourcemap::{SourceMap, normalize};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, clap::ValueEnum)]
-pub enum Format {
-    Latex,
-    Plain,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Output {
     Dvi,
     Pdf,
-}
-
-pub fn detect_format(source: &Path) -> Result<Format> {
-    let text = std::fs::read(source).with_context(|| format!("cannot read {}", source.display()))?;
-    Ok(detect_format_in(&String::from_utf8_lossy(&text)))
-}
-
-/// LaTeX if `text` declares a document class outside a comment, plain TeX otherwise.
-pub fn detect_format_in(text: &str) -> Format {
-    let is_latex = text.lines().any(|line| {
-        let code = line.split('%').next().unwrap_or("");
-        code.contains("\\documentclass") || code.contains("\\documentstyle")
-    });
-    if is_latex { Format::Latex } else { Format::Plain }
 }
 
 pub struct Engine {
@@ -51,7 +32,6 @@ pub struct RunResult {
     pub log_tail: String,
     pub log: String,
     pub errors: Vec<String>,
-    pub inputs: BTreeSet<PathBuf>,
     pub elapsed: Duration,
     pub success: bool,
     /// Read from SyncTeX, with files named as the editor knows them.
@@ -63,7 +43,7 @@ impl Engine {
         let source = source.canonicalize().with_context(|| format!("cannot find {}", source.display()))?;
         let format = match format {
             Some(f) => f,
-            None => detect_format(&source)?,
+            None => Format::detect(&source)?,
         };
         std::fs::create_dir_all(&out_dir)
             .with_context(|| format!("cannot create output directory {}", out_dir.display()))?;
@@ -83,10 +63,7 @@ impl Engine {
     /// Runs TeX, polling `cancelled` while it works and killing it once that returns
     /// true; a cancelled run yields `None`.
     pub fn run_cancellable(&self, output: Output, cancelled: &dyn Fn() -> bool) -> Result<Option<RunResult>> {
-        let program = match self.format {
-            Format::Latex => "pdflatex",
-            Format::Plain => "pdftex",
-        };
+        let program = self.format.progname();
         let format_flag = match output {
             Output::Dvi => "-output-format=dvi",
             Output::Pdf => "-output-format=pdf",
@@ -107,7 +84,6 @@ impl Engine {
             .arg(format_flag)
             .arg("-interaction=nonstopmode")
             .arg("-file-line-error")
-            .arg("-recorder")
             .arg("-synctex=-1")
             .arg(format!("-output-directory={}", self.out_dir.display()))
             .arg(&self.source)
@@ -140,7 +116,6 @@ impl Engine {
             .collect();
         let log_tail = crate::server::tail(&log, 15);
         let fresh = produced.exists();
-        let inputs = self.recorded_inputs(&jobname);
         if !status.success() && !fresh && errors.is_empty() {
             bail!("{program} failed without producing {}:\n{log_tail}", produced.display());
         }
@@ -151,7 +126,6 @@ impl Engine {
             log_tail,
             log,
             errors,
-            inputs,
             elapsed,
             success: status.success(),
         }))
@@ -171,23 +145,6 @@ impl Engine {
                 None
             }
         }
-    }
-
-    fn recorded_inputs(&self, jobname: &str) -> BTreeSet<PathBuf> {
-        let text = std::fs::read_to_string(self.out_dir.join(format!("{jobname}.fls"))).unwrap_or_default();
-        let mut pwd = self.working_dir.clone();
-        let mut inputs = BTreeSet::new();
-        for line in text.lines() {
-            if let Some(dir) = line.strip_prefix("PWD ") {
-                pwd = PathBuf::from(dir);
-            } else if let Some(file) = line.strip_prefix("INPUT ") {
-                let path = pwd.join(file);
-                if !path.starts_with(&self.out_dir) {
-                    inputs.insert(path.canonicalize().unwrap_or(path));
-                }
-            }
-        }
-        inputs
     }
 }
 

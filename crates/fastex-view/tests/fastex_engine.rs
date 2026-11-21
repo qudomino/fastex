@@ -171,35 +171,41 @@ async fn fastex_pages_equal_those_of_pdftex() {
     }
 }
 
-const LACKING_FEATURE: &str = r"\errmessage{fastex does not implement the feature this test stands in for}
-Some text.
+const LACKING_FEATURE: &str = r"\TeXXeTstate=1
+Some text, \beginR then some reversed text\endR.
 \bye
 ";
 
 #[tokio::test(flavor = "multi_thread")]
-async fn constructs_fastex_lacks_fall_back_to_texlive() {
+async fn constructs_fastex_lacks_show_fastex_s_error_without_switching_engines() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let main = root.join("rtl.tex");
     std::fs::write(&main, LACKING_FEATURE).unwrap();
-    let (mut server, url) = Server::start_with(&root, json!({"debounceMs": 10}), &["--engine", "auto"]);
+    let (mut server, url) = Server::start_with(&root, json!({"debounceMs": 10}), &[]);
     let mut preview = Preview::connect(&url).await;
     server.open(&main, LACKING_FEATURE);
     let doc = preview.next_build().await;
-    assert_eq!(engine_of(&doc), "TeX Live", "{doc}");
-    assert_eq!(preview.pages.len(), 1);
-    let fallback = server.wait_for_log("fastex: built ");
+    assert_eq!(engine_of(&doc), "fastex", "fastex is the default engine: {doc}");
+    assert_eq!(doc["ok"], json!(false), "{doc}");
+    assert_eq!(preview.pages.len(), 1, "the pages fastex made are shown");
+    let errors = doc["errors"].to_string();
     assert!(
-        fallback.contains("falling back to TeX Live for this build: fastex stopped at a feature it lacks"),
-        "{fallback}"
+        errors.contains("fastex does not reverse right-to-left text"),
+        "the errors name the missing feature: {doc}"
     );
-    assert!(fallback.contains("the feature this test stands in for"), "the log names the missing feature: {fallback}");
-    let log = reqwest_log(&url).await;
-    assert!(log.starts_with("falling back to TeX Live"), "/log explains the fallback: {}", &log[..log.len().min(300)]);
+    let built = server.wait_for_log("fastex: built ");
+    assert!(
+        built.contains(
+            "fastex lacks a feature this document needs: fastex does not reverse right-to-left text at shipout yet [line 3]"
+        ),
+        "{built}"
+    );
 
     server.change(&main, 2, json!([{"text": "Some text.\n\\bye\n"}]));
     let doc = preview.next_build().await;
-    assert_eq!(engine_of(&doc), "fastex", "the next build tries fastex again: {doc}");
+    assert_eq!(engine_of(&doc), "fastex", "{doc}");
+    assert_eq!(doc["errors"], json!([]), "{doc}");
     let log = reqwest_log(&url).await;
     assert!(log.contains("(./rtl.tex"), "/log shows the engine's log: {log}");
     server.shutdown();

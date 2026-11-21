@@ -39,10 +39,6 @@ impl Program {
         }
     }
 
-    pub fn needs_search_paths(&self) -> bool {
-        matches!(self.steps, Steps::Verbatim)
-    }
-
     pub fn source(&self, define_sentinel_as_relax: bool) -> String {
         if let Steps::Verbatim = self.steps {
             return self.preamble.clone();

@@ -420,7 +420,7 @@ Done on `65a073b`, as listed in the coordinator's message: `etex.src` with all l
 - **realistic paragraphs:** `line_break` is still a stand-in;
 - **a LaTeX document.**
 
-When the page builder lands, rerun `FASTEX_BENCH_SET=texlive tools/bench-m3.sh` and add a document with real paragraphs, to measure checkpoints at true paragraph ends.
+The page builder and line breaking have landed since; the measurements in this report have not been repeated with them. Repeating them means rerunning `FASTEX_BENCH_SET=texlive tools/bench-m3.sh` with a document of real paragraphs added, to measure checkpoints at true paragraph ends.
 
 ## Caveats and unverified points
 
