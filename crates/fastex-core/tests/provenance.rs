@@ -42,7 +42,10 @@ fn run(main: &str, files: &[(&str, &str)]) -> (Engine, ProvenanceLog) {
     (e, log)
 }
 
-fn named(e: &Engine, log: &ProvenanceLog, p: SourcePos) -> (String, u32, u32) {
+/// A file name, line and column.
+type Place = (String, u32, u32);
+
+fn named(e: &Engine, log: &ProvenanceLog, p: SourcePos) -> Place {
     let _ = e;
     (log.file_name(p.file).unwrap_or("-").to_string(), p.line, p.column)
 }
@@ -51,7 +54,7 @@ fn named(e: &Engine, log: &ProvenanceLog, p: SourcePos) -> (String, u32, u32) {
 fn the_record_says_where_meanings_catcodes_files_and_messages_came_from() {
     let (mut e, log) = run(MAIN, &[("sub.tex", "\\def\\fromsub{s}\n")]);
     let main = "main.tex";
-    let defines: Vec<(String, (String, u32, u32), u16, bool)> = log
+    let defines: Vec<(String, Place, u16, bool)> = log
         .events
         .iter()
         .filter_map(|ev| match *ev {

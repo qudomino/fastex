@@ -35,9 +35,10 @@ pub enum OpenKind {
 }
 
 /// One entry of the record. A site is where the command that caused it comes
-/// from: the innermost file's read position when that is the innermost level,
-/// otherwise the call site of the expansion above the file. A read position is
-/// the innermost file's: the next character it will tokenise.
+/// from: the innermost file's read position when that file is the innermost
+/// level, or lies directly below a token TeX backed up after looking ahead;
+/// otherwise the call site of the expansion above the file. A read position
+/// is the innermost file's: the next character it will tokenise.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
     /// An assignment to a meaning, at `level` (`LEVEL_ONE` when global). `site`
@@ -224,10 +225,17 @@ impl Provenance {
 impl Engine {
     /// The site of the command being executed.
     pub(crate) fn prov_site(&self) -> SourcePos {
-        match &self.cur {
+        let file_position = |l: &InputLevel| match l {
             InputLevel::File(f) if f.span_file != 0 => {
-                SourcePos { file: f.span_file, line: f.line as u32, column: f.loc as u32 }
+                Some(SourcePos { file: f.span_file, line: f.line as u32, column: f.loc as u32 })
             }
+            _ => None,
+        };
+        if let Some(p) = file_position(&self.cur) {
+            return p;
+        }
+        match (&self.cur, self.input_stack.last()) {
+            (InputLevel::Backed { .. }, Some(below)) => file_position(below).unwrap_or(self.spans.call_site),
             _ => self.spans.call_site,
         }
     }

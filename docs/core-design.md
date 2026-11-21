@@ -221,7 +221,7 @@ The language server answers from a record the engine keeps of the run that build
 
 ### What is recorded
 
-Each entry carries a *site* or a *read position*, both a file, line and byte column. A site is where the command that caused the entry comes from: the innermost file's read position when that file is the innermost input level, otherwise the call site of "Source spans". A read position is that of the innermost level that reads a file: the next character it will tokenise. Files are numbered as in the span table, and the record keeps their names.
+Each entry carries a *site* or a *read position*, both a file, line and byte column. A site is where the command that caused the entry comes from: the innermost file's read position when that file is the innermost input level, or lies directly below a single token TeX backed up after looking ahead (a token read ahead and expanded later, after the call site has moved on); otherwise the call site of "Source spans". A read position is that of the innermost level that reads a file: the next character it will tokenise. Files are numbered as in the span table, and the record keeps their names.
 
 | entry | recorded in | holds |
 |---|---|---|
