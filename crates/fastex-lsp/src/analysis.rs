@@ -88,7 +88,15 @@ pub struct MeaningInfo {
     pub params: Option<Params>,
     /// For registers: the register's kind (`count`, `dimen`, …) and number.
     pub register: Option<(Arc<str>, u32)>,
+    /// For macros: the control sequences the body names, in order.
+    pub refs: Vec<NameId>,
+    /// For macros: the names the body builds with `\csname` around one of its
+    /// parameters, as (prefix, suffix).
+    pub csname_patterns: Vec<NamePattern>,
 }
+
+/// A name built as `prefix + argument + suffix`.
+pub type NamePattern = (Arc<str>, Arc<str>);
 
 /// What the pages say about the source, supplied by the host.
 pub trait Typeset: Send + Sync {
@@ -165,6 +173,11 @@ pub struct ArgumentUse {
     pub suffix: Arc<str>,
     /// The name had a meaning when it was built.
     pub defined: bool,
+    /// The site of the call, and the name built.
+    pub site: Pos,
+    pub name: NameId,
+    /// The index of the lookup in [`Analysis::events`].
+    pub event: u32,
 }
 
 /// A control sequence's assignment in force with its level, and those its
@@ -194,6 +207,8 @@ pub struct Index {
     pub arguments_of: HashMap<NameId, Vec<Arc<str>>>,
     /// The extensions of the files in the document's directory each command's calls opened.
     pub opened_extensions: HashMap<NameId, HashSet<String>>,
+    /// The names the format or a file outside the document's directory assigned.
+    pub assigned_in_library: HashSet<NameId>,
 }
 
 impl Index {
@@ -272,6 +287,14 @@ impl Index {
                 args.push(u.argument.clone());
             }
         }
+        let mut assigned_in_library: HashSet<NameId> = initial.keys().copied().collect();
+        for e in &analysis.events {
+            if let Event::Define { name, site, implicit: false, .. } = *e
+                && !analysis.is_document(site.file)
+            {
+                assigned_in_library.insert(name);
+            }
+        }
         let mut sorted_names: Vec<(Arc<str>, NameId)> =
             analysis.names.iter().enumerate().map(|(i, n)| (n.clone(), i as NameId)).collect();
         sorted_names.sort();
@@ -289,6 +312,7 @@ impl Index {
             uses_of_argument,
             arguments_of,
             opened_extensions,
+            assigned_in_library,
         }
     }
 
@@ -464,7 +488,7 @@ fn argument_uses(analysis: &Analysis) -> Vec<ArgumentUse> {
     let mut last_call: Option<(NameId, Pos)> = None;
     let mut strings: HashMap<String, Arc<str>> = HashMap::new();
     let mut intern = |s: &str| strings.entry(s.to_string()).or_insert_with(|| Arc::from(s)).clone();
-    for e in &analysis.events {
+    for (i, e) in analysis.events.iter().enumerate() {
         let (name, end, defined) = match *e {
             Event::Call { name, site, .. } => {
                 last_call = analysis.is_document(site.file).then_some((name, site));
@@ -495,6 +519,9 @@ fn argument_uses(analysis: &Analysis) -> Vec<ArgumentUse> {
                     suffix: intern(&built[at + argument.len()..]),
                     argument: intern(&argument),
                     defined,
+                    site,
+                    name,
+                    event: i as u32,
                 });
             }
         }

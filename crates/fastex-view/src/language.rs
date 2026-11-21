@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use fastex_core::cmd::Cmd;
 use fastex_core::cs::CsName;
@@ -14,10 +15,13 @@ use fastex_core::provenance::{self as prov, ProvenanceLog, RecordedMeaning};
 use fastex_core::spans::SourcePos;
 use fastex_core::state::Meaning;
 use fastex_core::token::{CsId, Macro};
+use fastex_display::runs::GlyphText;
 use fastex_display::spans::SpanTable;
 use fastex_display::{FaceId, FontId, FontInstance, GlyphId, GlyphSource, ItemKind, Outline, Page, SP_PER_BP};
+use fastex_font::FontStore;
 use fastex_lsp::analysis::{
-    Analysis, Event, MeaningId, MeaningInfo, MeaningKind, MessageKind, NameId, OpenKind, Params, Pos, Typeset,
+    Analysis, Event, MeaningId, MeaningInfo, MeaningKind, MessageKind, NameId, NamePattern, OpenKind, Params, Pos,
+    Typeset,
 };
 
 /// How much of a macro's text a meaning keeps.
@@ -201,13 +205,62 @@ impl Exporter {
             Meaning::Macro(mac) => Some(params_of(mac, &text)),
             _ => None,
         };
+        let (refs, csname_patterns) = match &m.meaning {
+            Meaning::Macro(mac) => self.body_names(engine, mac),
+            _ => (Vec::new(), Vec::new()),
+        };
         let math_only = !matches!(m.meaning, Meaning::Macro(_)) && MATH_ONLY.contains(&cmd);
-        self.meanings.push(MeaningInfo { text: text.into(), kind, math_only, params, register });
+        self.meanings.push(MeaningInfo { text: text.into(), kind, math_only, params, register, refs, csname_patterns });
         (self.meanings.len() - 1) as MeaningId
     }
 
+    /// The control sequences a macro's body names, and the names it builds with
+    /// `\csname` from literal characters around one parameter.
+    fn body_names(&mut self, engine: &Tex, mac: &Macro) -> (Vec<NameId>, Vec<NamePattern>) {
+        let body = &mac.toks[(mac.body_start as usize).min(mac.toks.len())..];
+        let mut refs = Vec::new();
+        let mut patterns = Vec::new();
+        let mut i = 0;
+        while i < body.len() {
+            let t = body[i];
+            i += 1;
+            if !t.is_cs() {
+                continue;
+            }
+            if engine.cs_text(t.cs_id()) == "csname" && !matches!(engine.cs.name(t.cs_id()), CsName::Frozen(..)) {
+                let mut prefix = String::new();
+                let mut suffix = String::new();
+                let mut parameters = 0;
+                let mut ok = false;
+                while i < body.len() {
+                    let u = body[i];
+                    i += 1;
+                    if u.is_cs() {
+                        ok = engine.cs_text(u.cs_id()) == "endcsname";
+                        break;
+                    }
+                    if u.cmd() == Cmd::OUT_PARAM {
+                        parameters += 1;
+                    } else if let Some(c) = char::from_u32(u.chr()) {
+                        if parameters == 0 { prefix.push(c) } else { suffix.push(c) }
+                    }
+                }
+                if ok && parameters == 1 {
+                    patterns.push((Arc::from(prefix.as_str()), Arc::from(suffix.as_str())));
+                }
+                continue;
+            }
+            if let Some(name) = self.name(engine, t.cs_id())
+                && !refs.contains(&name)
+            {
+                refs.push(name);
+            }
+        }
+        (refs, patterns)
+    }
+
     /// The analysis of a build whose record is `log`, for the document `main`
-    /// in `dir`, which read the files in `reads`.
+    /// in `dir`, which read the files in `reads`; `None` once `interrupt` is set.
     pub fn export(
         &mut self,
         engine: &mut Tex,
@@ -215,7 +268,8 @@ impl Exporter {
         dir: &Path,
         main: &Path,
         reads: &[FileRead],
-    ) -> Analysis {
+        interrupt: &AtomicBool,
+    ) -> Option<Analysis> {
         let files: Vec<PathBuf> = log.files.iter().map(|f| resolve(dir, f)).collect();
         let mut strings: Vec<Arc<str>> = Vec::with_capacity(log.texts.len());
         for t in &log.texts {
@@ -223,7 +277,10 @@ impl Exporter {
         }
         let pos = |p: SourcePos| Pos { file: p.file, line: p.line, column: p.column };
         let mut events = Vec::with_capacity(log.events.len());
-        for e in &log.events {
+        for (i, e) in log.events.iter().enumerate() {
+            if i % 4096 == 0 && interrupt.load(Ordering::Relaxed) {
+                return None;
+            }
             let converted = match *e {
                 prov::Event::Define { cs, site, level, meaning, implicit } => {
                     let Some(name) = self.name(engine, cs) else { continue };
@@ -290,7 +347,7 @@ impl Exporter {
                 sources.entry(path).or_insert_with(|| Arc::from(String::from_utf8_lossy(data).as_ref()));
             }
         }
-        Analysis {
+        Some(Analysis {
             generation: 0,
             main: main.to_path_buf(),
             dir: dir.to_path_buf(),
@@ -306,7 +363,7 @@ impl Exporter {
             initial_sites: self.initial_sites.clone(),
             initial_catcodes: self.initial_catcodes.clone(),
             typeset: None,
-        }
+        })
     }
 }
 
@@ -321,7 +378,7 @@ pub struct PagesTypeset {
     pub pages: Vec<(Arc<Page>, ItemTexts)>,
     pub spans: SpanTable,
     pub fonts: HashMap<FontId, FontInstance>,
-    pub outlines: HashMap<(FaceId, GlyphId), Arc<Outline>>,
+    pub outlines: Arc<HashMap<(FaceId, GlyphId), Arc<Outline>>>,
 }
 
 impl GlyphSource for PagesTypeset {
@@ -416,5 +473,71 @@ impl Typeset for PagesTypeset {
         let background =
             format!("<rect x=\"{left:.3}\" y=\"{top:.3}\" width=\"{w:.3}\" height=\"{h:.3}\" fill=\"#fff\"/>");
         Some(format!("{header}{background}{body}"))
+    }
+}
+
+/// The fonts a page uses.
+type PageFonts = Arc<Vec<(FontId, FontInstance)>>;
+
+/// The item texts and fonts of the pages seen in the last build, by content
+/// hash, and the outlines of their glyphs, so that a build after an edit
+/// reads the font store only for its new pages.
+#[derive(Default)]
+pub struct TypesetCache {
+    pages: HashMap<u64, (ItemTexts, PageFonts)>,
+    outlines: Arc<HashMap<(FaceId, GlyphId), Arc<Outline>>>,
+}
+
+impl TypesetCache {
+    /// The pages as the language server sees them; `None` once `interrupt` is set.
+    pub fn view(
+        &mut self,
+        dir: PathBuf,
+        pages: &[Arc<Page>],
+        spans: SpanTable,
+        store: &FontStore,
+        interrupt: &AtomicBool,
+    ) -> Option<PagesTypeset> {
+        let mut fonts = HashMap::new();
+        let mut seen = HashMap::new();
+        let mut entries = Vec::with_capacity(pages.len());
+        for page in pages {
+            if interrupt.load(Ordering::Relaxed) {
+                return None;
+            }
+            let hash = page.content_hash();
+            let known = self.pages.get(&hash).or_else(|| seen.get(&hash)).cloned();
+            let (texts, page_fonts) = match known {
+                Some(known) => known,
+                None => {
+                    let mut page_fonts = Vec::new();
+                    let mut texts = Vec::with_capacity(page.items.len());
+                    for item in &page.items {
+                        let ItemKind::Glyph { font, glyph, .. } = item.kind else {
+                            texts.push(None);
+                            continue;
+                        };
+                        let Some(instance) = store.font(font) else {
+                            texts.push(None);
+                            continue;
+                        };
+                        if !page_fonts.iter().any(|&(f, _)| f == font) {
+                            page_fonts.push((font, instance));
+                        }
+                        if !self.outlines.contains_key(&(instance.face, glyph)) {
+                            let outline = Arc::new(store.outline(instance.face, glyph).cloned().unwrap_or_default());
+                            Arc::make_mut(&mut self.outlines).insert((instance.face, glyph), outline);
+                        }
+                        texts.push(store.glyph_text(instance.face, glyph).map(|t| Arc::from(t.as_ref())));
+                    }
+                    (ItemTexts::from(texts), Arc::new(page_fonts))
+                }
+            };
+            fonts.extend(page_fonts.iter().copied());
+            entries.push((page.clone(), texts.clone()));
+            seen.insert(hash, (texts, page_fonts));
+        }
+        self.pages = seen;
+        Some(PagesTypeset { dir, pages: entries, spans, fonts, outlines: self.outlines.clone() })
     }
 }

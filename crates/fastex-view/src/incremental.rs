@@ -27,7 +27,7 @@ use fastex_font::FontStore;
 
 use crate::fastex::{Done, Job, Outcome, describe_unsupported, errors_in, panic_message};
 use crate::format::Format;
-use crate::language::{Exporter, FormatSites};
+use crate::language::{Exporter, FormatSites, TypesetCache};
 use fastex_lsp::analysis::Analysis;
 
 type Texts = BTreeMap<String, Rc<[u8]>>;
@@ -162,6 +162,7 @@ pub struct Sessions {
     scratch: PathBuf,
     sessions: HashMap<Format, Session>,
     last: Option<Format>,
+    typeset: TypesetCache,
     writes: HashMap<PathBuf, WrittenFiles>,
     verify: bool,
 }
@@ -169,7 +170,14 @@ pub struct Sessions {
 impl Sessions {
     pub fn new(scratch: PathBuf) -> Sessions {
         let verify = std::env::var("FASTEX_VERIFY_INCREMENTAL").is_ok_and(|v| v == "1");
-        Sessions { scratch, sessions: HashMap::new(), last: None, writes: HashMap::new(), verify }
+        Sessions {
+            scratch,
+            sessions: HashMap::new(),
+            last: None,
+            typeset: TypesetCache::default(),
+            writes: HashMap::new(),
+            verify,
+        }
     }
 
     pub fn catching_up(&self) -> bool {
@@ -207,13 +215,24 @@ impl Sessions {
 
     /// The language server's analysis of the last document built, when its
     /// session records runs.
-    pub fn export(&mut self) -> Option<Analysis> {
+    /// `store` holds the fonts of the pages, for their text and outlines.
+    pub fn export(&mut self, interrupt: &AtomicBool, store: Option<&FontStore>) -> Option<Analysis> {
         let session = self.sessions.get_mut(&self.last?)?;
         let document = session.document.as_ref()?;
         let exporter = session.exporter.as_mut()?;
         let main = document.dir.join(&document.main);
         let recorded = &document.recorded;
-        Some(exporter.export(&mut session.engine, &recorded.out.provenance, &document.dir, &main, &recorded.reads))
+        let log = &recorded.out.provenance;
+        let mut analysis =
+            exporter.export(&mut session.engine, log, &document.dir, &main, &recorded.reads, interrupt)?;
+        if let Some(store) = store
+            && session.engine.spans.enabled
+        {
+            let spans = session.engine.span_table();
+            let typeset = self.typeset.view(document.dir.clone(), &recorded.out.pages, spans, store, interrupt)?;
+            analysis.typeset = Some(Arc::new(typeset));
+        }
+        Some(analysis)
     }
 
     pub fn build(

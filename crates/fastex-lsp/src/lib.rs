@@ -57,8 +57,10 @@ pub trait Builder: Send + 'static {
     fn record_for_language_features(&mut self) {}
 
     /// The analysis of the build that just finished, when the builder recorded
-    /// one. It is asked for after the build's pages are published.
-    fn analysis(&mut self) -> Option<analysis::Analysis> {
+    /// one. It is asked for after the build's pages are published, and gives
+    /// up, returning `None`, once `cancelled` returns true.
+    fn analysis(&mut self, cancelled: &dyn Fn() -> bool) -> Option<analysis::Analysis> {
+        let _ = cancelled;
         None
     }
 }

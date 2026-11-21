@@ -126,7 +126,8 @@ impl FastexEngine {
                     match message {
                         Message::Idle(store) => idle_store = Some(store),
                         Message::Export(reply) => {
-                            let analysis = catch_unwind(AssertUnwindSafe(|| worker.sessions.export()));
+                            let store = idle_store.as_ref();
+                            let analysis = catch_unwind(AssertUnwindSafe(|| worker.sessions.export(&flag, store)));
                             let _ = reply.send(analysis.unwrap_or_else(|payload| {
                                 eprintln!(
                                     "fastex: recording the build for the language server panicked: {}",
@@ -179,10 +180,23 @@ impl FastexEngine {
     }
 
     /// The language server's analysis of the last build, when it recorded one.
-    pub fn export(&self) -> Option<Analysis> {
+    /// Gives up once `cancelled` returns true, so that a waiting build is not
+    /// held up.
+    pub fn export(&self, cancelled: &dyn Fn() -> bool) -> Option<Analysis> {
+        self.interrupt.store(false, Ordering::Relaxed);
         let (reply, answer) = crossbeam_channel::bounded(1);
         self.jobs.send(Message::Export(reply)).ok()?;
-        answer.recv().ok().flatten()
+        loop {
+            match answer.recv_timeout(Duration::from_millis(2)) {
+                Ok(analysis) => return analysis,
+                Err(RecvTimeoutError::Timeout) => {
+                    if cancelled() {
+                        self.interrupt.store(true, Ordering::Relaxed);
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => return None,
+            }
+        }
     }
 }
 

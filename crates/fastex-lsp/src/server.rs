@@ -216,7 +216,15 @@ impl Language {
     }
 
     fn publish_diagnostics(&mut self, sender: &Sender<Message>, session: &Session) {
-        let found = self.context(session).diagnostics();
+        let context = self.context(session);
+        let found = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| context.diagnostics())) {
+            Ok(found) => found,
+            Err(payload) => {
+                let why = panic_text(payload.as_ref());
+                log(sender, MessageType::ERROR, format!("fastex failed while finding diagnostics: {why}"));
+                return;
+            }
+        };
         let mut published = HashSet::new();
         for (path, diagnostics) in found
             .iter()
@@ -294,13 +302,28 @@ fn respond(request: &Request, options: &Options, session: &Session, language: &L
             format!("fastex's language features are off; it does not handle {}", request.method),
         );
     }
-    match answer(request, &language.context(session)) {
-        Ok(value) => Response::new_ok(request.id.clone(), value),
-        Err(error) => Response::new_err(request.id.clone(), error.0 as i32, error.1),
+    let context = language.context(session);
+    let answered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| answer(request, &context)));
+    match answered {
+        Ok(Ok(value)) => Response::new_ok(request.id.clone(), value),
+        Ok(Err(error)) => Response::new_err(request.id.clone(), error.0 as i32, error.1),
+        Err(payload) => Response::new_err(
+            request.id.clone(),
+            ErrorCode::InternalError as i32,
+            format!("fastex failed while answering {}: {}", request.method, panic_text(payload.as_ref())),
+        ),
     }
 }
 
 struct Failure(ErrorCode, String);
+
+fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "a panic without a message".to_string())
+}
 
 fn parse<P: serde::de::DeserializeOwned>(request: &Request) -> Result<P, Failure> {
     serde_json::from_value(request.params.clone()).map_err(|e| Failure(ErrorCode::InvalidParams, e.to_string()))
@@ -531,6 +554,42 @@ impl Scheduler {
 }
 
 fn build_loop(mut builder: impl Builder, shared: &Shared, sender: &Sender<Message>, indexes: &Sender<Arc<Index>>) {
+    let (analyses, to_index) = crossbeam_channel::unbounded::<(crate::analysis::Analysis, Duration)>();
+    let indexer = {
+        let (sender, indexes) = (sender.clone(), indexes.clone());
+        std::thread::Builder::new()
+            .name("fastex-index".to_string())
+            .spawn(move || {
+                for (analysis, exported) in to_index {
+                    let indexing = Instant::now();
+                    let events = analysis.events.len();
+                    let index = Arc::new(Index::new(Arc::new(analysis)));
+                    let _ = indexes.send(index);
+                    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+                    log(
+                        &sender,
+                        MessageType::LOG,
+                        format!(
+                            "fastex: language index of {events} entries, exported in {:.1} ms, indexed in {:.1} ms",
+                            ms(exported),
+                            ms(indexing.elapsed())
+                        ),
+                    );
+                }
+            })
+            .expect("cannot start the indexing thread")
+    };
+    build_loop_with(&mut builder, shared, sender, &analyses);
+    drop(analyses);
+    let _ = indexer.join();
+}
+
+fn build_loop_with(
+    builder: &mut impl Builder,
+    shared: &Shared,
+    sender: &Sender<Message>,
+    analyses: &Sender<(crate::analysis::Analysis, Duration)>,
+) {
     let mut built = 0;
     loop {
         let project = {
@@ -574,13 +633,14 @@ fn build_loop(mut builder: impl Builder, shared: &Shared, sender: &Sender<Messag
                     MessageType::LOG,
                     format!("fastex: built {} in {elapsed:.0} ms: {summary}", project.main.display()),
                 );
-                let indexing = Instant::now();
-                if let Some(analysis) = builder.analysis() {
-                    let events = analysis.events.len();
-                    let index = Arc::new(Index::new(Arc::new(analysis)));
-                    let _ = indexes.send(index);
-                    let ms = indexing.elapsed().as_secs_f64() * 1000.0;
-                    log(sender, MessageType::LOG, format!("fastex: language index of {events} entries in {ms:.1} ms"));
+                let newer = || {
+                    let pending = shared.lock();
+                    pending.stopping || pending.project.as_ref().is_some_and(|p| p.generation > project.generation)
+                };
+                let exporting = Instant::now();
+                if let Some(analysis) = builder.analysis(&newer) {
+                    let exported = exporting.elapsed();
+                    let _ = analyses.send((analysis, exported));
                 }
             }
             BuildOutcome::Cancelled => {
