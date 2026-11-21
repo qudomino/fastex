@@ -1,7 +1,7 @@
 {
   "name": "fastex-preview",
   "displayName": "fastex Preview",
-  "description": "Live preview of unsaved LaTeX and plain TeX buffers, rendered by fastex.",
+  "description": "Live preview of unsaved LaTeX and plain TeX buffers, and language features from the run that builds it, by fastex.",
   "version": "0.1.0",
   "publisher": "fastex",
   "license": "MIT OR Apache-2.0",
@@ -15,6 +15,7 @@
   "activationEvents": [
     "onLanguage:latex",
     "onLanguage:tex",
+    "onLanguage:bibtex",
     "onWebviewPanel:fastex.preview"
   ],
   "main": "./out/extension.js",
@@ -48,6 +49,11 @@
           "type": "string",
           "default": "fastex",
           "description": "The fastex executable; a bare name is looked up on PATH."
+        },
+        "fastex.languageFeatures": {
+          "type": "boolean",
+          "default": true,
+          "description": "Diagnostics, definitions, hover, completion, references, rename, symbols, folding, links, semantic highlighting and inlay hints from fastex's run of the document. Turn texlab (or another LaTeX language server) off in workspaces that use them, or turn this off to keep only the preview."
         },
         "fastex.debounceMs": {
           "type": "number",

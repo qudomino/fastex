@@ -58,6 +58,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       provideTextDocumentContent: fetchLog,
     }),
     vscode.workspace.onDidChangeConfiguration(event => {
+      if (event.affectsConfiguration("fastex.languageFeatures")) void restartServer();
       if (event.affectsConfiguration("fastex.debug")) {
         void panel?.webview.postMessage({ type: "config", debug: debugMode() });
       }
@@ -70,6 +71,23 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   lastEditorColumn = vscode.window.activeTextEditor?.viewColumn;
   serverReady = startServer();
   await serverReady;
+  await warnAboutDuplicates(context);
+}
+
+const TEXLAB = "efoerster.texlab";
+const DUPLICATES_NOTICE = "fastex.duplicatesNoticeShown";
+
+/** Says once that texlab answers the same requests, so the user sees two of each. */
+async function warnAboutDuplicates(context: vscode.ExtensionContext): Promise<void> {
+  const languageFeatures = vscode.workspace.getConfiguration("fastex").get<boolean>("languageFeatures", true);
+  if (!languageFeatures || !vscode.extensions.getExtension(TEXLAB)) return;
+  if (context.globalState.get<boolean>(DUPLICATES_NOTICE, false)) return;
+  await context.globalState.update(DUPLICATES_NOTICE, true);
+  void vscode.window.showInformationMessage(
+    "fastex now provides LaTeX language features from its own run of the document. texlab is also installed, " +
+      "so hovers, completions and diagnostics appear twice: disable texlab for this workspace, " +
+      'or set "fastex.languageFeatures" to false to keep only fastex\'s preview.',
+  );
 }
 
 export async function deactivate(): Promise<void> {
@@ -138,14 +156,16 @@ async function startServer(): Promise<void> {
     documentSelector: [
       { scheme: "file", language: "latex" },
       { scheme: "file", language: "tex" },
+      { scheme: "file", language: "bibtex" },
     ],
     initializationOptions: {
       debounceMs: config.get<number>("debounceMs", 80),
       main: mainDocument(config.get<string>("main", "")),
+      languageFeatures: config.get<boolean>("languageFeatures", true),
     },
     outputChannelName: "fastex",
   };
-  client = new LanguageClient("fastex", "fastex Preview", serverOptions, clientOptions);
+  client = new LanguageClient("fastex", "fastex", serverOptions, clientOptions);
   previewUrl = undefined;
   try {
     await client.start();
