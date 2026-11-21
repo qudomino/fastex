@@ -6,6 +6,7 @@
 //! What turns buffers into pages is a [`Builder`], supplied by the host: in
 //! `fastex lsp`, fastex's own engine or TeX Live's pdfTeX.
 
+pub mod bib;
 pub mod documents;
 pub mod root;
 mod server;
