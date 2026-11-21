@@ -158,9 +158,7 @@ fn the_record_says_where_meanings_catcodes_files_and_messages_came_from() {
     assert_eq!(steps, vec![(9, 4, 1)]);
 
     let described = e.describe_provenance(&log);
-    assert!(
-        described.iter().any(|l| l.starts_with("define foo at main.tex:2:8 level 1 implicit false: macro:#1->(#1)"))
-    );
+    assert!(described.iter().any(|l| l.starts_with("define foo at main.tex:2:8 level 1 implicit false: macro 0 2:")));
 }
 
 #[test]

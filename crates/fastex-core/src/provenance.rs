@@ -599,12 +599,15 @@ impl Engine {
 
     /// A meaning spelt out token by token, with names in place of control
     /// sequence numbers: unlike [`Engine::meaning_text`], it does not depend on
-    /// the catcodes and `\\escapechar` in force when it is made.
+    /// the catcodes and `\\escapechar` in force when it is made. A body
+    /// expanded from a line number is left out, as the state hash leaves it
+    /// out: after a cut-off the record keeps the recorded run's.
     fn meaning_key(&self, m: &RecordedMeaning) -> String {
         if let Some(text) = &m.text {
             return text.to_string();
         }
         match &m.meaning {
+            Meaning::Macro(mac) if mac.holds_line_number => format!("macro {} holding a line number", mac.flags.0),
             Meaning::Macro(mac) => {
                 let mut key = format!("macro {} {}:", mac.flags.0, mac.body_start);
                 for t in mac.toks.iter() {
