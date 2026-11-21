@@ -249,6 +249,7 @@ pub struct EngineCheckpoint {
     line_numbers_read: u64,
     in_paragraph: bool,
     paragraph_pause_spacing: u32,
+    paragraph_ends_seen: u64,
     start_time: std::time::Instant,
     math: MathState,
     spans: SpansMark,
@@ -403,7 +404,7 @@ impl Engine {
             pause_at_step: _,
             pause_at_paragraph_ends: _,
             paragraph_pause_spacing,
-            paragraph_ends_seen: _,
+            paragraph_ends_seen,
             in_paragraph,
             paused: _,
             lineage,
@@ -557,6 +558,7 @@ impl Engine {
             line_numbers_read: *line_numbers_read,
             in_paragraph: *in_paragraph,
             paragraph_pause_spacing: *paragraph_pause_spacing,
+            paragraph_ends_seen: *paragraph_ends_seen,
             start_time: *start_time,
             math: math.clone(),
             spans: spans.mark(),
@@ -703,6 +705,7 @@ impl Engine {
         self.line_numbers_read = cp.line_numbers_read;
         self.in_paragraph = cp.in_paragraph;
         self.paragraph_pause_spacing = cp.paragraph_pause_spacing;
+        self.paragraph_ends_seen = cp.paragraph_ends_seen;
         self.start_time = cp.start_time;
         self.math = cp.math.clone();
         self.spans.truncate(&cp.spans);

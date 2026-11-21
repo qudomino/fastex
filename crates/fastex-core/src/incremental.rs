@@ -51,6 +51,9 @@ pub struct Mark {
     pub state: H128,
     pub lines: H128,
     pub line_numbers_read: u64,
+    /// How many paragraph ends the run had passed, which orders marks as the run met
+    /// them whichever spacing chose them.
+    pub paragraph_end: u64,
     pub out: OutputLengths,
     pub checkpoint: Option<EngineCheckpoint>,
     input: H128,
@@ -271,6 +274,7 @@ impl Engine {
             state: hashes.without_lines_or_positions(),
             lines: hashes.lines,
             line_numbers_read: self.line_numbers_read,
+            paragraph_end: self.paragraph_ends_seen,
             out: self.output_lengths(),
             checkpoint: Some(checkpoint),
             input: hashes.input,
@@ -484,10 +488,17 @@ impl Engine {
             return CatchUp::Finished { agrees };
         }
         let n = self.mark();
-        let next = at + 1;
+        let mut next = at + 1;
+        while rec.marks.get(next).is_some_and(|m| m.paragraph_end < n.paragraph_end) {
+            next += 1;
+        }
         match rec.marks.get(next) {
-            Some(m) if m.position == n.position => {
-                if m.state != n.state || m.out.log != n.out.log || m.out.pages != n.out.pages {
+            Some(m) if m.paragraph_end == n.paragraph_end => {
+                if m.position != n.position
+                    || m.state != n.state
+                    || m.out.log != n.out.log
+                    || m.out.pages != n.out.pages
+                {
                     rec.catch_up = None;
                     return CatchUp::Diverged;
                 }
@@ -632,6 +643,7 @@ impl Engine {
         let line_numbers_read = n.line_numbers_read + (rec.line_numbers_read - old_marks[o].line_numbers_read);
 
         let lines_shift = n.line_numbers_read as i64 - old_marks[o].line_numbers_read as i64;
+        let paragraph_shift = n.paragraph_end as i64 - old_marks[o].paragraph_end as i64;
         let mut marks: Vec<Mark> =
             old_marks.into_iter().enumerate().filter_map(|(i, m)| (i <= k || i > o).then_some(m)).collect();
         let later: Vec<Mark> = marks.split_off(k + 1);
@@ -641,7 +653,8 @@ impl Engine {
         for m in later {
             let out = rebase(&m.out, &old, &new, &rec.out.written);
             let line_numbers_read = (m.line_numbers_read as i64 + lines_shift) as u64;
-            marks.push(Mark { out, line_numbers_read, checkpoint: None, ..m });
+            let paragraph_end = (m.paragraph_end as i64 + paragraph_shift) as u64;
+            marks.push(Mark { out, line_numbers_read, paragraph_end, checkpoint: None, ..m });
         }
         *rec = Recorded {
             marks,

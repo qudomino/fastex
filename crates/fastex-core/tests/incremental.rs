@@ -313,6 +313,23 @@ impl Order {
     }
 }
 
+/// The recorded marks in the order the run met them: strictly increasing paragraph
+/// ends, and outputs that only grow.
+fn marks_out_of_order(rec: &Recorded) -> Option<String> {
+    let pair = rec.marks.windows(2).enumerate().find(|(_, w)| {
+        w[1].paragraph_end <= w[0].paragraph_end || w[1].out.log < w[0].out.log || w[1].out.dvi < w[0].out.dvi
+    })?;
+    let (i, w) = pair;
+    Some(format!(
+        "marks {i} and {} are out of order: paragraph ends {} and {}, log lengths {} and {}",
+        i + 1,
+        w[0].paragraph_end,
+        w[1].paragraph_end,
+        w[0].out.log,
+        w[1].out.log
+    ))
+}
+
 fn check_edit_sequence(
     case: &mut Case,
     seed: u64,
@@ -360,10 +377,16 @@ fn check_edit_sequence(
                     ));
                 }
             }
+            if let Some(problem) = marks_out_of_order(&rec) {
+                return Err(format!("{} (seed {seed:#x}), catching up before edit {}: {problem}", case.name, i + 1));
+            }
         }
         e.fs.apply_edit(&case.edited, edit.range.clone(), edit.insert.as_bytes()).map_err(|err| err.to_string())?;
         let report = e.rerun_recorded(&mut rec, std::slice::from_ref(&case.edited));
         record(tally, kind, &report);
+        if let Some(problem) = marks_out_of_order(&rec) {
+            return Err(format!("{} (seed {seed:#x}), re-running edit {}: {problem}", case.name, i + 1));
+        }
         if report.restored.is_none() {
             let store = store_of(&mut e);
             e = case.engine();
