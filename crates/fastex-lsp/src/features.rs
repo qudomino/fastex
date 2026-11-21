@@ -128,7 +128,7 @@ impl<'a> Context<'a> {
             .into_iter()
             .filter(|g| g.open <= here && here <= g.close)
             .min_by_key(|g| (g.close.0 - g.open.0, g.text.len()));
-        match innermost {
+        match innermost.or_else(|| unclosed_group(doc.text.line(line), &toks, line, column)) {
             Some(group) => Target::Argument { group },
             None => Target::Nothing,
         }
@@ -222,37 +222,28 @@ impl<'a> Context<'a> {
         })
     }
 
-    /// The names built by the calls whose source extent holds `group`.
-    fn names_built_around(&self, doc: &Doc, group: &Group) -> Vec<NameId> {
+    /// The names that the call whose argument `group` is built from its text,
+    /// with the lookup that built each.
+    fn argument_lookups(&self, doc: &Doc, group: &Group) -> Vec<(NameId, u32)> {
         let (Some(index), Some(file)) = (self.index, doc.file) else { return Vec::new() };
-        let (Some(open), Some(close)) = (doc.map.to_built(group.open.0), doc.map.to_built(group.close.0)) else {
-            return Vec::new();
-        };
-        let open = (open, group.open.1);
-        let close = (close, group.close.1);
-        index
-            .analysis
-            .events
+        let Some(command) = self.command_token_before(doc, group) else { return Vec::new() };
+        let Some(line) = doc.map.to_built(command.line) else { return Vec::new() };
+        let call = (line, command.tok.end);
+        let text = group.text.trim();
+        let mut out: Vec<(NameId, u32)> = index
+            .argument_uses
             .iter()
-            .filter_map(|e| match *e {
-                Event::Lookup { name, site, end, .. } if site.file == file && end.file == file => {
-                    let holds = (site.line, site.column) <= open && close <= (end.line, end.column);
-                    holds.then_some(name)
-                }
-                _ => None,
-            })
-            .collect()
+            .filter(|u| u.site.file == file && (u.site.line, u.site.column) == call && &*u.argument == text)
+            .map(|u| (u.name, u.event))
+            .collect();
+        out.dedup_by_key(|(n, _)| *n);
+        out
     }
 
-    /// Names built from `group`'s text by the calls around it.
+    /// Names built from `group`'s text by the call it is an argument of.
     fn argument_names(&self, doc: &Doc, group: &Group) -> Vec<NameId> {
-        let Some(index) = self.index else { return Vec::new() };
-        let text = group.text.trim();
-        let mut names: Vec<NameId> = self
-            .names_built_around(doc, group)
-            .into_iter()
-            .filter(|&name| !text.is_empty() && index.analysis.name(name).contains(text))
-            .collect();
+        let mut names: Vec<NameId> = self.argument_lookups(doc, group).into_iter().map(|(n, _)| n).collect();
+        names.sort_unstable();
         names.dedup();
         names
     }
@@ -312,16 +303,8 @@ impl<'a> Context<'a> {
     /// The assignment in force for `name` when the call around `group` looked it up.
     fn lookup_origin(&self, doc: &Doc, group: &Group, name: NameId) -> Option<Origin> {
         let index = self.index?;
-        let file = doc.file?;
-        let open = (doc.map.to_built(group.open.0)?, group.open.1);
-        let close = (doc.map.to_built(group.close.0)?, group.close.1);
-        let i = index.analysis.events.iter().position(|e| match *e {
-            Event::Lookup { name: n, site, end, .. } => {
-                n == name && site.file == file && (site.line, site.column) <= open && close <= (end.line, end.column)
-            }
-            _ => false,
-        })?;
-        Some(index.origin_at(name, i as u32))
+        let (_, event) = self.argument_lookups(doc, group).into_iter().find(|&(n, _)| n == name)?;
+        Some(index.origin_at(name, event))
     }
 
     /// The files the calls around `group` opened.
@@ -481,7 +464,7 @@ impl<'a> Context<'a> {
     fn svg(&self, doc: &Doc, from: Pos, to: Pos) -> Option<String> {
         let index = self.index?;
         let typeset = index.analysis.typeset.as_ref()?;
-        typeset.svg_of(&doc.path, (from.line, from.column.saturating_sub(2)), (to.line, to.column))
+        typeset.svg_of(&doc.path, (from.line, from.column.saturating_sub(2)), (to.line, to.column.saturating_sub(1)))
     }
 
     pub fn signature_help(&self, path: &Path, position: Position) -> Option<SignatureHelp> {
@@ -547,7 +530,10 @@ impl<'a> Context<'a> {
         let at_cs = toks.iter().find(|t| t.start < column && column <= t.end && matches!(t.kind, TokKind::Cs(_)));
         if let Some(tok) = at_cs {
             let prefix = match &tok.kind {
-                TokKind::Cs(name) => name[..(column - tok.start - 1).min(name.len() as u32) as usize].to_string(),
+                TokKind::Cs(name) => {
+                    let typed = (column - tok.start - 1) as usize;
+                    name.char_indices().nth(typed).map_or(name.as_str(), |(i, _)| &name[..i]).to_string()
+                }
                 _ => String::new(),
             };
             let replace = doc.range((line, tok.start), (line, tok.end.max(column)));
@@ -610,7 +596,8 @@ impl<'a> Context<'a> {
         let Some(command) = index.name_id(&command) else { return Vec::new() };
         let Some(time) = doc.time(index, line, column) else { return Vec::new() };
         let uses = &index.argument_uses;
-        let arguments: Vec<&str> = index.arguments_of.get(&command).map_or(Vec::new(), |a| a.iter().map(|s| &**s).collect());
+        let arguments: Vec<&str> =
+            index.arguments_of.get(&command).map_or(Vec::new(), |a| a.iter().map(|s| &**s).collect());
         let mut patterns: BTreeMap<(NameId, &str, &str), PatternUse> = BTreeMap::new();
         for a in &arguments {
             for &i in index.uses_of_argument.get(*a).map_or(&[][..], |v| &v[..]) {
@@ -621,50 +608,54 @@ impl<'a> Context<'a> {
                 entry.2.insert(&u.argument);
             }
         }
-        let confirmed: Vec<(&str, &str)> = patterns
+        let generator = patterns
             .iter()
-            .filter(|(_, (seen, defined, args))| defined == seen && args.len() >= 2)
-            .map(|(&(_, p, s), _)| (p, s))
+            .filter(|&(&(c, _, _), &(seen, defined, _))| c == command && defined * 2 >= seen && defined > 0)
+            .max_by_key(|&(&(_, p, s), (_, _, args))| (args.len(), usize::MAX - p.len() - s.len()))
+            .map(|(&(_, p, s), _)| (p.to_string(), s.to_string()));
+        let mut filters: Vec<(String, String)> = patterns
+            .iter()
+            .filter(|(_, (seen, defined, _))| defined == seen)
+            .map(|(&(_, p, s), _)| (p.to_string(), s.to_string()))
             .collect();
-        let qualifying: Vec<(&str, &str)> = if confirmed.is_empty() {
-            patterns
-                .iter()
-                .filter(|&(&(c, _, _), &(seen, defined, _))| c == command && defined * 2 >= seen && defined > 0)
-                .max_by_key(|&(&(_, p, s), (_, _, args))| (args.len(), usize::MAX - p.len() - s.len()))
-                .map(|(&(_, p, s), _)| (p, s))
-                .into_iter()
-                .collect()
-        } else {
-            let mut confirmed = confirmed;
-            confirmed.sort_by_key(|(p, s)| p.len() + s.len());
-            confirmed.dedup();
-            confirmed
-        };
+        filters.sort_by(|a, b| (a.0.len() + a.1.len(), a).cmp(&(b.0.len() + b.1.len(), b)));
+        filters.dedup();
+        let generator = generator.or_else(|| self.patterns_in_definition(command, time).into_iter().next());
+        let qualifying: Vec<(String, String)> = generator.into_iter().chain(filters).collect();
         let replace = doc.range(group.open, group.close);
         let mut out: Vec<CompletionItem> = Vec::new();
         if !qualifying.is_empty() {
             let defined = |name: &str| index.name_id(name).is_some_and(|id| index.is_defined(id, time));
-            let document_site = |name: &str| {
-                index.name_id(name).is_some_and(|id| {
-                    index.site_of(index.origin_at(id, time)).is_some_and(|p| index.analysis.is_document(p.file))
-                })
-            };
+            let document_site =
+                |name: &str| index.name_id(name).is_some_and(|id| !index.assigned_in_library.contains(&id));
             let observed: Vec<String> = arguments
                 .iter()
-                .flat_map(|a| qualifying.iter().map(move |(p, s)| format!("{p}{a}{s}")))
+                .flat_map(|a| qualifying.iter().take(1).map(move |(p, s)| format!("{p}{a}{s}")))
                 .filter(|n| defined(n))
                 .collect();
-            let document_only = !observed.is_empty() && observed.iter().all(|n| document_site(n));
-            let (first_prefix, first_suffix) = qualifying[0];
+            let (generator_prefix, generator_suffix) = (&qualifying[0].0, &qualifying[0].1);
+            let document_only = if observed.is_empty() {
+                index.names_with_prefix(generator_prefix).any(|(n, id)| {
+                    n.ends_with(generator_suffix.as_str()) && index.is_defined(id, time) && document_site(n)
+                })
+            } else {
+                observed.iter().all(|n| document_site(n))
+            };
+            let (first_prefix, first_suffix) = (&qualifying[0].0, &qualifying[0].1);
             let mut found: Vec<String> = index
                 .names_with_prefix(first_prefix)
                 .filter(|&(_, id)| index.is_defined(id, time))
-                .filter_map(|(n, _)| n.strip_prefix(first_prefix)?.strip_suffix(first_suffix))
+                .filter_map(|(n, _)| n.strip_prefix(first_prefix.as_str())?.strip_suffix(first_suffix.as_str()))
                 .filter(|x| !x.is_empty())
-                .filter(|x| qualifying[1..].iter().all(|(p, s)| defined(&format!("{p}{x}{s}"))))
                 .filter(|x| !document_only || document_site(&format!("{first_prefix}{x}{first_suffix}")))
                 .map(str::to_string)
                 .collect();
+            for (p, s) in &qualifying[1..] {
+                let kept: Vec<String> = found.iter().filter(|x| defined(&format!("{p}{x}{s}"))).cloned().collect();
+                if kept.iter().any(|x| !arguments.contains(&x.as_str())) {
+                    found = kept;
+                }
+            }
             found.sort();
             found.dedup();
             for x in found {
@@ -694,6 +685,33 @@ impl<'a> Context<'a> {
             }
         }
         out.extend(self.complete_files(command, replace));
+        out
+    }
+
+    /// The names `command`'s definition, or the definitions of the macros it
+    /// names, up to three levels down, build with `\csname` around one of
+    /// their parameters, as (prefix, suffix), nearest first.
+    fn patterns_in_definition(&self, command: NameId, time: u32) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        let mut level = vec![command];
+        for _ in 0..3 {
+            let mut next = Vec::new();
+            for name in level {
+                if !seen.insert(name) || seen.len() > 60 {
+                    continue;
+                }
+                let Some((_, meaning)) = self.meaning_at(name, time) else { continue };
+                for (prefix, suffix) in &meaning.csname_patterns {
+                    let pattern = (prefix.to_string(), suffix.to_string());
+                    if !(pattern.0.is_empty() && pattern.1.is_empty()) && !out.contains(&pattern) {
+                        out.push(pattern);
+                    }
+                }
+                next.extend(meaning.refs.iter().copied());
+            }
+            level = next;
+        }
         out
     }
 
@@ -1028,8 +1046,11 @@ impl<'a> Context<'a> {
                 .collect();
             let message = match kind {
                 MessageKind::Unsupported => format!("fastex does not implement this yet: {}", analysis.string(text)),
-                _ => analysis.string(text).to_string(),
+                _ => analysis.string(text).trim().to_string(),
             };
+            if message.is_empty() {
+                continue;
+            }
             out.entry(path.to_path_buf()).or_default().push(Diagnostic {
                 range: doc.range(start, finish),
                 severity: Some(severity),
@@ -1528,6 +1549,25 @@ struct OutlineEntry {
     title: String,
 }
 
+/// The brace group being typed at `column`: from the last `{` before it on the
+/// line that no `}` closes, to the end of the text after it that is not a
+/// space or a brace.
+fn unclosed_group(text: &str, toks: &[Tok], line: u32, column: u32) -> Option<Group> {
+    let mut open: Vec<u32> = Vec::new();
+    for t in toks.iter().filter(|t| t.end <= column) {
+        if t.is_char(syntax::BEGIN_GROUP) {
+            open.push(t.end);
+        } else if t.is_char(syntax::END_GROUP) {
+            open.pop();
+        }
+    }
+    let start = *open.last()?;
+    let rest = text.get(column as usize..).unwrap_or("");
+    let end = column + rest.find(|c: char| c.is_whitespace() || c == '{' || c == '}').unwrap_or(rest.len()) as u32;
+    let content = text.get(start as usize..end as usize)?.to_string();
+    Some(Group { open: (line, start), close: (line, end), text: content })
+}
+
 fn nest(flat: Vec<(usize, DocumentSymbol)>) -> Vec<DocumentSymbol> {
     let mut roots: Vec<DocumentSymbol> = Vec::new();
     let mut stack: Vec<(usize, DocumentSymbol)> = Vec::new();
@@ -1630,8 +1670,11 @@ fn name_span(line: &str, column: u32, name: &str) -> (u32, u32) {
         Some(active) => active.to_string(),
         None => format!("\\{name}"),
     };
-    let c = (column as usize).min(line.len());
-    if line.is_char_boundary(c) && line[..c].ends_with(&token) {
+    let mut c = (column as usize).min(line.len());
+    while !line.is_char_boundary(c) {
+        c -= 1;
+    }
+    if line[..c].ends_with(&token) {
         return ((c - token.len()) as u32, c as u32);
     }
     let bytes = line.as_bytes();
