@@ -71,20 +71,47 @@ impl Glue {
     }
 }
 
+/// A macro with its command code beside the pointer, so that dispatching on a meaning
+/// does not read the macro.
+#[derive(Clone)]
+pub struct MacroRef {
+    cmd: Cmd,
+    mac: Rc<Macro>,
+}
+
+impl MacroRef {
+    pub fn rc(&self) -> &Rc<Macro> {
+        &self.mac
+    }
+}
+
+impl std::ops::Deref for MacroRef {
+    type Target = Macro;
+
+    #[inline]
+    fn deref(&self) -> &Macro {
+        &self.mac
+    }
+}
+
 #[derive(Clone)]
 pub enum Meaning {
     Simple(Cmd, u32),
-    Macro(Rc<Macro>),
+    Macro(MacroRef),
 }
 
 impl Meaning {
     pub const UNDEFINED: Meaning = Meaning::Simple(Cmd::UNDEFINED_CS, 0);
 
+    pub fn new_macro(mac: Macro) -> Meaning {
+        Meaning::Macro(MacroRef { cmd: mac.cmd(), mac: Rc::new(mac) })
+    }
+
     #[inline]
     pub fn cmd(&self) -> Cmd {
         match self {
             Meaning::Simple(c, _) => *c,
-            Meaning::Macro(m) => m.cmd(),
+            Meaning::Macro(m) => m.cmd,
         }
     }
 
@@ -99,7 +126,7 @@ impl Meaning {
     pub fn same(&self, o: &Meaning) -> bool {
         match (self, o) {
             (Meaning::Simple(a, b), Meaning::Simple(c, d)) => a == c && b == d,
-            (Meaning::Macro(a), Meaning::Macro(b)) => Rc::ptr_eq(a, b),
+            (Meaning::Macro(a), Meaning::Macro(b)) => Rc::ptr_eq(&a.mac, &b.mac),
             _ => false,
         }
     }
@@ -107,9 +134,25 @@ impl Meaning {
     pub fn hash64(&self) -> u64 {
         match self {
             Meaning::Simple(c, v) => ((c.0 as u64) << 32) | *v as u64,
-            Meaning::Macro(m) => m.hash.0 ^ m.hash.1.rotate_left(7),
+            Meaning::Macro(m) if m.holds_line_number => LINE_NUMBER_MACRO ^ m.flags.0 as u64,
+            Meaning::Macro(m) => macro_hash64(m),
         }
     }
+
+    /// The hash of a body expanded from a line number, which [`Meaning::hash64`] leaves
+    /// out and the line-number state takes in.
+    pub fn line_number_hash64(&self) -> Option<u64> {
+        match self {
+            Meaning::Macro(m) if m.holds_line_number => Some(macro_hash64(m)),
+            _ => None,
+        }
+    }
+}
+
+const LINE_NUMBER_MACRO: u64 = 0x6c69_6e65_6d61_6372 << 8;
+
+fn macro_hash64(m: &Macro) -> u64 {
+    m.hash.0 ^ m.hash.1.rotate_left(7)
 }
 
 #[derive(Clone, PartialEq)]
@@ -117,6 +160,9 @@ pub struct ParShape(pub Rc<[i32]>);
 
 pub trait Val: Clone {
     fn hash64(&self) -> u64;
+    fn holds_line_number(&self) -> bool {
+        false
+    }
     fn same(&self, o: &Self) -> bool;
     fn same_value(&self, o: &Self) -> bool {
         self.same(o)
@@ -154,6 +200,9 @@ impl Val for Glue {
 impl Val for Meaning {
     fn hash64(&self) -> u64 {
         Meaning::hash64(self)
+    }
+    fn holds_line_number(&self) -> bool {
+        self.line_number_hash64().is_some()
     }
     fn same(&self, o: &Meaning) -> bool {
         Meaning::same(self, o)
@@ -948,6 +997,7 @@ pub struct State {
     font_contents: Vec<H128>,
     next_spec: u32,
     pub journaling: bool,
+    line_number_meanings: rustc_hash::FxHashSet<CsId>,
 }
 
 #[derive(Clone, Copy)]
@@ -1065,7 +1115,21 @@ impl State {
             font_contents: vec![H128::default()],
             next_spec: SpecId::FIRST_FRESH,
             journaling: true,
+            line_number_meanings: rustc_hash::FxHashSet::default(),
         }
+    }
+
+    /// The control sequences whose meanings are bodies expanded from a line number,
+    /// hashed as line-number state.
+    pub fn line_number_meanings_hash(&self) -> H128 {
+        let mut h = H128::default();
+        for &cs in &self.line_number_meanings {
+            let Some(c) = self.eqtb.meanings.get(cs.0 as usize) else { continue };
+            if let Some(v) = c.v.line_number_hash64() {
+                h ^= term(Loc::Meaning(cs), v, c.level);
+            }
+        }
+        h
     }
 
     pub fn full_hash(&self) -> H128 {
@@ -1109,6 +1173,11 @@ impl State {
         bump(Counter::Assignment);
         let epoch = self.epoch;
         let journaling = !cfg!(feature = "no-journal") && self.journaling;
+        if v.holds_line_number()
+            && let Loc::Meaning(cs) = loc
+        {
+            self.line_number_meanings.insert(cs);
+        }
         let c = <Slots as Slot<T>>::cell(&mut self.eqtb, loc);
         let old = std::mem::replace(&mut c.v, v);
         let old_level = std::mem::replace(&mut c.level, level);
@@ -1159,6 +1228,13 @@ impl State {
         self.eqtb.fonts.push(cells);
         self.font_contents.push(content);
         f
+    }
+
+    /// Drops the undo journal and the segment it belongs to, as a format does: an engine
+    /// started from it never restores past its start.
+    pub fn forget_journal(&mut self) {
+        self.journal = Vec::new();
+        self.segment = None;
     }
 
     pub fn journal_len(&self) -> usize {
@@ -1322,5 +1398,207 @@ mod tests {
         s.write(Loc::FontDimen(1, 6), 60, LEVEL_ONE);
         s.write(Loc::FontIdText(1), Rc::from(""), LEVEL_ONE);
         assert_eq!(s.hash(), loaded);
+    }
+}
+
+mod saved {
+    use super::*;
+    use crate::fmtfile::{Load, LoadError, Loaded, Reader, Save, Writer};
+
+    impl Save for SpecId {
+        fn save(&self, w: &mut Writer) {
+            self.0.save(w);
+        }
+    }
+
+    impl Load for SpecId {
+        fn load(r: &mut Reader) -> Loaded<SpecId> {
+            Ok(SpecId(r.load()?))
+        }
+    }
+
+    crate::saved_fields!(Glue { width, stretch, shrink, stretch_order, shrink_order, spec });
+
+    impl Save for MacroRef {
+        fn save(&self, w: &mut Writer) {
+            w.shared(&self.mac, |w| (*self.mac).save(w));
+        }
+    }
+
+    impl Load for MacroRef {
+        fn load(r: &mut Reader) -> Loaded<MacroRef> {
+            let mac: Rc<Macro> = r.shared(|r| Ok(Rc::new(r.load::<Macro>()?)))?;
+            Ok(MacroRef { cmd: mac.cmd(), mac })
+        }
+    }
+
+    impl Save for Meaning {
+        fn save(&self, w: &mut Writer) {
+            match self {
+                Meaning::Simple(c, v) => {
+                    false.save(w);
+                    c.save(w);
+                    v.save(w);
+                }
+                Meaning::Macro(m) => {
+                    true.save(w);
+                    m.save(w);
+                }
+            }
+        }
+    }
+
+    impl Load for Meaning {
+        fn load(r: &mut Reader) -> Loaded<Meaning> {
+            Ok(if r.load::<bool>()? { Meaning::Macro(r.load()?) } else { Meaning::Simple(r.load()?, r.load()?) })
+        }
+    }
+
+    impl Save for ParShape {
+        fn save(&self, w: &mut Writer) {
+            self.0.save(w);
+        }
+    }
+
+    impl Load for ParShape {
+        fn load(r: &mut Reader) -> Loaded<ParShape> {
+            Ok(ParShape(r.load()?))
+        }
+    }
+
+    impl<T: Save> Save for Cell<T> {
+        fn save(&self, w: &mut Writer) {
+            self.v.save(w);
+            self.level.save(w);
+            self.epoch.save(w);
+        }
+    }
+
+    impl<T: Load> Load for Cell<T> {
+        fn load(r: &mut Reader) -> Loaded<Cell<T>> {
+            Ok(Cell { v: r.load()?, level: r.load()?, epoch: r.load()? })
+        }
+    }
+
+    impl<T: Save> Save for CharTable<T> {
+        fn save(&self, w: &mut Writer) {
+            let pages: Vec<(usize, &[Cell<T>])> =
+                self.pages.iter().enumerate().filter_map(|(i, p)| Some((i, &p.as_ref()?[..]))).collect();
+            pages.len().save(w);
+            for (i, cells) in pages {
+                i.save(w);
+                cells.save(w);
+            }
+        }
+    }
+
+    impl<T: Load + Clone> CharTable<T> {
+        /// Replaces the pages of a fresh table, which knows its defaults, with saved ones.
+        fn load_pages(&mut self, r: &mut Reader) -> Loaded<()> {
+            self.pages.iter_mut().for_each(|p| *p = None);
+            let n: usize = r.load()?;
+            for _ in 0..n {
+                let i: usize = r.load()?;
+                let cells: Box<[Cell<T>]> = r.load()?;
+                if cells.len() != PAGE {
+                    return Err(LoadError::Invalid("character table page"));
+                }
+                *self.pages.get_mut(i).ok_or(LoadError::Invalid("character table page"))? = Some(cells);
+            }
+            Ok(())
+        }
+    }
+
+    crate::saved_fields!(FontDefaults { params, hyphen_char, skew_char, id_text });
+    crate::saved_fields!(FontCells {
+        params,
+        param_count,
+        hyphen_char,
+        skew_char,
+        id_text,
+        expansion,
+        char_codes,
+        loaded
+    });
+
+    impl Save for Eqtb {
+        fn save(&self, w: &mut Writer) {
+            w.save(&self.meanings);
+            w.save(&self.int_pars);
+            w.save(&self.dimen_pars);
+            w.save(&self.glue_pars);
+            w.save(&self.toks_pars);
+            w.save(&self.counts);
+            w.save(&self.dimens);
+            w.save(&self.skips);
+            w.save(&self.muskips);
+            w.save(&self.toks);
+            w.save(&self.boxes);
+            for t in [&self.cat, &self.lc, &self.uc, &self.sf, &self.math, &self.del] {
+                w.save(t);
+            }
+            w.save(&self.cur_font);
+            w.save(&self.math_fonts);
+            w.save(&self.par_shape);
+            w.save(&self.etex_pens);
+            w.save(&self.fonts);
+        }
+    }
+
+    impl Load for Eqtb {
+        fn load(r: &mut Reader) -> Loaded<Eqtb> {
+            let mut e = Eqtb::new();
+            e.meanings = r.load()?;
+            e.int_pars = r.load()?;
+            e.dimen_pars = r.load()?;
+            e.glue_pars = r.load()?;
+            e.toks_pars = r.load()?;
+            e.counts = r.load()?;
+            e.dimens = r.load()?;
+            e.skips = r.load()?;
+            e.muskips = r.load()?;
+            e.toks = r.load()?;
+            e.boxes = r.load()?;
+            for t in [&mut e.cat, &mut e.lc, &mut e.uc, &mut e.sf, &mut e.math, &mut e.del] {
+                t.load_pages(r)?;
+            }
+            e.cur_font = r.load()?;
+            e.math_fonts = r.load()?;
+            e.par_shape = r.load()?;
+            e.etex_pens = r.load()?;
+            e.fonts = r.load()?;
+            Ok(e)
+        }
+    }
+
+    impl Save for State {
+        fn save(&self, w: &mut Writer) {
+            if !self.journal.is_empty() || self.segment.is_some() {
+                w.refuse("an undo journal");
+            }
+            w.save(&self.eqtb);
+            w.save(&self.epoch);
+            w.save(&self.font_contents);
+            w.save(&self.next_spec);
+            w.save(&self.journaling);
+            let mut line_number_meanings: Vec<CsId> = self.line_number_meanings.iter().copied().collect();
+            line_number_meanings.sort_unstable_by_key(|cs| cs.0);
+            w.save(&line_number_meanings);
+        }
+    }
+
+    impl Load for State {
+        fn load(r: &mut Reader) -> Loaded<State> {
+            Ok(State {
+                eqtb: r.load()?,
+                journal: Vec::new(),
+                epoch: r.load()?,
+                segment: None,
+                font_contents: r.load()?,
+                next_spec: r.load()?,
+                journaling: r.load()?,
+                line_number_meanings: r.load::<Vec<CsId>>()?.into_iter().collect(),
+            })
+        }
     }
 }

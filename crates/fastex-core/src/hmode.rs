@@ -6,7 +6,7 @@ use crate::node::*;
 use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug)]
-enum LigItem {
+pub(crate) enum LigItem {
     Char(u32),
     Lig { c: u32, orig: Option<u32> },
 }
@@ -265,7 +265,7 @@ impl Engine {
             cur_l: 0,
             cur_r: NON_CHAR,
             cur_q: 0,
-            lig_stack: Vec::new(),
+            lig_stack: std::mem::take(&mut self.lig_buf),
             bchar: NON_CHAR,
             false_bchar: NON_CHAR,
             main_i: 0,
@@ -277,6 +277,7 @@ impl Engine {
             ins_disc: flags[3],
         };
         let r = self.run_main_loop(&mut s);
+        self.lig_buf = s.lig_stack;
         self.lists.main_loop_flags = [s.ligature_present, s.lft_hit, s.rt_hit, s.ins_disc];
         r
     }
@@ -292,7 +293,8 @@ impl Engine {
         s.f = f;
         s.cur_l = self.cur_chr;
         s.cur_q = self.cur_list.len();
-        s.lig_stack = vec![LigItem::Char(self.cur_chr)];
+        s.lig_stack.clear();
+        s.lig_stack.push(LigItem::Char(self.cur_chr));
         s.bchar = bchar;
         s.false_bchar = false_bchar;
         s.main_i = self.cur_chr;
@@ -365,7 +367,8 @@ impl Engine {
                     }
                     if is_char {
                         self.adjust_space_factor();
-                        s.lig_stack = vec![LigItem::Char(self.cur_chr)];
+                        s.lig_stack.clear();
+                        s.lig_stack.push(LigItem::Char(self.cur_chr));
                         s.cur_r = self.cur_chr;
                         if s.cur_r == s.false_bchar {
                             s.cur_r = NON_CHAR;

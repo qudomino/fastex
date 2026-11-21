@@ -12,6 +12,7 @@ pub mod dvi;
 pub mod engine;
 pub mod expand;
 pub mod files;
+pub mod fmtfile;
 pub mod font;
 pub mod format;
 pub mod group;

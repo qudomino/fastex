@@ -4,8 +4,10 @@
 use crate::codes;
 use crate::cs::Interner;
 use crate::engine::{Engine, Interaction, Stop};
+use crate::fmtfile::{LoadError, Reader, Unsavable, Writer};
 use crate::font::Font;
-use crate::input::FileSystem;
+use crate::hash::H128;
+use crate::input::{FileSystem, Lookup};
 use crate::print::Selector;
 use crate::state::Loc;
 use crate::state::State;
@@ -23,6 +25,154 @@ pub struct Format {
     etex_ex: bool,
     /// The job name at the time of the dump, which pdfTeX names the format after.
     pub name: String,
+    /// What the engine that made the format looked up and read.
+    pub inputs: FormatInputs,
+}
+
+/// Everything a format's build depended on outside the engine: each name looked up,
+/// with what it resolved to or that nothing was found, and each file read, with a
+/// hash of its contents. A saved format is used only while all of them are the same.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FormatInputs {
+    pub lookups: Vec<Lookup>,
+    pub reads: Vec<(String, Option<H128>)>,
+}
+
+impl FormatInputs {
+    fn of(fs: &FileSystem) -> FormatInputs {
+        let mut lookups = fs.lookups();
+        let mut seen = rustc_hash::FxHashSet::default();
+        lookups.retain(|l| seen.insert(l.key.clone()));
+        let reads = fs.reads_since(0).into_iter().filter(|r| !r.written);
+        let mut reads: Vec<(String, Option<H128>)> =
+            reads.map(|r| (r.name, r.data.as_ref().map(|d| contents_hash(d)))).collect();
+        let mut seen = rustc_hash::FxHashSet::default();
+        reads.retain(|r| seen.insert(r.clone()));
+        FormatInputs { lookups, reads }
+    }
+
+    /// The first input that `fs` now resolves or reads differently, if any.
+    pub fn first_change(&self, fs: &FileSystem) -> Option<String> {
+        for l in &self.lookups {
+            match fs.look_up_again(&l.key) {
+                Some(found) if found == l.found => {}
+                Some(found) => return Some(format!("{} now finds {found:?}, not {:?}", l.key, l.found)),
+                None => return Some(format!("{} is a lookup of no known kind", l.key)),
+            }
+        }
+        for (name, hash) in &self.reads {
+            if fs.contents(name).as_deref().map(contents_hash) != *hash {
+                return Some(format!("{name} has changed"));
+            }
+        }
+        None
+    }
+}
+
+fn contents_hash(data: &[u8]) -> H128 {
+    let h = xxhash_rust::xxh3::xxh3_128(data);
+    H128(h as u64, (h >> 64) as u64)
+}
+
+/// Identifies the program that runs the engine, so that a format saved by one build is
+/// never loaded by another, whose engine may store a different state.
+pub fn engine_build() -> H128 {
+    static BUILD: std::sync::OnceLock<H128> = std::sync::OnceLock::new();
+    *BUILD.get_or_init(|| {
+        let exe = std::env::current_exe().and_then(std::fs::read);
+        exe.map_or(H128::default(), |bytes| contents_hash(&bytes))
+    })
+}
+
+const FORMAT_FILE_MAGIC: &[u8] = b"fastex format\n";
+
+/// Why [`Format::load`] gave no format.
+#[derive(Debug)]
+pub enum FormatFileError {
+    NotAFormat,
+    OtherEngineBuild,
+    InputChanged(String),
+    Damaged(LoadError),
+}
+
+impl std::fmt::Display for FormatFileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            FormatFileError::NotAFormat => f.write_str("the file is not a format saved by fastex"),
+            FormatFileError::OtherEngineBuild => f.write_str("the format was saved by another build of fastex"),
+            FormatFileError::InputChanged(what) => write!(f, "an input of the format's build changed: {what}"),
+            FormatFileError::Damaged(e) => write!(f, "the saved format is damaged: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for FormatFileError {}
+
+impl From<LoadError> for FormatFileError {
+    fn from(e: LoadError) -> FormatFileError {
+        FormatFileError::Damaged(e)
+    }
+}
+
+impl Format {
+    /// The format as a file: the engine build and the inputs it depended on, then the
+    /// format itself.
+    pub fn save(&self) -> Result<Vec<u8>, Unsavable> {
+        let mut w = Writer::default();
+        w.put(FORMAT_FILE_MAGIC);
+        w.save(&engine_build());
+        w.save(&self.inputs.lookups.iter().map(|l| (&l.key, &l.found)).collect::<Vec<_>>());
+        w.save(&self.inputs.reads);
+        w.save(&self.cs);
+        w.save(&self.st);
+        w.save(&self.fonts);
+        w.save(&self.hyphenation);
+        w.save(&(self.interaction as u8));
+        w.save(&self.printable);
+        w.save(&self.etex_ex);
+        w.save(&self.name);
+        match w.unsavable {
+            Some(what) => Err(Unsavable(what)),
+            None => Ok(w.bytes),
+        }
+    }
+
+    /// A format saved by [`Format::save`], if this build of the engine saved it and
+    /// every input of its build is unchanged in `fs`.
+    pub fn load(bytes: &[u8], fs: &FileSystem) -> Result<Format, FormatFileError> {
+        let rest = bytes.strip_prefix(FORMAT_FILE_MAGIC).ok_or(FormatFileError::NotAFormat)?;
+        let mut r = Reader::new(rest);
+        if r.load::<H128>()? != engine_build() {
+            return Err(FormatFileError::OtherEngineBuild);
+        }
+        let lookups: Vec<(String, Option<String>)> = r.load()?;
+        let lookups = lookups.into_iter().map(|(key, found)| Lookup { key, found }).collect();
+        let inputs = FormatInputs { lookups, reads: r.load()? };
+        if let Some(change) = inputs.first_change(fs) {
+            return Err(FormatFileError::InputChanged(change));
+        }
+        let format = Format {
+            cs: r.load()?,
+            st: r.load()?,
+            fonts: r.load()?,
+            hyphenation: r.load()?,
+            interaction: match r.load::<u8>()? {
+                0 => Interaction::Batch,
+                1 => Interaction::Nonstop,
+                2 => Interaction::Scroll,
+                3 => Interaction::ErrorStop,
+                _ => return Err(LoadError::Invalid("interaction mode").into()),
+            },
+            printable: r.load()?,
+            etex_ex: r.load()?,
+            name: r.load()?,
+            inputs,
+        };
+        if !r.at_end() {
+            return Err(LoadError::Invalid("end of file").into());
+        }
+        Ok(format)
+    }
 }
 
 /// Why [`Engine::dump_format`] produced no format.
@@ -151,15 +301,18 @@ impl Engine {
     }
 
     fn snapshot_format(&self) -> Format {
+        let mut st = self.st.clone();
+        st.forget_journal();
         Format {
             cs: self.cs.clone(),
-            st: self.st.clone(),
+            st,
             fonts: self.fonts.clone(),
             hyphenation: self.hyphenation.clone(),
             interaction: self.interaction,
             printable: self.out.printable,
             etex_ex: self.etex_ex,
             name: self.job_name.clone().unwrap_or_else(|| "texput".to_string()),
+            inputs: FormatInputs::of(&self.fs),
         }
     }
 

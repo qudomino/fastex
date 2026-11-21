@@ -493,7 +493,7 @@ pub fn summarize_journal(entries: &[fastex_core::state::JournalEntry]) -> Journa
             Value::Glue(_) => 1,
             Value::Meaning(Meaning::Simple(..)) => 2,
             Value::Meaning(Meaning::Macro(m)) => {
-                if Rc::strong_count(m) == 1 {
+                if Rc::strong_count(m.rc()) == 1 {
                     retained_tokens += m.toks.len();
                 }
                 3

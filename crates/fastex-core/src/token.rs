@@ -130,6 +130,10 @@ pub struct Macro {
     pub body_start: u32,
     pub flags: MacroFlags,
     pub hash: H128,
+    /// Whether the body was expanded from a line number, as `\edef\x{\the\inputlineno}`
+    /// makes it. Such a body counts as line-number state: it is hashed with the line
+    /// numbers, and using it counts as reading a line number.
+    pub holds_line_number: bool,
 }
 
 impl Macro {
@@ -140,7 +144,7 @@ impl Macro {
             let seed = MACRO_SEED ^ ((body_start as u64) << 8) ^ flags.0 as u64;
             split(xxh3_128_with_seed(token_bytes(&toks), seed))
         };
-        Macro { toks: toks.into(), body_start: body_start as u32, flags, hash }
+        Macro { toks: toks.into(), body_start: body_start as u32, flags, hash, holds_line_number: false }
     }
 
     pub fn params(&self) -> &[Token] {
@@ -154,4 +158,48 @@ impl Macro {
     pub fn cmd(&self) -> Cmd {
         Cmd(Cmd::CALL.0 + (self.flags.0 & (MacroFlags::LONG | MacroFlags::OUTER)))
     }
+}
+
+mod saved {
+    use super::*;
+    use crate::fmtfile::{Load, Loaded, Reader, Save, Writer};
+
+    impl Save for Token {
+        fn save(&self, w: &mut Writer) {
+            self.0.save(w);
+        }
+    }
+
+    impl Load for Token {
+        fn load(r: &mut Reader) -> Loaded<Token> {
+            Ok(Token(r.load()?))
+        }
+    }
+
+    impl Save for CsId {
+        fn save(&self, w: &mut Writer) {
+            self.0.save(w);
+        }
+    }
+
+    impl Load for CsId {
+        fn load(r: &mut Reader) -> Loaded<CsId> {
+            Ok(CsId(r.load()?))
+        }
+    }
+
+    impl Save for MacroFlags {
+        fn save(&self, w: &mut Writer) {
+            self.0.save(w);
+        }
+    }
+
+    impl Load for MacroFlags {
+        fn load(r: &mut Reader) -> Loaded<MacroFlags> {
+            Ok(MacroFlags(r.load()?))
+        }
+    }
+
+    crate::saved_fields!(Macro { toks, body_start, flags, hash, holds_line_number });
+    crate::saved_fields!(TokList { toks, hash });
 }

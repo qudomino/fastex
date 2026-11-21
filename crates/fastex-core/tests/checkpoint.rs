@@ -403,7 +403,7 @@ fn any_single_differing_component_changes_the_state_hash() {
                 f.loc += 1;
             }
         }),
-        ("the position in the source text", "input", |e| {
+        ("the position in the source text", "positions", |e| {
             if let InputLevel::File(f) = &mut e.cur
                 && let Source::Text { pos, .. } = &mut f.source
             {

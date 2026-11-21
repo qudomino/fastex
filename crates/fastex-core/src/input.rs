@@ -150,15 +150,27 @@ pub struct FileSystem {
     contents: RefCell<FxHashMap<String, Rc<[u8]>>>,
     pub kpse: Option<Kpse>,
     edits: Vec<TextEdit>,
+    edit_from: FxHashMap<usize, usize>,
+    edit_to: FxHashMap<usize, usize>,
     written_overlays: Vec<(String, Option<Rc<[u8]>>)>,
     content_hashes: RefCell<HashesByAddress>,
     reads: RefCell<Vec<FileRead>>,
+    lookups: RefCell<Vec<Lookup>>,
+}
+
+/// A name looked up and what it resolved to, `None` when nothing was found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lookup {
+    pub key: String,
+    pub found: Option<String>,
 }
 
 #[derive(Clone, Debug)]
 pub struct FileRead {
     pub name: String,
     pub data: Option<Rc<[u8]>>,
+    /// Whether the job wrote the file it read.
+    pub written: bool,
 }
 
 pub struct TextEdit {
@@ -215,6 +227,10 @@ impl std::fmt::Display for EditError {
     }
 }
 
+fn address(data: &Rc<[u8]>) -> usize {
+    Rc::as_ptr(data) as *const u8 as usize
+}
+
 const KPATHSEA_TEX_SUFFIXES: &[&str] = &[".tex", ".sty", ".cls", ".fd", ".aux", ".bbl", ".def", ".clo", ".ldf"];
 
 pub fn shared_kpse(progname: &str) -> Kpse {
@@ -246,9 +262,12 @@ impl FileSystem {
             contents: RefCell::default(),
             kpse,
             edits: Vec::new(),
+            edit_from: FxHashMap::default(),
+            edit_to: FxHashMap::default(),
             written_overlays: Vec::new(),
             content_hashes: RefCell::default(),
             reads: RefCell::default(),
+            lookups: RefCell::default(),
         }
     }
 
@@ -257,8 +276,46 @@ impl FileSystem {
             return r.clone();
         }
         let r = find();
+        if !r.as_deref().is_some_and(|f| self.written_by_job(f)) {
+            self.lookups.borrow_mut().push(Lookup { key: key.clone(), found: r.clone() });
+        }
         self.found.borrow_mut().insert(key, r.clone());
         r
+    }
+
+    fn written_by_job(&self, name: &str) -> bool {
+        self.written_overlays.iter().any(|(n, _)| n == name)
+    }
+
+    /// Every name looked up so far, found or not, in order, apart from those that found
+    /// a file the job wrote.
+    pub fn lookups(&self) -> Vec<Lookup> {
+        self.lookups.borrow().clone()
+    }
+
+    /// What a [`Lookup`]'s key resolves to now; `None` for a key of no known kind.
+    pub fn look_up_again(&self, key: &str) -> Option<Option<String>> {
+        let (kind, name) = key.split_once(':')?;
+        match kind {
+            "tex" => Some(self.find(name)),
+            "tfm" => Some(self.find_tfm(name)),
+            "web2c" => Some(self.find_web2c(name)),
+            _ => None,
+        }
+    }
+
+    /// A configuration file of web2c's, such as a `-translate-file`.
+    pub fn find_web2c(&self, name: &str) -> Option<String> {
+        self.cached(format!("web2c:{name}"), || {
+            let path = self.kpse.as_ref()?.find_must_exist(name, Format::Web2c)?;
+            Some(path.to_string_lossy().into_owned())
+        })
+    }
+
+    /// The contents of a file as [`FileSystem::read`] would give them, without
+    /// recording the read.
+    pub fn contents(&self, found: &str) -> Option<Rc<[u8]>> {
+        self.read_unlogged(found)
     }
 
     fn overlay_hit(&self, candidates: &[String]) -> Option<String> {
@@ -366,6 +423,9 @@ impl FileSystem {
         }
         self.overlay.insert(file.to_string(), to.clone());
         self.found.borrow_mut().clear();
+        let i = self.edits.len();
+        self.edit_from.entry(address(&from)).or_insert(i);
+        self.edit_to.entry(address(&to)).or_insert(i);
         self.edits.push(TextEdit { file: file.to_string(), from, to, range, new_len: new_text.len() });
         Ok(())
     }
@@ -374,13 +434,40 @@ impl FileSystem {
         &self.edits
     }
 
+    /// The edit made to this version of a text, if any.
+    pub fn edit_of(&self, data: &Rc<[u8]>) -> Option<&TextEdit> {
+        self.edit_from.get(&address(data)).map(|&i| &self.edits[i])
+    }
+
+    /// The edit that produced this version of a text, if any.
+    fn edit_producing(&self, data: &Rc<[u8]>) -> Option<&TextEdit> {
+        self.edit_to.get(&address(data)).map(|&i| &self.edits[i])
+    }
+
+    /// Moves a read position in `data` through the edits made since, to the same place in
+    /// the latest version. Returns `None` when an edit replaced text around the position,
+    /// and otherwise whether some edit came after the position, which changes the text
+    /// left to read.
+    pub fn follow_edits(&self, data: &mut Rc<[u8]>, pos: &mut usize) -> Option<bool> {
+        let mut text_left_changed = false;
+        while let Some(e) = self.edit_of(data) {
+            if *pos <= e.range.start {
+                text_left_changed = true;
+            } else {
+                *pos = e.shift(*pos)?;
+            }
+            *data = e.to.clone();
+        }
+        Some(text_left_changed)
+    }
+
     pub fn is_same_or_later_version(&self, earlier: &Rc<[u8]>, later: &Rc<[u8]>) -> bool {
         let mut data = earlier.clone();
         loop {
             if Rc::ptr_eq(&data, later) {
                 return true;
             }
-            match self.edits.iter().find(|e| Rc::ptr_eq(&e.from, &data)) {
+            match self.edit_of(&data) {
                 Some(e) => data = e.to.clone(),
                 None => return false,
             }
@@ -399,7 +486,7 @@ impl FileSystem {
 
     pub fn current_version(&self, data: &Rc<[u8]>, pos: usize) -> Result<(Rc<[u8]>, usize), AnchorError> {
         let mut data = data.clone();
-        while let Some(e) = self.edits.iter().find(|e| Rc::ptr_eq(&e.from, &data)) {
+        while let Some(e) = self.edit_of(&data) {
             if e.range.start < pos {
                 return Err(AnchorError::EditBeforePosition {
                     file: e.file.clone(),
@@ -414,7 +501,7 @@ impl FileSystem {
 
     pub fn suffix_identity(&self, data: &Rc<[u8]>, pos: usize) -> (H128, usize) {
         let (mut data, mut pos) = (data.clone(), pos);
-        while let Some(e) = self.edits.iter().find(|e| Rc::ptr_eq(&e.to, &data)) {
+        while let Some(e) = self.edit_producing(&data) {
             if pos < e.range.start + e.new_len {
                 break;
             }
@@ -425,7 +512,7 @@ impl FileSystem {
     }
 
     pub fn content_hash(&self, data: &Rc<[u8]>) -> H128 {
-        let key = Rc::as_ptr(data) as *const u8 as usize;
+        let key = address(data);
         if let Some((_, h)) = self.content_hashes.borrow().get(&key) {
             return *h;
         }
@@ -437,7 +524,8 @@ impl FileSystem {
 
     pub fn read(&self, found: &str) -> Option<Rc<[u8]>> {
         let data = self.read_unlogged(found);
-        self.reads.borrow_mut().push(FileRead { name: found.to_string(), data: data.clone() });
+        let written = self.written_by_job(found);
+        self.reads.borrow_mut().push(FileRead { name: found.to_string(), data: data.clone(), written });
         data
     }
 
@@ -684,7 +772,41 @@ impl Engine {
         f.loc = 0;
     }
 
+    /// TeX's `get_next`. A token from a token list that needs no expansion, alignment or
+    /// parameter handling is taken inline; everything else goes to [`Self::get_next_slow`].
+    #[inline(always)]
     pub fn get_next(&mut self) -> R<()> {
+        if let InputLevel::Tokens(tl) = &mut self.cur
+            && let Some(&t) = tl.toks.get(tl.loc)
+        {
+            let (cs, cmd, chr) = if t.is_cs() {
+                let cs = t.cs_id();
+                let m = self.st.eqtb.meaning(cs);
+                (Some(cs), m.cmd(), m.chr())
+            } else {
+                (None, t.cmd(), t.chr())
+            };
+            if cmd < Cmd::OUTER_CALL && !(Cmd::TAB_MARK..=Cmd::CAR_RET).contains(&cmd) {
+                crate::stats::bump(crate::stats::Counter::GetNext);
+                tl.loc += 1;
+                self.cur_cs = cs;
+                self.cur_cmd = cmd;
+                self.cur_chr = chr;
+                if cs.is_none() {
+                    if cmd == Cmd::LEFT_BRACE {
+                        self.align_state += 1;
+                    } else if cmd == Cmd::RIGHT_BRACE {
+                        self.align_state -= 1;
+                    }
+                }
+                return Ok(());
+            }
+        }
+        self.get_next_slow()
+    }
+
+    #[inline(never)]
+    fn get_next_slow(&mut self) -> R<()> {
         crate::stats::bump(crate::stats::Counter::GetNext);
         'restart: loop {
             self.cur_cs = None;
