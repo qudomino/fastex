@@ -67,6 +67,10 @@ fn fixture() -> Fixture {
 /// Opens `text` as `main.tex`, beside `files` and `refs.bib`, and builds it three
 /// times, so that the last build reads an `.aux` written by a build that had read one.
 fn fixture_of(text: &str, files: &[(&str, &str)]) -> Fixture {
+    fixture_with(text, files, json!({"debounceMs": 10}))
+}
+
+fn fixture_with(text: &str, files: &[(&str, &str)], options: Value) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let main = root.join("main.tex");
@@ -76,7 +80,7 @@ fn fixture_of(text: &str, files: &[(&str, &str)]) -> Fixture {
     for (name, contents) in files {
         std::fs::write(root.join(name), contents).unwrap();
     }
-    let (mut server, _) = Server::start(&root, json!({"debounceMs": 10}));
+    let (mut server, _) = Server::start(&root, options);
     server.open(&main, text);
     server.wait_for_index();
     let (line, _) = find(text, "\\end{document}", 0, 0);
@@ -196,6 +200,14 @@ fn definitions_follow_the_assignments_the_run_made() {
     let defs = definitions(&mut server, &main, section);
     assert_eq!(defs[0].0, "article.cls", "\\section is assigned by the class: {defs:?}");
     server.shutdown();
+}
+
+#[test]
+fn a_reference_leads_to_its_label_with_an_output_directory() {
+    let mut f = fixture_with(DOC, &[], json!({"debounceMs": 10, "outputDirectory": "out"}));
+    let (label, _) = find(DOC, r"\label{sec:intro}", 0, 0);
+    let found = definitions(&mut f.server, &f.main, find(DOC, r"\ref{sec:intro}", 0, 7));
+    assert_eq!(found.iter().map(|(file, line, _)| (file.as_str(), *line)).collect::<Vec<_>>(), [("main.tex", label)]);
 }
 
 #[test]
