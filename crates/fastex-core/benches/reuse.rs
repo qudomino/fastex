@@ -6,7 +6,7 @@ use fastex_core::engine::{Engine, Interaction};
 use fastex_core::files::DateTime;
 use fastex_core::format::Format;
 use fastex_core::input::FileSystem;
-use fastex_core::segments::Uses;
+use fastex_core::segments::{Segment, Uses};
 use fastex_font::FontStore;
 use std::rc::Rc;
 use std::time::Instant;
@@ -58,11 +58,38 @@ fn take_store(e: &mut Engine, store: &mut FontStore) {
     *store = std::mem::take(&mut e.display.as_mut().expect("the engine keeps display pages").store);
 }
 
+/// What the segments of a run are, those of the main text apart from the pages shipped.
+fn describe(segments: &[Segment]) -> String {
+    let steps = |of: &[&Segment]| of.iter().map(|s| s.effect.steps).sum::<u64>();
+    let (pages, text): (Vec<&Segment>, Vec<&Segment>) = segments.iter().partition(|s| s.effect.output);
+    let using = |u: Uses| text.iter().copied().filter(|s| s.effect.uses.has(u)).collect::<Vec<_>>();
+    let sum = |f: fn(&Segment) -> usize| segments.iter().map(f).sum::<usize>();
+    let outside = using(Uses::OUTSIDE);
+    format!(
+        "{} segments with {} locations read ({} kB) and {} written. {} ship pages, in {} commands. Of the {} others, \
+         with {} commands, {} with {} commands are always run; {} read the last item, {} print, {} leave a group or \
+         conditional open and {} use line numbers.",
+        segments.len(),
+        sum(|s| s.effect.reads.len()),
+        sum(|s| s.effect.reads.heap_bytes()) / 1000,
+        sum(|s| s.effect.writes.len()),
+        pages.len(),
+        steps(&pages),
+        text.len(),
+        steps(&text),
+        outside.len(),
+        steps(&outside),
+        using(Uses::LAST_ITEM).len(),
+        using(Uses::PRINTER).len(),
+        using(Uses::LEAVES_OPEN).len(),
+        using(Uses::LINE_NUMBERS).len(),
+    )
+}
+
 fn measure(d: &Document, store: &mut FontStore) {
     let text = &d.generated.text;
     let mut pages = 0;
-    let mut sizes = [0; 4];
-    let mut kinds = String::new();
+    let mut segments = String::new();
     let mut passes = Vec::new();
     let mut recordings = Vec::new();
     for _ in 0..PASSES {
@@ -71,35 +98,13 @@ fn measure(d: &Document, store: &mut FontStore) {
         pages = e.shipped_pages().len();
         take_store(&mut e, store);
         let mut e = engine(text, &d.format, store);
-        recordings.push(costed(|| e.run_recorded(JOB).expect("not interrupted")).1);
-        let outside = |o: bool| {
-            let run = e.segments.done.iter().filter(|s| s.output == o && s.uses.has(Uses::OUTSIDE));
-            (run.clone().count(), run.map(|s| s.steps).sum::<u64>())
-        };
-        let shipping: Vec<u64> = e.segments.done.iter().filter(|s| s.output).map(|s| s.steps).collect();
-        let uses = |u: Uses| e.segments.done.iter().filter(|s| !s.output && s.uses.has(u)).count();
-        kinds = format!(
-            "{} ship pages in {} of {} commands; of the others {:?} (segments, commands) are always run; {} read the last item, {} print, {} read \\badness, {} leave a group or conditional open, {} read line numbers",
-            shipping.len(),
-            shipping.iter().sum::<u64>(),
-            e.steps,
-            outside(false),
-            uses(Uses::LAST_ITEM),
-            uses(Uses::PRINTER),
-            uses(Uses::BADNESS),
-            uses(Uses::LEAVES_OPEN),
-            e.segments.done.iter().filter(|s| !s.output && s.line_numbers_read > 0).count(),
-        );
-        sizes = [
-            e.segments.done.len(),
-            e.segments.done.iter().map(|s| s.reads.len()).sum(),
-            e.segments.done.iter().map(|s| s.reads.heap_bytes()).sum(),
-            e.segments.done.iter().map(|s| s.writes.len()).sum(),
-        ];
+        let (rec, cost) = costed(|| e.run_recorded(JOB).expect("not interrupted"));
+        recordings.push(cost);
+        segments = describe(&rec.segments);
         take_store(&mut e, store);
     }
     let (pass, recording) = (cheapest(passes), cheapest(recordings));
-    println!("\n### {}: {pages} pages\n", d.label);
+    println!("\n### {}: {pages} pages\n\n{segments}\n", d.label);
     println!("| what | Minstr | ms | of a pass | steps of the rest re-run |\n|---|---:|---:|---:|---:|");
     let row = |what: &str, c: &Cost, rest: Option<f64>| {
         let share = c.instructions / pass.instructions;
@@ -108,7 +113,6 @@ fn measure(d: &Document, store: &mut FontStore) {
     };
     row("plain pass", &pass, None);
     row("recorded pass", &recording, None);
-    println!("{sizes:?} segments, locations read, bytes of read sets, locations written\n{kinds}");
 
     if std::env::var_os("FASTEX_BENCH_PASSES_ONLY").is_some() {
         return;
@@ -120,24 +124,29 @@ fn measure(d: &Document, store: &mut FontStore) {
             let mut rng = SplitMix::new(17);
             let paragraph = docs::edit_in_paragraph(&mut rng, text, at, EditKind::InsertParagraph, "").insert;
             let insert = insert.map_or(paragraph.repeat(3), str::to_string);
-            let mut costs = Vec::new();
-            let mut rest = 0.0;
-            for _ in 0..PASSES {
-                let mut e = engine(text, &d.format, store);
-                let mut rec = e.run_recorded(JOB).expect("not interrupted");
-                let total = e.steps;
-                e.fs.apply_edit(&format!("{JOB}.tex"), at..at, insert.as_bytes()).expect("the edit is in range");
-                let steps_at = |k: usize, rec: &fastex_core::incremental::Recorded| {
-                    rec.marks[k].checkpoint.as_ref().expect("a restored mark has its checkpoint").steps()
-                };
-                let (report, cost) = costed(|| e.rerun_recorded(&mut rec, &[format!("{JOB}.tex")]));
-                let restored = report.restored.expect("a checkpoint precedes every edit of the body");
-                let from = steps_at(restored, &rec);
-                rest = report.steps_run as f64 / (total - from) as f64;
-                costs.push(cost);
-                take_store(&mut e, store);
+            for takes_over in [false, true] {
+                let mut costs = Vec::new();
+                let mut rest = 0.0;
+                let mut taken_over = String::new();
+                for _ in 0..PASSES {
+                    let mut e = engine(text, &d.format, store);
+                    e.takes_over_segments = takes_over;
+                    let mut rec = e.run_recorded(JOB).expect("not interrupted");
+                    let total = e.steps;
+                    e.fs.apply_edit(&format!("{JOB}.tex"), at..at, insert.as_bytes()).expect("the edit is in range");
+                    let (report, cost) = costed(|| e.rerun_recorded(&mut rec, &[format!("{JOB}.tex")]));
+                    let restored = report.restored.expect("a checkpoint precedes every edit of the body");
+                    let checkpoint = rec.marks[restored].checkpoint.as_ref();
+                    let from = checkpoint.expect("a restored mark has its checkpoint").steps();
+                    rest = report.steps_run as f64 / (total - from) as f64;
+                    if takes_over {
+                        taken_over = format!(", {} segments taken over", report.segments_taken_over);
+                    }
+                    costs.push(cost);
+                    take_store(&mut e, store);
+                }
+                row(&format!("{what} at {:.0}%{taken_over}", place * 100.0), &cheapest(costs), Some(rest));
             }
-            row(&format!("{what} at {:.0}%", place * 100.0), &cheapest(costs), Some(rest));
         }
     }
 }
