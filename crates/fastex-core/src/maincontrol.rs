@@ -29,7 +29,7 @@ pub const WRITE_STREAM_LOG_AND_TERM: i32 = 17;
 
 impl Engine {
     pub fn main_control(&mut self) -> R<()> {
-        let every_job = self.st.eqtb.toks_pars[codes::EVERY_JOB_LOC as usize].v.clone();
+        let every_job = self.st.eqtb.toks_par(codes::EVERY_JOB_LOC).clone();
         if let Some(t) = every_job {
             self.begin_toks_param(&t, crate::input::TokenType(codes::EVERY_JOB_TEXT as u8))?;
         }
@@ -240,7 +240,11 @@ impl Engine {
     fn get_r_token(&mut self) -> R<()> {
         loop {
             loop {
+                let reads = self.st.reads_so_far();
                 self.get_token()?;
+                if let Some(cs) = self.cur_cs {
+                    self.st.forget_last_read(Loc::Meaning(cs), reads);
+                }
                 if self.cur_tok != SPACE_TOKEN {
                     break;
                 }
@@ -459,11 +463,11 @@ impl Engine {
                 {
                     let v = if self.cur_cmd == Cmd::TOKS_REGISTER {
                         self.scan_register_num()?;
-                        self.st.eqtb.toks[self.cur_val as usize].v.clone()
+                        self.st.eqtb.toks(self.cur_val).clone()
                     } else if self.cur_chr & REGISTER_FLAG != 0 {
-                        self.st.eqtb.toks[(self.cur_chr & !REGISTER_FLAG) as usize].v.clone()
+                        self.st.eqtb.toks(self.cur_chr & !REGISTER_FLAG).clone()
                     } else {
-                        self.st.eqtb.toks_pars[self.cur_chr as usize].v.clone()
+                        self.st.eqtb.toks_par(self.cur_chr).clone()
                     };
                     self.define(p, v, global(a));
                     return Ok(true);
@@ -726,7 +730,8 @@ impl Engine {
             };
             (loc, p)
         };
-        let (w, s) = match self.st.read_value(loc).0 {
+        let old = if q == Cmd::REGISTER { self.st.value_to_save(loc) } else { self.st.read_value(loc) };
+        let (w, s) = match old.0 {
             crate::state::Value::Int(w) => (w, Glue::ZERO),
             crate::state::Value::Glue(g) => (0, g),
             _ => unreachable!("registers hold numbers or glue"),
@@ -908,7 +913,7 @@ impl Engine {
         } else {
             self.print_err("");
             self.slow_print(&s);
-            if self.st.eqtb.toks_pars[codes::ERR_HELP_LOC as usize].v.is_some() {
+            if self.st.eqtb.toks_par(codes::ERR_HELP_LOC).is_some() {
                 self.use_err_help = true;
             } else if self.long_help_seen {
                 self.help(&["(That was another \\errmessage.)"]);
@@ -936,10 +941,10 @@ impl Engine {
         for t in toks {
             let mapped = if !t.is_cs() {
                 let c = t.chr();
-                let to = if upper { self.st.eqtb.uc.get(c) } else { self.st.eqtb.lc.get(c) };
+                let to = if upper { self.st.eqtb.uc(c) } else { self.st.eqtb.lc(c) };
                 if to != 0 { Token::char(t.cmd(), to as u32) } else { t }
             } else if let CsName::Active(c) = self.cs.name(t.cs_id()).clone() {
-                let to = if upper { self.st.eqtb.uc.get(c) } else { self.st.eqtb.lc.get(c) };
+                let to = if upper { self.st.eqtb.uc(c) } else { self.st.eqtb.lc(c) };
                 if to != 0 { Token::cs(self.cs.active(to as u32)) } else { t }
             } else {
                 t
@@ -967,7 +972,7 @@ impl Engine {
             }
             SHOW_BOX_CODE => {
                 self.scan_register_num()?;
-                let b = self.st.eqtb.boxes[self.cur_val as usize].v.clone();
+                let b = self.st.eqtb.box_register(self.cur_val).clone();
                 self.adjust_selector_for_show_stream();
                 self.begin_diagnostic();
                 self.print_nl("> \\box");
@@ -1242,7 +1247,7 @@ impl Engine {
     }
 
     fn disable_new_line_char(&mut self) {
-        let level = self.st.eqtb.int_pars[codes::NEW_LINE_CHAR_CODE as usize].level;
+        let level = self.st.eqtb.int_level(codes::NEW_LINE_CHAR_CODE);
         self.st.write(Loc::IntPar(codes::NEW_LINE_CHAR_CODE as u16), -1, level);
     }
 

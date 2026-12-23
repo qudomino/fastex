@@ -194,11 +194,11 @@ fn content_hash(data: &[u8], name: &str, area: &str, size: i32) -> H128 {
 
 impl Engine {
     pub fn font_dimen(&self, f: usize, n: usize) -> i32 {
-        self.st.eqtb.fonts[self.fonts[f].param_font].param(n)
+        self.st.eqtb.font_param(self.fonts[f].param_font, n)
     }
 
     pub fn font_param_count(&self, f: usize) -> usize {
-        self.st.eqtb.fonts[self.fonts[f].param_font].param_count.v as usize
+        self.st.eqtb.font_param_count(self.fonts[f].param_font) as usize
     }
 
     pub fn set_font_dimen(&mut self, f: usize, n: usize, v: i32) {
@@ -206,11 +206,11 @@ impl Engine {
     }
 
     pub fn hyphen_char(&self, f: usize) -> i32 {
-        self.st.eqtb.fonts[f].hyphen_char.v
+        self.st.eqtb.hyphen_char(f)
     }
 
     pub fn skew_char(&self, f: usize) -> i32 {
-        self.st.eqtb.fonts[f].skew_char.v
+        self.st.eqtb.skew_char(f)
     }
 
     pub fn set_hyphen_char(&mut self, f: usize, v: i32) {
@@ -222,7 +222,7 @@ impl Engine {
     }
 
     pub fn font_id_text(&self, f: usize) -> Rc<str> {
-        self.st.eqtb.fonts[f].id_text.v.clone()
+        self.st.eqtb.font_id_text(f)
     }
 
     pub fn font_id_text_of_cs(&self, cs: CsId) -> Option<Rc<str>> {

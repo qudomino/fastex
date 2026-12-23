@@ -317,7 +317,7 @@ impl Engine {
             }
             Loc::Cat(c) if c < 256 => self.note_catcodes(),
             Loc::Count(register) if level == LEVEL_ONE && !self.output_active => {
-                let value = self.st.eqtb.counts.get(register as usize).map_or(0, |c| c.v);
+                let value = self.st.eqtb.count(register);
                 let (site, end) = (self.prov_site(), self.read_position());
                 let level = self.cur_level;
                 self.note(Event::Count { register, value, level, site, end });
@@ -337,7 +337,7 @@ impl Engine {
     fn note_catcodes(&mut self) {
         let mut table = [0u8; 256];
         for (c, t) in table.iter_mut().enumerate() {
-            *t = self.st.eqtb.cat.get(c as u32) as u8;
+            *t = self.st.eqtb.cat(c as u32) as u8;
         }
         let at = self.read_position();
         let log = &mut self.prov.log;

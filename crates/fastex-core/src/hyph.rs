@@ -10,7 +10,7 @@ impl Engine {
     }
 
     fn lc_code(&self, c: u32) -> u8 {
-        self.st.eqtb.lc.get(c) as u8
+        self.st.eqtb.lc(c) as u8
     }
 
     fn hyph_overflow(&mut self, o: Overflow) -> crate::engine::Stop {
@@ -24,8 +24,8 @@ impl Engine {
 
     /// e-TeX's `set_lc_code` for the current `\lccode` table; `hyph_index` comes from `Hyphenation::hyph_index`.
     pub fn set_lc_code(&self, hyph_index: u32, c: u32) -> u8 {
-        let lc = &self.st.eqtb.lc;
-        self.hyphenation.hyph_code(hyph_index, c as u8, |c| lc.get(c as u32) as u8)
+        let eqtb = &self.st.eqtb;
+        self.hyphenation.hyph_code(hyph_index, c as u8, |c| eqtb.lc(c as u32) as u8)
     }
 
     fn appendix_h_error(&mut self, what: &str) -> R<()> {
@@ -101,8 +101,8 @@ impl Engine {
             }
         }
         if self.int_par(codes::SAVING_HYPH_CODES_CODE) > 0 {
-            let lc = &self.st.eqtb.lc;
-            self.hyphenation.store_hyph_codes(lang, |c| lc.get(c as u32) as u8).map_err(|o| self.hyph_overflow(o))?;
+            let eqtb = &self.st.eqtb;
+            self.hyphenation.store_hyph_codes(lang, |c| eqtb.lc(c as u32) as u8).map_err(|o| self.hyph_overflow(o))?;
         }
         Ok(())
     }

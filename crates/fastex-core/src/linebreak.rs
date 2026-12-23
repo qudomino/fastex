@@ -228,7 +228,7 @@ impl Engine {
         if g.shrink_order != NORMAL && g.shrink != 0 {
             let q = self.finite_shrink(b, g)?;
             let q = self.st.identify_glue(q.anonymous());
-            let level = self.st.eqtb.glue_pars[code as usize].level;
+            let level = self.st.eqtb.glue_level(code);
             self.st.write(Loc::GluePar(code as u16), q, level);
             return Ok(q);
         }
@@ -292,7 +292,7 @@ impl Engine {
         }
         b.minimum_demerits = AWFUL_BAD;
         b.minimal_demerits = [AWFUL_BAD; 4];
-        b.par_shape = self.st.eqtb.par_shape.v.clone();
+        b.par_shape = self.st.eqtb.par_shape().clone();
         let hsize = self.st.eqtb.dimen(codes::HSIZE_CODE);
         match &b.par_shape {
             None => {
@@ -1272,9 +1272,9 @@ impl Engine {
         let prev_graf = self.prev_graf;
         let mut cur_line = prev_graf + 1;
         let texxet = self.texxet_en();
-        let inter_pens = self.st.eqtb.etex_pens[0].v.clone();
-        let club_pens = self.st.eqtb.etex_pens[1].v.clone();
-        let widow_pens = self.st.eqtb.etex_pens[if d { 3 } else { 2 }].v.clone();
+        let inter_pens = self.st.eqtb.etex_penalties(0).clone();
+        let club_pens = self.st.eqtb.etex_penalties(1).clone();
+        let widow_pens = self.st.eqtb.etex_penalties(if d { 3 } else { 2 }).clone();
         let inter_line_penalty = self.int_par(codes::INTER_LINE_PENALTY_CODE);
         let club_penalty = self.int_par(codes::CLUB_PENALTY_CODE);
         let widow_penalty = self.int_par(if d { codes::DISPLAY_WIDOW_PENALTY_CODE } else { codes::WIDOW_PENALTY_CODE });

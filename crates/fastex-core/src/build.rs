@@ -392,7 +392,7 @@ impl Engine {
         let c = self.cur_chr;
         self.scan_register_num()?;
         let n = self.cur_val;
-        let Some(p) = self.st.eqtb.boxes[n as usize].v.clone() else { return Ok(()) };
+        let Some(p) = self.st.eqtb.box_register(n).clone() else { return Ok(()) };
         let am = self.mode.unsigned_abs();
         if am == codes::MMODE
             || (am == codes::VMODE && p.kind != BoxKind::V)

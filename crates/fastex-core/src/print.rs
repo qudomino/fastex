@@ -690,7 +690,7 @@ impl Engine {
     }
 
     pub fn give_err_help(&mut self) {
-        let t = self.st.eqtb.toks_pars[codes::ERR_HELP_LOC as usize].v.clone();
+        let t = self.st.eqtb.toks_par(codes::ERR_HELP_LOC).clone();
         if let Some(t) = t {
             self.token_show(&t.toks);
         }

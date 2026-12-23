@@ -165,7 +165,7 @@ impl Exporter {
         }
         let mut table = [0u8; 256];
         for (c, t) in table.iter_mut().enumerate() {
-            *t = engine.st.eqtb.cat.get(c as u32) as u8;
+            *t = engine.st.eqtb.cat(c as u32) as u8;
         }
         x.initial_catcodes = Some(Arc::new(table));
         x

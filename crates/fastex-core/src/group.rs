@@ -4,7 +4,7 @@ use crate::engine::{Engine, History, R};
 use crate::hash::{H128, h3};
 use crate::input::{InputLevel, TokLevel, TokenType};
 use crate::print::REGISTER_FLAG;
-use crate::state::{LEVEL_ONE, Level, Loc, Meaning, Slot, Slots, Val, Value};
+use crate::state::{LEVEL_ONE, Level, Loc, Meaning, SavedBase, Slot, Slots, Val, Value};
 use crate::token::Token;
 
 pub const SAVE_SIZE: usize = 200_000;
@@ -21,6 +21,7 @@ pub enum SaveEntry {
         loc: Loc,
         old: Value,
         level: Level,
+        base: SavedBase,
     },
     InsertToken(Token),
     Int(i32),
@@ -39,6 +40,7 @@ pub struct SparseSave {
     loc: Loc,
     old: Value,
     level: Level,
+    base: SavedBase,
 }
 
 fn is_sparse(loc: Loc) -> bool {
@@ -51,7 +53,7 @@ impl SaveEntry {
             SaveEntry::Boundary { group, boundary, line } => {
                 (1, ((*group as u64) << 56) ^ ((*boundary as u64) << 24) ^ line.signum() as u32 as u64)
             }
-            SaveEntry::Restore { loc, old, level } => (loc.key(), old.hash64() ^ ((*level as u64) << 48)),
+            SaveEntry::Restore { loc, old, level, .. } => (loc.key(), old.hash64() ^ ((*level as u64) << 48)),
             SaveEntry::InsertToken(t) => (2, t.0 as u64),
             SaveEntry::Int(v) => (3, *v as u32 as u64),
             SaveEntry::RestoreSa { chain, level } => (4, chain_hash(chain).0 ^ ((*level as u64) << 48)),
@@ -104,9 +106,9 @@ impl SaveStack {
         self.entries.iter().enumerate().fold(sparse, |h, (depth, e)| h ^ e.hash(depth))
     }
 
-    fn save_old(&mut self, cur_level: Level, loc: Loc, old: Value, level: Level) {
+    fn save_old(&mut self, cur_level: Level, loc: Loc, old: Value, level: Level, base: SavedBase) {
         if !is_sparse(loc) {
-            self.push(SaveEntry::Restore { loc, old, level });
+            self.push(SaveEntry::Restore { loc, old, level, base });
             return;
         }
         if cur_level != self.sa_level {
@@ -114,7 +116,7 @@ impl SaveStack {
             self.push(SaveEntry::RestoreSa { chain, level: self.sa_level });
             self.sa_level = cur_level;
         }
-        self.sa_chain.push(SparseSave { loc, old, level });
+        self.sa_chain.push(SparseSave { loc, old, level, base });
     }
 
     /// The saved meanings whose bodies were expanded from a line number, which
@@ -122,13 +124,33 @@ impl SaveStack {
     pub fn line_number_hash(&self) -> H128 {
         let mut h = H128::default();
         for (depth, e) in self.entries.iter().enumerate() {
-            if let SaveEntry::Restore { loc, old: Value::Meaning(m), level } = e
+            if let SaveEntry::Restore { loc, old: Value::Meaning(m), level, .. } = e
                 && let Some(v) = m.line_number_hash64()
             {
                 h ^= h3(depth as u64, loc.key(), v ^ ((*level as u64) << 48));
             }
         }
         h
+    }
+
+    /// The locations saved in the innermost `groups` groups.
+    pub fn saved_in(&self, groups: usize) -> impl Iterator<Item = (Loc, SavedBase)> + '_ {
+        let mut boundaries = 0;
+        let innermost = self.entries.iter().rev().take_while(move |e| {
+            let within = boundaries < groups;
+            boundaries += matches!(e, SaveEntry::Boundary { .. }) as usize;
+            within
+        });
+        let chain = if groups > 0 { &self.sa_chain[..] } else { &[] };
+        let sparse = |c: &'_ SparseSave| (c.loc, c.base);
+        chain.iter().map(sparse).chain(innermost.flat_map(move |e| {
+            let (one, many): (_, &[SparseSave]) = match e {
+                SaveEntry::Restore { loc, base, .. } => (Some((*loc, *base)), &[]),
+                SaveEntry::RestoreSa { chain, .. } => (None, chain),
+                _ => (None, &[]),
+            };
+            one.into_iter().chain(many.iter().map(sparse))
+        }))
     }
 
     pub fn boundary_lines(&self) -> impl Iterator<Item = i32> + '_ {
@@ -345,18 +367,19 @@ impl Engine {
             }
             return;
         }
-        let (same, level) = {
-            let c = <Slots as Slot<T>>::cell(&mut self.st.eqtb, loc);
-            (c.v.same(&v), c.level)
-        };
+        let (same, level) = self.st.compare_with(loc, &v);
+        if self.st.group_outlasts_segment_start(self.cur_level) || (self.prov.enabled && v.may_be_assigned_already()) {
+            self.st.note_read(loc);
+        }
         if same && self.etex_ex {
             self.assign_trace(loc, "reassigning");
             return;
         }
         self.assign_trace(loc, "changing");
         if level != self.cur_level && self.cur_level > LEVEL_ONE {
-            let (old, old_level) = self.st.read_value(loc);
-            self.save.save_old(self.cur_level, loc, old, old_level);
+            let base = self.st.base_to_save(loc);
+            let (old, old_level) = self.st.value_to_save(loc);
+            self.save.save_old(self.cur_level, loc, old, old_level, base);
         }
         let cur_level = self.cur_level;
         self.st.write(loc, v, cur_level);
@@ -376,7 +399,9 @@ impl Engine {
         if self.cur_level <= LEVEL_ONE {
             return Err(self.confusion("curlevel"));
         }
+        let outlasts_start = self.st.group_outlasts_segment_start(self.cur_level);
         self.cur_level -= 1;
+        self.st.group_ended(self.cur_level);
         if self.prov.enabled {
             self.note_group(false);
         }
@@ -410,24 +435,29 @@ impl Engine {
                 }
                 SaveEntry::InsertToken(t) => after.push(t),
                 SaveEntry::Int(_) => {}
-                SaveEntry::Restore { loc, old, level } => self.restore_saved(loc, old, level),
+                SaveEntry::Restore { loc, old, level, base } => {
+                    self.restore_saved(loc, old, level, base, outlasts_start)
+                }
                 SaveEntry::RestoreSa { chain, level } => {
                     let restored = std::mem::replace(&mut self.save.sa_chain, chain);
                     self.save.sa_level = level;
                     for s in restored.into_iter().rev() {
-                        self.restore_saved(s.loc, s.old, s.level);
+                        self.restore_saved(s.loc, s.old, s.level, s.base, outlasts_start);
                     }
                 }
             }
         }
     }
 
-    fn restore_saved(&mut self, loc: Loc, old: Value, level: Level) {
-        let (_, cur_level) = self.st.read_value(loc);
+    fn restore_saved(&mut self, loc: Loc, old: Value, level: Level, base: SavedBase, outlasts_start: bool) {
+        if outlasts_start {
+            self.st.note_read(loc);
+        }
+        let cur_level = self.st.level_when_group_ends(loc);
         let what = if cur_level == LEVEL_ONE {
             "retaining"
         } else {
-            self.st.write_value(loc, old, level);
+            self.st.restore_saved(loc, old, level, base);
             "restoring"
         };
         if self.int_par(codes::TRACING_RESTORES_CODE) > 0 {
@@ -488,7 +518,7 @@ impl Engine {
                 let cmd = if (i as u32) < codes::THIN_MU_SKIP_CODE { Cmd::ASSIGN_GLUE } else { Cmd::ASSIGN_MU_GLUE };
                 self.print_cmd_chr(cmd, i as u32);
                 self.print_char(b'=' as u32);
-                let g = self.st.eqtb.glue_pars[i as usize].v;
+                let g = self.st.eqtb.glue(i);
                 self.print_spec(&g, if (i as u32) < codes::THIN_MU_SKIP_CODE { "pt" } else { "mu" });
             }
             Loc::Skip(i) | Loc::MuSkip(i) => {
@@ -496,7 +526,7 @@ impl Engine {
                 self.print_esc(if mu { "muskip" } else { "skip" });
                 self.print_int(i as i32);
                 self.print_char(b'=' as u32);
-                let g = if mu { self.st.eqtb.muskips[i as usize].v } else { self.st.eqtb.skips[i as usize].v };
+                let g = if mu { self.st.eqtb.mu_skip(i) } else { self.st.eqtb.skip(i) };
                 self.print_spec(&g, if mu { "mu" } else { "pt" });
             }
             Loc::ToksPar(i) | Loc::Toks(i) => {
@@ -508,8 +538,8 @@ impl Engine {
                 }
                 self.print_char(b'=' as u32);
                 let t = match loc {
-                    Loc::ToksPar(i) => self.st.eqtb.toks_pars[i as usize].v.clone(),
-                    _ => self.st.eqtb.toks[i as usize].v.clone(),
+                    Loc::ToksPar(i) => self.st.eqtb.toks_par(i).clone(),
+                    _ => self.st.eqtb.toks(i).clone(),
                 };
                 if let Some(t) = t {
                     self.show_token_list(&t.toks, None, 32);
@@ -519,17 +549,17 @@ impl Engine {
                 self.print_esc("box");
                 self.print_int(i as i32);
                 self.print_char(b'=' as u32);
-                if self.st.eqtb.boxes[i as usize].v.is_none() {
+                if self.st.eqtb.box_register(i).is_none() {
                     self.print_raw("void");
                 } else {
-                    let b = self.st.eqtb.boxes[i as usize].v.clone().unwrap();
+                    let b = self.st.eqtb.box_register(i).clone().unwrap();
                     self.show_box(&b, 0, 1);
                 }
             }
             Loc::CurFont => {
                 self.print_raw("current font");
                 self.print_char(b'=' as u32);
-                let f = self.st.eqtb.cur_font.v;
+                let f = self.st.eqtb.cur_font();
                 self.print_font_id(f as u32);
             }
             Loc::MathFont(i) => {
@@ -537,17 +567,17 @@ impl Engine {
                 self.print_size(size);
                 self.print_int((i % 16) as i32);
                 self.print_char(b'=' as u32);
-                let f = self.st.eqtb.math_fonts[i as usize].v;
+                let f = self.st.eqtb.math_font(i);
                 self.print_font_id(f as u32);
             }
             Loc::Cat(c) | Loc::Lc(c) | Loc::Uc(c) | Loc::Sf(c) | Loc::Math(c) | Loc::Del(c) => {
                 let (name, v) = match loc {
-                    Loc::Cat(_) => ("catcode", self.st.eqtb.cat.get(c)),
-                    Loc::Lc(_) => ("lccode", self.st.eqtb.lc.get(c)),
-                    Loc::Uc(_) => ("uccode", self.st.eqtb.uc.get(c)),
-                    Loc::Sf(_) => ("sfcode", self.st.eqtb.sf.get(c)),
-                    Loc::Math(_) => ("mathcode", self.st.eqtb.math.get(c)),
-                    _ => ("delcode", self.st.eqtb.del.get(c)),
+                    Loc::Cat(_) => ("catcode", self.st.eqtb.cat(c)),
+                    Loc::Lc(_) => ("lccode", self.st.eqtb.lc(c)),
+                    Loc::Uc(_) => ("uccode", self.st.eqtb.uc(c)),
+                    Loc::Sf(_) => ("sfcode", self.st.eqtb.sf(c)),
+                    Loc::Math(_) => ("mathcode", self.st.eqtb.math(c)),
+                    _ => ("delcode", self.st.eqtb.del(c)),
                 };
                 self.print_esc(name);
                 self.print_int(c as i32);
@@ -557,23 +587,23 @@ impl Engine {
             Loc::IntPar(i) => {
                 self.print_cmd_chr(Cmd::ASSIGN_INT, i as u32);
                 self.print_char(b'=' as u32);
-                self.print_int(self.st.eqtb.int_pars[i as usize].v);
+                self.print_int(self.st.eqtb.int(i));
             }
             Loc::Count(i) => {
                 self.print_cmd_chr(Cmd::ASSIGN_INT, REGISTER_FLAG | i as u32);
                 self.print_char(b'=' as u32);
-                self.print_int(self.st.eqtb.counts[i as usize].v);
+                self.print_int(self.st.eqtb.count(i));
             }
             Loc::DimenPar(i) => {
                 self.print_cmd_chr(Cmd::ASSIGN_DIMEN, i as u32);
                 self.print_char(b'=' as u32);
-                self.print_scaled(self.st.eqtb.dimen_pars[i as usize].v);
+                self.print_scaled(self.st.eqtb.dimen(i));
                 self.print_raw("pt");
             }
             Loc::Dimen(i) => {
                 self.print_cmd_chr(Cmd::ASSIGN_DIMEN, REGISTER_FLAG | i as u32);
                 self.print_char(b'=' as u32);
-                self.print_scaled(self.st.eqtb.dimens[i as usize].v);
+                self.print_scaled(self.st.eqtb.dimen_register(i));
                 self.print_raw("pt");
             }
             Loc::FontDimen(..)
@@ -585,9 +615,9 @@ impl Engine {
             | Loc::FontCharCode(..) => {}
             Loc::ParShape | Loc::EtexPen(_) => {
                 let (chr, shape) = match loc {
-                    Loc::ParShape => (codes::PAR_SHAPE_LOC, self.st.eqtb.par_shape.v.clone()),
+                    Loc::ParShape => (codes::PAR_SHAPE_LOC, self.st.eqtb.par_shape().clone()),
                     Loc::EtexPen(i) => {
-                        (codes::INTER_LINE_PENALTIES_LOC + i as u32, self.st.eqtb.etex_pens[i as usize].v.clone())
+                        (codes::INTER_LINE_PENALTIES_LOC + i as u32, self.st.eqtb.etex_penalties(i).clone())
                     }
                     _ => unreachable!(),
                 };

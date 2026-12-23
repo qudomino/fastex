@@ -51,7 +51,7 @@ pub fn fix_int(v: i32, min: i32, max: i32) -> i32 {
 
 impl Engine {
     pub fn font_expansion(&self, f: usize, field: FontExpansionField) -> i32 {
-        self.st.eqtb.fonts[f].expansion(field)
+        self.st.eqtb.font_expansion(f, field)
     }
 
     fn set_font_expansion(&mut self, f: usize, field: FontExpansionField, v: i32) {
@@ -60,7 +60,7 @@ impl Engine {
 
     pub fn font_char_code(&self, f: u32, kind: FontCharCodeKind, c: u32) -> i32 {
         let owner = self.font_expansion(f as usize, FontExpansionField::CodesOf) as usize;
-        self.st.eqtb.fonts[owner].char_code(kind, c as u8)
+        self.st.eqtb.font_char_code(owner, kind, c as u8)
     }
 
     fn set_font_char_code(&mut self, f: usize, kind: FontCharCodeKind, c: u32, v: i32) {
@@ -182,7 +182,7 @@ impl Engine {
             let bc = self.fonts[k].bc;
             for (i, tag) in loaded.iter().enumerate() {
                 let removed =
-                    self.st.eqtb.fonts[owner].char_code(FontCharCodeKind::TagRemoved, (bc as usize + i) as u8) != 0;
+                    self.st.eqtb.font_char_code(owner, FontCharCodeKind::TagRemoved, (bc as usize + i) as u8) != 0;
                 self.fonts[k].chars[i].tag = if removed { CharTag::None } else { *tag };
             }
         }

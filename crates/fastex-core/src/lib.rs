@@ -46,6 +46,7 @@ pub mod posthyph;
 pub mod primitives;
 pub mod print;
 pub mod provenance;
+pub mod reads;
 pub mod scan;
 pub mod shipout;
 pub mod spans;

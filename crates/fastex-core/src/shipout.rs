@@ -85,11 +85,11 @@ impl Engine {
         }
         self.print_char(b'[' as u32);
         let mut j = 9;
-        while self.st.eqtb.counts[j].v == 0 && j > 0 {
+        while self.st.eqtb.count(j) == 0 && j > 0 {
             j -= 1;
         }
         for k in 0..=j {
-            self.print_int(self.st.eqtb.counts[k].v);
+            self.print_int(self.st.eqtb.count(k));
             if k < j {
                 self.print_char(b'.' as u32);
             }
@@ -193,7 +193,7 @@ impl Engine {
         let page_loc = self.dvi.pos();
         self.dvi.out(BOP);
         for k in 0..10 {
-            let c = self.st.eqtb.counts[k].v;
+            let c = self.st.eqtb.count(k);
             self.dvi.four(c);
         }
         let last_bop = self.dvi.last_bop;

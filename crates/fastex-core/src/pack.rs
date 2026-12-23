@@ -465,10 +465,10 @@ impl Engine {
         if self.int_par(codes::HANG_AFTER_CODE) != 1 {
             self.define(Loc::IntPar(codes::HANG_AFTER_CODE as u16), 1, false);
         }
-        if self.st.eqtb.par_shape.v.is_some() {
+        if self.st.eqtb.par_shape().is_some() {
             self.define(Loc::ParShape, None::<crate::state::ParShape>, false);
         }
-        if self.st.eqtb.etex_pens[0].v.is_some() {
+        if self.st.eqtb.etex_penalties(0).is_some() {
             self.define(Loc::EtexPen(0), None::<crate::state::ParShape>, false);
         }
     }
@@ -589,11 +589,11 @@ impl Engine {
     }
 
     fn fetch_box(&self, n: i32) -> BoxRef {
-        self.st.eqtb.boxes[n as usize].v.clone()
+        self.st.eqtb.box_register(n).clone()
     }
 
     pub fn change_box(&mut self, n: i32, b: BoxRef) {
-        let level = self.st.eqtb.boxes[n as usize].level;
+        let level = self.st.eqtb.box_register_level(n);
         self.st.write(Loc::Box(n as u16), b, level);
     }
 
@@ -691,7 +691,7 @@ impl Engine {
     }
 
     pub fn begin_every(&mut self, loc: u32, kind: u32) -> R<()> {
-        if let Some(t) = self.st.eqtb.toks_pars[loc as usize].v.clone() {
+        if let Some(t) = self.st.eqtb.toks_par(loc).clone() {
             self.begin_toks_param(&t, crate::input::TokenType(kind as u8))?;
         }
         Ok(())

@@ -686,7 +686,7 @@ impl Engine {
                 codes::IF_INNER_CODE => b = self.mode < 0,
                 codes::IF_VOID_CODE | codes::IF_HBOX_CODE | codes::IF_VBOX_CODE => {
                     self.scan_register_num()?;
-                    let bx = self.st.eqtb.boxes[self.cur_val as usize].v.clone();
+                    let bx = self.st.eqtb.box_register(self.cur_val).clone();
                     b = match bx {
                         None => this_if == codes::IF_VOID_CODE,
                         Some(bx) => match this_if {
