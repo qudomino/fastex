@@ -7,12 +7,14 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 fastex-bib.workspace = true
+fastex-record.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
 lsp-server.workspace = true
 lsp-types.workspace = true
 crossbeam-channel.workspace = true
+rustc-hash.workspace = true
 xxhash-rust.workspace = true
 
 [dev-dependencies]

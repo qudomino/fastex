@@ -7,55 +7,16 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
+use rustc_hash::{FxHashMap, FxHashSet};
+
+pub use fastex_record::{Event, MessageKind, OpenKind, Pos, Record};
+
 use crate::source::Text;
 use crate::structure::Structure;
 use crate::syntax::{brace_texts, list_items};
 
 pub type NameId = u32;
 pub type MeaningId = u32;
-
-/// A place in a file the build read: `file` indexes [`Analysis::files`] from 1
-/// (0 is no file), `line` counts from 1 and `column` is a byte offset.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Pos {
-    pub file: u32,
-    pub line: u32,
-    pub column: u32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum MessageKind {
-    Error,
-    Overfull,
-    Underfull,
-    Terminal,
-    Unsupported,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum OpenKind {
-    Input,
-    Read,
-    Image,
-}
-
-/// One entry of the engine's record; see fastex-core's `provenance::Event`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Event {
-    Define { name: NameId, site: Pos, level: u16, meaning: MeaningId, implicit: bool },
-    Restore { name: NameId, retained: bool },
-    Catcodes { at: Pos, table: u32 },
-    Line { file: u32, line: u32 },
-    Call { name: NameId, site: Pos, math: bool },
-    Lookup { name: NameId, site: Pos, end: Pos, defined: bool },
-    Open { path: u32, kind: OpenKind, site: Pos, end: Pos },
-    Write { file: u32, hash: u64, site: Pos },
-    Message { kind: MessageKind, text: u32, site: Pos, end: Pos, stack: u32 },
-    Math { at: Pos, entering: bool },
-    Count { register: u16, value: i32, level: u16, site: Pos, end: Pos },
-    Group { open: bool, level: u16, site: Pos, at: Pos },
-    Outline { count: i32, title: u32, site: Pos },
-}
 
 /// What a meaning is, from TeX's command codes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -191,12 +152,21 @@ pub struct Analysis {
     pub files: Vec<PathBuf>,
     /// The text the build read for every file in the document's directory.
     pub sources: HashMap<PathBuf, Arc<str>>,
+    /// What the engine recorded, in its own numbering; [`Analysis::events`] gives the
+    /// entries in the analysis's.
+    pub record: Record,
     pub names: Vec<Arc<str>>,
-    pub meanings: Vec<Arc<MeaningInfo>>,
-    pub events: Vec<Event>,
-    pub catcodes: Vec<Arc<[u8; 256]>>,
-    pub strings: Vec<Arc<str>>,
-    pub stacks: Vec<Arc<[Pos]>>,
+    /// For each control sequence of the engine, its index in `names`, if it has one.
+    pub names_of: Vec<NameId>,
+    /// The meanings, catcode tables and texts by the engine's numbers, with gaps where a
+    /// number is not in use.
+    pub meanings: Vec<Option<Arc<MeaningInfo>>>,
+    pub catcodes: Vec<Option<Arc<[u8; 256]>>>,
+    pub strings: Vec<Option<Arc<str>>>,
+    /// For each text that names a file the run opened or wrote, the index in `strings` of
+    /// its path; for a written file, the path from which TeX reads it back.
+    pub opened: HashMap<u32, u32>,
+    pub written: HashMap<u32, u32>,
     /// The meanings in force when the run began, from the format.
     pub initial: Vec<(NameId, MeaningId)>,
     /// Where the format assigned the initial meanings, when it recorded that.
@@ -218,7 +188,47 @@ impl Analysis {
     }
 
     pub fn string(&self, i: u32) -> &str {
-        &self.strings[i as usize]
+        self.strings[i as usize].as_deref().expect("a text that an entry refers to is kept")
+    }
+
+    pub fn meaning(&self, i: MeaningId) -> &MeaningInfo {
+        self.meanings[i as usize].as_deref().expect("a meaning that an entry refers to is kept")
+    }
+
+    fn catcodes(&self, i: u32) -> &[u8; 256] {
+        self.catcodes[i as usize].as_deref().expect("a catcode table that an entry refers to is kept")
+    }
+
+    /// An entry as recorded, with its names numbered as in `names` and its files as in
+    /// `strings`.
+    #[inline]
+    fn renumbered(&self, mut event: Event) -> Event {
+        match &mut event {
+            Event::Define { name, .. }
+            | Event::Restore { name, .. }
+            | Event::Call { name, .. }
+            | Event::Lookup { name, .. } => *name = self.names_of[*name as usize],
+            Event::Open { path, .. } => *path = self.opened[path],
+            Event::Write { file, .. } => *file = self.written[file],
+            _ => {}
+        }
+        event
+    }
+
+    /// The entries in order. An entry's index is its run time.
+    pub fn events(&self) -> impl Iterator<Item = Event> + '_ {
+        self.record.entries().map(|e| self.renumbered(e))
+    }
+
+    /// The entries at the run times in `range`.
+    pub fn events_in(&self, range: Range<u32>) -> impl Iterator<Item = Event> + '_ {
+        let entries = self.record.entries_from(range.start as usize);
+        entries.take(range.len()).map(|e| self.renumbered(e))
+    }
+
+    /// How many entries there are: the run time at the end of the run.
+    pub fn end(&self) -> u32 {
+        self.record.len() as u32
     }
 
     /// Whether `file` is part of the document rather than of TeX's library.
@@ -241,9 +251,16 @@ pub fn is_tex(path: &Path) -> bool {
 pub enum Origin {
     /// The meaning it had when the run began.
     Initial,
-    /// The `Define` entry at this index of [`Analysis::events`].
-    Assigned(u32),
+    Assigned(Assignment),
     Undefined,
+}
+
+/// An assignment to a control sequence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Assignment {
+    /// The run time of its `Define` entry.
+    pub time: u32,
+    pub meaning: MeaningId,
 }
 
 /// A name a call built from one of its brace-group arguments, as
@@ -260,11 +277,19 @@ pub struct ArgumentUse {
     /// The site of the call, and the name built.
     pub site: Pos,
     pub name: NameId,
-    /// The index in [`Analysis::events`] of the first lookup that found the name
+    /// The run time of the first lookup that found the name
     /// defined, or of the first one.
     pub event: u32,
     /// The call did not look the name up, but wrote the line whose reading defined it.
     pub written: bool,
+}
+
+/// `\csname` built `name` for the call at `site`, when the engine had read up to `end`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Lookup {
+    pub name: NameId,
+    pub site: Pos,
+    pub end: Pos,
 }
 
 /// A line of a file as the engine first read it: the run time at which it was
@@ -297,9 +322,37 @@ pub fn names_file(argument: &str, path: &Path) -> bool {
     })
 }
 
-/// A control sequence's assignment in force with its level, and those its
-/// groups saved, as TeX's save stack holds them.
-type SaveState = ((Origin, u16), Vec<(Origin, u16)>);
+/// The readings of the files' lines.
+struct Readings {
+    /// For each file, the lines read of it, in order.
+    lines: FxHashMap<u32, Vec<ReadLine>>,
+    /// The lines the build copied to a file and read back from there, by their
+    /// place in the document, as read back. The positions of the entries made then
+    /// are those of the original.
+    copies: FxHashMap<(u32, u32), ReadLine>,
+}
+
+impl Readings {
+    fn line(&self, file: u32, line: u32) -> Option<ReadLine> {
+        let lines = self.lines.get(&file)?;
+        lines.binary_search_by_key(&line, |l| l.line).ok().map(|i| lines[i])
+    }
+
+    /// When the engine executed `line` of `file`: as it read it, or as it read the
+    /// copy it had made.
+    fn of(&self, file: u32, line: u32) -> Option<ReadLine> {
+        self.copies.get(&(file, line)).copied().or_else(|| self.line(file, line))
+    }
+}
+
+/// How far the engine had read a line: up to `column`, but not beyond it, until `time`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct ColumnTime {
+    file: u32,
+    line: u32,
+    column: u32,
+    time: u32,
+}
 
 /// An index over an [`Analysis`] built once per build.
 pub struct Index {
@@ -307,17 +360,15 @@ pub struct Index {
     pub name_ids: HashMap<Arc<str>, NameId>,
     initial: HashMap<NameId, MeaningId>,
     /// For each control sequence, the run times from which each assignment was
-    /// in force, in order.
-    timelines: HashMap<NameId, Vec<(u32, Origin)>>,
-    /// For each file, the lines read of it, in order.
-    lines: HashMap<u32, Vec<ReadLine>>,
-    /// The lines the build copied to a file and read back from there, by their
-    /// place in the document, as read back. The positions of the entries made then
-    /// are those of the original.
-    copies: HashMap<(u32, u32), ReadLine>,
-    catcodes: Vec<(u32, u32)>,
-    /// The run times at which math mode was entered (true) or left.
-    math: Vec<(u32, bool)>,
+    /// in force, in order, without those no longer in force at any observed time.
+    timelines: Vec<Box<[(u32, Origin)]>>,
+    readings: Readings,
+    /// Sorted.
+    column_times: Vec<ColumnTime>,
+    /// The changes of the catcode table: the run time, the table and the read position.
+    catcodes: Vec<(u32, u32, Pos)>,
+    /// Where math mode was entered (true) or left, with the run time.
+    math: Vec<(u32, bool, Pos)>,
     /// The text of each file of the document as the build read it.
     texts: HashMap<u32, Text>,
     /// The site of the `\write` behind each line the build wrote, by file and hash.
@@ -328,10 +379,20 @@ pub struct Index {
     pub argument_uses: Vec<ArgumentUse>,
     /// For each macro called from a file, how often in math mode and how often not.
     pub call_modes: HashMap<NameId, (usize, usize)>,
-    /// The entries that record calls, in order.
-    calls: Vec<u32>,
+    /// The run time and the site of each macro read from a file, in order.
+    calls: Vec<(u32, Pos)>,
     /// The sites of each macro's calls in the document.
     call_sites: HashMap<NameId, Vec<Pos>>,
+    /// The run time of each message and of each `\pdfoutline`, in order.
+    messages: Vec<u32>,
+    outline: Vec<u32>,
+    /// Where `\csname` built each name, as the site and the read position, each once.
+    /// Sorted by name.
+    lookups: Vec<Lookup>,
+    /// The first assignment to each name, by run time and site, and where the lines were
+    /// written whose reading assigned it; without the `\relax` that `\csname` gives.
+    first_assignments: Vec<Option<(u32, Pos)>>,
+    written_assignments: HashMap<NameId, Vec<Pos>>,
     /// Every name, sorted, for finding the names with a prefix.
     pub sorted_names: Vec<(Arc<str>, NameId)>,
     /// The indices into [`Index::argument_uses`] of each call's uses, by its site.
@@ -365,69 +426,51 @@ impl Index {
             .iter()
             .filter_map(|(path, text)| Some((*files.get(path)?, Text::new(text.clone()))))
             .collect();
-        let mut lines = read_lines(&analysis.events);
+        let mut lines = read_lines(&analysis);
         let copies = trace_copied_lines(&mut analysis, &files, &lines, &texts);
         for of_file in lines.values_mut() {
             of_file.sort_by_key(|l| (l.line, l.start));
             of_file.dedup_by_key(|l| l.line);
         }
+        let readings = Readings { lines, copies };
         let analysis = Arc::new(analysis);
         let name_ids = analysis.names.iter().enumerate().map(|(i, n)| (n.clone(), i as NameId)).collect();
         let initial: HashMap<NameId, MeaningId> = analysis.initial.iter().copied().collect();
         let mut writes = HashMap::new();
         let mut written_files = HashSet::new();
-        for e in &analysis.events {
-            let Event::Write { file, hash, site } = *e else { continue };
-            let path = Path::new(analysis.string(file));
-            if let Some(&file) = files.get(path) {
-                writes.entry((file, hash)).or_insert(site);
-            }
-            if !written_files.contains(path) {
-                written_files.insert(path.to_path_buf());
-            }
-        }
-        let sources: HashSet<u32> = files
-            .iter()
-            .filter(|(path, _)| path.starts_with(&analysis.dir) && is_tex(path) && !written_files.contains(*path))
-            .map(|(_, &file)| file)
-            .collect();
-        let mut timelines: HashMap<NameId, Vec<(u32, Origin)>> = HashMap::new();
-        let mut states: HashMap<NameId, SaveState> = HashMap::new();
         let mut catcodes = Vec::new();
         let mut math = Vec::new();
-        let mut call_modes: HashMap<NameId, (usize, usize)> = HashMap::new();
         let mut calls = Vec::new();
-        let mut call_sites: HashMap<NameId, Vec<Pos>> = HashMap::new();
-        let start = |name: NameId| {
-            let origin = if initial.contains_key(&name) { Origin::Initial } else { Origin::Undefined };
-            ((origin, 1u16), Vec::new())
-        };
-        for (i, e) in analysis.events.iter().enumerate() {
-            let t = i as u32;
-            match *e {
-                Event::Define { name, level, .. } => {
-                    let (current, saved) = states.entry(name).or_insert_with(|| start(name));
-                    if level > 1 && current.1 != level {
-                        saved.push(*current);
+        let mut called = Vec::new();
+        let mut call_modes: HashMap<NameId, (usize, usize)> = HashMap::new();
+        let mut messages = Vec::new();
+        let mut outline = Vec::new();
+        let mut looked_up: FxHashSet<Lookup> = FxHashSet::default();
+        let mut lookups = Vec::new();
+        for (t, e) in (0..).zip(analysis.events()) {
+            match e {
+                Event::Write { file, hash, site } => {
+                    let path = Path::new(analysis.string(file));
+                    if let Some(&file) = files.get(path) {
+                        writes.entry((file, hash)).or_insert(site);
                     }
-                    *current = (Origin::Assigned(t), level);
-                    timelines.entry(name).or_default().push((t, current.0));
-                }
-                Event::Restore { name, retained } => {
-                    let (current, saved) = states.entry(name).or_insert_with(|| start(name));
-                    let popped = saved.pop();
-                    if !retained && let Some(p) = popped {
-                        *current = p;
-                        timelines.entry(name).or_default().push((t, current.0));
+                    if !written_files.contains(path) {
+                        written_files.insert(path.to_path_buf());
                     }
                 }
-                Event::Catcodes { table, .. } => catcodes.push((t, table)),
-                Event::Math { entering, .. } => math.push((t, entering)),
+                Event::Catcodes { at, table } => catcodes.push((t, table, at)),
+                Event::Math { at, entering } => math.push((t, entering, at)),
+                Event::Message { .. } => messages.push(t),
+                Event::Outline { .. } => outline.push(t),
+                Event::Lookup { name, site, end, .. } => {
+                    let lookup = Lookup { name, site, end };
+                    if looked_up.insert(lookup) {
+                        lookups.push(lookup);
+                    }
+                }
                 Event::Call { name, math, site } => {
-                    calls.push(t);
-                    if sources.contains(&site.file) {
-                        call_sites.entry(name).or_default().push(site);
-                    }
+                    calls.push((t, site));
+                    called.push(name);
                     let modes = call_modes.entry(name).or_default();
                     if math {
                         modes.0 += 1;
@@ -438,9 +481,28 @@ impl Index {
                 _ => {}
             }
         }
-        let Arguments { uses: argument_uses, opened_files, files_of_call } =
-            Arguments::of(&analysis, &texts, &writes, &sources);
-        let closing_commands = closing_commands(&analysis, &texts, &sources);
+        lookups.sort_by_key(|l| l.name);
+        lookups.shrink_to_fit();
+        let sources: HashSet<u32> = files
+            .iter()
+            .filter(|(path, _)| path.starts_with(&analysis.dir) && is_tex(path) && !written_files.contains(*path))
+            .map(|(_, &file)| file)
+            .collect();
+        let mut call_sites: HashMap<NameId, Vec<Pos>> = HashMap::new();
+        for (&name, &(_, site)) in called.iter().zip(&calls).filter(|(_, (_, site))| sources.contains(&site.file)) {
+            call_sites.entry(name).or_default().push(site);
+        }
+        let (assigned, arguments, column_times, closing_commands) = std::thread::scope(|scope| {
+            let column_times = scope.spawn(|| column_times(&analysis, &readings));
+            let closing_commands = scope.spawn(|| closing_commands(&analysis, &texts, &sources));
+            let assigned = Assigned::of(&analysis, &sources, &texts, &writes);
+            let arguments = Arguments::of(&analysis, &texts, &assigned.by_reading, &sources);
+            (assigned, arguments, result_of(column_times), result_of(closing_commands))
+        });
+        let assigned_in_library = initial.keys().copied().chain(assigned.in_library).collect();
+        let Arguments { uses: argument_uses, opened_files, files_of_call } = arguments;
+        let observed = observed_times(analysis.end(), &readings, &calls, &column_times, &argument_uses);
+        let timelines = timelines(&analysis, &initial, &observed);
         let begun = closing_commands.keys().filter_map(|c| call_sites.get(c));
         let beginnings: HashSet<Pos> = begun.flatten().copied().collect();
         let mut uses_of_argument: HashMap<Arc<str>, Vec<u32>> = HashMap::new();
@@ -456,15 +518,9 @@ impl Index {
                 args.push(u.argument.clone());
             }
         }
-        let mut assigned_in_library: HashSet<NameId> = initial.keys().copied().collect();
-        let mut assigned_by_writes = HashSet::new();
-        for e in &analysis.events {
-            let Event::Define { name, site, implicit: false, .. } = *e else { continue };
-            if !analysis.is_document(site.file) {
-                assigned_in_library.insert(name);
-            } else if !sources.contains(&site.file) && written_from(&texts, &writes, site).is_some() {
-                assigned_by_writes.insert(name);
-            }
+        let mut written_assignments: HashMap<NameId, Vec<Pos>> = HashMap::new();
+        for (_, name, writer) in assigned.by_reading {
+            written_assignments.entry(name).or_default().push(writer);
         }
         let mut sorted_names: Vec<(Arc<str>, NameId)> =
             analysis.names.iter().enumerate().map(|(i, n)| (n.clone(), i as NameId)).collect();
@@ -474,8 +530,8 @@ impl Index {
             name_ids,
             initial,
             timelines,
-            lines,
-            copies,
+            readings,
+            column_times,
             catcodes,
             math,
             texts,
@@ -486,6 +542,11 @@ impl Index {
             call_modes,
             calls,
             call_sites,
+            messages,
+            outline,
+            lookups,
+            first_assignments: assigned.first,
+            written_assignments,
             sorted_names,
             uses_of_call,
             uses_of_argument,
@@ -494,7 +555,7 @@ impl Index {
             opened_files,
             closing_commands,
             beginnings,
-            assigned_by_writes,
+            assigned_by_writes: assigned.by_writes,
             assigned_in_library,
             structure: OnceLock::new(),
         }
@@ -519,17 +580,6 @@ impl Index {
         self.files.get(path).copied()
     }
 
-    fn read_line(&self, file: u32, line: u32) -> Option<ReadLine> {
-        let lines = self.lines.get(&file)?;
-        lines.binary_search_by_key(&line, |l| l.line).ok().map(|i| lines[i])
-    }
-
-    /// When the engine executed `line` of `file`: as it read it, or as it read the
-    /// copy it had made.
-    fn reading_of(&self, file: u32, line: u32) -> Option<ReadLine> {
-        self.copies.get(&(file, line)).copied().or_else(|| self.read_line(file, line))
-    }
-
     /// The text of `file` as the build read it, when it is part of the document.
     pub fn text(&self, file: u32) -> Option<&Text> {
         self.texts.get(&file)
@@ -539,20 +589,10 @@ impl Index {
     /// `column`: the entries recorded before then happened before that text was
     /// tokenised. A line never read takes the time after the ones before it.
     pub fn time_at(&self, file: u32, line: u32, column: u32) -> Option<u32> {
-        let Some(read) = self.reading_of(file, line) else { return self.time_after(file, line) };
-        let mut time = read.start + 1;
-        for i in read.start + 1..read.end {
-            match position_of(&self.analysis.events[i as usize]) {
-                Some(p) if p.file == file && p.line == line => {
-                    if p.column > column {
-                        return Some(time);
-                    }
-                    time = i + 1;
-                }
-                _ => {}
-            }
-        }
-        Some(read.end)
+        let Some(read) = self.readings.of(file, line) else { return self.time_after(file, line) };
+        let beyond = self.column_times.partition_point(|c| (c.file, c.line, c.column) <= (file, line, column));
+        let next = self.column_times.get(beyond).filter(|c| (c.file, c.line) == (file, line));
+        Some(next.map_or(read.end, |c| c.time))
     }
 
     /// What the call at `site` built from its arguments.
@@ -560,22 +600,59 @@ impl Index {
         self.uses_of_call.get(&site).into_iter().flatten().map(|&i| &self.argument_uses[i as usize])
     }
 
-    /// The site of the last macro read from a file before entry `i`.
-    pub fn call_before(&self, i: usize) -> Option<Pos> {
-        let last = self.calls.partition_point(|&t| (t as usize) < i).checked_sub(1)?;
-        match self.analysis.events[self.calls[last] as usize] {
-            Event::Call { site, .. } => Some(site),
-            _ => None,
-        }
+    /// The calls before run time `time`.
+    fn calls_before(&self, time: u32) -> &[(u32, Pos)] {
+        &self.calls[..self.calls.partition_point(|&(t, _)| t < time)]
     }
 
-    /// The site of the last macro read from a file of the document before entry `i`.
-    pub fn document_call_before(&self, i: usize) -> Option<Pos> {
-        let end = self.calls.partition_point(|&t| (t as usize) < i);
-        self.calls[..end].iter().rev().find_map(|&t| match self.analysis.events[t as usize] {
-            Event::Call { site, .. } if self.analysis.is_document(site.file) => Some(site),
-            _ => None,
-        })
+    /// The site of the last macro read from a file before run time `time`.
+    pub fn call_before(&self, time: u32) -> Option<Pos> {
+        self.calls_before(time).last().map(|&(_, site)| site)
+    }
+
+    /// The site of the last macro read from a file of the document before run time `time`.
+    pub fn document_call_before(&self, time: u32) -> Option<Pos> {
+        let mut sites = self.calls_before(time).iter().rev().map(|&(_, site)| site);
+        sites.find(|site| self.analysis.is_document(site.file))
+    }
+
+    /// The run times from the last macro read from a file before `time` up to the next one.
+    pub fn during_call(&self, time: u32) -> Range<u32> {
+        let before = self.calls_before(time);
+        let next = self.calls[before.len()..].first();
+        before.last().map_or(0, |&(t, _)| t)..next.map_or(self.analysis.end(), |&(t, _)| t)
+    }
+
+    /// The run time of each message, with the message, in order.
+    pub fn messages(&self) -> impl Iterator<Item = (u32, Event)> + '_ {
+        self.messages.iter().filter_map(|&t| Some((t, self.analysis.record.get(t as usize)?)))
+    }
+
+    /// The entries that `\pdfoutline` made, in order.
+    pub fn declared_outline(&self) -> impl Iterator<Item = Event> + '_ {
+        self.outline.iter().filter_map(|&t| self.analysis.record.get(t as usize))
+    }
+
+    /// Where `\csname` built `name`, each place once.
+    pub fn lookups_of(&self, name: NameId) -> &[Lookup] {
+        let from = self.lookups.partition_point(|l| l.name < name);
+        let count = self.lookups[from..].partition_point(|l| l.name == name);
+        &self.lookups[from..from + count]
+    }
+
+    /// The run time and the site of the first assignment to `name`.
+    pub fn first_assignment(&self, name: NameId) -> Option<(u32, Pos)> {
+        self.first_assignments[name as usize]
+    }
+
+    /// The sites of the `\write`s that wrote the lines whose reading assigned `name`.
+    pub fn written_assignments(&self, name: NameId) -> &[Pos] {
+        self.written_assignments.get(&name).map_or(&[], |w| &w[..])
+    }
+
+    /// Where math mode was entered (true) or left, in order.
+    pub fn math_shifts(&self) -> impl Iterator<Item = (bool, Pos)> + '_ {
+        self.math.iter().map(|&(_, entering, at)| (entering, at))
     }
 
     /// The arguments `command` was given.
@@ -612,10 +689,10 @@ impl Index {
 
     /// The run time at which the line after `line` of `file` was loaded.
     pub fn end_of_line(&self, file: u32, line: u32) -> Option<u32> {
-        if let Some(read) = self.copies.get(&(file, line)) {
+        if let Some(read) = self.readings.copies.get(&(file, line)) {
             return Some(read.end);
         }
-        let lines = self.lines.get(&file)?;
+        let lines = self.readings.lines.get(&file)?;
         let i = lines.partition_point(|l| l.line <= line).checked_sub(1);
         Some(i.map_or(lines[0].start, |i| lines[i].end))
     }
@@ -625,19 +702,19 @@ impl Index {
     /// optional argument reads that line's first token before it does its work.
     pub fn time_after(&self, file: u32, line: u32) -> Option<u32> {
         let end = self.end_of_line(file, line)?;
-        if self.copies.contains_key(&(file, line)) {
+        if self.readings.copies.contains_key(&(file, line)) {
             return Some(end);
         }
-        let next = self.lines[&file].iter().find(|l| l.line > line && l.start >= end);
-        let limit = next.map_or(self.analysis.events.len() as u32, |next| next.end);
-        let is_later_call = |e: &Event| matches!(*e, Event::Call { site, .. } if site.file == file && site.line > line);
-        let later = self.analysis.events[end as usize..limit as usize].iter().position(is_later_call);
-        Some(later.map_or(limit, |n| end + n as u32))
+        let next = self.readings.lines[&file].iter().find(|l| l.line > line && l.start >= end);
+        let limit = next.map_or(self.analysis.end(), |next| next.end);
+        let calls = self.calls[self.calls_before(end).len()..].iter().take_while(|&&(t, _)| t < limit);
+        let mut later = calls.filter(|(_, site)| site.file == file && site.line > line);
+        Some(later.next().map_or(limit, |&(t, _)| t))
     }
 
     /// Whether the run was in math mode at run time `time`.
     pub fn in_math(&self, time: u32) -> bool {
-        let i = self.math.partition_point(|&(t, _)| t < time);
+        let i = self.math.partition_point(|&(t, ..)| t < time);
         i.checked_sub(1).is_some_and(|i| self.math[i].1)
     }
 
@@ -650,7 +727,7 @@ impl Index {
     /// The assignment in force for `name` at run time `time`.
     pub fn origin_at(&self, name: NameId, time: u32) -> Origin {
         let base = if self.initial.contains_key(&name) { Origin::Initial } else { Origin::Undefined };
-        let Some(timeline) = self.timelines.get(&name) else { return base };
+        let timeline = &self.timelines[name as usize];
         let i = timeline.partition_point(|&(t, _)| t < time);
         match i.checked_sub(1) {
             Some(i) => timeline[i].1,
@@ -659,15 +736,11 @@ impl Index {
     }
 
     pub fn meaning_of(&self, name: NameId, origin: Origin) -> Option<&MeaningInfo> {
-        let id = match origin {
-            Origin::Initial => *self.initial.get(&name)?,
-            Origin::Assigned(i) => match self.analysis.events[i as usize] {
-                Event::Define { meaning, .. } => meaning,
-                _ => return None,
-            },
-            Origin::Undefined => return None,
-        };
-        self.analysis.meanings.get(id as usize).map(|m| &**m)
+        match origin {
+            Origin::Initial => Some(self.analysis.meaning(*self.initial.get(&name)?)),
+            Origin::Assigned(assignment) => Some(self.analysis.meaning(assignment.meaning)),
+            Origin::Undefined => None,
+        }
     }
 
     /// The names that start with `prefix`.
@@ -685,14 +758,15 @@ impl Index {
     /// Whether an argument that builds `name` at `time` finds it defined, then or on
     /// the next run: what the build wrote is defined once that has been read.
     pub fn is_defined_for(&self, name: NameId, time: u32) -> bool {
-        let end = self.analysis.events.len() as u32;
+        let end = self.analysis.end();
         self.is_defined(name, time) || self.assigned_by_writes.contains(&name) && self.is_defined(name, end)
     }
 
     /// Every name with a meaning other than undefined at `time`.
     pub fn defined_at(&self, time: u32) -> impl Iterator<Item = (NameId, Origin)> + '_ {
-        let assigned = self.timelines.keys().copied();
-        let initial = self.initial.keys().copied().filter(|n| !self.timelines.contains_key(n));
+        let has_timeline = |n: &NameId| !self.timelines[*n as usize].is_empty();
+        let assigned = (0..self.timelines.len() as NameId).filter(has_timeline);
+        let initial = self.initial.keys().copied().filter(move |n| !has_timeline(n));
         assigned.chain(initial).filter_map(move |n| {
             let origin = self.origin_at(n, time);
             let defined = self.meaning_of(n, origin).is_some_and(|m| m.kind != MeaningKind::Undefined);
@@ -702,9 +776,9 @@ impl Index {
 
     /// The catcode table in force at run time `time`.
     pub fn catcodes_at(&self, time: u32) -> Option<&[u8; 256]> {
-        let i = self.catcodes.partition_point(|&(t, _)| t < time);
+        let i = self.catcodes.partition_point(|&(t, ..)| t < time);
         match i.checked_sub(1) {
-            Some(i) => Some(&self.analysis.catcodes[self.catcodes[i].1 as usize]),
+            Some(i) => Some(self.analysis.catcodes(self.catcodes[i].1)),
             None => self.analysis.initial_catcodes.as_deref(),
         }
     }
@@ -717,14 +791,11 @@ impl Index {
         if let Some(t) = self.catcodes_at(start) {
             tables.push((0, t));
         }
-        let Some(read) = self.reading_of(file, line) else { return tables };
-        let first = self.catcodes.partition_point(|&(t, _)| t < start);
-        for &(t, table) in self.catcodes[first..].iter().take_while(|&&(t, _)| t < read.end) {
-            if let Event::Catcodes { at, .. } = self.analysis.events[t as usize]
-                && at.file == file
-                && at.line == line
-            {
-                tables.push((at.column, &self.analysis.catcodes[table as usize]));
+        let Some(read) = self.readings.of(file, line) else { return tables };
+        let first = self.catcodes.partition_point(|&(t, ..)| t < start);
+        for &(_, table, at) in self.catcodes[first..].iter().take_while(|&&(t, ..)| t < read.end) {
+            if (at.file, at.line) == (file, line) {
+                tables.push((at.column, self.analysis.catcodes(table)));
             }
         }
         tables
@@ -732,22 +803,133 @@ impl Index {
 
     /// Whether the engine read `line` of `file`.
     pub fn was_read(&self, file: u32, line: u32) -> bool {
-        self.read_line(file, line).is_some()
+        self.readings.line(file, line).is_some()
     }
 
     pub fn site_of(&self, origin: Origin) -> Option<Pos> {
-        match origin {
-            Origin::Assigned(i) => match self.analysis.events[i as usize] {
-                Event::Define { site, .. } => Some(site),
-                _ => None,
-            },
+        let Origin::Assigned(assignment) = origin else { return None };
+        match self.analysis.record.get(assignment.time as usize)? {
+            Event::Define { site, .. } => Some(site),
             _ => None,
         }
     }
+}
 
-    pub fn events_in(&self, range: Range<usize>) -> &[Event] {
-        &self.analysis.events[range]
+/// What the thread returned; a panic in it goes on in this one.
+fn result_of<T>(thread: std::thread::ScopedJoinHandle<'_, T>) -> T {
+    thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+/// For the first reading of each line, the times until which the engine had not read
+/// beyond each column at which an entry was made: those at which it had read the text
+/// before and done what it called for.
+fn column_times(analysis: &Analysis, readings: &Readings) -> Vec<ColumnTime> {
+    struct Reading {
+        of: Option<ReadLine>,
+        furthest: Option<u32>,
+        time: u32,
     }
+    let mut out = Vec::new();
+    let mut lines: Vec<Reading> = Vec::new();
+    let mut by_line: FxHashMap<(u32, u32), usize> = FxHashMap::default();
+    let mut current = (0, 0);
+    let mut reading = usize::MAX;
+    for (t, e) in (0..).zip(analysis.events()) {
+        let Some(at) = position_of(&e) else { continue };
+        if current != (at.file, at.line) || reading == usize::MAX {
+            current = (at.file, at.line);
+            reading = *by_line.entry(current).or_insert_with(|| {
+                let of = readings.of(at.file, at.line);
+                lines.push(Reading { of, furthest: None, time: of.map_or(0, |of| of.start + 1) });
+                lines.len() - 1
+            });
+        }
+        let line = &mut lines[reading];
+        if !line.of.is_some_and(|of| of.start < t && t < of.end) {
+            continue;
+        }
+        if line.furthest.is_none_or(|furthest| at.column > furthest) {
+            out.push(ColumnTime { file: at.file, line: at.line, column: at.column, time: line.time });
+            line.furthest = Some(at.column);
+        }
+        line.time = t + 1;
+    }
+    out.sort_unstable();
+    out
+}
+
+/// For each run time, whether a position in a file or a use of an argument stands for it:
+/// whether [`Index::time_at`], [`Index::time_after`] and [`Index::end_of_line`] can give it,
+/// or the one before it, after which a name is looked up that was read there.
+fn observed_times(
+    end: u32,
+    readings: &Readings,
+    calls: &[(u32, Pos)],
+    columns: &[ColumnTime],
+    uses: &[ArgumentUse],
+) -> Vec<bool> {
+    let mut observed = vec![false; end as usize + 2];
+    let lines = readings.lines.values().flatten().chain(readings.copies.values());
+    let times = lines
+        .flat_map(|l| [l.start, l.end])
+        .chain(calls.iter().map(|&(t, _)| t))
+        .chain(columns.iter().map(|c| c.time))
+        .flat_map(|t| [t, t + 1])
+        .chain(uses.iter().map(|u| u.event + 1));
+    times.for_each(|t| observed[t as usize] = true);
+    observed
+}
+
+/// Replays TeX's grouping rule over the record: for each control sequence, the times from
+/// which each assignment was in force. An assignment that was no longer in force at the
+/// first of the `observed` times after it is left out.
+fn timelines(
+    analysis: &Analysis,
+    initial: &HashMap<NameId, MeaningId>,
+    observed: &[bool],
+) -> Vec<Box<[(u32, Origin)]>> {
+    /// The assignment in force with its level, those its groups saved, as TeX's save
+    /// stack holds them, and the timeline so far.
+    struct Name {
+        current: (Origin, u16),
+        saved: Vec<(Origin, u16)>,
+        base: Origin,
+        timeline: Vec<(u32, Origin)>,
+    }
+    let start = |name: usize| {
+        let base = if initial.contains_key(&(name as NameId)) { Origin::Initial } else { Origin::Undefined };
+        Name { current: (base, 1), saved: Vec::new(), base, timeline: Vec::new() }
+    };
+    let mut names: Vec<Name> = (0..analysis.names.len()).map(start).collect();
+    let mut last_observed = 0;
+    for (time, e) in (0..).zip(analysis.events()) {
+        if observed[time as usize] {
+            last_observed = time;
+        }
+        let name = match e {
+            Event::Define { name, level, meaning, .. } => {
+                let name = &mut names[name as usize];
+                if level > 1 && name.current.1 != level {
+                    name.saved.push(name.current);
+                }
+                name.current = (Origin::Assigned(Assignment { time, meaning }), level);
+                name
+            }
+            Event::Restore { name, retained } => {
+                let name = &mut names[name as usize];
+                let popped = name.saved.pop();
+                let Some(p) = popped.filter(|_| !retained) else { continue };
+                name.current = p;
+                name
+            }
+            _ => continue,
+        };
+        name.timeline.pop_if(|&mut (since, _)| since >= last_observed);
+        if name.timeline.last().map_or(name.base, |&(_, origin)| origin) != name.current.0 {
+            name.timeline.push((time, name.current.0));
+        }
+    }
+    names.into_iter().map(|name| name.timeline.into_boxed_slice()).collect()
 }
 
 /// The position an entry was recorded at, where it has one.
@@ -765,21 +947,21 @@ pub fn position_of(e: &Event) -> Option<Pos> {
     }
 }
 
-fn read_lines(events: &[Event]) -> HashMap<u32, Vec<ReadLine>> {
-    let mut lines: HashMap<u32, Vec<ReadLine>> = HashMap::new();
+fn read_lines(analysis: &Analysis) -> FxHashMap<u32, Vec<ReadLine>> {
+    let mut lines: FxHashMap<u32, Vec<ReadLine>> = FxHashMap::default();
     let mut reading: Vec<(u32, usize)> = Vec::new();
-    for (t, e) in events.iter().enumerate() {
-        let Event::Line { file, line } = *e else { continue };
+    for (t, e) in (0..).zip(analysis.record.entries()) {
+        let Event::Line { file, line } = e else { continue };
         if let Some(depth) = reading.iter().rposition(|&(f, _)| f == file) {
             for (f, i) in reading.drain(depth..) {
                 if let Some(l) = lines.get_mut(&f) {
-                    l[i].end = t as u32;
+                    l[i].end = t;
                 }
             }
         }
         let of_file = lines.entry(file).or_default();
         reading.push((file, of_file.len()));
-        of_file.push(ReadLine { line, start: t as u32, end: events.len() as u32 });
+        of_file.push(ReadLine { line, start: t, end: analysis.end() });
     }
     lines
 }
@@ -802,31 +984,30 @@ fn line_hash(line: &str) -> u64 {
 fn trace_copied_lines(
     analysis: &mut Analysis,
     files: &HashMap<PathBuf, u32>,
-    lines: &HashMap<u32, Vec<ReadLine>>,
+    lines: &FxHashMap<u32, Vec<ReadLine>>,
     texts: &HashMap<u32, Text>,
-) -> HashMap<(u32, u32), ReadLine> {
-    let mut copies = HashMap::new();
+) -> FxHashMap<(u32, u32), ReadLine> {
+    let mut copies = FxHashMap::default();
     let mut hashes: HashMap<u32, Vec<u64>> = HashMap::new();
     let mut nth_read: HashMap<u32, usize> = HashMap::new();
     let mut written: HashMap<u32, Written> = HashMap::new();
     let mut originals: HashMap<(u32, u32), (u32, u32)> = HashMap::new();
     let mut last: Option<(u32, u32)> = None;
-    let mut events = std::mem::take(&mut analysis.events);
-    for e in &mut events {
+    let mut record = std::mem::take(&mut analysis.record);
+    record.rewrite(|e, stack| {
         let original = |p: Pos| match originals.get(&(p.file, p.line)) {
             Some(&(file, line)) => Pos { file, line, column: p.column },
             None => p,
         };
         if !originals.is_empty() {
-            positions_in(e).for_each(|p| *p = original(*p));
-        }
-        match *e {
-            Event::Message { stack, .. } if !originals.is_empty() => {
-                let stack = &mut analysis.stacks[stack as usize];
+            e.places_mut().for_each(|p| *p = original(*p));
+            if let Some(stack) = stack {
                 *stack = stack.iter().map(|&p| original(p)).collect();
             }
+        }
+        match analysis.renumbered(*e) {
             Event::Write { file, hash, site } => {
-                let Some(&file) = files.get(Path::new(analysis.string(file))) else { continue };
+                let Some(&file) = files.get(Path::new(analysis.string(file))) else { return };
                 let content = written.entry(file).or_default();
                 if content.read {
                     *content = Written::default();
@@ -837,11 +1018,11 @@ fn trace_copied_lines(
                 let n = nth_read.entry(file).or_default();
                 let read = lines[&file][*n];
                 *n += 1;
-                let Some(content) = written.get_mut(&file) else { continue };
+                let Some(content) = written.get_mut(&file) else { return };
                 content.read = true;
                 originals.remove(&(file, line));
-                let Some(&(hash, site)) = content.lines.get(line as usize - 1) else { continue };
-                let Some(text) = texts.get(&site.file) else { continue };
+                let Some(&(hash, site)) = content.lines.get(line as usize - 1) else { return };
+                let Some(text) = texts.get(&site.file) else { return };
                 let hashes = hashes
                     .entry(site.file)
                     .or_insert_with(|| (1..=text.lines()).map(|n| line_hash(text.line(n))).collect());
@@ -856,27 +1037,9 @@ fn trace_copied_lines(
             }
             _ => {}
         }
-    }
-    analysis.events = events;
+    });
+    analysis.record = record;
     copies
-}
-
-/// The positions an entry holds.
-fn positions_in(e: &mut Event) -> impl Iterator<Item = &mut Pos> {
-    let (first, second) = match e {
-        Event::Define { site, .. }
-        | Event::Call { site, .. }
-        | Event::Write { site, .. }
-        | Event::Outline { site, .. } => (Some(site), None),
-        Event::Lookup { site, end, .. }
-        | Event::Open { site, end, .. }
-        | Event::Message { site, end, .. }
-        | Event::Count { site, end, .. }
-        | Event::Group { site, at: end, .. } => (Some(site), Some(end)),
-        Event::Catcodes { at, .. } | Event::Math { at, .. } => (Some(at), None),
-        Event::Restore { .. } | Event::Line { .. } => (None, None),
-    };
-    first.into_iter().chain(second)
 }
 
 /// The lines after the start of a command that are searched for one it copied.
@@ -902,6 +1065,57 @@ fn written_from(texts: &HashMap<u32, Text>, writes: &HashMap<(u32, u64), Pos>, s
         }
     }
     Some(origin)
+}
+
+/// What the assignments other than the `\relax` of `\csname` say about the names.
+struct Assigned {
+    /// By name, the run time and the site of the first one.
+    first: Vec<Option<(u32, Pos)>>,
+    /// The first assignment to each name made by reading a line that each `\write` wrote:
+    /// the run time, the name and the site of the `\write`, in order.
+    by_reading: Vec<(u32, NameId, Pos)>,
+    /// The names that a file outside the document's directory assigned.
+    in_library: HashSet<NameId>,
+    /// The names that reading a line which the build wrote assigned.
+    by_writes: HashSet<NameId>,
+}
+
+impl Assigned {
+    fn of(
+        analysis: &Analysis,
+        sources: &HashSet<u32>,
+        texts: &HashMap<u32, Text>,
+        writes: &HashMap<(u32, u64), Pos>,
+    ) -> Assigned {
+        let document: Vec<bool> = (0..=analysis.files.len() as u32).map(|file| analysis.is_document(file)).collect();
+        let mut first = vec![None; analysis.names.len()];
+        let mut in_library = vec![false; analysis.names.len()];
+        let mut by_reading = Vec::new();
+        let mut by_writes = HashSet::new();
+        let mut read: FxHashSet<(NameId, Pos)> = FxHashSet::default();
+        let mut last = None;
+        for (time, e) in (0..).zip(analysis.events()) {
+            let Event::Define { name, site, implicit: false, .. } = e else { continue };
+            first[name as usize].get_or_insert((time, site));
+            let writer = match last {
+                Some((known, writer)) if known == site => writer,
+                _ => written_from(texts, writes, site),
+            };
+            last = Some((site, writer));
+            if let Some(writer) = writer
+                && read.insert((name, writer))
+            {
+                by_reading.push((time, name, writer));
+            }
+            if document.get(site.file as usize) != Some(&true) {
+                in_library[name as usize] = true;
+            } else if writer.is_some() && !sources.contains(&site.file) {
+                by_writes.insert(name);
+            }
+        }
+        let in_library = (0..).zip(in_library).filter(|&(_, assigned)| assigned).map(|(name, _)| name).collect();
+        Assigned { first, by_reading, in_library, by_writes }
+    }
 }
 
 /// The arguments a call may have built names from: the text of each of its
@@ -955,7 +1169,7 @@ impl Arguments {
     fn of(
         analysis: &Analysis,
         texts: &HashMap<u32, Text>,
-        writes: &HashMap<(u32, u64), Pos>,
+        by_reading: &[(u32, NameId, Pos)],
         sources: &HashSet<u32>,
     ) -> Arguments {
         let mut out: Vec<ArgumentUse> = Vec::new();
@@ -990,8 +1204,8 @@ impl Arguments {
                 written,
             })
         };
-        for (i, e) in analysis.events.iter().enumerate() {
-            match *e {
+        for (i, e) in (0..).zip(analysis.events()) {
+            match e {
                 Event::Call { name, site, .. } => {
                     last_call = sources.contains(&site.file).then_some((name, site));
                     if last_call.is_some() {
@@ -1013,12 +1227,12 @@ impl Arguments {
                         match of_call.get(&(name, argument.clone())) {
                             Some(&k) if defined && !out[k].defined => {
                                 out[k].defined = true;
-                                out[k].event = i as u32;
+                                out[k].event = i;
                             }
                             Some(_) => {}
                             None => {
                                 of_call.insert((name, argument.clone()), out.len());
-                                out.extend(use_of(command, argument, name, site, i as u32, defined, false));
+                                out.extend(use_of(command, argument, name, site, i, defined, false));
                             }
                         }
                     }
@@ -1044,15 +1258,9 @@ impl Arguments {
                 _ => {}
             }
         }
-        let mut seen = HashSet::new();
         let mut written: Option<CallArguments> = None;
-        for (i, e) in analysis.events.iter().enumerate() {
-            let Event::Define { name, site, implicit: false, .. } = *e else { continue };
-            let Some(origin) = written_from(texts, writes, site) else { continue };
+        for &(time, name, origin) in by_reading {
             let Some(&command) = calls.get(&origin) else { continue };
-            if !seen.insert((name, origin)) {
-                continue;
-            }
             if !written.as_ref().is_some_and(|a| a.from == origin) {
                 let Some(text) = texts.get(&origin.file) else { continue };
                 let to = Pos { line: origin.line + CALL_LINES, column: u32::MAX, ..origin };
@@ -1062,7 +1270,7 @@ impl Arguments {
             if let Some((first, items)) = arguments.texts.first() {
                 let argument = std::iter::once(first).chain(items).find(|a| analysis.name(name).contains(&***a));
                 if let Some(argument) = argument {
-                    out.extend(use_of(command, argument, name, origin, i as u32, true, true));
+                    out.extend(use_of(command, argument, name, origin, time, true, true));
                 }
             }
         }
@@ -1088,8 +1296,8 @@ fn closing_commands(
     let mut open: HashMap<u16, Pos> = HashMap::new();
     let mut pairs: HashMap<(Pos, Pos), (NameId, NameId)> = HashMap::new();
     let mut last = None;
-    for e in &analysis.events {
-        match *e {
+    for e in analysis.events() {
+        match e {
             Event::Call { name, site, .. } if sources.contains(&site.file) => {
                 calls.insert(site, name);
                 last = Some((name, site));
@@ -1143,7 +1351,7 @@ mod tests {
         let at = |file, line, column| Pos { file, line, column };
         let define = |name, site| Event::Define { name, site, level: 1, meaning: 0, implicit: false };
         let analysis = Analysis {
-            events: vec![
+            record: [
                 Event::Line { file: 1, line: 1 },
                 Event::Call { name: 0, site: at(1, 1, 6), math: false },
                 Event::Line { file: 2, line: 1 },
@@ -1151,8 +1359,11 @@ mod tests {
                 Event::Line { file: 2, line: 2 },
                 define(2, at(2, 2, 5)),
                 Event::Line { file: 1, line: 2 },
-            ],
+            ]
+            .into_iter()
+            .collect(),
             names: ["input", "one", "two"].map(Arc::from).to_vec(),
+            names_of: vec![0, 1, 2],
             ..Analysis::default()
         };
         let index = Index::new(analysis);
@@ -1162,5 +1373,217 @@ mod tests {
         assert_eq!(index.time_at(1, 7, 0), Some(7), "a line never read comes after the last one before it");
         assert_eq!(index.time_after(1, 0), Some(1), "before the first call");
         assert_eq!(index.time_after(1, 1), Some(7));
+    }
+
+    /// Numbers that repeat for the same seed.
+    struct Random(u64);
+
+    impl Random {
+        fn below(&mut self, n: u64) -> u32 {
+            self.0 = self.0.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(0x1405_7b7e_f767_814f);
+            ((self.0 >> 33) % n) as u32
+        }
+    }
+
+    const NAMES: u64 = 4;
+    const FILES: u64 = 2;
+    const LINES: u64 = 6;
+    const COLUMNS: u64 = 4;
+
+    /// A record of files read into one another, with groups, assignments and calls.
+    fn random_events(random: &mut Random, len: usize) -> Vec<Event> {
+        let mut events = Vec::new();
+        let mut line = [0u32; FILES as usize];
+        let mut place = Pos::default();
+        let mut groups: Vec<Vec<NameId>> = Vec::new();
+        while events.len() < len {
+            let name = random.below(NAMES);
+            match random.below(16) {
+                0 => {
+                    let file = random.below(FILES);
+                    line[file as usize] += 1;
+                    place = Pos { file: file + 1, line: line[file as usize] % LINES as u32 + 1, column: 0 };
+                    events.push(Event::Line { file: place.file, line: place.line });
+                }
+                1..=3 => place.column = random.below(COLUMNS),
+                4 => events.push(Event::Call { name, site: place, math: false }),
+                5 => groups.push(Vec::new()),
+                6..=8 => {
+                    for name in groups.pop().unwrap_or_default() {
+                        events.push(Event::Restore { name, retained: random.below(4) == 0 });
+                    }
+                }
+                n => {
+                    let level = if n == 9 || groups.is_empty() { 1 } else { groups.len() as u16 + 1 };
+                    if let Some(group) = groups.last_mut().filter(|g| level > 1 && !g.contains(&name)) {
+                        group.push(name);
+                    }
+                    let meaning = events.len() as u32;
+                    events.push(Event::Define { name, site: place, level, meaning, implicit: false });
+                }
+            }
+        }
+        events
+    }
+
+    /// The assignment in force for `name` after the entries of `events`, by TeX's rule.
+    fn origin_after(events: &[Event], name: NameId, base: Origin) -> Origin {
+        let mut current = (base, 1);
+        let mut saved = Vec::new();
+        for (time, e) in (0..).zip(events) {
+            match *e {
+                Event::Define { name: n, level, meaning, .. } if n == name => {
+                    if level > 1 && current.1 != level {
+                        saved.push(current);
+                    }
+                    current = (Origin::Assigned(Assignment { time, meaning }), level);
+                }
+                Event::Restore { name: n, retained } if n == name => {
+                    current = saved.pop().filter(|_| !retained).unwrap_or(current);
+                }
+                _ => {}
+            }
+        }
+        current.0
+    }
+
+    /// When the engine had read `line` of `file` up to `column`, by going through the
+    /// entries of its first reading.
+    fn time_after_reading(events: &[Event], (file, line): (u32, u32), column: u32) -> Option<u32> {
+        let is_line = |e: &Event| *e == Event::Line { file, line };
+        let start = events.iter().position(is_line)?;
+        let next = |e: &Event| matches!(e, Event::Line { file: f, .. } if *f == file);
+        let mut end = events[start + 1..].iter().position(next).map_or(events.len(), |n| start + 1 + n);
+        let mut above = Vec::new();
+        for (t, e) in events[..start].iter().enumerate() {
+            let Event::Line { file: f, .. } = *e else { continue };
+            if let Some(depth) = above.iter().rposition(|&(g, _)| g == f) {
+                above.truncate(depth);
+            }
+            above.push((f, t));
+        }
+        if let Some(depth) = above.iter().rposition(|&(g, _)| g == file) {
+            above.truncate(depth);
+        }
+        for (outer, _) in above {
+            let next = |e: &Event| matches!(e, Event::Line { file: f, .. } if *f == outer);
+            end = end.min(events[start + 1..].iter().position(next).map_or(events.len(), |n| start + 1 + n));
+        }
+        let mut time = start + 1;
+        for (i, e) in events.iter().enumerate().take(end).skip(start + 1) {
+            if let Some(p) = position_of(e).filter(|p| (p.file, p.line) == (file, line)) {
+                if p.column > column {
+                    return Some(time as u32);
+                }
+                time = i + 1;
+            }
+        }
+        Some(end as u32)
+    }
+
+    fn index_of(events: &[Event]) -> Index {
+        let names: Vec<Arc<str>> = (0..NAMES).map(|n| Arc::from(format!("name{n}"))).collect();
+        let info = |n: usize| {
+            Some(Arc::new(MeaningInfo {
+                text: n.to_string().into(),
+                kind: MeaningKind::Macro,
+                math_only: false,
+                params: None,
+                register: None,
+                refs: Vec::new(),
+                csname_patterns: Vec::new(),
+            }))
+        };
+        Index::new(Analysis {
+            record: events.iter().copied().collect(),
+            names,
+            names_of: (0..NAMES as NameId).collect(),
+            meanings: (0..=events.len()).map(info).collect(),
+            initial: vec![(0, events.len() as MeaningId)],
+            ..Analysis::default()
+        })
+    }
+
+    #[test]
+    fn what_is_in_force_at_a_position_is_what_a_replay_of_the_whole_record_gives() {
+        let mut random = Random(7);
+        for round in 0..300 {
+            let events = random_events(&mut random, 20 + round);
+            let index = index_of(&events);
+            let end = events.len() as u32;
+            let mut times = vec![end];
+            for (file, line) in (1..=FILES as u32).flat_map(|f| (0..=LINES as u32 + 1).map(move |l| (f, l))) {
+                times.extend(index.time_after(file, line));
+                times.extend(index.end_of_line(file, line));
+                for column in 0..=COLUMNS as u32 {
+                    let time = index.time_at(file, line, column);
+                    let expected = time_after_reading(&events, (file, line), column);
+                    assert!(expected.is_none() || time == expected, "{file}:{line}:{column} in {events:?}");
+                    times.extend(time);
+                }
+            }
+            times.extend(times.clone().iter().map(|t| t + 1));
+            for (time, name) in times.iter().flat_map(|&t| (0..NAMES as NameId).map(move |n| (t, n))) {
+                let base = if name == 0 { Origin::Initial } else { Origin::Undefined };
+                let expected = origin_after(&events[..events.len().min(time as usize)], name, base);
+                assert_eq!(index.origin_at(name, time), expected, "name {name} at {time} in {events:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_assignments_in_force_at_a_position_are_kept() {
+        let at = |line, column| Pos { file: 1, line, column };
+        let define = |level, site| Event::Define { name: 1, site, level, meaning: 0, implicit: false };
+        let mut events = vec![Event::Line { file: 1, line: 1 }, define(1, at(1, 2))];
+        for _ in 0..1000 {
+            events.extend([define(2, at(1, 5)), define(2, at(1, 5)), Event::Restore { name: 1, retained: false }]);
+        }
+        events.push(define(1, at(1, 9)));
+        let index = index_of(&events);
+        assert!(index.timelines[1].len() <= 5, "at the columns 2, 5 and 9, once inside a group and once after it");
+    }
+
+    #[test]
+    fn what_is_said_twice_about_a_name_is_kept_once() {
+        let at = |file, line| Pos { file, line, column: 9 };
+        let lookup = |name, line, end| Event::Lookup { name, site: at(1, line), end: at(1, end), defined: true };
+        let define =
+            |file, line| Event::Define { name: 1, site: at(file, line), level: 1, meaning: 0, implicit: false };
+        let write = |line: u32, text: &str| Event::Write { file: 0, hash: xxhash(text.as_bytes()), site: at(1, line) };
+        let events = [
+            Event::Line { file: 1, line: 1 },
+            write(1, "one"),
+            write(2, "two"),
+            lookup(1, 1, 1),
+            lookup(1, 1, 1),
+            lookup(1, 1, 2),
+            lookup(1, 2, 2),
+            lookup(2, 1, 1),
+            Event::Define { name: 1, site: at(1, 1), level: 1, meaning: 0, implicit: true },
+            define(1, 3),
+            define(2, 1),
+            define(2, 1),
+            define(2, 2),
+            define(2, 3),
+        ];
+        let paths = ["/d/main.tex", "/d/main.aux"];
+        let index = Index::new(Analysis {
+            dir: "/d".into(),
+            files: paths.map(PathBuf::from).to_vec(),
+            sources: [(paths[0].into(), Arc::from("")), (paths[1].into(), Arc::from("one\ntwo\none\n"))].into(),
+            strings: vec![Some(paths[1].into())],
+            written: HashMap::from([(0, 0)]),
+            record: events.into_iter().collect(),
+            names: ["zero", "one", "two"].map(Arc::from).to_vec(),
+            names_of: vec![0, 1, 2],
+            ..Analysis::default()
+        });
+        let lines = |name| index.lookups_of(name).iter().map(|l| (l.site.line, l.end.line)).collect::<Vec<_>>();
+        assert_eq!(lines(1), [(1, 1), (1, 2), (2, 2)]);
+        assert_eq!((lines(0), lines(2)), (vec![], vec![(1, 1)]));
+        assert_eq!(index.first_assignment(1), Some((9, at(1, 3))), "the implicit one does not count");
+        assert_eq!(index.written_assignments(1), [at(1, 1), at(1, 2)]);
+        assert!(index.assigned_by_writes.contains(&1) && index.assigned_in_library.is_empty());
     }
 }

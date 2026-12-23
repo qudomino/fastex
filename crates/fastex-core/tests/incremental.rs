@@ -396,6 +396,9 @@ fn check_edit_sequence(
                 return Err(format!("{} (seed {seed:#x}), catching up before edit {}: {problem}", case.name, i + 1));
             }
         }
+        if i % 2 == 1 {
+            e.prov.forget_unused(&rec.out.provenance, std::iter::empty());
+        }
         e.fs.apply_edit(&case.edited, edit.range.clone(), edit.insert.as_bytes()).map_err(|err| err.to_string())?;
         let report = e.rerun_recorded(&mut rec, std::slice::from_ref(&case.edited));
         record(tally, kind, &report);

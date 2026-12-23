@@ -2,6 +2,7 @@ use fastex_core::engine::{Engine, Interaction};
 use fastex_core::input::FileSystem;
 use fastex_core::provenance::{Event, MessageKind, OpenKind, ProvenanceLog, line_hash};
 use fastex_core::spans::SourcePos;
+use fastex_core::token::CsId;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -52,14 +53,14 @@ fn named(e: &Engine, log: &ProvenanceLog, p: SourcePos) -> Place {
 
 #[test]
 fn the_record_says_where_meanings_catcodes_files_and_messages_came_from() {
-    let (mut e, log) = run(MAIN, &[("sub.tex", "\\def\\fromsub{s}\n")]);
+    let (e, log) = run(MAIN, &[("sub.tex", "\\def\\fromsub{s}\n")]);
     let main = "main.tex";
     let defines: Vec<(String, Place, u16, bool)> = log
-        .events
-        .iter()
-        .filter_map(|ev| match *ev {
-            Event::Define { cs, site, level, implicit, .. } => {
-                Some((e.cs_text(cs), named(&e, &log, site), level, implicit))
+        .record
+        .entries()
+        .filter_map(|ev| match ev {
+            Event::Define { name, site, level, implicit, .. } => {
+                Some((e.cs_text(CsId(name)), named(&e, &log, site), level, implicit))
             }
             _ => None,
         })
@@ -71,45 +72,47 @@ fn the_record_says_where_meanings_catcodes_files_and_messages_came_from() {
     assert!(find("baz").3, "\\csname's \\relax is implicit");
     assert_eq!(find("fromsub").1.0, "sub.tex");
     assert!(
-        log.events.iter().any(|ev| matches!(ev, Event::Restore { cs, retained: false } if e.cs_text(*cs) == "bar"))
+        log.record
+            .entries()
+            .any(|ev| matches!(ev, Event::Restore { name, retained: false } if e.cs_text(CsId(name)) == "bar"))
     );
 
     let catcodes: Vec<_> = log
-        .events
-        .iter()
-        .filter_map(|ev| match *ev {
-            Event::Catcodes { at, table } => Some((at, log.catcodes[table as usize][b'@' as usize])),
+        .record
+        .entries()
+        .filter_map(|ev| match ev {
+            Event::Catcodes { at, table } => Some((at, e.prov.catcodes_of(table)[b'@' as usize])),
             _ => None,
         })
         .collect();
     let at = catcodes.iter().find(|(_, at)| *at == 11).expect("a table with @ as a letter").0;
     assert_eq!(named(&e, &log, at), (main.to_string(), 4, 15), "from the read position after the assignment");
 
-    let lookup = log.events.iter().find_map(|ev| match *ev {
-        Event::Lookup { cs, defined, .. } => Some((e.cs_text(cs), defined)),
+    let lookup = log.record.entries().find_map(|ev| match ev {
+        Event::Lookup { name, defined, .. } => Some((e.cs_text(CsId(name)), defined)),
         _ => None,
     });
     assert_eq!(lookup, Some(("baz".to_string(), false)));
 
-    let opened = log.events.iter().find_map(|ev| match *ev {
-        Event::Open { name, kind: OpenKind::Input, site, .. } if log.text(name) != "main.tex" => {
-            Some((log.text(name).to_string(), site.line))
+    let opened = log.record.entries().find_map(|ev| match ev {
+        Event::Open { path, kind: OpenKind::Input, site, .. } if e.prov.text_of(path) != "main.tex" => {
+            Some((e.prov.text_of(path).to_string(), site.line))
         }
         _ => None,
     });
     assert_eq!(opened, Some(("sub.tex".to_string(), 6)));
 
-    let write = log.events.iter().find_map(|ev| match *ev {
-        Event::Write { file, hash, site } => Some((log.text(file).to_string(), hash, site.line)),
+    let write = log.record.entries().find_map(|ev| match ev {
+        Event::Write { file, hash, site } => Some((e.prov.text_of(file).to_string(), hash, site.line)),
         _ => None,
     });
     assert_eq!(write, Some(("written.txt".to_string(), line_hash(b"hello"), 8)));
 
     let messages: Vec<(MessageKind, String, u32)> = log
-        .events
-        .iter()
-        .filter_map(|ev| match *ev {
-            Event::Message { kind, text, site, .. } => Some((kind, log.text(text).to_string(), site.line)),
+        .record
+        .entries()
+        .filter_map(|ev| match ev {
+            Event::Message { kind, text, site, .. } => Some((kind, e.prov.text_of(text).to_string(), site.line)),
             _ => None,
         })
         .collect();
@@ -118,39 +121,39 @@ fn the_record_says_where_meanings_catcodes_files_and_messages_came_from() {
     assert!(error.1.starts_with("Undefined control sequence."), "{error:?}");
     assert_eq!(error.2, 11);
 
-    assert!(log.events.iter().any(|ev| matches!(ev, Event::Count { register: 9, value: 4, .. })));
+    assert!(log.record.entries().any(|ev| matches!(ev, Event::Count { register: 9, value: 4, .. })));
     let maths: Vec<(bool, u32)> = log
-        .events
-        .iter()
-        .filter_map(|ev| match *ev {
+        .record
+        .entries()
+        .filter_map(|ev| match ev {
             Event::Math { at, entering } => Some((entering, at.column)),
             _ => None,
         })
         .collect();
     assert_eq!(maths, vec![(true, 1), (false, 9)]);
     let calls: Vec<(String, bool)> = log
-        .events
-        .iter()
-        .filter_map(|ev| match *ev {
-            Event::Call { cs, math, site } if site.line == 14 => Some((e.cs_text(cs), math)),
+        .record
+        .entries()
+        .filter_map(|ev| match ev {
+            Event::Call { name, math, site } if site.line == 14 => Some((e.cs_text(CsId(name)), math)),
             _ => None,
         })
         .collect();
     assert_eq!(calls, vec![("foo".to_string(), true), ("foo".to_string(), false)]);
 
     let groups: Vec<(bool, u16, u32, u32)> = log
-        .events
-        .iter()
-        .filter_map(|ev| match *ev {
+        .record
+        .entries()
+        .filter_map(|ev| match ev {
             Event::Group { open, level, at, .. } if at.line == 3 => Some((open, level, at.line, at.column)),
             _ => None,
         })
         .collect();
     assert_eq!(groups, vec![(true, 2, 3, 1), (false, 2, 3, 17)], "a group read from the document");
     let steps: Vec<(u16, i32, u16)> = log
-        .events
-        .iter()
-        .filter_map(|ev| match *ev {
+        .record
+        .entries()
+        .filter_map(|ev| match ev {
             Event::Count { register, value, level, .. } => Some((register, value, level)),
             _ => None,
         })
@@ -171,9 +174,78 @@ Some text.
 \end
 ";
     let (_, log) = run(main, &[]);
-    let write = log.events.iter().find_map(|ev| match *ev {
+    let write = log.record.entries().find_map(|ev| match ev {
         Event::Write { hash, site, .. } => Some((hash, site.line)),
         _ => None,
     });
     assert_eq!(write, Some((line_hash(b"late line"), 5)), "written when \\end ships the page out");
+}
+
+/// The number of the meaning each assignment gave its control sequence, by name.
+fn meanings(e: &Engine, log: &ProvenanceLog) -> Vec<(String, u32)> {
+    let of = |ev| match ev {
+        Event::Define { name, meaning, .. } => Some((e.cs_text(CsId(name)), meaning)),
+        _ => None,
+    };
+    log.record.entries().filter_map(of).collect()
+}
+
+#[test]
+fn meanings_are_kept_once_only_if_nothing_tells_them_apart() {
+    let main = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \def\first{6}\def\again{6}\let\alias\first
+\long\def\long{6}\def\parameter#1{6}\def\spaced{ 6}
+\edef\line{\the\inputlineno}\def\three{3}\edef\once{\the\inputlineno}
+\catcode`\7=11 \def\letter{7}\catcode`\7=12 \def\digit{7}
+\font\tenrm=cmr10 \font\sevenrm=cmr7 \let\body\tenrm
+\end
+";
+    let (e, log) = run(main, &[]);
+    let meanings = meanings(&e, &log);
+    let of = |name: &str| meanings.iter().find(|m| m.0 == name).unwrap_or_else(|| panic!("no \\{name}")).1;
+    assert_eq!(of("again"), of("first"));
+    assert_eq!(of("alias"), of("first"));
+    for other in ["long", "parameter", "spaced"] {
+        assert_ne!(of(other), of("first"), "\\{other}");
+    }
+    assert_eq!(of("once"), of("line"));
+    assert_ne!(of("three"), of("line"), "a body expanded from a line number");
+    assert_ne!(of("letter"), of("digit"), "the same character with another catcode");
+    let font = |name: &str| meanings.iter().rfind(|m| m.0 == name).unwrap().1;
+    assert_ne!(font("tenrm"), font("sevenrm"));
+    assert_eq!(font("body"), font("tenrm"));
+}
+
+#[test]
+fn catcode_tables_and_texts_are_kept_once() {
+    let main = r"\catcode`\{=1 \catcode`\}=2
+\catcode`\@=11
+\catcode`\@=12
+\catcode`\@=11
+\catcode`\@=13
+\message{twice}\message{twice}\message{once}
+\end
+";
+    let (e, log) = run(main, &[]);
+    let tables: Vec<(u32, u8)> = log
+        .record
+        .entries()
+        .filter_map(|ev| match ev {
+            Event::Catcodes { table, .. } => Some((table, e.prov.catcodes_of(table)[b'@' as usize])),
+            _ => None,
+        })
+        .collect();
+    let [.., first, other, again, active] = tables[..] else { panic!("{tables:?}") };
+    assert_eq!([first.1, other.1, again.1, active.1], [11, 12, 11, 13]);
+    assert_eq!(first.0, again.0);
+    assert!(other.0 != first.0 && active.0 != first.0 && active.0 != other.0);
+    let texts: Vec<u32> = log
+        .record
+        .entries()
+        .filter_map(|ev| match ev {
+            Event::Message { kind: MessageKind::Terminal, text, .. } => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts.len(), 3);
+    assert!(texts[0] == texts[1] && texts[1] != texts[2]);
 }
