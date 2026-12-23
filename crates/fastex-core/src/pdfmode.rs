@@ -2293,9 +2293,10 @@ impl Engine {
                     }
                 }
             }
-            Whatsit::Write { stream, toks } => {
+            Whatsit::Write { stream, toks, span } => {
                 if !doing_leaders {
-                    self.write_out(*stream, toks)?;
+                    let site = self.spans.get(*span).unwrap_or_default();
+                    self.write_out(*stream, toks, site)?;
                 }
             }
             Whatsit::Close { stream } if !doing_leaders => {

@@ -26,6 +26,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync",
 axum = { version = "0.8", features = ["ws"] }
 clap = { version = "4", features = ["derive"] }
 fastex-lsp = { path = "crates/fastex-lsp" }
+fastex-bib = { path = "crates/fastex-bib" }
 fastex-core = { path = "crates/fastex-core" }
 lsp-server = "0.10"
 lsp-types = "0.95"

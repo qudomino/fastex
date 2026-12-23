@@ -24,9 +24,11 @@ use fastex_core::incremental::{CatchUp, Recorded, RerunReport, RunOutputs, first
 use fastex_core::input::FileSystem;
 use fastex_display::spans::SpanTable;
 use fastex_font::FontStore;
+use fastex_lsp::analysis::Analysis;
 use fastex_lsp::format::Format;
 
 use crate::fastex::{Done, Job, Outcome, describe_unsupported, errors_in, panic_message};
+use crate::language::{Exporter, FormatSites, TypesetCache};
 
 type Texts = BTreeMap<String, Rc<[u8]>>;
 
@@ -150,16 +152,22 @@ struct Session {
     date: DateTime,
     seed: i32,
     document: Option<Document>,
+    /// Present when the session records its runs for the language server.
+    exporter: Option<Exporter>,
 }
 
 impl Session {
-    fn new(format: &Dumped, scratch: &Path, job_format: Format) -> Session {
+    fn new(format: &Dumped, scratch: &Path, job_format: Format, sites: Option<&FormatSites>) -> Session {
         let mut engine = Tex::from_format(format, FileSystem::with_progname(scratch, job_format.progname()));
         engine.interaction = Interaction::Nonstop;
         engine.enable_display(FontStore::default());
+        let exporter = sites.map(|sites| {
+            engine.prov.enabled = true;
+            Exporter::start(&mut engine, sites)
+        });
         let (date, seed) = (engine.date, engine.random_seed);
         let start = engine.checkpoint();
-        Session { engine, start, date, seed, document: None }
+        Session { engine, start, date, seed, document: None, exporter }
     }
 
     fn swap_store(&mut self, store: &mut FontStore) {
@@ -179,6 +187,8 @@ type WrittenFiles = Vec<(String, Rc<[u8]>)>;
 pub struct Sessions {
     scratch: PathBuf,
     sessions: HashMap<Format, Session>,
+    last: Option<Format>,
+    typeset: TypesetCache,
     writes: HashMap<PathBuf, WrittenFiles>,
     verify: bool,
 }
@@ -186,7 +196,14 @@ pub struct Sessions {
 impl Sessions {
     pub fn new(scratch: PathBuf) -> Sessions {
         let verify = std::env::var("FASTEX_VERIFY_INCREMENTAL").is_ok_and(|v| v == "1");
-        Sessions { scratch, sessions: HashMap::new(), writes: HashMap::new(), verify }
+        Sessions {
+            scratch,
+            sessions: HashMap::new(),
+            last: None,
+            typeset: TypesetCache::default(),
+            writes: HashMap::new(),
+            verify,
+        }
     }
 
     pub fn catching_up(&self) -> bool {
@@ -222,12 +239,48 @@ impl Sessions {
         }
     }
 
-    pub fn build(&mut self, job: &Job, format: &Dumped, interrupt: &Arc<AtomicBool>, done: &mut Done) {
+    /// The language server's analysis of the last document built, when its
+    /// session records runs.
+    /// `store` holds the fonts of the pages, for their text and outlines.
+    pub fn export(&mut self, interrupt: &AtomicBool, store: Option<&FontStore>) -> Option<Analysis> {
+        let session = self.sessions.get_mut(&self.last?)?;
+        let document = session.document.as_ref()?;
+        let exporter = session.exporter.as_mut()?;
+        let main = document.dir.join(&document.main);
+        let recorded = &document.recorded;
+        let log = &recorded.out.provenance;
+        let mut analysis =
+            exporter.export(&mut session.engine, log, &document.dir, &main, &recorded.reads, interrupt)?;
+        if let Some(store) = store
+            && session.engine.spans.enabled
+        {
+            let spans = session.engine.span_table();
+            let typeset = self.typeset.view(document.dir.clone(), &recorded.out.pages, spans, store, interrupt)?;
+            analysis.typeset = Some(Arc::new(typeset));
+        }
+        Some(analysis)
+    }
+
+    pub fn build(
+        &mut self,
+        job: &Job,
+        format: &Dumped,
+        sites: &FormatSites,
+        interrupt: &Arc<AtomicBool>,
+        done: &mut Done,
+    ) {
         let started = Instant::now();
         let main_path = job.dir.join(&job.main);
         let inputs = Inputs::of(job, self.writes.get(&main_path).map_or(&[][..], |w| &w[..]));
-        let session =
-            self.sessions.entry(job.format).or_insert_with(|| Session::new(format, &self.scratch, job.format));
+        if self.sessions.get(&job.format).is_some_and(|s| s.exporter.is_some() != job.language) {
+            self.sessions.remove(&job.format);
+        }
+        self.last = Some(job.format);
+        let scratch = &self.scratch;
+        let session = self
+            .sessions
+            .entry(job.format)
+            .or_insert_with(|| Session::new(format, scratch, job.format, job.language.then_some(sites)));
         session.engine.set_interrupt(interrupt.clone());
         session.swap_store(&mut done.store);
         let built = catch_unwind(AssertUnwindSafe(|| build_in(session, job, &inputs)));
@@ -260,7 +313,9 @@ impl Sessions {
             let fresh = catch_unwind(AssertUnwindSafe(|| from_scratch(format, job, &inputs, session, &mut done.store)));
             let problems = match fresh {
                 Ok(fresh) => {
-                    differences(&fresh, &session.document.as_ref().unwrap().recorded.out, &session.engine.span_table())
+                    let out = &session.document.as_ref().unwrap().recorded.out;
+                    let record = session.engine.describe_provenance(&out.provenance);
+                    differences(&fresh, out, &session.engine.span_table(), &record)
                 }
                 Err(payload) => vec![format!("the build from scratch panicked: {}", panic_message(payload.as_ref()))],
             };
@@ -391,9 +446,10 @@ fn from_scratch(
     inputs: &Inputs,
     session: &Session,
     store: &mut FontStore,
-) -> (RunOutputs, SpanTable) {
+) -> (RunOutputs, SpanTable, Vec<String>) {
     let mut fresh = Tex::from_format(format, inputs.file_system(job));
     fresh.interaction = Interaction::Nonstop;
+    fresh.prov.enabled = session.engine.prov.enabled;
     fresh.date = session.date;
     fresh.start_date = session.date;
     fresh.fix_date_and_time();
@@ -403,15 +459,25 @@ fn from_scratch(
     let r = fresh.run(&job.main);
     let out = fresh.run_outputs(r.is_err());
     *store = fresh.display.take().expect("display enabled").store;
-    (out, fresh.span_table())
+    let record = fresh.describe_provenance(&out.provenance);
+    (out, fresh.span_table(), record)
 }
 
 fn differences(
-    (expected, expected_spans): &(RunOutputs, SpanTable),
+    (expected, expected_spans, expected_record): &(RunOutputs, SpanTable, Vec<String>),
     got: &RunOutputs,
     got_spans: &SpanTable,
+    got_record: &[String],
 ) -> Vec<String> {
     let mut out = Vec::new();
+    if expected_record[..] != got_record[..] {
+        let i = expected_record.iter().zip(got_record).take_while(|(a, b)| a == b).count();
+        out.push(format!(
+            "the record for the language server, at entry {i}: {:?} from scratch, {:?} incrementally",
+            expected_record.get(i),
+            got_record.get(i)
+        ));
+    }
     if expected.log != got.log {
         let i = expected.log.iter().zip(&got.log).take_while(|(a, b)| a == b).count();
         let at = |l: &[u8]| String::from_utf8_lossy(&l[i.saturating_sub(60)..(i + 60).min(l.len())]).into_owned();

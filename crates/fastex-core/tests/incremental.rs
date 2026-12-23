@@ -42,6 +42,7 @@ impl Case {
             None => Engine::new(fs),
         };
         e.interaction = Interaction::Nonstop;
+        e.prov.enabled = true;
         e.date = DateTime::from_unix(1_700_000_000);
         e.start_date = e.date;
         e.fix_date_and_time();
@@ -190,6 +191,7 @@ fn latex_corpus(format: Rc<Format>) -> Case {
 struct Fresh {
     out: RunOutputs,
     spans: SpanTable,
+    provenance: Vec<String>,
 }
 
 fn fresh_outputs(case: &Case, store: FontStore) -> (Fresh, FontStore) {
@@ -197,7 +199,9 @@ fn fresh_outputs(case: &Case, store: FontStore) -> (Fresh, FontStore) {
     e.enable_display(store);
     e.dvi.relocatable = true;
     let r = e.run(&case.first_line());
-    let fresh = Fresh { out: e.run_outputs(r.is_err()), spans: e.span_table() };
+    let out = e.run_outputs(r.is_err());
+    let provenance = e.describe_provenance(&out.provenance);
+    let fresh = Fresh { out, spans: e.span_table(), provenance };
     (fresh, e.display.take().unwrap().store)
 }
 
@@ -211,9 +215,19 @@ fn first_difference(what: &str, a: &str, b: &str) -> String {
     format!("{what} differs at byte {i}:\n  from scratch …{:?}…\n  incremental  …{:?}…", at(a), at(b))
 }
 
-fn differences(fresh: &Fresh, got: &RunOutputs, got_spans: &SpanTable) -> Vec<String> {
+fn differences(fresh: &Fresh, got: &RunOutputs, got_spans: &SpanTable, got_provenance: &[String]) -> Vec<String> {
     let expected = &fresh.out;
     let mut out = Vec::new();
+    if fresh.provenance != got_provenance {
+        let i = fresh.provenance.iter().zip(got_provenance).take_while(|(a, b)| a == b).count();
+        out.push(format!(
+            "the provenance record, at entry {i} of {} from scratch and {} incrementally: {:?} from scratch, {:?} incrementally",
+            fresh.provenance.len(),
+            got_provenance.len(),
+            fresh.provenance.get(i),
+            got_provenance.get(i)
+        ));
+    }
     if expected.log != got.log {
         out.push(first_difference("the log", &text(&expected.log), &text(&got.log)));
     }
@@ -344,7 +358,7 @@ fn check_edit_sequence(
     let mut rec: Recorded = e.run_recorded(&case.first_line()).expect("not interrupted");
     let (expected, store) = fresh_outputs(case, store_of(&mut e));
     put_store(&mut e, store);
-    let problems = differences(&expected, &rec.out, &e.span_table());
+    let problems = differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
     if !problems.is_empty() {
         return Err(format!("{}: recording a run changes it:\n{}", case.name, problems.join("\n")));
     }
@@ -396,7 +410,7 @@ fn check_edit_sequence(
         }
         let (expected, store) = fresh_outputs(case, store_of(&mut e));
         put_store(&mut e, store);
-        let problems = differences(&expected, &rec.out, &e.span_table());
+        let problems = differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
         if !problems.is_empty() {
             return Err(format!(
                 "{} (seed {seed:#x}, {order:?}), edit {} of {edits}, {kind:?} at {:?} inserting {:?} ({report:?}):\n{}",
@@ -523,7 +537,7 @@ fn insert_a_line(text_before_bye: &str) -> (RerunReport, Vec<String>) {
             let shifted: Vec<u32> = lines_before.iter().map(|l| l + 1).collect();
             assert_eq!(lines_after, shifted, "the reused last page's items point one line further down");
         }
-        (report, differences(&expected, &rec.out, &e.span_table()))
+        (report, differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance)))
     })
 }
 
@@ -558,7 +572,8 @@ fn an_edit_before_an_earlier_one_cuts_off_within_a_few_marks() {
             let report = e.rerun_recorded(&mut rec, &["earlier.tex".to_string()]);
             let (expected, store) = fresh_outputs(&case, store_of(&mut e));
             put_store(&mut e, store);
-            let problems = differences(&expected, &rec.out, &e.span_table());
+            let problems =
+                differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
             assert!(problems.is_empty(), "after the edit in paragraph {paragraph}: {problems:?}");
             reports.push((paragraph, report));
         }
@@ -599,7 +614,7 @@ fn insert_a_comment_line_before_an_environment(closing: &str) -> RerunReport {
         case.files.insert("envlines.tex".into(), text);
         let report = e.rerun_recorded(&mut rec, &["envlines.tex".to_string()]);
         let (expected, _) = fresh_outputs(&case, store_of(&mut e));
-        let problems = differences(&expected, &rec.out, &e.span_table());
+        let problems = differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
         assert!(problems.is_empty(), "{closing}: {problems:?}");
         report
     })
@@ -671,7 +686,8 @@ fn a_rerun_after_an_interrupted_one_equals_a_build_from_scratch() {
             case.files.insert("interrupted.tex".into(), text);
             case.paragraphs.clear();
             let (expected, _) = fresh_outputs(&case, store_of(&mut e));
-            let problems = differences(&expected, &rec.out, &e.span_table());
+            let problems =
+                differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
             resumed += (first.interrupted && second.restored > first.restored) as usize;
             if !problems.is_empty() || second.restored.is_none() {
                 failures.push(format!("interrupted after {delay:?} ({first:?}), then ({second:?}): {problems:?}"));

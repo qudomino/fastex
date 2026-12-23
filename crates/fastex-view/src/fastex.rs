@@ -20,6 +20,8 @@ use fastex_font::FontStore;
 use fastex_lsp::format::Format;
 
 use crate::incremental::Sessions;
+use crate::language::{FormatSites, format_sites};
+use fastex_lsp::analysis::Analysis;
 
 /// The `-translate-file` TeX Live's fmtutil.cnf gives every pdfTeX format, which
 /// makes characters 128-255 print as themselves in logs and `\write` files.
@@ -44,6 +46,8 @@ pub struct Job {
     /// `dir`; `dir` itself when unset.
     pub output_directory: Option<String>,
     pub store: FontStore,
+    /// Record the run for the language server.
+    pub language: bool,
 }
 
 #[derive(Debug)]
@@ -82,6 +86,7 @@ pub struct Done {
 enum Message {
     Job(Job),
     Idle(FontStore),
+    Export(Sender<Option<Analysis>>),
 }
 
 /// A handle on the engine thread.
@@ -124,6 +129,17 @@ impl FastexEngine {
                     };
                     match message {
                         Message::Idle(store) => idle_store = Some(store),
+                        Message::Export(reply) => {
+                            let store = idle_store.as_ref();
+                            let analysis = catch_unwind(AssertUnwindSafe(|| worker.sessions.export(&flag, store)));
+                            let _ = reply.send(analysis.unwrap_or_else(|payload| {
+                                eprintln!(
+                                    "fastex: recording the build for the language server panicked: {}",
+                                    panic_message(payload.as_ref())
+                                );
+                                None
+                            }));
+                        }
                         Message::Job(mut job) => {
                             if let Some(store) = idle_store.take() {
                                 job.store = store;
@@ -166,10 +182,30 @@ impl FastexEngine {
     pub fn idle(&self, store: FontStore) {
         let _ = self.jobs.send(Message::Idle(store));
     }
+
+    /// The language server's analysis of the last build, when it recorded one.
+    /// Gives up once `cancelled` returns true, so that a waiting build is not
+    /// held up.
+    pub fn export(&self, cancelled: &dyn Fn() -> bool) -> Option<Analysis> {
+        self.interrupt.store(false, Ordering::Relaxed);
+        let (reply, answer) = crossbeam_channel::bounded(1);
+        self.jobs.send(Message::Export(reply)).ok()?;
+        loop {
+            match answer.recv_timeout(Duration::from_millis(2)) {
+                Ok(analysis) => return analysis,
+                Err(RecvTimeoutError::Timeout) => {
+                    if cancelled() {
+                        self.interrupt.store(true, Ordering::Relaxed);
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => return None,
+            }
+        }
+    }
 }
 
 enum Loaded {
-    Ready(Box<Dumped>),
+    Ready(Box<Dumped>, Arc<FormatSites>),
     Failed(String),
 }
 
@@ -238,13 +274,41 @@ fn save(format: &Dumped, path: &Path) {
 fn load_or_dump(format: Format, scratch: &Path, saved: Option<&Path>) -> Loaded {
     let path = saved.map(|dir| saved_format_path(dir, format));
     if let Some(loaded) = path.as_deref().and_then(|p| load_saved(format, scratch, p)) {
-        return Loaded::Ready(Box::new(loaded));
+        let sites = path.as_deref().map(load_sites).unwrap_or_default();
+        return Loaded::Ready(Box::new(loaded), Arc::new(sites));
     }
     let made = dump(format, scratch);
-    if let (Loaded::Ready(dumped), Some(path)) = (&made, &path) {
+    if let (Loaded::Ready(dumped, sites), Some(path)) = (&made, &path) {
         save(dumped, path);
+        save_sites(sites, path);
     }
     made
+}
+
+/// Where a saved format's definition sites are kept, beside it.
+fn sites_path(format: &Path) -> PathBuf {
+    format.with_extension("sites.json")
+}
+
+fn save_sites(sites: &FormatSites, format: &Path) {
+    let rows: Vec<(&str, &Path, u32, u32)> =
+        sites.iter().map(|(name, (path, line, column))| (&**name, path.as_path(), *line, *column)).collect();
+    let written = serde_json::to_vec(&rows).map_err(|e| e.to_string()).and_then(|bytes| {
+        let path = sites_path(format);
+        let partial = path.with_extension(format!("json.{}", std::process::id()));
+        std::fs::write(&partial, bytes).map_err(|e| e.to_string())?;
+        std::fs::rename(&partial, &path).map_err(|e| e.to_string())
+    });
+    if let Err(e) = written {
+        eprintln!("fastex: cannot save where the format defined its commands: {e}");
+    }
+}
+
+/// The definition sites saved beside a format, or none when they are missing.
+fn load_sites(format: &Path) -> FormatSites {
+    let Ok(bytes) = std::fs::read(sites_path(format)) else { return FormatSites::new() };
+    let rows: Vec<(String, PathBuf, u32, u32)> = serde_json::from_slice(&bytes).unwrap_or_default();
+    rows.into_iter().map(|(name, path, line, column)| (Arc::from(name), (path, line, column))).collect()
 }
 
 fn dump(format: Format, scratch: &Path) -> Loaded {
@@ -252,6 +316,7 @@ fn dump(format: Format, scratch: &Path) -> Loaded {
     let mut engine = Tex::new(FileSystem::with_progname(scratch, format.progname()));
     engine.interaction = Interaction::Nonstop;
     engine.st.journaling = false;
+    engine.prov.enabled = true;
     if let Err(e) = engine.read_tcx_file(TRANSLATE_FILE) {
         return Loaded::Failed(format!("{ini}: {e}"));
     }
@@ -266,7 +331,7 @@ fn dump(format: Format, scratch: &Path) -> Loaded {
     };
     match dumped {
         Ok(Ok(format)) => match missing {
-            None => Loaded::Ready(Box::new(format)),
+            None => Loaded::Ready(Box::new(format), Arc::new(format_sites(&mut engine, scratch))),
             Some(_) => failed("the format was made despite errors from missing engine features".to_string()),
         },
         Ok(Err(error)) => failed(error.to_string()),
@@ -300,14 +365,14 @@ impl Worker {
             spans: None,
             incremental: None,
         };
-        let format = match &self.formats[&job.format] {
-            Loaded::Ready(format) => format,
+        let (format, sites) = match &self.formats[&job.format] {
+            Loaded::Ready(format, sites) => (format, sites),
             Loaded::Failed(reason) => {
                 done.outcome = Outcome::FormatFailed(reason.clone());
                 return done;
             }
         };
-        self.sessions.build(&job, format, interrupt, &mut done);
+        self.sessions.build(&job, format, sites, interrupt, &mut done);
         done
     }
 }

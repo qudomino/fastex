@@ -334,6 +334,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "fastex-bib"
+version = "0.1.0"
+
+[[package]]
 name = "fastex-core"
 version = "0.1.0"
 dependencies = [
@@ -395,12 +399,14 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
+ "fastex-bib",
  "lsp-server",
  "lsp-types",
  "serde",
  "serde_json",
  "tempfile",
  "toml",
+ "xxhash-rust",
 ]
 
 [[package]]

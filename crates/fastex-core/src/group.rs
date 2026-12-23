@@ -158,6 +158,9 @@ impl Engine {
             self.group_trace(false);
         }
         self.cur_level += 1;
+        if self.prov.enabled {
+            self.note_group(true);
+        }
         Ok(())
     }
 
@@ -337,6 +340,9 @@ impl Engine {
             self.assign_trace(loc, "globally changing");
             self.st.write(loc, v, LEVEL_ONE);
             self.assign_trace(loc, "into");
+            if self.prov.enabled {
+                self.note_assignment(loc, LEVEL_ONE);
+            }
             return;
         }
         let (same, level) = {
@@ -355,6 +361,9 @@ impl Engine {
         let cur_level = self.cur_level;
         self.st.write(loc, v, cur_level);
         self.assign_trace(loc, "into");
+        if self.prov.enabled {
+            self.note_assignment(loc, cur_level);
+        }
     }
 
     pub fn save_for_after(&mut self, t: Token) {
@@ -368,6 +377,9 @@ impl Engine {
             return Err(self.confusion("curlevel"));
         }
         self.cur_level -= 1;
+        if self.prov.enabled {
+            self.note_group(false);
+        }
         let mut after: Vec<Token> = Vec::new();
         loop {
             let e = self.save.pop().expect("save stack holds a boundary for every open group");
@@ -420,6 +432,9 @@ impl Engine {
         };
         if self.int_par(codes::TRACING_RESTORES_CODE) > 0 {
             self.restore_trace(loc, what);
+        }
+        if self.prov.enabled {
+            self.note_restore(loc, cur_level == LEVEL_ONE);
         }
     }
 

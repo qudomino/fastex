@@ -213,12 +213,30 @@ pub struct DiscNode {
 
 #[derive(Clone)]
 pub enum Whatsit {
-    Open { stream: i32, name: Rc<str> },
-    Write { stream: i32, toks: TokList },
-    Close { stream: i32 },
-    Special { toks: TokList },
-    LateSpecial { toks: TokList },
-    Language { lang: i32, lhm: i32, rhm: i32 },
+    Open {
+        stream: i32,
+        name: Rc<str>,
+    },
+    /// `span` is where the `\write` was given, which is not part of its hash.
+    Write {
+        stream: i32,
+        toks: TokList,
+        span: crate::spans::Span,
+    },
+    Close {
+        stream: i32,
+    },
+    Special {
+        toks: TokList,
+    },
+    LateSpecial {
+        toks: TokList,
+    },
+    Language {
+        lang: i32,
+        lhm: i32,
+        rhm: i32,
+    },
     Pdf(crate::pdfwhatsit::PdfNode),
 }
 
@@ -232,7 +250,7 @@ impl std::fmt::Debug for Whatsit {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Whatsit::Open { stream, name } => write!(f, "Open({stream}, {name})"),
-            Whatsit::Write { stream, toks } => write!(f, "Write({stream}, {} tokens)", toks.toks.len()),
+            Whatsit::Write { stream, toks, .. } => write!(f, "Write({stream}, {} tokens)", toks.toks.len()),
             Whatsit::Close { stream } => write!(f, "Close({stream})"),
             Whatsit::Special { toks } => write!(f, "Special({} tokens)", toks.toks.len()),
             Whatsit::LateSpecial { toks } => write!(f, "LateSpecial({} tokens)", toks.toks.len()),
@@ -361,7 +379,7 @@ fn node_hash(n: &Node, s: &mut Stream) {
                     s.push(b as u64);
                 }
             }
-            Whatsit::Write { stream, toks } => {
+            Whatsit::Write { stream, toks, .. } => {
                 s.push(1 << 32 | *stream as u32 as u64);
                 push_toks(s, toks);
             }

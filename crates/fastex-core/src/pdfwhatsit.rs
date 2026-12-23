@@ -896,6 +896,9 @@ impl Engine {
             0
         };
         let title = self.scan_pdf_toks()?;
+        if self.prov.enabled {
+            self.note_outline(count, &title.toks);
+        }
         self.check_pdfversion()?;
         let j = self.pdf.objs.create(ObjType::Others, ObjKey::Num(0));
         self.pdf.objs.begin_obj(j, 1);

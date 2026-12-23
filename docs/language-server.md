@@ -1,0 +1,50 @@
+# fastex's language server
+
+`fastex lsp` answers every language request from the run that builds the preview. TeX's syntax and meaning are defined only by running it: catcodes change, `\makeatletter` turns `@` into a letter, `\let` and `\csname` make names no text declares, and packages define environments and labels through macros. The engine runs the document anyway, so it records what it did, and the server takes its answers from that record. Static language servers such as texlab instead parse the source as if its syntax were fixed and look commands up in a table of package commands they ship with.
+
+The record is the engine's `Provenance` (`docs/core-design.md`, "Provenance"). This document says how each language feature is derived from it. Nothing in it names a LaTeX or package command; LaTeX names appear only as examples.
+
+## Layers
+
+- **The record**, made by the engine while it builds the preview, with the same checkpoints, restores and cut-offs as the pages, so that an incremental build's record equals a build from scratch's.
+- **The analysis** (`fastex_lsp::analysis::Analysis`): the record with names, meanings and files spelt out, made on the engine thread after the build's pages have reached the preview, and indexed (`Index`) on the build thread.
+- **The syntactic layer** (`syntax`, `source`): TeX's tokeniser, run on the editor's current text under the catcode tables the record says were in force, with the lines edited since the build mapped to the nearest line the build read.
+
+Requests are answered from the last build that finished, also while the next one runs; edits made since that build are accounted for by the line map of the syntactic layer.
+
+## How each feature is derived
+
+**Positions.** Every entry of the record has a site: the file position of the command that caused it, or the call site of the expansion that did. A source position maps to a *run time*: the entry index at which the engine had loaded that line and read up to that column (`Index::time_at`). What was in force at a position is what was in force at that time.
+
+**Meanings at a position.** TeX's grouping rule replayed over the record: every assignment to a meaning with its level, every restore or retention at a group's end, exactly as `eq_define` and `unsave` did them, give for each control sequence the assignment in force at each time. The format's meanings are those in force at the start; the format's own run is recorded once, so their sites are known too.
+
+**Tokenising the source.** A line is tokenised as TeX would, under the catcode table in force where the engine read it, split at every change part-way through the line (each change is recorded at the read position where it took effect: the first character tokenised under it). Text the engine never read takes the table in force at the end of the nearest line it did read.
+
+| feature | derived from |
+|---|---|
+| Diagnostics | TeX's errors (with their help text), box warnings and the messages the document wrote to the terminal with `\message` or `\write`, each at its site in a document file, or at the deepest document file position on the input stack when it arose in a library file, which is then given as related information. Errors are errors, overfull boxes and terminal messages warnings, underfull boxes information; log-only writes are not reported. A position in a file the build wrote (such as the `.aux`) is replaced by the site of the `\write` that wrote that line. Constructs fastex does not implement are errors. |
+| Go to definition, control sequence | The site of the assignment in force at the cursor, at the name's token: read just before the site (`\def\name`), or the first token of the call the assignment was made in, or of that call's first brace group (`\newcommand{\name}`). |
+| Go to definition, argument | The names the calls around the cursor's brace group built with `\csname` or `\ifcsname` from its text, and their assignments. When the assignment was read from a file the build wrote, the definition is the site of the `\write` that wrote that line: `\ref{x}` finds `\r@x`, assigned while reading the `.aux`, whose line `\label{x}` wrote. If no name was assigned, a key of a `.bib` file in the workspace with that text. If the call opened a file, that file. |
+| Hover | The meaning in force as `\meaning` gives it, where it was assigned, and what the call typeset: the characters on the pages whose source span lies in the call and its arguments. For a brace group argument, the meanings of the names built from it (a reference's number among them) and what its call typeset. Inside a formula (between recorded math-mode entry and exit), an SVG of the page region its material covers. On a `.bib` key, the entry's fields. |
+| Completion of control sequences | Every name with a meaning other than undefined at the cursor's run time. Names longer than one character appear only where all their characters are letters under the catcodes at the cursor. Outside math mode (the last recorded entry or exit before the cursor), names TeX accepts only in math mode are left out: math characters, `\mathchardef` tokens, math-only primitives, and macros whose every call from the source began in math mode. A macro whose parameters are all undelimited inserts one `{}` per parameter. |
+| Completion of arguments | The brace group at the cursor, closed or still being typed, and the command before it (skipping other brace groups and bracketed runs of other characters). The record says which names calls built from which arguments, as `prefix + argument + suffix`, attributing each `\csname` lookup to the last macro read from a document file before it. The candidates are generated by the command's own pattern that was defined most often (`r@` + label for `\ref`); a command the document never called takes the pattern its definition builds with `\csname` around a parameter, following the control sequences it names up to three levels down. Every other pattern that calls of any command built, always defined, from one of the same arguments then filters the candidates, unless it would leave only the arguments already seen: `\end`'s `end` + name turns `\begin`'s candidates into the environments. When the names seen (or, with none seen, any candidate) were assigned only in the document's files, so must the candidates' be. Keys of `.bib` files when an argument seen was one. Files of the document's directory with the extension of the files the command's calls opened. |
+| Signature help | The parameter text of the macro in force, with the brace group the cursor is in as the active parameter. |
+| Semantic tokens | The real tokenisation, each control sequence typed by its meaning at the start of its line: macro, primitive, register, character code, font, or undefined; comments, math shifts and parameter characters by catcode. |
+| References and highlights | Every token of the control sequence in the document's files under the real catcodes, and every call that built the name from text where the name is not written as a token. For an argument, every call whose lookup built one of its names, at the brace group holding the same text, and the call that wrote the line assigning it. |
+| Rename | Control sequences assigned in the document's files: every token of them. Refused for a name some call built with `\csname` from text that does not contain the name, since such a rename cannot be done safely. For an argument: every brace group the references above find. |
+| Document symbols and outline | The outline `\pdfoutline` declares, when the document has one, nested by its counts. Otherwise the document's numbered structure: global count steps at document sites outside the output routine, of *numbering registers* (each step adds one, at most once per site, and otherwise they are only reset to zero or below) that take part in resetting one another, at the shallowest group level such steps occur. A register reset to zero by another's step nests under it; an entry is numbered by the values along its nesting and named by the last brace group of its call (`2.3 Results`). Then groups opened and closed in one file over several lines, named by their opening command (`\begin{proof}`), and the control sequences the document's files assign. |
+| Workspace symbols | The document symbols of every document file and `.bib` file. |
+| Folding | Those groups, the outline entries, runs of comment lines, and `.bib` entries. |
+| Document links | Files the engine opened at document sites whose name appears in the call, to the file it actually found. |
+| Inlay hints | Steps of numbering registers at document sites, named by the control sequence `\countdef`'d to the register, with the page the step's call was typeset on. |
+
+## Sharing the editor with texlab
+
+The language features are on by default; the setting `fastex.languageFeatures` (`languageFeatures` in the initialization options) turns them off, leaving only document synchronisation for the preview. With texlab also active, every hover, completion and diagnostic appears twice, so texlab should be disabled for workspaces that use fastex; the VS Code extension says so once when it finds texlab installed.
+
+## Limits
+
+- The features need fastex's engine. With `--engine texlive` the server synchronises documents for the preview only.
+- A document that fastex cannot run to the end has a record up to where it stopped.
+- `.bib` files are read by a small reader of their own (entries, keys and fields); BibTeX itself is not run.
+- Formatting is out of scope.

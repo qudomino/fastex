@@ -44,7 +44,8 @@ Correctness is not negotiable. The cached path must produce exactly what a from-
 | M5: checkpoints and early cut-off | incremental builds in the preview: paragraph-end checkpoints, triage by read log and read position, cut-off with the line-number read rule, splicing of pages, log, written files, DVI and spans, verified against builds from scratch (`core-design.md`, "Incremental runs"); not yet: marks that follow later edits, line numbers stored in token lists, liveness, re-tokenising triage, viewport-first scheduling |
 | Benchmark suite | in progress |
 | M9: single-pass speed | profiled; the first round of hot-path changes and PGO measured on prototypes |
-| M6–M8, M10 | not started |
+| M10: language server | in progress: diagnostics, definitions, hover, completion, signature help, semantic tokens, references, rename, symbols, folding, links and inlay hints from the engine's record of the preview's build (`language-server.md`) |
+| M6–M8 | not started |
 | M11: PDF output | last |
 
 ## Performance plan
@@ -244,7 +245,7 @@ The PDF backend comes last: the preview needs only the display list, and PDF out
 
 ### Later, not scheduled
 - **Unicode and OpenType** (XeTeX-like). The core's types are already Unicode-wide.
-- **Our own bibliography processing.** A `.bib` parser for the language server first. Then BibTeX/biber processing in-process, with `.bst` styles for BibTeX and biblatex's data model for biber, checked against their output. The bibliography becomes a tracked dependency like cross-references, instead of an external tool run between passes.
+- **Our own bibliography processing.** The `.bib` reader (`fastex-bib`) exists for the language server. Next, BibTeX/biber processing in-process, with `.bst` styles for BibTeX and biblatex's data model for biber, checked against their output. The bibliography becomes a tracked dependency like cross-references, instead of an external tool run between passes.
 - **A tracing JIT for macro expansion**, with guards on per-location versions. This is research only. In TeX every meaning and category code can change at any token, so compiled code needs a guard on everything it assumed, and the profile after the first round of M9 has no dominant target. FlashTeX's generic macro replay failed its gate.
 - **Semantic, reflowable HTML export.** Out of scope; the preview is fixed-layout.
 

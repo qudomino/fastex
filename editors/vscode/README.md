@@ -2,7 +2,9 @@
 
 Shows a live preview of the LaTeX or plain TeX document being edited, in a panel beside the editor. It updates from the editor's unsaved buffers, not from files on disk.
 
-The extension starts `fastex lsp`, a language server that only receives document changes (`didOpen`, `didChange`, `didClose`). It offers no completion, diagnostics or other language features, so it runs alongside texlab or LaTeX Workshop without duplicating anything. It activates on the `latex` and `tex` language ids those extensions already define.
+The extension starts `fastex lsp`, a language server that receives the editor's buffers, builds the preview from them, and answers language requests from the engine's record of that build: diagnostics at their source, go to definition, hover (a control sequence's meaning where the cursor is, what a call typeset, a rendered formula), completion, signature help, semantic highlighting, references, rename, document and workspace symbols, folding, links to the files the document reads, and inlay hints with the numbers and pages the document's counters reached. `docs/language-server.md` in the repository says how each is derived. It activates on the `latex`, `tex` and `bibtex` language ids that LaTeX extensions already define.
+
+The language features replace texlab's. With texlab also active, every hover, completion and diagnostic appears twice: disable texlab (the extension `efoerster.texlab`, or the language server of another LaTeX extension) in workspaces that use fastex. The extension says so once when it finds texlab installed. Setting `fastex.languageFeatures` to `false` turns fastex's features off and leaves only the preview, so that texlab can provide them instead.
 
 The preview is built by fastex's own engine, in process, on the project with unsaved buffers overlaid. When a document needs a feature fastex does not implement yet, the preview shows the pages fastex made and its error, and the output channel names the feature. For comparison, the setting `fastex.engine` can select TeX Live instead (`pdflatex` or `pdftex` in DVI mode).
 
@@ -39,6 +41,7 @@ What belongs to a project rather than to the editor can be set in a `fastex.toml
 | Setting | Default | Meaning |
 |---|---|---|
 | `fastex.path` | `fastex` | The executable; a bare name is looked up on `PATH`. |
+| `fastex.languageFeatures` | `true` | Answer language requests from fastex's run of the document; `false` keeps only the preview. Changing it restarts the server. |
 | `fastex.debounceMs` | `80` | How long the buffers must stay unchanged before a rebuild. |
 | `fastex.main` | empty | The root document. If empty, it is taken from `% !TEX root = …` lines or from the open file that has `\documentclass` or `\bye`. |
 | `fastex.format` | empty | `plain` or `latex`. If empty, the format a `%&pdftex` or `%&pdflatex` first line names, as TeX Live's pdfTeX reads it; without such a line, LaTeX if the root document or a file it reads with `\input` has `\documentclass` outside a comment, plain TeX otherwise. |

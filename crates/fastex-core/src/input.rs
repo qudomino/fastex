@@ -80,6 +80,11 @@ pub struct FileLevel {
     pub eof_seen: bool,
     pub source: Source,
     pub span_file: u32,
+    /// The file lies in the job's directory rather than in TeX's library.
+    pub document: bool,
+    /// The call site when the file was opened, put back when it ends, since the
+    /// expansion that opened it is still the one above the file below.
+    pub outer_call_site: crate::spans::SourcePos,
 }
 
 impl FileLevel {
@@ -119,6 +124,8 @@ impl InputLevel {
             eof_seen: false,
             source: Source::None,
             span_file: 0,
+            document: false,
+            outer_call_site: crate::spans::SourcePos::default(),
         }))
     }
 
@@ -788,10 +795,19 @@ impl Engine {
         self.grp_stack[self.in_open] = self.cur_boundary;
         self.if_stack[self.in_open] = self.cond_stack.len();
         let span_file = match &name {
-            FileName::File(file) if self.spans.enabled => self.spans.file(file),
+            FileName::File(file) if self.spans.enabled || self.prov.enabled => self.spans.file(file),
             _ => 0,
         };
+        let document = match &name {
+            FileName::File(file) if self.prov.enabled => {
+                let path = std::path::Path::new(&**file);
+                !path.is_absolute() || path.starts_with(&self.fs.cwd)
+            }
+            _ => false,
+        };
         let level = FileLevel {
+            document,
+            outer_call_site: self.spans.call_site,
             buf: Vec::new(),
             loc: 0,
             limit: -1,
@@ -810,6 +826,7 @@ impl Engine {
     pub fn end_file_reading(&mut self) {
         if let InputLevel::File(f) = &self.cur {
             self.line = f.saved_line;
+            self.spans.call_site = f.outer_call_site;
         }
         self.pop_input();
         self.in_open -= 1;
@@ -1183,6 +1200,10 @@ impl Engine {
                 };
                 if got {
                     Self::firm_up_line(f, elc, inactive);
+                    if self.prov.enabled && f.span_file != 0 {
+                        let (file, line) = (f.span_file, f.line as u32);
+                        self.note(crate::provenance::Event::Line { file, line });
+                    }
                     return Ok(FileStep::Token);
                 }
                 let every_eof = self.st.eqtb.toks_pars[codes::EVERY_EOF_LOC as usize].v.clone();

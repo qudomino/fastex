@@ -638,6 +638,9 @@ impl Engine {
     fn finish_derived_font_definition(&mut self, u: crate::token::CsId, t: String, f: usize) {
         let level = self.st.eqtb.meaning_level(u);
         self.st.write(Loc::Meaning(u), Meaning::Simple(Cmd::SET_FONT, f as u32), level);
+        if self.prov.enabled {
+            self.note_assignment(Loc::Meaning(u), level);
+        }
         let id = if f == 0 { self.frozen(crate::cs::Frozen::NullFont) } else { self.cs.font_id(f as u32, &t) };
         self.st.write(Loc::Meaning(id), Meaning::Simple(Cmd::SET_FONT, f as u32), LEVEL_ONE);
         if f != 0 {

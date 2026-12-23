@@ -174,7 +174,7 @@ impl Engine {
                 self.last_badness = badness(x, totals.stretch[0]);
                 if self.last_badness > self.int_par(codes::HBADNESS_CODE) {
                     self.print_ln();
-                    self.print_nl(if self.last_badness > 100 { "Underfull" } else { "Loose" });
+                    self.print_nl_capturing(if self.last_badness > 100 { "Underfull" } else { "Loose" });
                     self.print_raw(" \\hbox (badness ");
                     self.print_int(self.last_badness);
                     report = Report::Pending;
@@ -206,7 +206,7 @@ impl Engine {
                         });
                     }
                     self.print_ln();
-                    self.print_nl("Overfull \\hbox (");
+                    self.print_nl_capturing("Overfull \\hbox (");
                     self.print_scaled(excess);
                     self.print_raw("pt too wide");
                     report = Report::Pending;
@@ -215,7 +215,7 @@ impl Engine {
                 self.last_badness = badness(-x, totals.shrink[0]);
                 if self.last_badness > self.int_par(codes::HBADNESS_CODE) {
                     self.print_ln();
-                    self.print_nl("Tight \\hbox (badness ");
+                    self.print_nl_capturing("Tight \\hbox (badness ");
                     self.print_int(self.last_badness);
                     report = Report::Pending;
                 }
@@ -291,6 +291,7 @@ impl Engine {
             }
             self.print_int(self.line);
         }
+        self.note_box_warning(&r.list);
         self.print_ln();
         self.lists.font_in_short_display = NULL_FONT;
         self.short_display(&r.list);
@@ -378,7 +379,7 @@ impl Engine {
                 self.last_badness = badness(x, totals.stretch[0]);
                 if self.last_badness > self.int_par(codes::VBADNESS_CODE) {
                     self.print_ln();
-                    self.print_nl(if self.last_badness > 100 { "Underfull" } else { "Loose" });
+                    self.print_nl_capturing(if self.last_badness > 100 { "Underfull" } else { "Loose" });
                     self.print_raw(" \\vbox (badness ");
                     self.print_int(self.last_badness);
                     report = true;
@@ -400,7 +401,7 @@ impl Engine {
                 let excess = -x - totals.shrink[0];
                 if excess > self.st.eqtb.dimen(codes::VFUZZ_CODE) || self.int_par(codes::VBADNESS_CODE) < 100 {
                     self.print_ln();
-                    self.print_nl("Overfull \\vbox (");
+                    self.print_nl_capturing("Overfull \\vbox (");
                     self.print_scaled(excess);
                     self.print_raw("pt too high");
                     report = true;
@@ -409,7 +410,7 @@ impl Engine {
                 self.last_badness = badness(-x, totals.shrink[0]);
                 if self.last_badness > self.int_par(codes::VBADNESS_CODE) {
                     self.print_ln();
-                    self.print_nl("Tight \\vbox (badness ");
+                    self.print_nl_capturing("Tight \\vbox (badness ");
                     self.print_int(self.last_badness);
                     report = true;
                 }
@@ -429,6 +430,7 @@ impl Engine {
                     self.print_raw(") detected at line ");
                 }
                 self.print_int(self.line);
+                self.note_box_warning(&r.list);
                 self.print_ln();
             }
             self.begin_diagnostic();
@@ -772,5 +774,42 @@ fn leader_width(l: &Node) -> i32 {
         Node::Box(b) => b.width,
         Node::Rule { width, .. } => *width,
         _ => 0,
+    }
+}
+
+impl Engine {
+    fn print_nl_capturing(&mut self, s: &str) {
+        self.print_nl("");
+        self.begin_message_capture();
+        self.print_raw(s);
+    }
+
+    /// Records the box warning just printed, at the source of the box's first and
+    /// last characters when they have one, or else at the lines it names.
+    fn note_box_warning(&mut self, list: &[Node]) {
+        if !self.prov.enabled {
+            return;
+        }
+        let Some(text) = self.captured_message() else { return };
+        let kind = if text.starts_with("Overfull") {
+            crate::provenance::MessageKind::Overfull
+        } else {
+            crate::provenance::MessageKind::Underfull
+        };
+        let spans = list.iter().filter_map(|n| match n {
+            Node::Char { span, .. } => self.spans.get(*span),
+            _ => None,
+        });
+        let (first, last) = spans.fold((None, None), |(first, _), p| (first.or(Some(p)), Some(p)));
+        let (site, end) = match (first, last) {
+            (Some(first), Some(last)) => (first, crate::spans::SourcePos { column: last.column + 1, ..last }),
+            _ => {
+                let here = self.read_position();
+                let begin = self.lists.pack_begin_line.unsigned_abs();
+                let first_line = if begin == 0 { here.line } else { begin };
+                (crate::spans::SourcePos { line: first_line, column: 0, ..here }, here)
+            }
+        };
+        self.note_message(kind, text, site, end);
     }
 }

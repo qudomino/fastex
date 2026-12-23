@@ -16,6 +16,7 @@ use crate::fastex::{Done, FastexEngine, Job, Outcome};
 use crate::server::{self, Pages, Report, Snapshot};
 use crate::sourcemap::SourceMap;
 use crate::texlive::{Engine, Output, RunResult};
+use fastex_lsp::analysis::Analysis;
 
 /// Which engine builds the preview.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
@@ -111,6 +112,9 @@ pub struct PreviewBuilder {
     pages: Pages,
     current: Arc<Snapshot>,
     publish: watch::Sender<Arc<Snapshot>>,
+    language: bool,
+    /// The generation of the last build fastex recorded, until it is exported.
+    recorded: Option<u64>,
 }
 
 impl PreviewBuilder {
@@ -131,6 +135,8 @@ impl PreviewBuilder {
             pages: Pages::default(),
             current: Arc::new(Snapshot::default()),
             publish,
+            language: false,
+            recorded: None,
         })
     }
 
@@ -166,6 +172,7 @@ impl PreviewBuilder {
             format,
             output_directory: settings.output_directory.clone(),
             store: std::mem::take(&mut self.pages.store),
+            language: self.language,
         };
         let done: Done = match fastex.build(job, cancelled) {
             Ok(done) => done,
@@ -202,6 +209,7 @@ impl PreviewBuilder {
         if let Some(fastex) = &self.fastex {
             fastex.idle(std::mem::take(&mut self.pages.store));
         }
+        self.recorded = self.language.then_some(project.generation);
         let incremental = done.incremental.map(|i| format!("; {i}")).unwrap_or_default();
         let lacking = lacking.map(|feature| format!("; fastex lacks a feature this document needs: {feature}"));
         Attempt::Published(format!(
@@ -235,6 +243,17 @@ impl PreviewBuilder {
 }
 
 impl Builder for PreviewBuilder {
+    fn record_for_language_features(&mut self) {
+        self.language = true;
+    }
+
+    fn analysis(&mut self, cancelled: &dyn Fn() -> bool) -> Option<Analysis> {
+        let generation = self.recorded.take()?;
+        let mut analysis = self.fastex.as_ref()?.export(cancelled)?;
+        analysis.generation = generation;
+        Some(analysis)
+    }
+
     fn build(&mut self, project: &Project, cancelled: &dyn Fn() -> bool) -> BuildOutcome {
         let settings = match &project.settings {
             Ok(settings) => settings,
