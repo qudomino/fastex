@@ -38,6 +38,16 @@ Requests are answered from the last build that finished, also while the next one
 | Document links | Files the engine opened at document sites whose name appears in the call, to the file it actually found. |
 | Inlay hints | Steps of numbering registers at document sites, named by the control sequence `\countdef`'d to the register, with the page the step's call was typeset on. |
 
+## The preview in a browser
+
+An editor that shows the preview in a browser window keeps the two together through the server, with or without the language features:
+
+- The request `fastex/preview` answers with the preview's address, as `{"url": …}`.
+- The notification `fastex/reveal` names the position the preview is to show, as `{"textDocument": {"uri": …}, "position": …}`. Every connected browser scrolls to it, and so does one that connects later. It is shown again after the next build, and after each later one until the pages hold the text the position points into. With `null` parameters the server forgets the position.
+- A click in the browser sends the editor `window/showDocument` with the source position, if the editor's `window.showDocument.support` capability is true.
+
+An editor that shows the preview in a webview of its own, as the VS Code extension does, exchanges these positions with the page directly.
+
 ## Sharing the editor with texlab
 
 The language features are on by default; the setting `fastex.languageFeatures` (`languageFeatures` in the initialization options) turns them off, leaving only document synchronisation for the preview. With texlab also active, every hover, completion and diagnostic appears twice, so texlab should be disabled for workspaces that use fastex; the VS Code extension says so once when it finds texlab installed.

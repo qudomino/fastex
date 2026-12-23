@@ -5,21 +5,22 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use crossbeam_channel::Sender;
+use crossbeam_channel::{Receiver, Sender};
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types::notification::{
     DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, LogMessage, Notification as _, PublishDiagnostics,
 };
+use lsp_types::request::{Request as _, ShowDocument};
 use lsp_types::{
     CompletionOptions, CompletionParams, CompletionResponse, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
     DidOpenTextDocumentParams, DocumentHighlightParams, DocumentLinkOptions, DocumentLinkParams, DocumentSymbolParams,
     DocumentSymbolResponse, FoldingRangeParams, FoldingRangeProviderCapability, GotoDefinitionParams, HoverParams,
     HoverProviderCapability, InitializeParams, InitializeResult, InlayHintParams, LogMessageParams, MessageType, OneOf,
-    PublishDiagnosticsParams, ReferenceParams, RenameOptions, RenameParams, SemanticTokenType, SemanticTokens,
-    SemanticTokensFullOptions, SemanticTokensLegend, SemanticTokensOptions, SemanticTokensParams,
-    SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo, SignatureHelpOptions, SignatureHelpParams,
-    TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions, Url,
-    WorkspaceSymbolParams,
+    Position, PublishDiagnosticsParams, Range, ReferenceParams, RenameOptions, RenameParams, SemanticTokenType,
+    SemanticTokens, SemanticTokensFullOptions, SemanticTokensLegend, SemanticTokensOptions, SemanticTokensParams,
+    SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo, ShowDocumentParams, SignatureHelpOptions,
+    SignatureHelpParams, TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind,
+    TextDocumentSyncOptions, Url, WorkspaceSymbolParams,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -29,13 +30,24 @@ use crate::documents::{Encoding, apply_change};
 use crate::features::{self, BibFile, TOKEN_TYPES};
 use crate::format::Format;
 use crate::root::{normalise, read_from_disk, root_of};
-use crate::source::Text;
-use crate::{BuildOutcome, Builder, Project, Settings};
+use crate::source::{Text, byte_column, unit_column};
+use crate::{BuildOutcome, Builder, Project, Settings, SourceLocation};
 
 /// The request that answers with the preview's address, as `{"url": …}`.
 pub const PREVIEW_REQUEST: &str = "fastex/preview";
 
-#[derive(Clone, Debug)]
+/// The notification that names the position the preview is to show, or with `null`
+/// parameters makes the preview forget it.
+pub const REVEAL_NOTIFICATION: &str = "fastex/reveal";
+
+/// The position the editor asked the preview to show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Revealed {
+    pub source: SourceLocation,
+    /// The [`Project::generation`] of the buffers `source` points into.
+    pub generation: u64,
+}
+
 pub struct Options {
     /// How long the buffers must stay unchanged before a build starts.
     pub debounce: Duration,
@@ -43,6 +55,11 @@ pub struct Options {
     /// precedence over those the editor sends.
     pub settings: Settings,
     pub preview_url: String,
+    /// The sources of the places clicked in a preview, which the editor is to show.
+    pub clicked: Receiver<SourceLocation>,
+    /// Receives each position the editor asks the preview to show, and `None` when the
+    /// preview is to forget the last one.
+    pub reveal: Box<dyn Fn(Option<Revealed>) + Send>,
 }
 
 #[derive(Default, Deserialize)]
@@ -82,6 +99,8 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
     }
     let encoding =
         Encoding::negotiate(params.capabilities.general.as_ref().and_then(|g| g.position_encodings.as_deref()));
+    let shows_documents =
+        params.capabilities.window.as_ref().and_then(|w| w.show_document.as_ref()).is_some_and(|s| s.support);
     let sync = ServerCapabilities {
         position_encoding: Some(encoding.kind()),
         text_document_sync: Some(TextDocumentSyncCapability::Options(TextDocumentSyncOptions {
@@ -110,6 +129,7 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
     let scheduler = Scheduler::start(builder, options.debounce, connection.sender.clone(), indexes);
     let mut session = Session {
         documents: HashMap::new(),
+        uris: HashMap::new(),
         explicit: options.settings.clone(),
         editor,
         active: PathBuf::new(),
@@ -133,6 +153,12 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
                         let response = respond(&request, &options, &session, &language);
                         connection.sender.send(response.into())?;
                     }
+                    Message::Notification(notification) if notification.method == REVEAL_NOTIFICATION => {
+                        match session.revealed(notification.params) {
+                            Ok(revealed) => (options.reveal)(revealed),
+                            Err(error) => log(&connection.sender, MessageType::WARNING, format!("{error:#}")),
+                        }
+                    }
                     Message::Notification(notification) => match session.notify(notification) {
                         Ok(Some(path)) => {
                             if path.extension().is_some_and(|e| e == "bib") {
@@ -151,6 +177,15 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
             recv(built) -> index => {
                 let Ok(index) = index else { continue };
                 language.adopt(index, &connection.sender, &session);
+            }
+            recv(options.clicked) -> source => {
+                let Ok(source) = source else {
+                    options.clicked = crossbeam_channel::never();
+                    continue;
+                };
+                if shows_documents {
+                    show_document(&connection.sender, &session, &source);
+                }
             }
         }
     }
@@ -256,6 +291,20 @@ fn refresh(sender: &Sender<Message>) {
 }
 
 static REFRESHES: AtomicU64 = AtomicU64::new(0);
+
+/// Asks the client to show `source` and to put the cursor there.
+fn show_document(sender: &Sender<Message>, session: &Session, source: &SourceLocation) {
+    static SHOWN: AtomicU64 = AtomicU64::new(0);
+    let Some(uri) = session.uris.get(&source.file).cloned().or_else(|| Url::from_file_path(&source.file).ok()) else {
+        log(sender, MessageType::WARNING, format!("fastex: cannot name {} by a URI", source.file.display()));
+        return;
+    };
+    let at = session.position_of(source);
+    let params =
+        ShowDocumentParams { uri, external: None, take_focus: Some(true), selection: Some(Range::new(at, at)) };
+    let id = lsp_server::RequestId::from(format!("fastex-show-{}", SHOWN.fetch_add(1, Ordering::Relaxed)));
+    let _ = sender.send(Request::new(id, ShowDocument::METHOD.to_string(), params).into());
+}
 
 fn language_capabilities(sync: ServerCapabilities) -> ServerCapabilities {
     ServerCapabilities {
@@ -423,6 +472,8 @@ fn log(sender: &Sender<Message>, typ: MessageType, message: String) {
 
 struct Session {
     documents: HashMap<PathBuf, Arc<str>>,
+    /// The URI the editor opened each document with.
+    uris: HashMap<PathBuf, Url>,
     explicit: Settings,
     editor: Settings,
     active: PathBuf,
@@ -445,6 +496,7 @@ impl Session {
             DidOpenTextDocument::METHOD => {
                 let params: DidOpenTextDocumentParams = notification.extract(DidOpenTextDocument::METHOD)?;
                 let path = file_path(&params.text_document.uri)?;
+                self.uris.insert(path.clone(), params.text_document.uri);
                 self.update(path.clone(), params.text_document.text.into());
                 Ok(Some(path))
             }
@@ -466,6 +518,7 @@ impl Session {
                 let params: DidCloseTextDocumentParams = notification.extract(DidCloseTextDocument::METHOD)?;
                 let path = file_path(&params.text_document.uri)?;
                 let removed = self.documents.remove(&path).is_some();
+                self.uris.remove(&path);
                 if removed {
                     self.generation += 1;
                 }
@@ -473,6 +526,32 @@ impl Session {
             }
             _ => Ok(None),
         }
+    }
+
+    fn text(&self, path: &Path) -> Option<Text> {
+        self.documents.get(path).cloned().or_else(|| read_from_disk(path)).map(Text::new)
+    }
+
+    fn revealed(&self, params: serde_json::Value) -> Result<Option<Revealed>> {
+        let params: Option<TextDocumentPositionParams> = serde_json::from_value(params)
+            .with_context(|| format!("{REVEAL_NOTIFICATION} takes a text document position or null"))?;
+        let Some(TextDocumentPositionParams { text_document, position }) = params else { return Ok(None) };
+        let file = file_path(&text_document.uri)?;
+        let line = position.line.saturating_add(1);
+        let column = self.text(&file).map(|text| byte_column(text.line(line), position.character, self.encoding));
+        Ok(Some(Revealed { source: SourceLocation { file, line, column }, generation: self.generation }))
+    }
+
+    /// Where `source` is for the client; without a column, its line's first non-blank character.
+    fn position_of(&self, source: &SourceLocation) -> Position {
+        let Some(text) = self.text(&source.file) else {
+            return Position::new(source.line.saturating_sub(1), 0);
+        };
+        let number = source.line.clamp(1, text.lines());
+        let line = text.line(number);
+        let column =
+            source.column.unwrap_or_else(|| line.find(|c: char| !c.is_whitespace()).unwrap_or_default() as u32);
+        Position::new(number - 1, unit_column(line, column, self.encoding))
     }
 
     fn update(&mut self, path: PathBuf, text: Arc<str>) {

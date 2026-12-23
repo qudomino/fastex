@@ -31,6 +31,7 @@ function vscodeHost() {
     state: () => api.getState() || {},
     saveState: state => api.setState(state),
     openLog: () => api.postMessage({ type: "openLog" }),
+    clickQuery: "inverse",
     copy: text => api.postMessage({ type: "copy", text }),
     revealSource: source => api.postMessage({ type: "revealSource", ...source }),
   };
@@ -54,8 +55,8 @@ function browserHost() {
       } catch {}
     },
     openLog: () => window.open(new URL("log", base).href, "_blank"),
+    clickQuery: "open",
     copy: text => navigator.clipboard?.writeText(text).catch(() => {}),
-    revealSource: source => document.dispatchEvent(new CustomEvent("fastex:source", { detail: source })),
   };
 }
 
@@ -698,7 +699,12 @@ function connect() {
         clearTimeout(waitingTimer);
         applyDoc(msg);
         break;
+      case "reveal":
+        stats.lastTargets = msg.targets;
+        reveal(msg.targets);
+        break;
       case "inverse":
+      case "open":
       case "forward": {
         const resolve = pending.get(msg.id);
         pending.delete(msg.id);
@@ -856,9 +862,9 @@ pagesEl.addEventListener("click", event => {
 });
 
 async function inverseSearch(page, x, y) {
-  const reply = await request({ t: "inverse", page, x, y });
+  const reply = await request({ t: host.clickQuery, page, x, y });
   stats.lastSource = reply?.source ?? null;
-  if (reply?.source) host.revealSource(reply.source);
+  if (reply?.source) host.revealSource?.(reply.source);
 }
 
 async function forwardSearch(file, line, column) {

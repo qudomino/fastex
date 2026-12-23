@@ -1143,8 +1143,8 @@ impl State {
         for e in &self.journal[seg.journal_start..] {
             h ^= value_term(&self.eqtb, e.loc, &e.old, e.level) ^ current_term(&self.eqtb, e.loc);
         }
-        for f in seg.fonts_start.max(1)..self.font_contents.len() {
-            h ^= font_load_term(f, self.font_contents[f]);
+        for (f, &content) in self.font_contents.iter().enumerate().skip(seg.fonts_start.max(1)) {
+            h ^= font_load_term(f, content);
         }
         h
     }

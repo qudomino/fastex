@@ -20,8 +20,19 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-pub use server::{Options, serve, serve_stdio};
+use serde::Serialize;
+
+pub use server::{Options, Revealed, serve, serve_stdio};
 pub use settings::Settings;
+
+/// A place in a source file: `line` counts from 1, `column` is a byte offset into
+/// the line counted from 0 when it is known.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SourceLocation {
+    pub file: PathBuf,
+    pub line: u32,
+    pub column: Option<u32>,
+}
 
 /// The sources one build sees.
 #[derive(Clone, Debug)]

@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -56,16 +56,27 @@ impl Server {
 
     pub fn start_with(root: &Path, initialization_options: Value, args: &[&str]) -> (Server, String) {
         let verify = std::env::var("FASTEX_VERIFY_INCREMENTAL").unwrap_or_else(|_| "1".into());
-        Server::start_in(root, initialization_options, args, &verify)
+        Server::start_in(root, initialization_options, args, &verify, false)
+    }
+
+    /// Starts the server for an editor that takes `window/showDocument` requests.
+    pub fn start_showing_documents(root: &Path, initialization_options: Value, args: &[&str]) -> (Server, String) {
+        Server::start_in(root, initialization_options, args, "1", true)
     }
 
     /// Starts the server without checking incremental builds against builds from
     /// scratch, for measuring how long builds take.
     pub fn start_unverified(root: &Path, initialization_options: Value) -> (Server, String) {
-        Server::start_in(root, initialization_options, &[], "0")
+        Server::start_in(root, initialization_options, &[], "0", false)
     }
 
-    fn start_in(root: &Path, initialization_options: Value, args: &[&str], verify: &str) -> (Server, String) {
+    fn start_in(
+        root: &Path,
+        initialization_options: Value,
+        args: &[&str],
+        verify: &str,
+        shows_documents: bool,
+    ) -> (Server, String) {
         let mut child = Command::new(env!("CARGO_BIN_EXE_fastex"))
             .arg("lsp")
             .arg("--stdio")
@@ -100,7 +111,10 @@ impl Server {
             json!({
                 "processId": null,
                 "rootUri": root_uri,
-                "capabilities": {"general": {"positionEncodings": ["utf-16"]}},
+                "capabilities": {
+                    "general": {"positionEncodings": ["utf-16"]},
+                    "window": {"showDocument": {"support": shows_documents}},
+                },
                 "initializationOptions": initialization_options,
             }),
         );
@@ -238,6 +252,33 @@ impl Server {
         }
     }
 
+    /// Waits for the server to send a request of this kind.
+    pub fn wait_for_request(&mut self, method: &str) -> Value {
+        loop {
+            let message = self.next_message();
+            if message["method"] == method {
+                return message;
+            }
+        }
+    }
+
+    /// The methods of what the server sends until it has been quiet for a moment.
+    pub fn drain_methods(&mut self) -> Vec<String> {
+        let mut methods = Vec::new();
+        while let Ok(message) = self.incoming.recv_timeout(Duration::from_millis(500)) {
+            methods.extend(message["method"].as_str().map(str::to_string));
+        }
+        methods
+    }
+
+    /// Asks the preview to show a position.
+    pub fn reveal(&mut self, path: &Path, line: u32, character: u32) {
+        self.notify(
+            "fastex/reveal",
+            json!({"textDocument": {"uri": uri(path)}, "position": {"line": line, "character": character}}),
+        );
+    }
+
     pub fn open(&mut self, path: &Path, text: &str) {
         self.notify(
             "textDocument/didOpen",
@@ -289,6 +330,8 @@ pub struct Preview {
     fonts: HashMap<u64, Value>,
     glyphs: HashMap<(u64, u64), String>,
     pub sent: Vec<Value>,
+    /// The `reveal` messages received and not yet taken by [`Preview::next_reveal`].
+    pub reveals: VecDeque<Value>,
 }
 
 impl Preview {
@@ -305,6 +348,7 @@ impl Preview {
             fonts: HashMap::new(),
             glyphs: HashMap::new(),
             sent: Vec::new(),
+            reveals: VecDeque::new(),
         }
     }
 
@@ -317,6 +361,9 @@ impl Preview {
                 .unwrap_or_else(|_| panic!("no preview update within {BUILD_WAIT:?}"));
             let Some(Ok(Message::Text(text))) = next else { panic!("socket closed early: {next:?}") };
             let value: Value = serde_json::from_str(&text).unwrap();
+            if value["t"] == "reveal" {
+                self.reveals.push_back(value.clone());
+            }
             if value["t"] == "fonts" {
                 for font in value["fonts"].as_array().unwrap() {
                     self.fonts.insert(font[0].as_u64().unwrap(), font.clone());
@@ -461,10 +508,26 @@ impl Preview {
                 tokio::time::timeout(Duration::from_secs(10), self.socket.next()).await.expect("a reply within 10 s");
             let Some(Ok(Message::Text(text))) = next else { panic!("socket closed early: {next:?}") };
             let value: Value = serde_json::from_str(&text).unwrap();
+            if value["t"] == "reveal" {
+                self.reveals.push_back(value.clone());
+            }
             if value["id"] == json!(id) || value["t"] == "error" {
                 return value;
             }
         }
+    }
+
+    /// The next `reveal` message, which must arrive before any new pages.
+    pub async fn next_reveal(&mut self) -> Value {
+        if let Some(reveal) = self.reveals.pop_front() {
+            return reveal;
+        }
+        let next =
+            tokio::time::timeout(Duration::from_secs(10), self.socket.next()).await.expect("a reveal within 10 s");
+        let Some(Ok(Message::Text(text))) = next else { panic!("socket closed early: {next:?}") };
+        let value: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["t"], "reveal", "{value}");
+        value
     }
 
     /// The page's runs with their content, as the client would draw them.
