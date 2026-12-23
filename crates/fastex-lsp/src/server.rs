@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -18,7 +18,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::documents::{Encoding, apply_change};
-use crate::root::{normalise, root_of};
+use crate::root::{normalise, read_from_disk, root_of};
 use crate::{BuildOutcome, Builder, Project};
 
 /// The request that answers with the preview's address, as `{"url": …}`.
@@ -186,12 +186,13 @@ impl Session {
     }
 
     fn update(&mut self, path: PathBuf, text: Arc<str>) {
-        if let Some(root) = root_of(&path, &text) {
+        self.documents.insert(path.clone(), text.clone());
+        let read = |path: &Path| self.documents.get(path).cloned().or_else(|| read_from_disk(path));
+        if let Some(root) = root_of(&path, &text, self.inferred_main.as_deref(), &read) {
             self.inferred_main = Some(root);
         } else if self.inferred_main.is_none() {
-            self.inferred_main = Some(path.clone());
+            self.inferred_main = Some(path);
         }
-        self.documents.insert(path, text);
         self.generation += 1;
     }
 

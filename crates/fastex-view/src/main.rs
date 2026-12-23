@@ -1,6 +1,5 @@
 mod compare;
 mod fastex;
-mod format;
 mod incremental;
 mod lsp_preview;
 mod server;
@@ -14,9 +13,9 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use fastex_dvi::{Conversion, Converter};
 use fastex_font::FontStore;
+use fastex_lsp::format::Format;
 use fastex_render::{GlyphPlacement, RasterOptions, Rasterizer};
 
-use crate::format::Format;
 use crate::lsp_preview::EngineChoice;
 use crate::texlive::{Engine, Output};
 
@@ -35,8 +34,9 @@ enum Command {
         #[arg(long)]
         main: Option<PathBuf>,
         /// The format; when omitted, the one a `%&pdftex` or `%&pdflatex` first line
-        /// names, and otherwise LaTeX if the root document has `\documentclass`.
-        #[arg(long, value_enum)]
+        /// names, and otherwise LaTeX if the root document or a file it reads with
+        /// `\input` has `\documentclass`.
+        #[arg(long)]
         format: Option<Format>,
         /// The engine that builds the preview: fastex, or TeX Live's pdfTeX for comparison.
         #[arg(long, value_enum, default_value_t = EngineChoice::Fastex)]
@@ -60,7 +60,7 @@ enum Command {
         output: PathBuf,
         #[arg(long, default_value_t = 150.0)]
         dpi: f64,
-        #[arg(long, value_enum)]
+        #[arg(long)]
         format: Option<Format>,
         #[arg(long)]
         out_dir: Option<PathBuf>,

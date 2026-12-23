@@ -81,7 +81,7 @@
             "latex"
           ],
           "enumDescriptions": [
-            "The format a `%&pdftex` or `%&pdflatex` first line names; without one, LaTeX if the root document has \\documentclass outside a comment, plain TeX otherwise.",
+            "The format a `%&pdftex` or `%&pdflatex` first line names; without one, LaTeX if the root document or a file it reads with \\input has \\documentclass outside a comment, plain TeX otherwise.",
             "Plain TeX (TeX Live's pdftex format).",
             "LaTeX (TeX Live's pdflatex format)."
           ],

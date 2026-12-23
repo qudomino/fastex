@@ -7,12 +7,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use fastex_lsp::format::Format;
 use fastex_lsp::shadow::{Overlay, ShadowTree};
 use fastex_lsp::{BuildOutcome, Builder, Options, Project};
 use tokio::sync::watch;
 
 use crate::fastex::{Done, FastexEngine, Job, Outcome};
-use crate::format::Format;
 use crate::server::{self, Pages, Report, Snapshot};
 use crate::sourcemap::SourceMap;
 use crate::texlive::{Engine, Output, RunResult};
@@ -131,10 +131,8 @@ impl PreviewBuilder {
         if let Some(format) = self.format {
             return format;
         }
-        match project.buffers.get(&project.main) {
-            Some(text) => Format::detect_in(text),
-            None => Format::detect(&project.main).unwrap_or(Format::Plain),
-        }
+        let text = project.read(&project.main).unwrap_or_default();
+        Format::detect(&project.main, &text, &|path| project.read(path))
     }
 
     fn publish(&mut self, snapshot: Snapshot, project: &Project) -> String {

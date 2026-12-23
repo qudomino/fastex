@@ -39,7 +39,7 @@ The server's log, including the preview's address, is in the **fastex** output c
 | `fastex.path` | `fastex` | The executable; a bare name is looked up on `PATH`. |
 | `fastex.debounceMs` | `80` | How long the buffers must stay unchanged before a rebuild. |
 | `fastex.main` | empty | The root document. If empty, it is taken from `% !TEX root = …` lines or from the open file that has `\documentclass` or `\bye`. |
-| `fastex.format` | empty | `plain` or `latex`. If empty, the format a `%&pdftex` or `%&pdflatex` first line names, as TeX Live's pdfTeX reads it; without such a line, LaTeX if the root document has `\documentclass` outside a comment, plain TeX otherwise. |
+| `fastex.format` | empty | `plain` or `latex`. If empty, the format a `%&pdftex` or `%&pdflatex` first line names, as TeX Live's pdfTeX reads it; without such a line, LaTeX if the root document or a file it reads with `\input` has `\documentclass` outside a comment, plain TeX otherwise. |
 | `fastex.engine` | `fastex` | `fastex`, or `texlive` to build with TeX Live's `pdftex` or `pdflatex` for comparison. |
 | `fastex.port` | `0` | The preview server's port; `0` picks a free one. |
 | `fastex.debug` | `false` | Show build details and the full error list in the preview. |

@@ -7,8 +7,9 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
+use fastex_lsp::format::Format;
+use fastex_lsp::root::read_from_disk;
 
-use crate::format::Format;
 use crate::sourcemap::{SourceMap, normalize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,7 +44,7 @@ impl Engine {
         let source = source.canonicalize().with_context(|| format!("cannot find {}", source.display()))?;
         let format = match format {
             Some(f) => f,
-            None => Format::detect(&source)?,
+            None => detect_format(&source)?,
         };
         std::fs::create_dir_all(&out_dir)
             .with_context(|| format!("cannot create output directory {}", out_dir.display()))?;
@@ -146,6 +147,12 @@ impl Engine {
             }
         }
     }
+}
+
+/// The format of the saved document `source`, when no setting chooses it.
+pub fn detect_format(source: &Path) -> Result<Format> {
+    let text = read_from_disk(source).with_context(|| format!("cannot read {}", source.display()))?;
+    Ok(Format::detect(source, &text, &read_from_disk))
 }
 
 fn texinputs_with_first(first: &Path) -> OsString {

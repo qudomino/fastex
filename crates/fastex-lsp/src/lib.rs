@@ -7,12 +7,13 @@
 //! `fastex lsp`, fastex's own engine or TeX Live's pdfTeX.
 
 pub mod documents;
+pub mod format;
 pub mod root;
 mod server;
 pub mod shadow;
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub use server::{Options, serve, serve_stdio};
@@ -32,6 +33,11 @@ impl Project {
     /// The directory relative names in the document resolve against.
     pub fn dir(&self) -> PathBuf {
         self.main.parent().map(PathBuf::from).unwrap_or_default()
+    }
+
+    /// The text of `path` as the build sees it.
+    pub fn read(&self, path: &Path) -> Option<Arc<str>> {
+        self.buffers.get(path).cloned().or_else(|| root::read_from_disk(path))
     }
 }
 

@@ -17,8 +17,8 @@ use fastex_core::input::FileSystem;
 use fastex_display::Page;
 use fastex_display::spans::SpanTable;
 use fastex_font::FontStore;
+use fastex_lsp::format::Format;
 
-use crate::format::Format;
 use crate::incremental::Sessions;
 
 /// The `-translate-file` TeX Live's fmtutil.cnf gives every pdfTeX format, which

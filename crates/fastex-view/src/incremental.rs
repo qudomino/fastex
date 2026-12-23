@@ -24,9 +24,9 @@ use fastex_core::incremental::{CatchUp, Recorded, RerunReport, RunOutputs, first
 use fastex_core::input::FileSystem;
 use fastex_display::spans::SpanTable;
 use fastex_font::FontStore;
+use fastex_lsp::format::Format;
 
 use crate::fastex::{Done, Job, Outcome, describe_unsupported, errors_in, panic_message};
-use crate::format::Format;
 
 type Texts = BTreeMap<String, Rc<[u8]>>;
 

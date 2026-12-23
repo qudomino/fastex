@@ -11,8 +11,7 @@ use fastex_font::FontStore;
 use fastex_render::{RasterOptions, Rasterizer, to_gray};
 
 use crate::fastex::{FastexEngine, Job, Outcome};
-use crate::format::Format;
-use crate::texlive::{Engine, Output};
+use crate::texlive::{Engine, Output, detect_format};
 
 const INK: u8 = 128;
 const TOLERANCE: i32 = 64;
@@ -256,7 +255,7 @@ fn fastex_pages(engine: &FastexEngine, source: &Path, store: &mut FontStore) -> 
     let source = source.canonicalize().with_context(|| format!("cannot find {}", source.display()))?;
     let dir = source.parent().context("the source has no directory")?.to_path_buf();
     let main = source.file_name().context("the source has no file name")?.to_string_lossy().into_owned();
-    let job = Job { dir, main, buffers: Vec::new(), format: Format::detect(&source)?, store: std::mem::take(store) };
+    let job = Job { dir, main, buffers: Vec::new(), format: detect_format(&source)?, store: std::mem::take(store) };
     let done = engine.build(job, &|| false)?;
     *store = done.store;
     match done.outcome {
