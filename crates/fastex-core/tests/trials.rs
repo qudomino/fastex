@@ -15,6 +15,7 @@ use fastex_core::incremental::Recorded;
 use fastex_core::input::FileSystem;
 use fastex_core::provenance::Event;
 use fastex_core::spans::Span;
+use fastex_core::token::CsId;
 use fastex_core::trial::{Trial, TrialEnd, TrialLimits};
 use fastex_font::FontStore;
 
@@ -89,8 +90,8 @@ fn try_at(e: &mut Engine, cp: &EngineCheckpoint, text: &str) -> Trial {
 }
 
 fn names_looked_up(trial: &Trial, e: &Engine) -> Vec<String> {
-    let looked_up = trial.log.events.iter().filter_map(|ev| match *ev {
-        Event::Lookup { cs, .. } => Some(e.cs_text(cs).to_string()),
+    let looked_up = trial.prov.record.entries().filter_map(|ev| match ev {
+        Event::Lookup { name, .. } => Some(e.cs_text(CsId(name)).to_string()),
         _ => None,
     });
     looked_up.collect()
@@ -106,10 +107,10 @@ fn a_trial_records_what_the_command_does_with_its_argument() {
 
     let trial = try_at(&mut e, last, "\\heading{qzx}.\n");
     let counts: Vec<i32> = trial
-        .log
-        .events
-        .iter()
-        .filter_map(|e| match *e {
+        .prov
+        .record
+        .entries()
+        .filter_map(|e| match e {
             Event::Count { value, .. } => Some(value),
             _ => None,
         })
@@ -237,8 +238,8 @@ fn places_before_the_first_paragraph_can_be_visited() {
     assert_eq!(places.len(), 2, "after plain and after settings");
     let defined = |e: &mut Engine, cp: &EngineCheckpoint| {
         let trial = try_at(e, cp, "\\ifx\\setting\\undefined\\message{no}\\else\\message{yes}\\fi\n");
-        let text = trial.log.events.iter().find_map(|ev| match *ev {
-            Event::Message { text, .. } => Some(trial.log.text(text).to_string()),
+        let text = trial.prov.record.entries().find_map(|ev| match ev {
+            Event::Message { text, .. } => Some(trial.prov.text_of(text).to_string()),
             _ => None,
         });
         text.unwrap()

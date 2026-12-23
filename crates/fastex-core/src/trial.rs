@@ -8,7 +8,7 @@ use crate::checkpoint::{EngineCheckpoint, RestoreError};
 use crate::cmd::Cmd;
 use crate::engine::{Engine, Interaction, R, ScannerStatus, Stop};
 use crate::input::{FileName, InputLevel, LineState, Source};
-use crate::provenance::{Event, ProvenanceLog};
+use crate::provenance::{Event, Provenance};
 use crate::state::{Level, Loc, Meaning, Value};
 use crate::token::CsId;
 use rustc_hash::FxHashMap;
@@ -61,8 +61,11 @@ pub enum TrialEnd {
 /// What a trial did.
 pub struct Trial {
     pub end: TrialEnd,
-    /// The record of the trial alone. Its positions are in [`TRIAL_FILE`].
-    pub log: ProvenanceLog,
+    /// The record of the trial alone, with numbers of its own for meanings and texts.
+    /// Its positions are in [`TRIAL_FILE`].
+    pub prov: Provenance,
+    /// The names behind the `file` of every position, by span file index.
+    pub files: Vec<Rc<str>>,
     /// The names of the TeX files looked for, with whether they were found.
     pub sought: Vec<(String, bool)>,
     /// What was written to each file at once. A `\write` that waits for its page to be
@@ -94,7 +97,7 @@ impl Engine {
     /// Counts a macro call or a command against the limits of the trial being run.
     #[cold]
     pub(crate) fn spend_on_trial(&mut self) -> R<()> {
-        let events = self.prov.log.events.len();
+        let events = self.prov.record.len();
         let called = (Cmd::CALL..=Cmd::LONG_OUTER_CALL).contains(&self.cur_cmd).then_some(self.cur_cs).flatten();
         let of_arguments: usize = self.param_stack.iter().rev().take(ARGUMENTS_COUNTED).map(|a| a.len()).sum();
         let of_macro = called.map_or(0, |cs| match self.st.eqtb.meaning(cs) {
@@ -143,8 +146,8 @@ impl Engine {
         let lookups = self.fs.lookups_mark();
         let (written, journal, level) = (self.written.len(), self.st.journal_len(), self.cur_level);
         let open: Vec<usize> = self.out.writes.iter().map(|w| w.as_ref().map_or(0, Vec::len)).collect();
-        let enabled = std::mem::replace(&mut self.prov.enabled, true);
-        let log = std::mem::take(&mut self.prov.log);
+        let of_the_run = std::mem::take(&mut *self.prov);
+        self.prov.enabled = true;
         let interrupt = self.interrupt.replace(Arc::new(AtomicBool::new(true)));
         self.trial = Some(Box::new(Running {
             limits,
@@ -176,17 +179,16 @@ impl Engine {
                 files.push((name.clone(), new.to_vec()));
             }
         }
-        let log = std::mem::replace(&mut self.prov.log, log);
-        self.prov.enabled = enabled;
+        let prov = std::mem::replace(&mut *self.prov, of_the_run);
         let counts_before = self.st.journal()[journal..].iter().filter_map(|e| match (e.loc, &e.old) {
             (Loc::Count(register), Value::Int(value)) => Some((register, *value)),
             _ => None,
         });
         let counts_before = counts_before.collect();
         let mut assigned: FxHashMap<CsId, usize> = FxHashMap::default();
-        for (i, e) in log.events.iter().enumerate() {
-            if let Event::Define { cs, .. } = *e {
-                assigned.entry(cs).or_insert(i);
+        for (i, e) in prov.record.entries().enumerate() {
+            if let Event::Define { name, .. } = e {
+                assigned.entry(CsId(name)).or_insert(i);
             }
         }
         let own = |cs: &CsId, at: usize| assigned.get(cs).is_some_and(|&i| i < at);
@@ -194,7 +196,8 @@ impl Engine {
         Trial {
             end: if ran.is_err() { TrialEnd::Panicked } else { running.end.unwrap_or(TrialEnd::Stopped) },
             called: called.collect(),
-            log: ProvenanceLog { files: self.spans.file_names(), ..log },
+            prov,
+            files: self.spans.file_names(),
             sought: self
                 .fs
                 .lookups_since(lookups)

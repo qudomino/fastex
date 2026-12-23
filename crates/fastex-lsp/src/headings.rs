@@ -77,20 +77,20 @@ pub fn calls_with_arguments(index: &Index) -> Vec<Call> {
     let mut seen: HashSet<Pos> = HashSet::new();
     let mut calls = Vec::new();
     let mut behind_beginning: Option<Pos> = None;
-    for (time, e) in index.analysis.events.iter().enumerate() {
-        let Event::Call { name, site, .. } = *e else { continue };
-        if !index.is_source(site.file) || !seen.insert(site) || behind_beginning == Some(site) {
+    for (time, site) in index.source_calls() {
+        if !seen.insert(site) || behind_beginning == Some(site) {
             continue;
         }
         let Some(text) = index.text(site.file) else { continue };
         let after = text.between((site.line, site.column), (site.line + CALL_LINES, u32::MAX));
         let Some((argument, length)) = first_group(&after) else { continue };
+        let Some(Event::Call { name, .. }) = index.analysis.events_in(time..time + 1).next() else { continue };
         let (line, column) = text.at(text.offset(site.line, site.column) + length);
         let end = Pos { file: site.file, line, column };
         if index.beginnings.contains(&site) {
             behind_beginning = Some(Pos { column: column + 1, ..end });
         }
-        calls.push(Call { name, origin: index.origin_at(name, time as u32), site, end, argument });
+        calls.push(Call { name, origin: index.origin_at(name, time), site, end, argument });
     }
     calls
 }
@@ -115,11 +115,11 @@ fn omitted_from_declared(
     calls: &[Call],
     known: &HashMap<(NameId, Origin), Heading>,
 ) -> HashSet<(NameId, Origin)> {
-    let step = |e: &Event| match *e {
+    let step = |e: Event| match e {
         Event::Count { register, value, site, .. } if value > 0 => Some((site, register)),
         _ => None,
     };
-    let mut steps: Vec<(Pos, u16)> = index.analysis.events.iter().filter_map(step).collect();
+    let mut steps: Vec<(Pos, u16)> = index.analysis.events().filter_map(step).collect();
     steps.sort_unstable();
     let numbers_itself = |call: &&Call| {
         let from = steps.partition_point(|&(site, _)| site < call.site);

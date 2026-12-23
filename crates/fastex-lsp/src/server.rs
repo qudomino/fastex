@@ -806,7 +806,7 @@ fn build_loop(mut builder: impl Builder, shared: &Arc<Shared>, sender: &Sender<M
             .spawn(move || {
                 for (analysis, exported) in &to_index {
                     let indexing = Instant::now();
-                    let events = analysis.events.len();
+                    let events = analysis.end();
                     let index = Arc::new(Index::new(analysis));
                     let indexed = indexing.elapsed();
                     let ms = |d: Duration| d.as_secs_f64() * 1000.0;

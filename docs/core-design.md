@@ -217,7 +217,7 @@ The table is append-only output like the display pages: a checkpoint holds its l
 
 ## Provenance
 
-The language server answers from a record the engine keeps of the run that builds the preview (`provenance.rs`). It is off unless the host sets `Engine::prov.enabled`, and every hook is behind that flag.
+The language server answers from a record the engine keeps of the run that builds the preview (`provenance.rs`, and the crate `fastex-record` for how it is stored). It is off unless the host sets `Engine::prov.enabled`, and every hook is behind that flag.
 
 ### What is recorded
 
@@ -239,11 +239,19 @@ Each entry carries a *site* or a *read position*, both a file, line and byte col
 | `Group` | `new_save_level`, `unsave`, while the innermost file read lies in the job's directory | whether it began or ended, its level, site and read position |
 | `Outline` | `\pdfoutline` | its `count`, its title and the site |
 
-Meanings are kept as they were assigned; a font's meaning is kept as its text, since a restore may unload the font.
+Meanings are kept as they were assigned; a font's meaning is kept as its text, since a restore may unload the font. Assignments to the engine's own control sequences, which no source can name (`Frozen`, font identifiers), are not recorded.
+
+### How it is stored
+
+A run makes millions of entries, and most of them say little that is new: a TikZ picture assigns the same few thousand meanings again and again from one place in the source.
+
+- **Meanings, catcode tables and texts** are kept once each (`provenance::Shared`), and entries refer to them by number. Two macros are the same meaning when their parameter text, body, flags and `holds_line_number` are equal, whichever assignments made them. A number stays valid across restores and splices. When the host finds that the table has doubled, `Provenance::forget_unused` drops the values that no entry refers to any more, and their numbers are given out again.
+- **Entries** are packed into blocks of at most 256 (`fastex_record::Record`): a byte for the kind and flags, and the numbers with seven bits to a byte, 5 to 8 bytes in all instead of 40. A block lists its places separately, and an entry made at the same place as the one before it adds none. Reading entry *n* unpacks at most one block.
+- **Blocks are shared**, not copied, by the engine's own record, the recorded run and the language server's analyses of the last two builds. A splice replaces the places of the blocks after the edit, where they move, and shares the rest.
 
 ### Checkpoints and incremental builds
 
-The record is append-only output like the span table: a checkpoint holds its lengths (`ProvenanceMark`), a restore truncates it, and `RunOutputs::provenance` holds a run's whole record. At a cut-off the recorded run's entries after the matched mark are appended to this run's, their positions moved through the edits with the spans' `LineShift`, their file numbers mapped by name and their side-table indices offset; the engine's own record is then truncated back to the mark, so that catching up appends to it as before. A recorded run's record therefore equals a run from scratch's, entry for entry with names and meanings spelt out (`Engine::describe_provenance`), which the random-edit identity tests check. The one exception is a macro whose body was expanded from a line number ("Line numbers"): states that differ only in such a body compare equal, so after a cut-off the record keeps the recorded run's body, and the comparison leaves those bodies out. Nothing in the record is part of any state hash.
+The record is append-only output like the span table: a checkpoint holds its length (`ProvenanceMark`), a restore truncates it, and `RunOutputs::provenance` holds a run's whole record. At a cut-off the recorded run's entries after the matched mark are appended to this run's, their positions moved through the edits with the spans' `LineShift`, and this run's file numbers mapped to the recorded ones by name; the engine's own record is then truncated back to the mark, so that catching up appends to it as before. A recorded run's record therefore equals a run from scratch's, entry for entry with names and meanings spelt out (`Engine::describe_provenance`), which the random-edit identity tests check. The one exception is a macro whose body was expanded from a line number ("Line numbers"): states that differ only in such a body compare equal, so after a cut-off the record keeps the recorded run's body, and the comparison leaves those bodies out. Nothing in the record is part of any state hash.
 
 ## Trials
 

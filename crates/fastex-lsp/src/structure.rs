@@ -3,6 +3,8 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use rustc_hash::FxHashSet;
+
 use crate::analysis::{Event, Index, MeaningId, NameId, Pos};
 
 /// A global assignment to a count register at a document site.
@@ -37,18 +39,30 @@ pub struct Structure {
     /// How far the engine had read the file when it did what a call at a site
     /// caused, where that is on a later line: the end of what the call collected.
     pub reach: HashMap<Pos, Pos>,
-    /// The entries that record an assignment made at a site in the file, other than
-    /// by a call of the name assigned.
-    pub assignments: HashMap<u32, Vec<u32>>,
+    /// The assignments made at a site in the file, other than by a call of the name
+    /// assigned: for each name, site and call the first one.
+    pub assignments: HashMap<u32, Vec<NamedAt>>,
+}
+
+/// An assignment to `name` at `site`, where the last macro read before was at `call`.
+#[derive(Clone, Copy, Debug)]
+pub struct NamedAt {
+    pub name: NameId,
+    pub site: Pos,
+    pub call: Option<Pos>,
+    pub meaning: MeaningId,
 }
 
 impl Structure {
     pub fn new(index: &Index) -> Structure {
         let analysis = &index.analysis;
-        let mut called: HashSet<(NameId, Pos)> = HashSet::new();
+        let mut called: FxHashSet<(NameId, Pos)> = FxHashSet::default();
+        let documents: FxHashSet<u32> =
+            (1..=analysis.files.len() as u32).filter(|&file| analysis.is_document(file)).collect();
+        let in_document = |site: Pos| documents.contains(&site.file);
         let mut register_names: HashMap<u32, NameId> = HashMap::new();
         let mut name_register = |name: NameId, meaning: MeaningId| {
-            if let Some((kind, n)) = &analysis.meanings[meaning as usize].register
+            if let Some((kind, n)) = &analysis.meaning(meaning).register
                 && &**kind == "count"
             {
                 register_names.insert(*n, name);
@@ -62,23 +76,23 @@ impl Structure {
         let mut values: HashMap<u16, i32> = HashMap::new();
         let mut steps: Vec<Step> = Vec::new();
         let mut reach: HashMap<Pos, Pos> = HashMap::new();
-        for e in &analysis.events {
+        for e in analysis.events() {
             if let Event::Lookup { site, end, .. }
             | Event::Count { site, end, .. }
-            | Event::Group { open: true, site, at: end, .. } = *e
+            | Event::Group { open: true, site, at: end, .. } = e
                 && site.file == end.file
                 && site.line < end.line
-                && analysis.is_document(site.file)
+                && in_document(site)
             {
                 let furthest = reach.entry(site).or_insert(end);
                 *furthest = end.max(*furthest);
             }
-            match *e {
-                Event::Call { name, site, .. } if analysis.is_document(site.file) => {
+            match e {
+                Event::Call { name, site, .. } if in_document(site) => {
                     called.insert((name, site));
                 }
                 Event::Define { name, meaning, .. } => name_register(name, meaning),
-                Event::Count { register, value, level, site, end } if analysis.is_document(site.file) => {
+                Event::Count { register, value, level, site, end } if in_document(site) => {
                     if values.insert(register, value) != Some(value) || value <= 0 {
                         steps.push(Step { register, value, level, site, end });
                     }
@@ -99,13 +113,18 @@ impl Structure {
         }
         let numbering = numbering_registers(&steps);
         steps.retain(|s| numbering.contains(&s.register));
-        let mut assignments: HashMap<u32, Vec<u32>> = HashMap::new();
-        for (i, e) in analysis.events.iter().enumerate() {
-            if let Event::Define { name, site, implicit: false, .. } = *e
-                && analysis.is_document(site.file)
-                && !called.contains(&(name, site))
-            {
-                assignments.entry(site.file).or_default().push(i as u32);
+        let mut assignments: HashMap<u32, Vec<NamedAt>> = HashMap::new();
+        let mut known: FxHashSet<(NameId, Pos, Option<Pos>)> = FxHashSet::default();
+        let mut call = None;
+        for e in analysis.events() {
+            match e {
+                Event::Call { site, .. } => call = Some(site),
+                Event::Define { name, site, meaning, implicit: false, .. }
+                    if in_document(site) && !called.contains(&(name, site)) && known.insert((name, site, call)) =>
+                {
+                    assignments.entry(site.file).or_default().push(NamedAt { name, site, call, meaning });
+                }
+                _ => {}
             }
         }
         let mut outline = declared_outline(index);
@@ -122,8 +141,8 @@ fn declared_outline(index: &Index) -> Vec<OutlineEntry> {
     let analysis = &index.analysis;
     let mut outline: Vec<OutlineEntry> = Vec::new();
     let mut open: Vec<usize> = Vec::new();
-    for e in &analysis.events {
-        let Event::Outline { count, title, site } = *e else { continue };
+    for e in index.declared_outline() {
+        let Event::Outline { count, title, site } = e else { continue };
         while open.last() == Some(&0) {
             open.pop();
         }
@@ -262,12 +281,55 @@ fn pdf_string(source: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
+    use crate::analysis::{Analysis, MeaningInfo, MeaningKind};
 
     #[test]
     fn pdf_strings_are_decoded() {
         assert_eq!(pdf_string(r"Plain \(text\)"), "Plain (text)");
         assert_eq!(pdf_string(r"\376\377\000A\000\040\003\261"), "A \u{3b1}");
         assert_eq!(pdf_string(r"caf\351"), "caf\u{e9}");
+    }
+
+    #[test]
+    fn an_assignment_is_listed_once_for_each_name_site_and_call() {
+        let at = |line| Pos { file: 1, line, column: 4 };
+        let define = |name, line, meaning| Event::Define { name, site: at(line), level: 1, meaning, implicit: false };
+        let call = |line| Event::Call { name: 0, site: at(line), math: false };
+        let info = MeaningInfo {
+            text: "".into(),
+            kind: MeaningKind::Macro,
+            math_only: false,
+            params: None,
+            register: None,
+            refs: Vec::new(),
+            csname_patterns: Vec::new(),
+        };
+        let events = [
+            call(1),
+            define(1, 1, 0),
+            define(1, 1, 1),
+            define(2, 1, 1),
+            define(1, 2, 1),
+            call(3),
+            define(1, 1, 1),
+            define(0, 3, 1),
+            call(1),
+            define(1, 1, 1),
+        ];
+        let index = Index::new(Analysis {
+            files: vec!["/d/main.tex".into()],
+            dir: "/d".into(),
+            record: events.into_iter().collect(),
+            names: ["call", "one", "two"].map(Arc::from).to_vec(),
+            names_of: vec![0, 1, 2],
+            meanings: vec![Some(Arc::new(info)); 2],
+            ..Analysis::default()
+        });
+        let listed: Vec<_> =
+            index.structure().assignments[&1].iter().map(|a| (a.name, a.site, a.call.unwrap(), a.meaning)).collect();
+        assert_eq!(listed, [(1, at(1), at(1), 0), (2, at(1), at(1), 1), (1, at(2), at(1), 1), (1, at(1), at(3), 1),]);
     }
 }

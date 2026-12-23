@@ -14,11 +14,9 @@ use fastex_core::checkpoint::EngineCheckpoint;
 use fastex_core::cmd::Cmd;
 use fastex_core::engine::Engine as Tex;
 use fastex_core::incremental::Recorded;
-use fastex_core::provenance as prov;
-use fastex_core::spans::SourcePos;
 use fastex_core::token::CsId;
 use fastex_core::trial::{TRIAL_FILE, Trial, TrialEnd, TrialLimits};
-use fastex_lsp::analysis::{Event, MeaningInfo, Pos};
+use fastex_lsp::analysis::{Event, MeaningInfo};
 use fastex_lsp::trials::{Learnt, MOST_GROUPS, Reply, Trials, Tried, trial_text};
 
 use crate::bibliography::asked_in;
@@ -229,33 +227,31 @@ fn run(
 
 /// The record of a trial in the language server's terms.
 fn tried(engine: &Tex, text: String, trial: Trial) -> Tried {
-    let log = &trial.log;
-    let trial_file = log.files.iter().position(|f| **f == *TRIAL_FILE).map(|i| i as u32 + 1);
-    let pos = |p: SourcePos| Pos { file: u32::from(Some(p.file) == trial_file), line: p.line, column: p.column };
+    let trial_file = trial.files.iter().position(|f| **f == *TRIAL_FILE).map(|i| i as u32 + 1);
     let mut names: Vec<Arc<str>> = Vec::new();
-    let mut ids: HashMap<CsId, Option<u32>> = HashMap::new();
-    let mut id = |cs: CsId| {
-        *ids.entry(cs).or_insert_with(|| {
-            names.push(name_of(engine, cs)?);
-            Some(names.len() as u32 - 1)
-        })
-    };
+    let mut ids: HashMap<u32, Option<u32>> = HashMap::new();
     let mut events = Vec::new();
-    for e in &log.events {
-        events.extend(match *e {
-            prov::Event::Define { cs, site, level, meaning, implicit } => {
-                let implicit = implicit || log.meanings[meaning as usize].meaning.cmd() == Cmd::RELAX;
-                id(cs).map(|name| Event::Define { name, site: pos(site), level, meaning: 0, implicit })
+    for mut event in trial.prov.record.entries() {
+        let name = match &mut event {
+            Event::Define { name, meaning, implicit, .. } => {
+                *implicit |= trial.prov.meaning_of(*meaning).meaning.cmd() == Cmd::RELAX;
+                *meaning = 0;
+                Some(name)
             }
-            prov::Event::Call { cs, site, math } => id(cs).map(|name| Event::Call { name, site: pos(site), math }),
-            prov::Event::Lookup { cs, site, end, defined } => {
-                id(cs).map(|name| Event::Lookup { name, site: pos(site), end: pos(end), defined })
-            }
-            prov::Event::Count { register, value, level, site, end } => {
-                Some(Event::Count { register, value, level, site: pos(site), end: pos(end) })
-            }
-            _ => None,
-        });
+            Event::Call { name, .. } | Event::Lookup { name, .. } => Some(name),
+            Event::Count { .. } => None,
+            _ => continue,
+        };
+        if let Some(name) = name {
+            let id = *ids.entry(*name).or_insert_with(|| {
+                names.push(name_of(engine, CsId(*name))?);
+                Some(names.len() as u32 - 1)
+            });
+            let Some(id) = id else { continue };
+            *name = id;
+        }
+        event.places_mut().for_each(|p| p.file = u32::from(Some(p.file) == trial_file));
+        events.push(event);
     }
     let asked = asked_in(&trial.written);
     Tried {

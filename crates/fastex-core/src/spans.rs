@@ -25,15 +25,7 @@ impl Span {
     }
 }
 
-/// `file` is 0 for no file, otherwise one more than the index of the name in
-/// [`Spans::files`]; `line` counts from 1 and `column` is a byte offset into
-/// the line.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct SourcePos {
-    pub file: u32,
-    pub line: u32,
-    pub column: u32,
-}
+pub use fastex_record::Pos as SourcePos;
 
 /// The engine's append-only table of source positions. Consecutive equal
 /// positions share one entry, so a word read straight from a file costs one
@@ -254,9 +246,16 @@ impl LineShift {
     }
 
     pub fn apply(&self, file: &str, pos: SourcePos) -> SourcePos {
-        if !same_file(&self.file, file) {
-            return pos;
-        }
+        if self.concerns(file) { self.moved(pos) } else { pos }
+    }
+
+    /// Whether the edit was made in `file`.
+    pub fn concerns(&self, file: &str) -> bool {
+        same_file(&self.file, file)
+    }
+
+    /// `pos`, in the edited file, moved through the edit.
+    pub fn moved(&self, pos: SourcePos) -> SourcePos {
         let ((end_line, end_column), (new_end_line, new_end_column)) = (self.end, self.new_end);
         if pos.line > end_line {
             SourcePos { line: pos.line + new_end_line - end_line, ..pos }

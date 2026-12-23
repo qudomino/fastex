@@ -91,16 +91,23 @@ impl Learnt {
             })
             .collect();
         let files = files_named(&sought);
-        let mut strings: Vec<Arc<str>> = Vec::new();
+        let mut strings: Vec<Option<Arc<str>>> = Vec::new();
         let end = Pos { file: 1, line: 1, column: text.trim_end().len() as u32 };
         for file in &files {
             let kind = kind_of(file);
-            strings.push(Arc::from(file.as_str()));
+            strings.push(Some(Arc::from(file.as_str())));
             events.push(Event::Open { path: strings.len() as u32 - 1, kind, site, end });
         }
-        let analysis = Analysis { names, events, strings, ..Analysis::default() };
+        let analysis = Analysis {
+            names_of: (0..names.len() as u32).collect(),
+            names,
+            record: events.into_iter().collect(),
+            opened: (0..strings.len() as u32).map(|i| (i, i)).collect(),
+            strings,
+            ..Analysis::default()
+        };
         let texts = HashMap::from([(1, Text::new(Arc::from(text)))]);
-        let arguments = Arguments::of(&analysis, &texts, &HashMap::new(), &HashSet::from([1]));
+        let arguments = Arguments::of(&analysis, &texts, &[], &HashSet::from([1]));
         let mut patterns: Vec<NamePattern> = Vec::new();
         for u in arguments.uses.iter().filter(|u| files.is_empty() && !assigned.contains(&u.name)) {
             let pattern = (u.prefix.clone(), u.suffix.clone());
@@ -194,7 +201,7 @@ impl Index {
         if let Some(known) = self.findings.known().get(&(name, id)) {
             return known.clone();
         }
-        let meaning = &self.analysis.meanings[id as usize];
+        let meaning = self.analysis.meanings[id as usize].as_ref()?;
         if meaning.kind != MeaningKind::Macro {
             return None;
         }
@@ -210,10 +217,7 @@ impl Index {
     fn meaning_id(&self, name: NameId, origin: Origin) -> Option<MeaningId> {
         match origin {
             Origin::Initial => self.initial.get(&name).copied(),
-            Origin::Assigned(i) => match self.analysis.events[i as usize] {
-                Event::Define { meaning, .. } => Some(meaning),
-                _ => None,
-            },
+            Origin::Assigned(assignment) => Some(assignment.meaning),
             Origin::Undefined => None,
         }
     }

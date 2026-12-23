@@ -79,7 +79,7 @@ Options of `fastex lsp` and `fastex pdf` take precedence over `fastex.toml`, whi
 
 ## Known limits
 
-- The language features keep a record of everything TeX does. Most documents need 0.2 to 0.8 GB of memory; one with much TikZ or many beamer overlays can need several.
+- The language features keep a record of everything TeX does. Most documents need 0.2 to 0.5 GB of memory; a manual that draws for minutes can need several.
 - The language features start once the first build has finished.
 - There is no formatter.
 
