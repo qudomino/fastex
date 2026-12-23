@@ -2,6 +2,7 @@
 """Asks `fastex lsp` everything an editor asks, on many real documents.
 
     tools/lsp-sweep.py fuzz FASTEX [-j N] [--seed S] [--positions N] [--edits N] [--work DIR] [--every N] [--only TEXT,...]
+            [--output-directory DIR]
         Opens each document and, before the first build, after it, and during and after
         the builds that follow edits which leave the document broken, sends every request
         at positions a seeded generator picks. Reports panics, error replies, slow
@@ -9,6 +10,7 @@
         renames that do not undo or that bring new errors, and answers that differ once
         an edit is undone.
     tools/lsp-sweep.py compare FASTEX TEXLAB [-j N] [--seed S] [--questions N] [--work DIR] [--only TEXT,...]
+            [--output-directory DIR]
         Asks fastex and texlab the questions whose answer the source decides: the
         definitions of labels, citations and macros, completions of names the document
         has, the sections among the symbols; and counts the diagnostics of each.
@@ -271,6 +273,9 @@ class Editor:
     def settle(self, timeout=90):
         """Waits for the build and for the diagnostics, which the server sends before it answers."""
         built = self.server.wait_until(lambda: self.builds() > self.waited, timeout)
+        if any(text.startswith("fastex: tried") for _, text in self.server.logs):
+            indexed = self.server.count_logs("fastex: language index")
+            self.server.wait_until(lambda: self.server.count_logs("fastex: tried") >= indexed, timeout)
         self.server.reply_to("fastex/preview", None, timeout)
         return built
 
@@ -532,7 +537,7 @@ class Fuzz:
         text = decoded(main)
         if text is None:
             return self.result("not UTF-8")
-        server = Server("fastex", [self.args.fastex, "lsp", "--stdio"], main.parent, {"debounceMs": 20},
+        server = Server("fastex", [self.args.fastex, "lsp", "--stdio"], main.parent, options(self.args),
                         {"FASTEX_VERIFY_INCREMENTAL": "0"}, open(main.parent / "fastex.stderr", "wb"))
         try:
             return self.session(server, main, text)
@@ -809,7 +814,7 @@ class Compare:
         editors, truth, status = {}, Truth(main), "ok"
         counts = {}
         try:
-            fastex = Server("fastex", [self.args.fastex, "lsp", "--stdio"], main.parent, {"debounceMs": 20})
+            fastex = Server("fastex", [self.args.fastex, "lsp", "--stdio"], main.parent, options(self.args))
             texlab = texlab_server(self.args)
             editors = {"fastex": Editor(fastex, main, truth.files[main]), "texlab": Editor(texlab, main, truth.files[main])}
             editors["fastex"].settle(180)
@@ -899,13 +904,16 @@ class Compare:
             "\\cite{": sorted(truth.keys),
             "\\begin{": sorted({m.group(1) for m in ENVIRONMENT.finditer(truth.code[main])}),
             "\\input{": sorted({p.stem for p in main.parent.glob("*.tex")} - {main.stem}),
+            "\\includegraphics{": sorted({p.stem for p in main.parent.iterdir() if p.suffix in (".pdf", ".png", ".jpg")}
+                                         - {main.stem}),
+            "\\usepackage{": ["amsmath", "graphicx"],
             "\\sec": ["\\section"],
             "$\\al": ["\\alpha"],
         }
         for typed, names in wanted.items():
             if not names or typed == "\\sec" and "\\section{" not in text:
                 continue
-            at = self.rng.choice(paragraphs)
+            at = body if typed == "\\usepackage{" else self.rng.choice(paragraphs)
             for when in ("at once", "after the build"):
                 if when == "at once":
                     for editor in editors.values():
@@ -970,7 +978,7 @@ def latency_one(args, rel):
     rng = random.Random(f"{args.seed}:{rel}")
     times = collections.defaultdict(list)
     started = time.monotonic()
-    server = Server("fastex", [args.fastex, "lsp", "--stdio"], main.parent, {"debounceMs": 20},
+    server = Server("fastex", [args.fastex, "lsp", "--stdio"], main.parent, options(args),
                     {"FASTEX_VERIFY_INCREMENTAL": "0"})
     try:
         editor = Editor(server, main, text)
@@ -1005,6 +1013,12 @@ def cmd_latency(args):
         print_times({(m, p): t for m, p, t in r["times"]})
 
 
+def options(args):
+    """The initialization options of the servers."""
+    directory = {"outputDirectory": args.output_directory} if args.output_directory else {}
+    return {"debounceMs": 20, **directory}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(required=True)
@@ -1030,6 +1044,7 @@ def main():
         command.add_argument("--every", type=int, default=1, metavar="N", help="take one document in N")
         command.add_argument("--first", type=int, default=0, metavar="N", help="leave out the first N documents")
         command.add_argument("--work", default="/tmp/fastex-lsp-sweep")
+        command.add_argument("--output-directory", metavar="DIR", help="have fastex write its files to DIR")
         for choice in ("--only", "--without"):
             command.add_argument(choice, type=lambda v: v.split(","), default=[], metavar="TEXT,...")
     args = parser.parse_args()
