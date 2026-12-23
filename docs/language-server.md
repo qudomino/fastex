@@ -115,7 +115,7 @@ The language features are on by default; the setting `fastex.languageFeatures` (
 
 ## Checking it on other documents
 
-`tools/lsp-sweep.py` opens the documents of the LaTeX sweep's corpus, some with several files, and some long manuals. `fuzz` sends every request at seeded positions, before the first build, after it, during builds and after edits that break the document, and checks each answer: no error or crash, ranges inside the document, edits that do not overlap, a time limit, and that a rename leaves the document building and can be undone. `compare` asks fastex and texlab the questions whose answer the source decides, and counts the diagnostics of each. `latency` times every request on the long documents, idle and during builds. `tools/lsp-compare.py` prints both servers' answers on one document.
+`tools/lsp-sweep.py` opens the documents of the LaTeX sweep's corpus, some with several files, and some long manuals. `fuzz` sends every request at seeded positions, before the first build, after it, during builds and after edits that break the document, and checks each answer: no error or crash, ranges inside the document, edits that do not overlap, a time limit, and that a rename leaves the document building and can be undone. `compare` asks fastex and texlab the questions whose answer the source decides, and counts the diagnostics of each. `latency` times every request on the long documents, idle and during builds. `answers` puts the same questions to two builds of fastex, before and after the same edits, and prints every answer that differs, with the most memory each server took; half of the documents have an output directory. `tools/lsp-compare.py` prints both servers' answers on one document.
 
 ## Limits
 
