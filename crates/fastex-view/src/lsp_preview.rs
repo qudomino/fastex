@@ -16,6 +16,7 @@ use crate::bibliography::background::Background;
 use crate::bibliography::{Bibliographies, Built, Maker, Shared};
 use crate::fastex::{Done, FastexEngine, Job, Outcome};
 use crate::pdf::TexLivePdf;
+use crate::reformatted;
 use crate::server::{self, Cue, Pages, Preview, Report, Snapshot};
 use crate::settling::Settling;
 use crate::sourcemap::SourceMap;
@@ -127,6 +128,10 @@ pub struct PreviewBuilder {
     recorded: Option<u64>,
     /// The root document built last.
     main: PathBuf,
+    /// The pages of fastex's last build, and those of the last one after which the
+    /// document had settled.
+    built: reformatted::Built,
+    settled: reformatted::Built,
     documents: HashMap<PathBuf, Document>,
     background: Option<Background>,
     /// The good bibliographies, for the PDFs.
@@ -159,6 +164,8 @@ impl PreviewBuilder {
             language: false,
             recorded: None,
             main: PathBuf::new(),
+            built: reformatted::Built::default(),
+            settled: reformatted::Built::default(),
             documents: HashMap::new(),
             background: None,
             good: Shared::default(),
@@ -194,13 +201,14 @@ impl PreviewBuilder {
             .expect("the main file lies in its own directory")
             .to_string_lossy()
             .into_owned();
+        let bibliography = bibliographies.files();
         let job = Job {
             dir: dir.clone(),
             main,
             buffers: project.buffers.iter().map(|(path, text)| (path.clone(), text.clone())).collect(),
             format,
             output_directory: settings.output_directory.clone(),
-            bibliographies: bibliographies.files(),
+            bibliographies: bibliography.clone(),
             store: std::mem::take(&mut self.pages.store),
             language: self.language,
         };
@@ -250,6 +258,15 @@ impl PreviewBuilder {
             fastex.idle(std::mem::take(&mut self.pages.store));
         }
         self.recorded = self.language.then_some(project.generation);
+        if self.language {
+            self.built = reformatted::Built {
+                generation: project.generation,
+                main: project.main.clone(),
+                bibliography,
+                pages: done.pages.clone(),
+                spans: done.spans,
+            };
+        }
         if let (Some(traces), Some(background)) = (done.traces, &self.background) {
             background.submit(Built {
                 main: project.main.clone(),
@@ -327,6 +344,17 @@ impl Builder for PreviewBuilder {
     fn wants_another_build(&mut self) -> bool {
         self.take_finished_bibliographies();
         self.documents.get(&self.main).is_some_and(|document| document.settling.wants_another_build())
+    }
+
+    fn settled(&mut self, project: &Project) -> Option<String> {
+        if self.built.generation != project.generation || !self.documents.get(&self.main)?.settling.is_settled() {
+            return None;
+        }
+        let built = std::mem::take(&mut self.built);
+        let before = std::mem::replace(&mut self.settled, built);
+        let same_inputs = (&before.main, &before.bibliography) == (&self.settled.main, &self.settled.bibliography);
+        let comparable = same_inputs && project.reformats == Some(before.generation);
+        comparable.then(|| self.settled.warning(&before)).flatten()
     }
 
     fn record_for_language_features(&mut self) {

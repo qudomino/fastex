@@ -6,6 +6,7 @@ mod incremental;
 mod language;
 mod lsp_preview;
 mod pdf;
+mod reformatted;
 mod server;
 mod settling;
 mod sourcemap;

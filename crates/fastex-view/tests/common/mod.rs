@@ -22,6 +22,8 @@ pub struct Server {
     incoming: mpsc::Receiver<Value>,
     next_id: i64,
     pub logs: Vec<String>,
+    /// What `window/showMessage` told the user.
+    pub shown: Vec<String>,
     pub diagnostics: HashMap<String, Value>,
 }
 
@@ -117,7 +119,15 @@ impl Server {
                 }
             }
         });
-        let mut server = Server { child, stdin, incoming, next_id: 1, logs: Vec::new(), diagnostics: HashMap::new() };
+        let mut server = Server {
+            child,
+            stdin,
+            incoming,
+            next_id: 1,
+            logs: Vec::new(),
+            shown: Vec::new(),
+            diagnostics: HashMap::new(),
+        };
         let root_uri = uri(root);
         let result = server.request(
             "initialize",
@@ -228,7 +238,14 @@ impl Server {
             eprintln!("[log] {text}");
             self.logs.push(text);
         }
+        self.note_shown(&message);
         message
+    }
+
+    fn note_shown(&mut self, message: &Value) {
+        if message["method"] == "window/showMessage" {
+            self.shown.push(message["params"]["message"].as_str().unwrap().to_string());
+        }
     }
 
     pub fn wait_for_log(&mut self, prefix: &str) -> String {
@@ -256,6 +273,7 @@ impl Server {
     /// Reads what the server has sent until it has been quiet for `quiet`.
     pub fn drain_for(&mut self, quiet: Duration) {
         while let Ok(message) = self.incoming.recv_timeout(quiet) {
+            self.note_shown(&message);
             match message["method"].as_str() {
                 Some("window/logMessage") => {
                     let text = message["params"]["message"].as_str().unwrap().to_string();

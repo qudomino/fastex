@@ -114,6 +114,7 @@ fn check(body: &str, expected: &str) {
     let formatted = fixture.format("main.tex", &text);
     let expected = with_body(expected);
     assert_eq!(formatted, expected, "\n--- got ---\n{formatted}\n--- expected ---\n{expected}");
+    assert_eq!(fixture.server.shown, Vec::<String>::new(), "the pages stay the same");
 }
 
 const WORDS: &str = "one two three four five six seven eight nine ten eleven twelve thirteen aaaaaaa";
@@ -270,6 +271,7 @@ fn files_of_a_document_are_formatted_with_an_output_directory_and_carriage_retur
     let mut fixture = Fixture::with(&[("main.tex", &main), ("chapters/one.tex", chapter)], options);
     let formatted = fixture.format("chapters/one.tex", chapter);
     assert_eq!(formatted, "\\section{Größe}\r\nÄ b \u{1F600} c\r\n\r\nd e\r\n");
+    assert_eq!(fixture.server.shown, Vec::<String>::new());
 }
 
 #[test]
@@ -346,4 +348,27 @@ fn a_document_that_cannot_be_built_is_refused_at_once() {
         let reply = fixture.server.request_reply("textDocument/formatting", params);
         assert_eq!(reply["error"]["code"], -32803, "{reply}");
     }
+}
+
+#[test]
+fn a_warning_names_the_place_where_formatting_changed_a_page() {
+    let text = with_body("Here \\the\\inputlineno\nis a line,\nand here \\the\\inputlineno.\n");
+    let mut fixture = Fixture::new(&[("main.tex", &text)]);
+    fixture.format("main.tex", &text);
+    let shown = &fixture.server.shown;
+    assert!(
+        shown.len() == 1 && shown[0].contains("page 1 of main.tex") && shown[0].contains("main.tex:8"),
+        "{shown:?}"
+    );
+}
+
+#[test]
+fn no_warning_follows_when_something_else_changes_too() {
+    let text = with_body("Here \\the\\inputlineno\nis a line,\nand here \\the\\inputlineno.\n");
+    let mut fixture = Fixture::new(&[("main.tex", &text)]);
+    let edits = fixture.edits("main.tex");
+    fixture.make("main.tex", &edits);
+    fixture.change("main.tex", insert(7, 0, "x"));
+    fixture.server.drain_for(QUIET);
+    assert_eq!(fixture.server.shown, Vec::<String>::new());
 }

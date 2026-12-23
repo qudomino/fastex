@@ -8,7 +8,8 @@ use anyhow::{Context, Result, bail};
 use crossbeam_channel::{Receiver, Sender};
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types::notification::{
-    DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, LogMessage, Notification as _, PublishDiagnostics,
+    DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, LogMessage, Notification as _,
+    PublishDiagnostics, ShowMessage,
 };
 use lsp_types::request::{Request as _, ShowDocument, Shutdown};
 use lsp_types::{
@@ -20,8 +21,9 @@ use lsp_types::{
     LogMessageParams, MessageType, OneOf, Position, PublishDiagnosticsParams, Range, ReferenceParams, RenameOptions,
     RenameParams, SemanticTokenType, SemanticTokens, SemanticTokensFullOptions, SemanticTokensLegend,
     SemanticTokensOptions, SemanticTokensParams, SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo,
-    ShowDocumentParams, SignatureHelpOptions, SignatureHelpParams, TextDocumentIdentifier, TextDocumentPositionParams,
-    TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions, Url, WorkspaceSymbolParams,
+    ShowDocumentParams, ShowMessageParams, SignatureHelpOptions, SignatureHelpParams, TextDocumentIdentifier,
+    TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions, Url,
+    WorkspaceSymbolParams,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -151,6 +153,8 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
         inferred_main: None,
         encoding,
         generation: 0,
+        formatted: None,
+        reformats: None,
     };
     let mut language = Language {
         enabled: language,
@@ -190,11 +194,11 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
                             continue;
                         }
                         while let Ok(finished) = built.try_recv() {
-                            language.take(finished, &connection.sender, &session);
+                            language.take(finished, &connection.sender, &mut session);
                         }
                         if language.enabled && FORMATTING_REQUESTS.contains(&request.method.as_str()) {
                             language.formatting.push(request);
-                            language.format(&connection.sender, &session);
+                            language.format(&connection.sender, &mut session);
                             continue;
                         }
                         let response = respond(&request, &options, &session, &language);
@@ -229,7 +233,7 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
             }
             recv(built) -> finished => {
                 let Ok(finished) = finished else { continue };
-                language.take(finished, &connection.sender, &session);
+                language.take(finished, &connection.sender, &mut session);
             }
             recv(pdf_finished) -> finished => {
                 let Ok(finished) = finished else { continue };
@@ -297,7 +301,7 @@ enum Finished {
 }
 
 impl Language {
-    fn take(&mut self, finished: Finished, sender: &Sender<Message>, session: &Session) {
+    fn take(&mut self, finished: Finished, sender: &Sender<Message>, session: &mut Session) {
         if let Finished::Indexed(index) = &finished {
             self.adopt(index.clone(), sender, session);
         }
@@ -307,7 +311,7 @@ impl Language {
 
     /// Answers the requests for formatting if the last build was one of the text as it is
     /// now, or if there is nothing to build.
-    fn format(&mut self, sender: &Sender<Message>, session: &Session) {
+    fn format(&mut self, sender: &Sender<Message>, session: &mut Session) {
         if self.formatting.is_empty() {
             return;
         }
@@ -324,8 +328,12 @@ impl Language {
             _ => return,
         };
         for request in std::mem::take(&mut self.formatting) {
-            let response = match answered(&request, || answer_formatting(&request, &index, session)) {
-                Ok(edits) => Response::new_ok(request.id, edits),
+            let formatted = || answer_formatting(&request, &index, session);
+            let response = match answered(&request, formatted) {
+                Ok((edits, formatted)) => {
+                    session.formatted = Some(formatted);
+                    Response::new_ok(request.id, edits)
+                }
                 Err(Failure(code, message)) => Response::new_err(request.id, code as i32, message),
             };
             let _ = sender.send(response.into());
@@ -524,8 +532,12 @@ fn answered<T>(request: &Request, answer: impl FnOnce() -> Result<T, Failure>) -
     })
 }
 
-/// The edits a request for formatting asks for.
-fn answer_formatting(request: &Request, index: &Index, session: &Session) -> Result<serde_json::Value, Failure> {
+/// The edits a request for formatting asks for, and what the document then reads.
+fn answer_formatting(
+    request: &Request,
+    index: &Index,
+    session: &Session,
+) -> Result<(serde_json::Value, Formatted), Failure> {
     let (document, range) = if request.method == FORMATTING_REQUESTS[0] {
         (parse::<DocumentFormattingParams>(request)?.text_document, None)
     } else {
@@ -543,7 +555,8 @@ fn answer_formatting(request: &Request, index: &Index, session: &Session) -> Res
     let file = index.file_id(&path);
     let doc = Doc::new(&path, text.clone(), file.and_then(|f| index.text(f)), file, session.encoding);
     let edits = formatting::edits(index, &doc, style, range).map_err(failed)?;
-    Ok(json!(edits))
+    let text = formatting::applied(&doc, &edits);
+    Ok((json!(edits), Formatted { path, text, generation: session.generation }))
 }
 
 struct Failure(ErrorCode, String);
@@ -656,6 +669,19 @@ struct Session {
     inferred_main: Option<PathBuf>,
     encoding: Encoding,
     generation: u64,
+    /// What the editor was last told to do to format a document, until something else
+    /// changes.
+    formatted: Option<Formatted>,
+    /// See [`Project::reformats`].
+    reformats: Option<u64>,
+}
+
+/// The text that formatting a document gives.
+struct Formatted {
+    path: PathBuf,
+    text: Arc<str>,
+    /// The generation of the text it was made from.
+    generation: u64,
 }
 
 fn file_path(uri: &Url) -> Result<PathBuf> {
@@ -697,6 +723,7 @@ impl Session {
                 self.uris.remove(&path);
                 if removed {
                     self.generation += 1;
+                    (self.formatted, self.reformats) = (None, None);
                 }
                 Ok(removed.then_some(path))
             }
@@ -733,6 +760,8 @@ impl Session {
     fn update(&mut self, path: PathBuf, text: Arc<str>) {
         self.documents.insert(path.clone(), text.clone());
         self.generation += 1;
+        self.formatted = self.formatted.take().filter(|formatted| formatted.path == path);
+        self.reformats = self.formatted.take_if(|formatted| formatted.text == text).map(|f| f.generation);
         if path.extension().is_some_and(|e| e == "bib") {
             return;
         }
@@ -781,7 +810,7 @@ impl Session {
         let settings = active.and_then(|_| self.settings_for(&main));
         let buffers: BTreeMap<PathBuf, Arc<str>> =
             self.documents.iter().map(|(path, text)| (path.clone(), text.clone())).collect();
-        Some(Project { main, buffers, settings, generation: self.generation })
+        Some(Project { main, buffers, settings, generation: self.generation, reformats: self.reformats })
     }
 
     fn settings_for(&self, file: &Path) -> Result<Settings, String> {
@@ -989,6 +1018,10 @@ fn build_loop_with(
                 if builder.wants_another_build() {
                     shared.wake();
                     continue;
+                }
+                if let Some(warning) = builder.settled(&project) {
+                    let params = ShowMessageParams { typ: MessageType::WARNING, message: warning };
+                    let _ = sender.send(Notification::new(ShowMessage::METHOD.to_string(), params).into());
                 }
                 export(builder);
             }
