@@ -143,7 +143,7 @@ impl Engine {
         }
         if let (Some(data), Some(name)) = (self.out.writes[j].take(), self.write_names[j].take()) {
             let data: std::rc::Rc<[u8]> = data.into();
-            self.fs.add_written(format!("./{name}"), data.clone());
+            self.fs.add_written(self.fs.written_name(&name), data.clone());
             self.written_streams.push((self.written.len(), j, self.write_generations[j]));
             self.written.push((name, data));
         }

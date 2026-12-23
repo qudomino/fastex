@@ -149,6 +149,7 @@ pub struct FileSystem {
     found: RefCell<FxHashMap<String, Option<String>>>,
     contents: RefCell<FxHashMap<String, Rc<[u8]>>>,
     pub kpse: Option<Kpse>,
+    output_directory: Option<String>,
     edits: Vec<TextEdit>,
     edit_from: FxHashMap<usize, usize>,
     edit_to: FxHashMap<usize, usize>,
@@ -261,6 +262,7 @@ impl FileSystem {
             found: RefCell::default(),
             contents: RefCell::default(),
             kpse,
+            output_directory: None,
             edits: Vec::new(),
             edit_from: FxHashMap::default(),
             edit_to: FxHashMap::default(),
@@ -269,6 +271,57 @@ impl FileSystem {
             reads: RefCell::default(),
             lookups: RefCell::default(),
         }
+    }
+
+    /// Makes the job write its files to `directory`, relative to the current directory
+    /// unless absolute, and look there first for the files it reads, as pdfTeX does with
+    /// `-output-directory`.
+    pub fn set_output_directory(&mut self, directory: &str) {
+        let directory = directory.trim_end_matches('/');
+        let directory = directory.strip_prefix("./").unwrap_or(directory);
+        self.output_directory = (!directory.is_empty() && directory != ".").then(|| directory.to_string());
+        self.found.borrow_mut().clear();
+    }
+
+    /// The name under which a file the job writes as `name` can be read.
+    pub fn written_name(&self, name: &str) -> String {
+        format!("{}/{name}", self.output_directory.as_deref().unwrap_or("."))
+    }
+
+    /// The file `name` in the output directory. As in web2c's `open_input`, the name is
+    /// tried only as it is, without adding an extension.
+    pub fn find_in_output_directory(&self, name: &str) -> Option<String> {
+        let directory = self.output_directory.as_ref()?;
+        if Path::new(name).is_absolute() {
+            return None;
+        }
+        let path = format!("{directory}/{}", name.strip_prefix("./").unwrap_or(name));
+        self.overlay_hit(std::slice::from_ref(&path)).or_else(|| self.cwd.join(&path).is_file().then_some(path))
+    }
+
+    /// The paths at which a file would be found ahead of, or in place of, what the
+    /// lookups from `mark` on found, and where there was none in the overlay.
+    pub fn unused_candidates_since(&self, mark: usize) -> Vec<PathBuf> {
+        let lookups = self.lookups.borrow();
+        let mut paths = Vec::new();
+        for lookup in &lookups[mark.min(lookups.len())..] {
+            let Some(name) = lookup.key.strip_prefix("tex:").filter(|n| !Path::new(n).is_absolute()) else { continue };
+            let in_output = self.output_directory.iter().map(|d| format!("{d}/{name}"));
+            for candidate in in_output.chain([name.to_string(), format!("{name}.tex")]) {
+                let found = lookup.found.as_deref().is_some_and(|f| f.trim_start_matches("./") == candidate);
+                if !found
+                    && !self.overlay.contains_key(&format!("./{candidate}"))
+                    && !self.overlay.contains_key(&candidate)
+                {
+                    paths.push(self.cwd.join(candidate));
+                }
+            }
+        }
+        paths
+    }
+
+    pub fn lookups_mark(&self) -> usize {
+        self.lookups.borrow().len()
     }
 
     fn cached(&self, key: String, find: impl FnOnce() -> Option<String>) -> Option<String> {
@@ -333,7 +386,7 @@ impl FileSystem {
             } else {
                 vec![format!("{name}.tex"), name.to_string()]
             };
-            self.overlay_hit(&candidates).or_else(|| {
+            self.find_in_output_directory(name).or_else(|| self.overlay_hit(&candidates)).or_else(|| {
                 let path = self.kpse.as_ref()?.find_must_exist(name, Format::Tex)?;
                 Some(path.to_string_lossy().into_owned())
             })

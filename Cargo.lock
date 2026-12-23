@@ -341,6 +341,7 @@ dependencies = [
  "md-5",
  "rustc-hash",
  "stacker",
+ "tempfile",
  "xxhash-rust",
 ]
 

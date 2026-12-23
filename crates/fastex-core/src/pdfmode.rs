@@ -2339,6 +2339,9 @@ impl Engine {
     }
 
     fn find_image(&self, name: &str) -> Option<String> {
+        if let Some(found) = self.fs.find_in_output_directory(name) {
+            return Some(found);
+        }
         if self.fs.read(name).is_some() {
             let p = std::path::Path::new(name);
             return Some(if p.is_absolute() || name.starts_with("./") || name.starts_with("../") {
