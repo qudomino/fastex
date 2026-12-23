@@ -801,11 +801,13 @@ impl Engine {
             }
             codes::WRITE_NODE => {
                 let k = self.cur_cs;
-                self.push_whatsit(Whatsit::Write { stream: 0, toks: TokList::empty() });
+                let span =
+                    if self.prov.enabled { self.spans.intern(self.prov_site()) } else { crate::spans::Span::NONE };
+                self.push_whatsit(Whatsit::Write { stream: 0, toks: TokList::empty(), span });
                 let stream = self.scan_write_stream_number()?;
                 self.cur_cs = k;
                 let (toks, _) = self.scan_toks(false, false)?;
-                self.set_tail_whatsit(Whatsit::Write { stream, toks: TokList::new(toks) });
+                self.set_tail_whatsit(Whatsit::Write { stream, toks: TokList::new(toks), span });
             }
             codes::CLOSE_NODE => {
                 self.push_whatsit(Whatsit::Close { stream: 0 });

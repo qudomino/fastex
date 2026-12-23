@@ -266,6 +266,7 @@ fn fastex_pages(engine: &FastexEngine, source: &Path, store: &mut FontStore) -> 
             format,
             output_directory: settings.output_directory.clone(),
             store: std::mem::take(store),
+            language: false,
         };
         let mut done = engine.build(job, &|| false)?;
         *store = std::mem::take(&mut done.store);

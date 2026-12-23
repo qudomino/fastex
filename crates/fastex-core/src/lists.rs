@@ -483,7 +483,7 @@ impl Engine {
                 self.print_char(b'=' as u32);
                 self.print_file_name(name, "");
             }
-            Whatsit::Write { stream, toks } => {
+            Whatsit::Write { stream, toks, .. } => {
                 self.print_write_whatsit("write", *stream);
                 self.print_mark(toks);
             }

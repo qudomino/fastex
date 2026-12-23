@@ -140,6 +140,10 @@ impl Spans {
         self.files.get((file as usize).checked_sub(1)?).map(|n| &**n)
     }
 
+    pub fn file_names(&self) -> Vec<Rc<str>> {
+        self.files.clone()
+    }
+
     pub fn len(&self) -> usize {
         self.positions.len()
     }
@@ -269,7 +273,7 @@ impl Engine {
     pub(crate) fn note_call_site(&mut self) {
         if let InputLevel::File(f) = &self.cur
             && f.span_file != 0
-            && self.spans.enabled
+            && (self.spans.enabled || self.prov.enabled)
         {
             self.spans.call_site = SourcePos { file: f.span_file, line: f.line as u32, column: f.loc as u32 };
         }

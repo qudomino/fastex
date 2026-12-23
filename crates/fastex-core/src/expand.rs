@@ -138,8 +138,15 @@ impl Engine {
                     let chars = self.scan_cs_name_chars()?;
                     let cs = self.cs.from_chars(&chars);
                     self.name_buf = chars;
-                    if self.meaning(cs).cmd() == Cmd::UNDEFINED_CS {
+                    let undefined = self.meaning(cs).cmd() == Cmd::UNDEFINED_CS;
+                    if self.prov.enabled {
+                        self.note_lookup(cs, !undefined);
+                    }
+                    if undefined {
                         self.define(Loc::Meaning(cs), Meaning::Simple(Cmd::RELAX, RELAX_CHR), false);
+                        if self.prov.enabled {
+                            self.note_implicit_definition();
+                        }
                     }
                     self.cur_tok = Token::cs(cs);
                     self.back_input()?;
@@ -282,6 +289,14 @@ impl Engine {
         let save_scanner_status = self.scanner_status;
         let save_warning_index = self.warning_index;
         let cs = self.cur_cs.expect("macros are reached through a control sequence");
+        let from_file = |l: &InputLevel| matches!(l, InputLevel::File(f) if f.span_file != 0);
+        let read_from_file = from_file(&self.cur)
+            || matches!(self.cur, InputLevel::Backed { .. }) && self.input_stack.last().is_some_and(from_file);
+        if self.prov.enabled && read_from_file {
+            let site = self.prov_site();
+            let math = self.mode.unsigned_abs() == codes::MMODE;
+            self.note(crate::provenance::Event::Call { cs, site, math });
+        }
         self.warning_index = Some(cs);
         let Meaning::Macro(mac) = self.meaning(cs).clone() else {
             unreachable!("call command without a macro meaning")
@@ -733,7 +748,15 @@ impl Engine {
                 }
                 codes::IF_CS_CODE => {
                     let chars = self.scan_cs_name_chars()?;
-                    b = match self.cs.lookup_chars(&chars) {
+                    let found = if self.prov.enabled {
+                        let cs = self.cs.from_chars(&chars);
+                        let defined = self.meaning(cs).cmd() != Cmd::UNDEFINED_CS;
+                        self.note_lookup(cs, defined);
+                        Some(cs)
+                    } else {
+                        self.cs.lookup_chars(&chars)
+                    };
+                    b = match found {
                         Some(cs) => self.meaning(cs).cmd() != Cmd::UNDEFINED_CS,
                         None => false,
                     };
@@ -943,6 +966,10 @@ impl Engine {
         let Some((full, data)) = found else {
             return Err(self.prompt_file_name("input file name", &name, ""));
         };
+        if self.prov.enabled {
+            let (site, end) = (self.prov_site(), self.read_position());
+            self.note_open(&full, crate::provenance::OpenKind::Input, site, end);
+        }
         self.begin_file_reading(FileName::File(full.as_str().into()), Source::Text { data, pos: 0 })?;
         if self.job_name.is_none() {
             let base = full.rsplit('/').next().unwrap_or(&full);
@@ -992,6 +1019,10 @@ impl Engine {
                 crate::input::next_text_line(&data, pos, &mut f.buf);
             }
             Self::firm_up_line(f, elc, inactive);
+            if self.prov.enabled && f.span_file != 0 {
+                let file = f.span_file;
+                self.note(crate::provenance::Event::Line { file, line: 1 });
+            }
         }
         Ok(())
     }

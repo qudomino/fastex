@@ -35,7 +35,7 @@ Options of `fastex lsp` take precedence over `fastex.toml`, which takes preceden
 - [x] Two-way sync between source and preview
 - [ ] Counters and cross-references updated without rerunning the document
 - [ ] Caching across runs and documents
-- [ ] Diagnostics, go to definition, hover and completion in fastex's language server
+- [x] Diagnostics, go to definition, hover and completion in fastex's language server
 - [ ] Bibliographies without a separate BibTeX or Biber run
 - [ ] PDF output
 - [ ] LuaLaTeX compatibility
