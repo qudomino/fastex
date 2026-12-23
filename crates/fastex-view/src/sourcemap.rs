@@ -11,6 +11,7 @@ use std::path::{Component, Path, PathBuf};
 
 use fastex_display::spans::SpanTable;
 use fastex_display::{GlyphSource, ItemKind, Page, Sp};
+use fastex_lsp::SourceLocation;
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -47,15 +48,6 @@ impl Rect {
         let dy = (f64::from(self.y) - f64::from(y)).max(f64::from(y) - f64::from(self.bottom())).max(0.0);
         dx.hypot(dy)
     }
-}
-
-/// A place in a source file: `line` counts from 1, `column` is a byte offset into
-/// the line counted from 0 when the backend knows it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct SourceLocation {
-    pub file: PathBuf,
-    pub line: u32,
-    pub column: Option<u32>,
 }
 
 /// Where a source position landed: a rectangle on the page with this index.

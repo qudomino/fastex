@@ -3,7 +3,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
@@ -100,18 +100,8 @@ impl Engine {
         if !first.is_empty() {
             command.env("TEXINPUTS", texinputs_with_first(&first));
         }
-        let mut child = command.spawn().with_context(|| format!("cannot run {program}; is TeX Live on PATH?"))?;
-        let status = loop {
-            if let Some(status) = child.try_wait().with_context(|| format!("cannot wait for {program}"))? {
-                break status;
-            }
-            if cancelled() {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Ok(None);
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        };
+        let child = command.spawn().with_context(|| format!("cannot run {program}; is TeX Live on PATH?"))?;
+        let Some(status) = wait_for(child, program, cancelled)? else { return Ok(None) };
         let elapsed = started.elapsed();
         let log = std::fs::read(self.out_dir.join(format!("{jobname}.log"))).unwrap_or_default();
         let log = String::from_utf8_lossy(&log).into_owned();
@@ -155,13 +145,30 @@ impl Engine {
     }
 }
 
+/// Waits until `child` ends, or kills it once `cancelled` returns true and yields `None`.
+pub fn wait_for(mut child: Child, program: &str, cancelled: &dyn Fn() -> bool) -> Result<Option<ExitStatus>> {
+    loop {
+        if let Some(status) = child.try_wait().with_context(|| format!("cannot wait for {program}"))? {
+            return Ok(Some(status));
+        }
+        if cancelled() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(None);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 /// The format of the saved document `source`, when no setting chooses it.
 pub fn detect_format(source: &Path) -> Result<Format> {
     let text = read_from_disk(source).with_context(|| format!("cannot read {}", source.display()))?;
     Ok(Format::detect(source, &text, &read_from_disk))
 }
 
-fn texinputs_with_first(first: &[&PathBuf]) -> OsString {
+/// The value of `TEXINPUTS` that makes TeX search `first` before the directories it
+/// searches otherwise.
+pub fn texinputs_with_first(first: &[&PathBuf]) -> OsString {
     let mut value = OsString::new();
     for dir in first {
         value.push(dir);

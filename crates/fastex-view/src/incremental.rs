@@ -206,6 +206,12 @@ impl Sessions {
         }
     }
 
+    /// The files the last build of the root document `main` wrote, by name.
+    pub fn written_by(&self, main: &Path) -> Vec<(String, Vec<u8>)> {
+        let written = self.writes.get(main).map_or(&[][..], |files| &files[..]);
+        written.iter().map(|(name, data)| (name.clone(), data.to_vec())).collect()
+    }
+
     pub fn catching_up(&self) -> bool {
         self.sessions.values().any(|s| s.document.as_ref().is_some_and(|d| d.recorded.has_idle_work()))
     }

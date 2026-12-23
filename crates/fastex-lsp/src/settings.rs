@@ -17,8 +17,9 @@ pub struct Settings {
     pub main: Option<PathBuf>,
     /// The format; detected from the root document when unset.
     pub format: Option<Format>,
-    /// Where other runs of TeX on the document write their files, relative to the root
-    /// document's directory. It is searched as pdfTeX searches its `-output-directory`.
+    /// Where the PDF is put and other runs of TeX on the document write their files,
+    /// relative to the root document's directory. It is searched as pdfTeX searches its
+    /// `-output-directory`.
     pub output_directory: Option<String>,
 }
 

@@ -2,7 +2,7 @@ mod common;
 
 use std::path::Path;
 
-use common::{Preview, Server, insert};
+use common::{Preview, Server, insert, uri};
 use serde_json::{Value, json};
 
 const MAIN: &str = r"\documentclass{article}
@@ -124,6 +124,149 @@ async fn fastex_builds_map_words_to_their_lines_and_columns() {
     assert!(targets.iter().any(|t| contains(t, pelican)), "line 3 lands on the pelican: {targets:?}");
     let opening = preview.word_center(0, "Opening").unwrap();
     assert!(!targets.iter().any(|t| contains(t, opening)), "and not on line 2's words: {targets:?}");
+    server.shutdown();
+}
+
+const BIRDS: &str = "Opening words on the first line.
+
+É😀é before a heron by the water.
+
+\\input chapter
+\\bye
+";
+
+const HERON_LINE: u32 = 2;
+
+fn utf16_column(text: &str, word: &str) -> u32 {
+    let line = text.lines().find(|l| l.contains(word)).unwrap();
+    line[..line.find(word).unwrap()].encode_utf16().count() as u32
+}
+
+async fn click(preview: &mut Preview, word: &str) -> Value {
+    let (x, y) = preview.word_center(0, word).unwrap_or_else(|| panic!("{word} is on page 1"));
+    let reply = preview.query(json!({"t": "open", "page": 0, "x": x, "y": y})).await;
+    assert_eq!(reply["t"], "open", "{reply}");
+    assert_eq!(reply["gen"], json!(preview.generation), "{reply}");
+    reply["source"].clone()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_click_in_the_browser_opens_the_source_in_the_editor() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let real = root.join("real");
+    let link = root.join("link");
+    std::fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let main = link.join("birds.tex");
+    std::fs::write(&main, BIRDS).unwrap();
+    std::fs::write(real.join("chapter.tex"), "   An indented line about a zebra.\n").unwrap();
+
+    for (engine, language) in [("fastex", true), ("fastex", false), ("texlive", false)] {
+        let options = json!({"debounceMs": 20, "languageFeatures": language});
+        let (mut server, url) = Server::start_showing_documents(&root, options, &["--engine", engine]);
+        let mut preview = Preview::connect(&url).await;
+        server.open(&main, BIRDS);
+        preview.next_build().await;
+
+        let source = click(&mut preview, "heron").await;
+        assert_eq!(source["file"], json!(real.join("birds.tex")), "{source}");
+        let shown = server.wait_for_request("window/showDocument");
+        let character = if engine == "fastex" { utf16_column(BIRDS, "heron") } else { 0 };
+        let at = json!({"line": HERON_LINE, "character": character});
+        assert_eq!(
+            shown["params"],
+            json!({"uri": uri(&main), "takeFocus": true, "selection": {"start": at, "end": at}}),
+            "{engine}: the URI is the one the editor opened"
+        );
+        server.send(json!({"jsonrpc": "2.0", "id": shown["id"], "result": {"success": true}}));
+
+        click(&mut preview, "zebra").await;
+        let shown = server.wait_for_request("window/showDocument");
+        assert_eq!(shown["params"]["uri"], json!(uri(&real.join("chapter.tex"))), "a file that is not open: {shown}");
+        let character = if engine == "fastex" { 28 } else { 3 };
+        assert_eq!(shown["params"]["selection"]["start"], json!({"line": 0, "character": character}), "{engine}");
+        server.send(json!({"jsonrpc": "2.0", "id": shown["id"], "error": {"code": -32603, "message": "no window"}}));
+
+        let (x, y) = preview.word_center(0, "heron").unwrap();
+        source_at(&mut preview, 0, (x, y)).await;
+        let methods = server.drain_methods();
+        assert!(!methods.iter().any(|m| m == "window/showDocument"), "an inverse query opens nothing: {methods:?}");
+        server.shutdown();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_editor_that_cannot_show_documents_is_not_asked_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let main = root.join("birds.tex");
+    std::fs::write(&main, BIRDS.replace("\\input chapter\n", "")).unwrap();
+    let (mut server, url) = Server::start(&root, json!({"debounceMs": 20}));
+    let mut preview = Preview::connect(&url).await;
+    server.open(&main, &std::fs::read_to_string(&main).unwrap());
+    preview.next_build().await;
+    let source = click(&mut preview, "heron").await;
+    assert_eq!(source["file"], json!(main), "the client still learns the source: {source}");
+    let methods = server.drain_methods();
+    assert!(!methods.iter().any(|m| m == "window/showDocument"), "{methods:?}");
+    server.shutdown();
+}
+
+fn lands_on(reveal: &Value, at: (i64, i64)) -> bool {
+    reveal["targets"].as_array().unwrap().iter().any(|t| t["page"] == 0 && contains(t, at))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_preview_shows_the_position_the_editor_reveals() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let main = root.join("birds.tex");
+    let text = BIRDS.replace("\\input chapter\n", "");
+    std::fs::write(&main, &text).unwrap();
+    let options = json!({"debounceMs": 300, "languageFeatures": false});
+    let (mut server, url) = Server::start(&root, options);
+    let mut preview = Preview::connect(&url).await;
+    server.open(&main, &text);
+    preview.next_build().await;
+
+    server.reveal(&main, HERON_LINE, utf16_column(&text, "heron"));
+    let reveal = preview.next_reveal().await;
+    assert_eq!(reveal["gen"], json!(preview.generation), "{reveal}");
+    assert!(lands_on(&reveal, preview.word_center(0, "heron").unwrap()), "{reveal}");
+    assert!(!lands_on(&reveal, preview.word_center(0, "before").unwrap()), "the column counts UTF-16 units: {reveal}");
+
+    let mut later = Preview::connect(&url).await;
+    later.next_build().await;
+    let reveal = later.next_reveal().await;
+    assert!(lands_on(&reveal, later.word_center(0, "heron").unwrap()), "a client that connects later: {reveal}");
+
+    server.change(&main, 2, insert(3, 0, "\nAn unsaved paragraph about a zebra.\n"));
+    server.reveal(&main, 4, 29);
+    let early = preview.next_reveal().await;
+    assert_eq!(early["gen"], json!(preview.generation), "shown at once on the pages there are: {early}");
+    preview.next_build().await;
+    let reveal = preview.next_reveal().await;
+    assert_eq!(reveal["gen"], json!(preview.generation), "{reveal}");
+    let zebra = preview.word_center(0, "zebra").unwrap();
+    assert!(lands_on(&reveal, zebra), "shown again once the text is built: {reveal}");
+
+    server.change(&main, 3, insert(0, 0, "Newly "));
+    preview.next_build().await;
+    source_at(&mut preview, 0, zebra).await;
+    assert!(preview.reveals.is_empty(), "a position already shown is not repeated: {:?}", preview.reveals);
+
+    server.notify("fastex/reveal", json!(null));
+    server.request("fastex/preview", json!(null));
+    let mut last = Preview::connect(&url).await;
+    last.next_build().await;
+    source_at(&mut last, 0, zebra).await;
+    assert!(last.reveals.is_empty(), "null makes the server forget the position: {:?}", last.reveals);
+
+    server.reveal(&root.join("elsewhere.tex"), 0, 0);
+    server.request("fastex/preview", json!(null));
+    source_at(&mut last, 0, zebra).await;
+    assert!(last.reveals.is_empty(), "a position on no page moves nothing: {:?}", last.reveals);
     server.shutdown();
 }
 

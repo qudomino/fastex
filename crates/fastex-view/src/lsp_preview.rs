@@ -9,11 +9,12 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow};
 use fastex_lsp::format::Format;
 use fastex_lsp::shadow::{Overlay, ShadowTree};
-use fastex_lsp::{BuildOutcome, Builder, Options, Project, Settings};
+use fastex_lsp::{BuildOutcome, Builder, Options, Project, Revealed, Settings};
 use tokio::sync::watch;
 
 use crate::fastex::{Done, FastexEngine, Job, Outcome};
-use crate::server::{self, Pages, Report, Snapshot};
+use crate::pdf::TexLivePdf;
+use crate::server::{self, Cue, Pages, Preview, Report, Snapshot};
 use crate::sourcemap::SourceMap;
 use crate::texlive::{Engine, Output, RunResult};
 use fastex_lsp::analysis::Analysis;
@@ -141,7 +142,7 @@ impl PreviewBuilder {
     }
 
     fn publish(&mut self, snapshot: Snapshot, project: &Project) -> String {
-        let snapshot = Arc::new(snapshot.with_document(&project.main));
+        let snapshot = Arc::new(snapshot.built_from(project));
         let summary = snapshot.summary();
         self.current = snapshot.clone();
         let _ = self.publish.send(snapshot);
@@ -287,15 +288,22 @@ pub fn run(settings: Settings, engine: EngineChoice, port: u16, debounce: Durati
     let (publish, snapshots) = watch::channel(Arc::new(Snapshot::default()));
     let runtime = tokio::runtime::Runtime::new()?;
     let listener = runtime.block_on(server::bind(port))?;
+    let (clicks, clicked) = crossbeam_channel::unbounded();
+    let (cues, cue) = watch::channel(None);
+    let latest = snapshots.clone();
+    let reveal = move |revealed: Option<Revealed>| {
+        cues.send_replace(revealed.map(|revealed| Cue::new(revealed, &latest.borrow())));
+    };
     let preview_url = format!("http://{}/", listener.local_addr()?);
     eprintln!("fastex: preview at {preview_url}");
     runtime.spawn(async move {
-        if let Err(error) = server::serve(listener, snapshots).await {
+        if let Err(error) = server::serve(listener, Preview { snapshots, cue, clicks }).await {
             eprintln!("fastex: the preview server stopped: {error:#}");
         }
     });
     let builder = PreviewBuilder::new(engine, publish)?;
-    let options = Options { debounce, settings, preview_url };
+    let pdf = Arc::new(TexLivePdf { written: builder.fastex.as_ref().map(FastexEngine::written_files) });
+    let options = Options { debounce, settings, preview_url, clicked, reveal: Box::new(reveal), pdf };
     fastex_lsp::serve_stdio(builder, options)?;
     runtime.shutdown_background();
     Ok(())
