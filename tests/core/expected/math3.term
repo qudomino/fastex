@@ -1,7 +1,6 @@
-(./math3.tex (/usr/local/texlive/2025/texmf-dist/tex/plain/base/plain.tex
-Preloading the plain format: codes, registers, parameters, fonts, more fonts,
-macros, math definitions, output routines, hyphenation
-(/usr/local/texlive/2025/texmf-dist/tex/generic/hyphen/hyphen.tex)) [d]
+(./math3.tex (./plain.tex Preloading the plain format: codes, registers,
+parameters, fonts, more fonts, macros, math definitions, output routines,
+hyphenation (./hyphen.tex)) [d]
 > 82.0279pt.
 l.5 ...x{A short line $$x=y\showthe\predisplaysize
                                                    \showthe\displaywidth \sh...

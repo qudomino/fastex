@@ -12,6 +12,7 @@ use fastex_core::incremental::{CatchUp, Recorded, RerunReport, RunOutputs, first
 use fastex_core::input::FileSystem;
 use fastex_display::spans::SpanTable;
 use fastex_font::FontStore;
+use fastex_kpse::Kpse;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -71,13 +72,13 @@ fn generated(name: &'static str, g: Generated, section: &'static str, format: Op
     }
 }
 
-const STORY: &str = include_str!("/usr/local/texlive/2025/texmf-dist/tex/plain/knuth-lib/story.tex");
-
 fn story() -> Case {
+    let path = Kpse::new("pdftex").find("story.tex", fastex_kpse::Format::Tex).expect("TeX Live has story.tex");
+    let story = std::fs::read_to_string(path).unwrap();
     let mut text = String::from("\\input plain\n");
     let body = text.len();
     for k in 0..8 {
-        text.push_str(&STORY.replace("A SHORT STORY", &format!("A SHORT STORY, PART {}", k + 1)));
+        text.push_str(&story.replace("A SHORT STORY", &format!("A SHORT STORY, PART {}", k + 1)));
         text.push('\n');
     }
     text.push_str("\\bye\n");
@@ -523,6 +524,7 @@ fn insert_a_line(text_before_bye: &str) -> (RerunReport, Vec<String>) {
         };
         let mut e = case.engine();
         e.enable_display(FontStore::new());
+        e.max_paragraph_pause_spacing = 1;
         let mut rec = e.run_recorded("lines").unwrap();
         let lines_before = last_page_lines(&rec.out.pages, &e.span_table());
         let inserted = "\nan inserted source line";
@@ -559,7 +561,7 @@ fn an_edit_before_an_earlier_one_cuts_off_within_a_few_marks() {
         let mut case = generated("earlier", docs::plain_document(90, 7), PLAIN_SECTION, None);
         let mut e = case.engine();
         e.enable_display(FontStore::new());
-        e.paragraph_pause_spacing = 1;
+        e.max_paragraph_pause_spacing = 1;
         let mut rec = e.run_recorded("earlier").unwrap();
         let mut reports = Vec::new();
         for paragraph in [70, 50, 30, 10] {

@@ -1,7 +1,6 @@
-(./hyph2.tex (/usr/local/texlive/2025/texmf-dist/tex/plain/base/plain.tex
-Preloading the plain format: codes, registers, parameters, fonts, more fonts,
-macros, math definitions, output routines, hyphenation
-(/usr/local/texlive/2025/texmf-dist/tex/generic/hyphen/hyphen.tex))
+(./hyph2.tex (./plain.tex Preloading the plain format: codes, registers,
+parameters, fonts, more fonts, macros, math definitions, output routines,
+hyphenation (./hyphen.tex))
 > \box0=
 \vbox(7.5+2.5)x16383.99998
 .\hbox(7.5+2.5)x16383.99998, glue set 1934.5484
