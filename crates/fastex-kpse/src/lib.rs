@@ -25,6 +25,8 @@ pub enum Format {
     Enc,
     Map,
     Web2c,
+    Bib,
+    Bst,
 }
 
 pub(crate) struct FormatSpec {
@@ -36,8 +38,17 @@ pub(crate) struct FormatSpec {
 }
 
 impl Format {
-    pub const ALL: [Format; 7] =
-        [Format::Tex, Format::Tfm, Format::Vf, Format::Type1, Format::Enc, Format::Map, Format::Web2c];
+    pub const ALL: [Format; 9] = [
+        Format::Tex,
+        Format::Tfm,
+        Format::Vf,
+        Format::Type1,
+        Format::Enc,
+        Format::Map,
+        Format::Web2c,
+        Format::Bib,
+        Format::Bst,
+    ];
 
     pub(crate) fn spec(self) -> &'static FormatSpec {
         match self {
@@ -87,6 +98,20 @@ impl Format {
                 kpsewhich_name: "web2c files",
                 envs: &["WEB2C"],
                 suffixes: &[],
+                alt_suffixes: &[],
+                suffix_search_only: false,
+            },
+            Format::Bib => &FormatSpec {
+                kpsewhich_name: "bib",
+                envs: &["BIBINPUTS", "TEXBIB"],
+                suffixes: &[".bib"],
+                alt_suffixes: &[],
+                suffix_search_only: true,
+            },
+            Format::Bst => &FormatSpec {
+                kpsewhich_name: "bst",
+                envs: &["BSTINPUTS"],
+                suffixes: &[".bst"],
                 alt_suffixes: &[],
                 suffix_search_only: false,
             },

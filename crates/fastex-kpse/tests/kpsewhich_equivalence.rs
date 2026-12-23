@@ -4,7 +4,7 @@ use std::process::Command;
 
 use fastex_kpse::{Format, Kpse};
 
-const PROGNAMES: [&str; 4] = ["pdftex", "pdflatex", "etex", "tex"];
+const PROGNAMES: [&str; 5] = ["pdftex", "pdflatex", "etex", "tex", "bibtex"];
 
 fn kpsewhich_available() -> bool {
     Command::new("kpsewhich").arg("--version").output().is_ok_and(|o| o.status.success())
@@ -17,6 +17,8 @@ fn format_of(name: &str) -> Format {
         Some("pfb" | "pfa") => Format::Type1,
         Some("enc") => Format::Enc,
         Some("map") => Format::Map,
+        Some("bib") => Format::Bib,
+        Some("bst") => Format::Bst,
         _ => Format::Tex,
     }
 }
@@ -101,8 +103,8 @@ fn parse_ls_r(path: &Path) -> LsR {
     LsR { names }
 }
 
-const SAMPLED_EXTENSIONS: [&str; 14] =
-    ["tex", "sty", "cls", "def", "cfg", "fd", "clo", "ldf", "tfm", "vf", "pfb", "pfa", "enc", "map"];
+const SAMPLED_EXTENSIONS: [&str; 16] =
+    ["tex", "sty", "cls", "def", "cfg", "fd", "clo", "ldf", "tfm", "vf", "pfb", "pfa", "enc", "map", "bib", "bst"];
 
 fn evenly<T: Clone>(items: &[T], at_most: usize) -> Vec<T> {
     if items.len() <= at_most {
@@ -295,6 +297,8 @@ impl Setup {
             Format::Enc => "enc",
             Format::Map => "map",
             Format::Web2c => "tcx",
+            Format::Bib => "bib",
+            Format::Bst => "bst",
         };
         self.sentinels.join(format!("fastex-kpse-sentinel.{ext}")).to_string_lossy().into_owned()
     }
@@ -452,7 +456,7 @@ fn lookups_match_kpsewhich() {
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path().canonicalize().unwrap();
     let sentinels = root.join("sentinels");
-    for ext in ["tex", "tfm", "vf", "pfb", "enc", "map", "tcx"] {
+    for ext in ["tex", "tfm", "vf", "pfb", "enc", "map", "tcx", "bib", "bst"] {
         write(&sentinels.join(format!("fastex-kpse-sentinel.{ext}")), "sentinel");
     }
     let empty_cwd = root.join("empty");
