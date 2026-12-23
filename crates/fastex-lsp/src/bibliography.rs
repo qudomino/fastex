@@ -365,8 +365,8 @@ impl<'a> Calls<'a> {
         let analysis = &index.analysis;
         let mut calls = Calls { cx, index, sites: HashMap::new(), built: HashMap::new(), ends: HashMap::new() };
         let mut last_call = None;
-        for event in &analysis.events {
-            match *event {
+        for event in analysis.events() {
+            match event {
                 Event::Call { site, .. } => last_call = Some(site),
                 Event::Write { file, hash, site } if hashes.contains(&hash) => {
                     let Some(site) = calls.in_source(site, last_call) else { continue };
@@ -400,11 +400,11 @@ impl<'a> Calls<'a> {
     }
 
     fn find_ends(&mut self) {
-        for event in &self.index.analysis.events {
+        for event in self.index.analysis.events() {
             if let Event::Lookup { site, end, .. }
             | Event::Open { site, end, .. }
             | Event::Message { site, end, .. }
-            | Event::Count { site, end, .. } = *event
+            | Event::Count { site, end, .. } = event
                 && end.file == site.file
                 && let Some(last) = self.ends.get_mut(&site)
             {

@@ -9,6 +9,7 @@ license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 fastex-kpse = { path = "crates/fastex-kpse" }
+fastex-record = { path = "crates/fastex-record" }
 fastex-display = { path = "crates/fastex-display" }
 fastex-font = { path = "crates/fastex-font" }
 fastex-dvi = { path = "crates/fastex-dvi" }

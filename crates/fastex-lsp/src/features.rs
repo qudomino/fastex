@@ -21,7 +21,7 @@ use crate::analysis::{
 };
 use crate::documents::Encoding;
 use crate::source::{Doc, Text};
-use crate::structure::{OutlineEntry, Step};
+use crate::structure::{NamedAt, OutlineEntry, Step};
 use crate::syntax::{self, Group, LineTok, Tok, TokKind};
 
 /// Where the text of an argument is written.
@@ -329,9 +329,9 @@ impl<'a> Context<'a> {
     fn definition_site(&self, origin: Origin, name: NameId) -> Option<Location> {
         let index = self.index?;
         match origin {
-            Origin::Assigned(i) => {
+            Origin::Assigned(assignment) => {
                 let site = index.site_of(origin)?;
-                let call = index.call_before(i as usize).filter(|c| c.file == site.file);
+                let call = index.call_before(assignment.time).filter(|c| c.file == site.file);
                 match index.written_from(site) {
                     Some(origin) => self.name_location(origin, None, index.analysis.name(name)),
                     None => self.name_location(site, call, index.analysis.name(name)),
@@ -494,19 +494,19 @@ impl<'a> Context<'a> {
     /// that assigned it or wrote the line that did.
     fn definition_with(&self, origin: Origin, name: NameId, text: &str) -> Option<Location> {
         let index = self.index?;
-        let Origin::Assigned(i) = origin else { return None };
+        let Origin::Assigned(assignment) = origin else { return None };
         let site = index.site_of(origin)?;
         let call = match index.written_from(site) {
             Some(writer) => writer,
             None => {
-                if let Some((line, token)) = self.document_names(i as usize, site, name) {
+                if let Some((line, token)) = self.document_names(assignment.time, site, name) {
                     let path = index.analysis.file(site.file)?;
                     return Some(Location::new(
                         url(path)?,
                         self.doc(path)?.range((line, token.start), (line, token.end)),
                     ));
                 }
-                index.call_before(i as usize)?
+                index.call_before(assignment.time)?
             }
         };
         let path =
@@ -575,7 +575,7 @@ impl<'a> Context<'a> {
     fn lookup_origin(&self, name: NameId, event: u32) -> Origin {
         let Some(index) = self.index else { return Origin::Undefined };
         match index.origin_at(name, event + 1) {
-            Origin::Undefined => index.origin_at(name, index.analysis.events.len() as u32),
+            Origin::Undefined => index.origin_at(name, index.analysis.end()),
             origin => origin,
         }
     }
@@ -713,18 +713,16 @@ impl<'a> Context<'a> {
         let file = doc.file?;
         let here = (doc.map.to_built(line)?, column);
         let mut start: Option<Pos> = None;
-        for e in &index.analysis.events {
-            if let Event::Math { at, entering } = *e {
-                if entering {
-                    start = Some(at);
-                } else if let Some(s) = start.take()
-                    && s.file == file
-                    && at.file == file
-                    && (s.line, s.column.saturating_sub(2)) <= here
-                    && here <= (at.line, at.column)
-                {
-                    return Some((s, at));
-                }
+        for (entering, at) in index.math_shifts() {
+            if entering {
+                start = Some(at);
+            } else if let Some(s) = start.take()
+                && s.file == file
+                && at.file == file
+                && (s.line, s.column.saturating_sub(2)) <= here
+                && here <= (at.line, at.column)
+            {
+                return Some((s, at));
             }
         }
         None
@@ -1297,19 +1295,10 @@ impl<'a> Context<'a> {
     /// The calls that built one of `names` with `\csname`, at their sites.
     fn lookup_calls(&self, names: &[String]) -> Vec<Location> {
         let Some(index) = self.index else { return Vec::new() };
-        let ids: HashSet<NameId> = names.iter().filter_map(|n| index.name_id(n)).collect();
-        index
-            .analysis
-            .events
-            .iter()
-            .filter_map(|e| match *e {
-                Event::Lookup { name, site, end, .. }
-                    if ids.contains(&name) && index.analysis.is_document(site.file) =>
-                {
-                    self.location(site, Some(end))
-                }
-                _ => None,
-            })
+        let lookups = names.iter().filter_map(|n| index.name_id(n)).flat_map(|id| index.lookups_of(id));
+        lookups
+            .filter(|l| index.analysis.is_document(l.site.file))
+            .filter_map(|l| self.location(l.site, Some(l.end)))
             .collect()
     }
 
@@ -1317,7 +1306,7 @@ impl<'a> Context<'a> {
     /// that stand for something: what the argument names.
     fn closest_names(&self, names: &[(NameId, u32)]) -> Vec<NameId> {
         let Some(index) = self.index else { return Vec::new() };
-        let end = index.analysis.events.len() as u32;
+        let end = index.analysis.end();
         let defined = names.iter().find(|&&(name, _)| index.is_defined(name, end));
         defined.or(names.first()).map(|&(name, _)| name).into_iter().collect()
     }
@@ -1328,18 +1317,10 @@ impl<'a> Context<'a> {
         let mut out = Occurrences::default();
         let Some(index) = self.index else { return out };
         let mut calls: BTreeMap<Pos, Option<Pos>> = BTreeMap::new();
-        for e in &index.analysis.events {
-            let (site, end) = match *e {
-                Event::Lookup { name, site, end, .. } if names.contains(&name) => (site, Some(end)),
-                Event::Define { name, site, implicit: false, .. } if names.contains(&name) => {
-                    match index.written_from(site) {
-                        Some(writer) => (writer, None),
-                        None => continue,
-                    }
-                }
-                _ => continue,
-            };
-            if index.analysis.is_document(site.file) {
+        for &name in names {
+            let built = index.lookups_of(name).iter().map(|l| (l.site, Some(l.end)));
+            let written = index.written_assignments(name).iter().map(|&writer| (writer, None));
+            for (site, end) in built.chain(written).filter(|(site, _)| index.analysis.is_document(site.file)) {
                 let known = calls.entry(site).or_insert(end);
                 *known = end.max(*known);
             }
@@ -1418,24 +1399,16 @@ impl<'a> Context<'a> {
     fn renamable(&self, name: NameId) -> Result<(), String> {
         let index = self.index.ok_or("no build has finished yet")?;
         let written = format!("\\{}", index.analysis.name(name));
-        let mut first = None;
-        for (i, e) in index.analysis.events.iter().enumerate() {
-            match *e {
-                Event::Lookup { name: n, site, end, .. } if n == name && !self.source_holds(site, end, &written) => {
-                    return Err("this name is built with \\csname, so renaming it cannot be done safely".to_string());
-                }
-                Event::Define { name: n, site, implicit: false, .. } if n == name && first.is_none() => {
-                    first = Some((i, site));
-                }
-                _ => {}
-            }
+        if index.lookups_of(name).iter().any(|l| !self.source_holds(l.site, l.end, &written)) {
+            return Err("this name is built with \\csname, so renaming it cannot be done safely".to_string());
         }
-        let (i, site) = first
-            .filter(|&(i, site)| {
-                !index.assigned_in_library.contains(&name) && self.document_names(i, site, name).is_some()
+        let (time, site) = index
+            .first_assignment(name)
+            .filter(|&(time, site)| {
+                !index.assigned_in_library.contains(&name) && self.document_names(time, site, name).is_some()
             })
             .ok_or("only control sequences the document itself defines can be renamed")?;
-        match self.name_built_beside(name, i, site) {
+        match self.name_built_beside(name, time, site) {
             Some(other) => {
                 Err(format!("the call that defines this name builds \\{other} too, which would keep its name"))
             }
@@ -1443,36 +1416,39 @@ impl<'a> Context<'a> {
         }
     }
 
-    /// Another name the document uses that the call which defined `name` at `site`, in
-    /// entry `i`, built with `\csname` and defined: `\footrue`, for the `\iffoo` of `\newif`.
-    fn name_built_beside(&self, name: NameId, i: usize, site: Pos) -> Option<&str> {
+    /// Another name the document uses that the call which defined `name` at `site`, at
+    /// run time `time`, built with `\csname` and defined: `\footrue`, for the `\iffoo` of `\newif`.
+    fn name_built_beside(&self, name: NameId, time: u32, site: Pos) -> Option<&str> {
         let index = self.index?;
-        let events = &index.analysis.events;
-        let is_call = |e: &Event| matches!(e, Event::Call { .. });
-        let from = events[..i].iter().rposition(is_call).unwrap_or(0);
-        let to = events[i..].iter().position(is_call).map_or(events.len(), |k| i + k);
-        let same_call = &events[from..to];
-        same_call.iter().find_map(|e| {
-            let Event::Lookup { name: other, site: at, end, .. } = *e else { return None };
-            let defined =
-                || same_call.iter().any(|e| matches!(e, Event::Define { name, implicit: false, .. } if *name == other));
+        let during_call = index.during_call(time);
+        let assigned: HashSet<NameId> = index
+            .analysis
+            .events_in(during_call.clone())
+            .filter_map(|e| match e {
+                Event::Define { name, implicit: false, .. } => Some(name),
+                _ => None,
+            })
+            .collect();
+        index.analysis.events_in(during_call).find_map(|e| {
+            let Event::Lookup { name: other, site: at, end, .. } = e else { return None };
             let text = index.analysis.name(other);
             (other != name
                 && at == site
-                && defined()
+                && assigned.contains(&other)
                 && !self.source_holds(at, end, &format!("\\{text}"))
                 && !self.token_occurrences(text).is_empty())
             .then_some(text)
         })
     }
 
-    /// The token in the document that names what entry `i`, at `site`, assigned to `name`.
-    fn document_names(&self, i: usize, site: Pos, name: NameId) -> Option<(u32, Tok)> {
+    /// The token in the document that names what the entry at run time `time`, at `site`,
+    /// assigned to `name`.
+    fn document_names(&self, time: u32, site: Pos, name: NameId) -> Option<(u32, Tok)> {
         let index = self.index?;
         let path = index.analysis.file(site.file).filter(|_| index.analysis.is_document(site.file))?;
         let doc = self.doc(path)?;
         let at = doc.current(site)?;
-        let call = index.call_before(i).filter(|c| c.file == site.file).and_then(|c| doc.current(c));
+        let call = index.call_before(time).filter(|c| c.file == site.file).and_then(|c| doc.current(c));
         Some((at.0, self.defined_token(&doc, at, call, index.analysis.name(name))?))
     }
 
@@ -1536,7 +1512,7 @@ impl<'a> Context<'a> {
     /// Whether `name` means nothing at the end of the run.
     fn is_unused(&self, name: &str) -> bool {
         let Some(index) = self.index else { return true };
-        !index.name_id(name).is_some_and(|id| index.is_defined(id, index.analysis.events.len() as u32))
+        !index.name_id(name).is_some_and(|id| index.is_defined(id, index.analysis.end()))
     }
 
     pub fn diagnostics(&self) -> HashMap<PathBuf, Vec<Diagnostic>> {
@@ -1544,8 +1520,8 @@ impl<'a> Context<'a> {
         let Some(index) = self.index else { return out };
         let analysis = &index.analysis;
         let bibliographies = self.bibliography_diagnostics(index);
-        for (i, e) in analysis.events.iter().enumerate() {
-            let Event::Message { kind, text, site, end, stack } = *e else { continue };
+        for (time, e) in index.messages() {
+            let Event::Message { kind, text, site, end, stack } = e else { continue };
             if kind == MessageKind::Terminal && !analysis.string(text).to_lowercase().contains("warning") {
                 continue;
             }
@@ -1554,13 +1530,13 @@ impl<'a> Context<'a> {
                 MessageKind::Overfull | MessageKind::Terminal => DiagnosticSeverity::WARNING,
                 MessageKind::Underfull => DiagnosticSeverity::INFORMATION,
             };
-            let stack = &analysis.stacks[stack as usize];
+            let stack = &analysis.record.stacks[stack as usize];
             let (from, to) = if analysis.is_document(site.file) {
                 (site, end)
             } else {
                 match stack.iter().rev().find(|p| analysis.is_document(p.file)) {
                     Some(&p) => (p, p),
-                    None if kind == MessageKind::Error => match index.document_call_before(i) {
+                    None if kind == MessageKind::Error => match index.document_call_before(time) {
                         Some(call) => (call, call),
                         None => continue,
                     },
@@ -1811,18 +1787,17 @@ impl<'a> Context<'a> {
         let (Some(index), Some(file)) = (self.index, doc.file) else { return Vec::new() };
         let mut out = Vec::new();
         let mut seen = HashSet::new();
-        for &i in index.structure().assignments.get(&file).into_iter().flatten() {
-            let Event::Define { name, site, meaning, .. } = index.analysis.events[i as usize] else { continue };
+        for &NamedAt { name, site, call, meaning } in index.structure().assignments.get(&file).into_iter().flatten() {
             if seen.contains(&name) {
                 continue;
             }
             let Some(at) = doc.current(site) else { continue };
             let text = index.analysis.name(name);
-            let call = index.call_before(i as usize).filter(|c| c.file == file).and_then(|c| doc.current(c));
+            let call = call.filter(|c| c.file == file).and_then(|c| doc.current(c));
             let Some(tok) = self.defined_token(doc, at, call, text) else { continue };
             seen.insert(name);
             let (from, to) = (tok.start, tok.end);
-            let info = &index.analysis.meanings[meaning as usize];
+            let info = index.analysis.meaning(meaning);
             let kind = match info.kind {
                 MeaningKind::Macro => SymbolKind::FUNCTION,
                 MeaningKind::Register => SymbolKind::VARIABLE,

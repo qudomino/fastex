@@ -14,11 +14,17 @@
         has, the sections among the symbols; and counts the diagnostics of each.
     tools/lsp-sweep.py latency FASTEX [--seed S] [--work DIR] [--only TEXT,...]
         Times each kind of request on the largest documents, idle and during a build.
+    tools/lsp-sweep.py answers FASTEX FASTEX [-j N] [--seed S] [--positions N] [--edits N] [--work DIR]
+        Puts the same requests at the same positions to two builds of fastex, before and after
+        the same edits, always once the build is done, and prints every answer that differs, the
+        diagnostics included, and the most memory each took. Half of the documents, by the seed,
+        have an output directory. A build given twice shows what is
+        not the same from one run to the next.
 
 The documents are those of tools/latex-sweep-corpus.txt and the multi-file and long
 ones listed below, all from TeX Live's doc/latex tree. Each is copied to DIR and
 opened there. Every failure is printed with the seed's position, and written to
-DIR/fuzz.jsonl or DIR/compare.jsonl.
+DIR/fuzz.jsonl, DIR/compare.jsonl or DIR/answers.jsonl.
 """
 
 import argparse
@@ -36,6 +42,7 @@ import shutil
 import sys
 import time
 import traceback
+import zlib
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
@@ -623,6 +630,124 @@ class Fuzz:
                 "problems": self.problems, "times": [[m, p, t] for (m, p), t in self.times.items()]}
 
 
+class Answers:
+    """What one build of fastex answers in a session that the seed alone decides."""
+
+    def __init__(self, args, rel, fastex):
+        self.args, self.rel, self.fastex = args, rel, fastex
+        self.rng = random.Random(f"{args.seed}:{rel}")
+        self.options = {"debounceMs": 20} | ({"outputDirectory": "out"} if self.rng.random() < 0.5 else {})
+        self.answers = []
+        self.memory = 0
+
+    def keep(self, phase, question, answer):
+        text = json.dumps(answer, sort_keys=True, ensure_ascii=False)
+        self.answers.append((f"{phase}: {question}", zlib.compress(text.encode("utf-8", "surrogatepass"))))
+
+    def ask_all(self, editor, paths, phase):
+        for path in paths:
+            buffer = editor.buffers[path]
+            offsets = interesting(buffer.text, self.rng, self.args.positions)
+            asked = [(m, 0) for m in DOCUMENT_REQUESTS] + [(m, o) for o in offsets for m in POSITION_REQUESTS]
+            for m, offset in asked:
+                params = editor.params(m, path, offset)
+                reply, _ = editor.server.reply_to(m, params, 600)
+                p = buffer.position(offset)
+                where = f"{path.name}:{p['line'] + 1}:{p['character']}"
+                self.keep(phase, f"{m} at {where}", reply.get("result", reply.get("error")))
+                if m == "textDocument/prepareRename" and "error" not in reply and self.rng.random() < 0.3:
+                    renamed, _ = editor.server.reply_to("textDocument/rename", params | {"newName": "zzrenamed"}, 600)
+                    self.keep(phase, f"rename at {where}", renamed.get("result", renamed.get("error")))
+        self.keep(phase, "diagnostics", {u: d for u, d in editor.server.diagnostics.items() if d})
+
+    def run(self):
+        main = staged(self.rel, Path(self.args.work) / "answers")
+        text = decoded(main)
+        if text is None:
+            return self
+        with open(main.parent / "fastex.stderr", "wb") as err:
+            server = Server("fastex", [self.fastex, "lsp", "--stdio"], main.parent, self.options,
+                            {"FASTEX_VERIFY_INCREMENTAL": "0", "SOURCE_DATE_EPOCH": "1700000000", "FORCE_SOURCE_DATE": "1"}, err)
+            try:
+                self.session(Editor(server, main, text), main)
+                self.memory = server.memory()
+            except (ServerDied, TimeoutError) as e:
+                self.keep("", "the session", str(e))
+            finally:
+                server.stop()
+                shutil.rmtree(main.parent, ignore_errors=True)
+        return self
+
+    def settle(self, editor):
+        """Waits for the build and, where there may be a bibliography, for those that follow it."""
+        built = editor.settle(900)
+        while built and "bib" in editor.buffers[editor.main].text:
+            seen = editor.builds()
+            if not editor.server.wait_until(lambda: editor.builds() > seen, 12):
+                break
+        return built
+
+    def session(self, editor, main):
+        if not self.settle(editor):
+            self.keep("", "the first build", "none")
+            return
+        editor.rebuild()
+        self.settle(editor)
+        paths = [main]
+        parts = [p for p in sorted(main.parent.rglob("*.tex")) if p != main and p.stem in editor.buffers[main].text and decoded(p)]
+        for part in self.rng.sample(parts, min(1, len(parts))):
+            editor.changed()
+            editor.open(part, decoded(part))
+            self.settle(editor)
+            paths.append(part)
+        self.ask_all(editor, paths, "after the build")
+        for _ in range(self.args.edits):
+            path = self.rng.choice(paths)
+            text = editor.buffers[path].text
+            where = self.rng.randint(max(0, text.find("\\begin{document}")), len(text))
+            new = self.rng.choice(BREAKAGES + ["word ", "\n\n", "\\par", "$x$"])
+            editor.changed()
+            editor.replace(path, where, where, new)
+            self.settle(editor)
+            self.ask_all(editor, [path], f"after {new!r}")
+            editor.changed()
+            editor.replace(path, where, where + len(new), "")
+            self.settle(editor)
+        self.ask_all(editor, paths, "after undoing the edits")
+
+
+def shown(packed):
+    return zlib.decompress(packed).decode("utf-8", "surrogatepass")
+
+
+def first_difference(a, b):
+    a, b = shown(a), shown(b)
+    at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+    return [t[max(0, at - 80):at + 160] for t in (a, b)]
+
+
+def answers_one(args, rel):
+    one, other = (Answers(args, rel, fastex).run() for fastex in (args.fastex, args.other))
+    differences = [(q, *first_difference(a, b)) for (q, a), (r, b) in zip(one.answers, other.answers) if q == r and a != b]
+    if [q for q, _ in one.answers] != [q for q, _ in other.answers]:
+        differences.append(("the questions", str(len(one.answers)), str(len(other.answers))))
+    return {"document": rel, "output": one.options.get("outputDirectory"), "answers": len(one.answers), "differences": differences, "memory": [one.memory, other.memory]}
+
+
+def cmd_answers(args):
+    results = []
+    for r in sweep(answers_one, documents(args), args, "answers.jsonl"):
+        results.append(r)
+        before, after = (m / 1e6 for m in r["memory"])
+        where = " (with an output directory)" if r["output"] else ""
+        print(f"{r['document']}{where}: {r['answers']} answers, {len(r['differences'])} differ; "
+              f"{before:.2f} GB and {after:.2f} GB", flush=True)
+        for question, a, b in r["differences"]:
+            print(f"  {question}\n    {a}\n    {b}", flush=True)
+    print(f"\n{len(results)} documents, {sum(r['answers'] for r in results)} answers, "
+          f"{sum(len(r['differences']) for r in results)} differ")
+
+
 def percentile(values, p):
     values = sorted(values)
     return values[round((len(values) - 1) * p)]
@@ -1024,7 +1149,13 @@ def main():
     latency.set_defaults(run=cmd_latency)
     latency.add_argument("fastex")
     latency.add_argument("--positions", type=int, default=20)
-    for command in (fuzz, compare, latency):
+    answers = commands.add_parser("answers")
+    answers.set_defaults(run=cmd_answers)
+    answers.add_argument("fastex")
+    answers.add_argument("other", metavar="fastex")
+    answers.add_argument("--positions", type=int, default=20)
+    answers.add_argument("--edits", type=int, default=4)
+    for command in (fuzz, compare, latency, answers):
         command.add_argument("-j", "--jobs", type=int, default=6)
         command.add_argument("--seed", type=int, default=1)
         command.add_argument("--every", type=int, default=1, metavar="N", help="take one document in N")
@@ -1033,7 +1164,7 @@ def main():
         for choice in ("--only", "--without"):
             command.add_argument(choice, type=lambda v: v.split(","), default=[], metavar="TEXT,...")
     args = parser.parse_args()
-    for name in ("fastex", "texlab"):
+    for name in ("fastex", "other", "texlab"):
         if hasattr(args, name):
             setattr(args, name, str(Path(getattr(args, name)).resolve()))
     Path(args.work).mkdir(parents=True, exist_ok=True)
