@@ -21,6 +21,7 @@ let previewUrl: string | undefined;
 let lastEditorColumn: vscode.ViewColumn | undefined;
 let lastJump = 0;
 let forwardTimer: NodeJS.Timeout | undefined;
+let following = true;
 
 const logChanged = new vscode.EventEmitter<vscode.Uri>();
 const logUri = vscode.Uri.from({ scheme: LOG_SCHEME, path: "/fastex build.log" });
@@ -28,6 +29,11 @@ const logUri = vscode.Uri.from({ scheme: LOG_SCHEME, path: "/fastex build.log" }
 interface ClientBundle {
   styles: string[];
   scripts: string[];
+}
+
+interface MadePdf {
+  path: string;
+  errors?: string[];
 }
 
 interface SourceMessage {
@@ -45,6 +51,9 @@ type WebviewMessage =
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   context.subscriptions.push(
     vscode.commands.registerCommand("fastex.openPreview", openPreview),
+    vscode.commands.registerCommand("fastex.makePdf", makePdf),
+    vscode.commands.registerCommand("fastex.toggleFollowing", toggleFollowing),
+    vscode.commands.registerCommand("fastex.showLog", showLog),
     vscode.commands.registerCommand("fastex.restartServer", restartServer),
     vscode.window.registerWebviewPanelSerializer(VIEW_TYPE, {
       async deserializeWebviewPanel(restored: vscode.WebviewPanel) {
@@ -202,6 +211,62 @@ async function openPreview(): Promise<void> {
   await showPreviewIn(created);
 }
 
+function isSource(document: vscode.TextDocument): boolean {
+  return document.uri.scheme === "file" && ["latex", "tex", "bibtex"].includes(document.languageId);
+}
+
+async function makePdf(): Promise<void> {
+  const document = vscode.window.activeTextEditor?.document;
+  if (!document || !isSource(document) || document.languageId === "bibtex") {
+    void vscode.window.showWarningMessage("fastex makes a PDF of the document in the active editor; open a TeX file first.");
+    return;
+  }
+  for (const source of vscode.workspace.textDocuments.filter(d => d.isDirty && isSource(d))) {
+    if (!(await source.save())) {
+      void vscode.window.showErrorMessage(`fastex made no PDF, because ${source.uri.fsPath} could not be saved.`);
+      return;
+    }
+  }
+  await serverReady;
+  const server = client;
+  if (!server) {
+    void vscode.window.showErrorMessage("fastex made no PDF: its server is not running. Run “fastex: Restart Server”.");
+    return;
+  }
+  let made: MadePdf;
+  try {
+    made = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Window, title: "fastex: making the PDF" },
+      () => server.sendRequest<MadePdf>("fastex/pdf", { textDocument: { uri: document.uri.toString() } }),
+    );
+  } catch (error) {
+    reportPdfErrors("fastex made no PDF", error instanceof Error ? error.message : String(error));
+    return;
+  }
+  await vscode.env.openExternal(vscode.Uri.file(made.path));
+  if (made.errors?.length) reportPdfErrors("The PDF was made with errors", made.errors.join("\n"));
+}
+
+function reportPdfErrors(heading: string, errors: string): void {
+  const output = client?.outputChannel;
+  output?.appendLine(`${heading}:\n${errors}`);
+  void vscode.window.showErrorMessage(`${heading}: ${errors.split("\n")[0]}`, "Show All").then(chosen => {
+    if (chosen) output?.show();
+  });
+}
+
+function toggleFollowing(): void {
+  following = !following;
+  const state = following ? "follows" : "no longer follows";
+  vscode.window.setStatusBarMessage(`The fastex preview ${state} the cursor.`, 3000);
+}
+
+async function showLog(): Promise<void> {
+  await serverReady;
+  logChanged.fire(logUri);
+  await vscode.window.showTextDocument(logUri, { preview: true, viewColumn: editorColumn() });
+}
+
 function adopt(target: vscode.WebviewPanel): void {
   panel = target;
   target.webview.options = { enableScripts: true, localResourceRoots: [] };
@@ -288,8 +353,7 @@ async function handleMessage(message: WebviewMessage): Promise<void> {
       await vscode.env.clipboard.writeText(message.text);
       break;
     case "openLog":
-      logChanged.fire(logUri);
-      await vscode.window.showTextDocument(logUri, { preview: true, viewColumn: editorColumn() });
+      await showLog();
       break;
     case "revealSource":
       await revealSource(message);
@@ -346,7 +410,7 @@ async function revealSource(source: SourceMessage): Promise<void> {
 
 function scheduleForwardSearch(event: vscode.TextEditorSelectionChangeEvent): void {
   const document = event.textEditor.document;
-  if (!panel || !panel.visible || document.uri.scheme !== "file") return;
+  if (!following || !panel || !panel.visible || document.uri.scheme !== "file") return;
   if (document.languageId !== "latex" && document.languageId !== "tex") return;
   if (Date.now() - lastJump < OWN_JUMP_MS) return;
   if (forwardTimer) clearTimeout(forwardTimer);

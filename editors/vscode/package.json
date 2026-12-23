@@ -28,6 +28,21 @@
         "icon": "$(open-preview)"
       },
       {
+        "command": "fastex.makePdf",
+        "title": "Make PDF",
+        "category": "fastex"
+      },
+      {
+        "command": "fastex.toggleFollowing",
+        "title": "Toggle Following the Cursor",
+        "category": "fastex"
+      },
+      {
+        "command": "fastex.showLog",
+        "title": "Show Build Log",
+        "category": "fastex"
+      },
+      {
         "command": "fastex.restartServer",
         "title": "Restart Server",
         "category": "fastex"
