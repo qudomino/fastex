@@ -34,7 +34,7 @@ The server's log, including the preview's address, is in the **fastex** output c
 
 ## Settings
 
-What belongs to a project rather than to the editor can be set in a `fastex.toml` in the project's directory (see the [main README](../../README.md#project-settings)), which takes precedence over the settings here.
+What belongs to a project rather than to the editor can be set in a `fastex.toml` in the project's directory (see the main README), which takes precedence over the settings here.
 
 | Setting | Default | Meaning |
 |---|---|---|
