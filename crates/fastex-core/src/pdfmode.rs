@@ -644,6 +644,9 @@ impl Engine {
 
     /// `ship_out`: DVI or PDF according to `\pdfoutput`.
     pub fn ship_out(&mut self, p: Rc<BoxNode>) -> R<()> {
+        if self.trial.is_some() {
+            return self.ship_out_in_trial();
+        }
         self.fix_pdfoutput()?;
         if self.int_par(codes::PDF_OUTPUT_CODE) > 0 { self.pdf_ship_out(p, true) } else { self.dvi_ship_out(p) }
     }
@@ -1328,6 +1331,7 @@ impl Engine {
         }
         let lines: Vec<String> = if file {
             let path = self.fs.kpse.as_ref().and_then(|k| k.find(s, fastex_kpse::Format::Map));
+            let path = path.filter(|_| self.trial.is_none());
             match path.and_then(|p| std::fs::read(&p).ok().map(|d| (p, d))) {
                 Some((p, data)) => {
                     self.print_raw("{");

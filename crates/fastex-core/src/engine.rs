@@ -168,6 +168,12 @@ pub struct Engine {
     pub input_line_numbers_scanned: u64,
     pub pause_at_step: u64,
     pub pause_at_paragraph_ends: bool,
+    /// Checkpoints for visits where there may be no mark: between commands of the root
+    /// file before anything was typeset, one after each file those commands read, and
+    /// after that every so many journal entries, after a paragraph.
+    pub places_to_visit: Vec<crate::checkpoint::EngineCheckpoint>,
+    /// Whether the run takes checkpoints for `places_to_visit`.
+    pub(crate) keeps_places: bool,
     pub paragraph_pause_spacing: u32,
     /// How far a run may space out its checkpoints when they take it too long.
     pub max_paragraph_pause_spacing: u32,
@@ -181,6 +187,7 @@ pub struct Engine {
     /// Each construct fastex met that it does not implement, and each internal
     /// inconsistency, in the order they occurred.
     pub unsupported: Vec<Unsupported>,
+    pub(crate) trial: Option<Box<crate::trial::Running>>,
 }
 
 /// A construct fastex does not implement, or an internal inconsistency
@@ -335,6 +342,8 @@ impl Engine {
             input_line_numbers_scanned: 0,
             pause_at_step: u64::MAX,
             pause_at_paragraph_ends: false,
+            places_to_visit: Vec::new(),
+            keeps_places: false,
             paragraph_pause_spacing: 1,
             max_paragraph_pause_spacing: 32,
             paragraph_ends_seen: 0,
@@ -345,6 +354,7 @@ impl Engine {
             spans: Box::default(),
             prov: Box::default(),
             unsupported: Vec::new(),
+            trial: None,
         };
         e.par_loc = e.cs.multi("par");
         e.write_loc = e.cs.multi("write");

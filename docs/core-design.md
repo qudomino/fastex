@@ -245,6 +245,31 @@ Meanings are kept as they were assigned; a font's meaning is kept as its text, s
 
 The record is append-only output like the span table: a checkpoint holds its lengths (`ProvenanceMark`), a restore truncates it, and `RunOutputs::provenance` holds a run's whole record. At a cut-off the recorded run's entries after the matched mark are appended to this run's, their positions moved through the edits with the spans' `LineShift`, their file numbers mapped by name and their side-table indices offset; the engine's own record is then truncated back to the mark, so that catching up appends to it as before. A recorded run's record therefore equals a run from scratch's, entry for entry with names and meanings spelt out (`Engine::describe_provenance`), which the random-edit identity tests check. The one exception is a macro whose body was expanded from a line number ("Line numbers"): states that differ only in such a body compare equal, so after a cut-off the record keeps the recorded run's body, and the comparison leaves those bodies out. Nothing in the record is part of any state hash.
 
+## Trials
+
+The language server learns what a command does by running it on a dummy argument (`trial.rs`, and `language-server.md`, "Trying commands out"). A trial needs an earlier state of the run, and the run must then go on as if nothing had happened.
+
+### Visits
+
+`Engine::visit(cp, there)` takes the state to that of a checkpoint, calls `there` and comes back. A restore abandons the checkpoints after the one restored; a visit does not, so all of them stay valid. It takes a checkpoint of the present state, undoes the journal back to `cp` while keeping the values it replaces, and puts them back afterwards, so its cost grows with the number of journal entries between the two states. The outputs that a restore truncates (terminal, log, written files, DVI, pages, PDF state, spans, the record, the file system's log of lookups) are set aside whole and put back. The hyphenation tables stay those of the present state during a visit.
+
+### Places
+
+A visit goes to one of the checkpoints that marks hold. There may be none between the commands of a LaTeX preamble, where no paragraph ends, and none between the paragraphs of its body: LaTeX's `\par` leaves hooks to expand after the paragraph, and these are expanded only on the way to the next one's first token. A recorded run therefore takes a few more checkpoints (`Engine::places_to_visit`): one after each file the root document read, until something is typeset, and then one after a paragraph whenever the journal has grown by 50,000 entries since the last, so that one is near wherever the engine stands. The first kind is taken at the first command after which nothing is left on the input stack above the root document but tokens already read from it, the second kind also when token lists are left: a trial never reads them. Re-runs do not use these checkpoints.
+
+### What a trial may do
+
+`Engine::run_trial` reads a text as if it were a file that is part of the document, with the record on.
+
+- **It ends** when the text is used up; when that happens inside an argument, the result says so. Before each command and macro call it checks its limits (200,000 calls, 50 ms, and 500,000 tokens in arguments and the macro called) and the interrupt flag. For this the flag is replaced by one that is always set, so runs outside a trial pay nothing.
+- **It writes to memory only**, as every run does; what it wrote is part of the result and is then dropped. `\shipout` drops the page, with the `\write`s on it, so these are not seen.
+- **It opens no file.** A file is looked up as in a run, and the names looked for are part of the result, but it reads as if it were empty. A font that is not loaded yet is replaced by the current one.
+- **It keeps to itself**: errors are recorded and skipped as in `\nonstopmode`, and a panic is caught.
+
+The result lists the macros called whose meanings the trial did not assign itself, with the hashes of these meanings. While they are the same, a trial of the same text need not be repeated.
+
+The tests compare the state hash and everything the engine has put out before and after trials (`tests/trials.rs`), and the random-edit identity tests run trials between edits.
+
 ## Known differences from pdfTeX
 
 These outputs of pdfTeX depend on its memory layout or on uninitialised memory, so fastex does not reproduce them:

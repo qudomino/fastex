@@ -972,6 +972,7 @@ pub struct JournalEntry {
     pub level: Level,
 }
 
+#[derive(Clone, Copy)]
 pub struct Checkpoint {
     journal_len: usize,
     fonts: usize,
@@ -985,6 +986,23 @@ impl Checkpoint {
 
     pub fn hash(&self) -> H128 {
         self.hash
+    }
+}
+
+/// What [`State::leave`] undid, to be done again.
+pub struct Left {
+    entries: Vec<JournalEntry>,
+    /// The values the entries' locations had, for fonts that were there already.
+    values: Vec<(Value, Level)>,
+    fonts: Vec<FontCells>,
+    font_contents: Vec<H128>,
+    kept_fonts: usize,
+    segment: Option<Segment>,
+}
+
+impl Left {
+    fn is_kept(kept_fonts: usize, e: &JournalEntry) -> bool {
+        e.loc.font().is_none_or(|f| f < kept_fonts)
     }
 }
 
@@ -1215,6 +1233,38 @@ impl State {
         self.font_contents.truncate(cp.fonts);
         self.epoch += 1;
         self.segment = Some(Segment { base_hash: cp.hash, journal_start: cp.journal_len, fonts_start: cp.fonts });
+    }
+
+    /// Goes to the state of `cp` like a restore, but keeps what that undoes for
+    /// [`State::come_back`].
+    pub fn leave(&mut self, cp: &Checkpoint) -> Left {
+        assert!(cp.journal_len <= self.journal.len(), "only a checkpoint before the present state can be visited");
+        let entries = self.journal.split_off(cp.journal_len);
+        let mut values = Vec::with_capacity(entries.len());
+        for e in entries.iter().rev().filter(|e| Left::is_kept(cp.fonts, e)) {
+            values.push(self.read_value(e.loc));
+            self.put(e.loc, e.old.clone(), e.level);
+        }
+        let fonts = self.eqtb.fonts.split_off(cp.fonts);
+        let font_contents = self.font_contents.split_off(cp.fonts);
+        self.epoch += 1;
+        let segment =
+            self.segment.replace(Segment { base_hash: cp.hash, journal_start: cp.journal_len, fonts_start: cp.fonts });
+        Left { entries, values, fonts, font_contents, kept_fonts: cp.fonts, segment }
+    }
+
+    /// Returns from the state [`State::leave`] went to, which must have been restored,
+    /// to the one it was called in.
+    pub fn come_back(&mut self, left: Left) {
+        let kept = left.entries.iter().filter(|e| Left::is_kept(left.kept_fonts, e));
+        for (e, (value, level)) in kept.zip(left.values.into_iter().rev()) {
+            self.put(e.loc, value, level);
+        }
+        self.journal.extend(left.entries);
+        self.eqtb.fonts.extend(left.fonts);
+        self.font_contents.extend(left.font_contents);
+        self.epoch += 1;
+        self.segment = left.segment;
     }
 
     pub fn font_count(&self) -> usize {

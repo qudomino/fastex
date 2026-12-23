@@ -2,8 +2,9 @@ use crate::checkpoint::{EngineCheckpoint, position_key};
 use crate::codes;
 use crate::engine::{Engine, History, R, Unsupported};
 use crate::hash::H128;
-use crate::input::{FileName, FileRead, InputLevel, Source};
+use crate::input::{FileName, FileRead, InputLevel, Source, TokenType};
 use crate::maincontrol::RunState;
+use crate::page::EMPTY;
 use crate::pdfmode::PageMarks;
 use crate::provenance::{ProvenanceLog, ProvenanceMark};
 use crate::spans::{DetachedSpans, LineShift, Rebase};
@@ -182,6 +183,10 @@ impl ChangedNames<'_> {
     }
 }
 
+/// The journal entries between the places kept for visits, whose cost grows with the
+/// entries they undo.
+const JOURNAL_BETWEEN_PLACES: usize = 50_000;
+
 const MARKING_BUDGET: f64 = 0.03;
 /// How many paragraph ends a re-run checks at the spacing of the checkpoint it
 /// restored before it spaces its checkpoints out by the marking budget. Most edits
@@ -222,6 +227,22 @@ impl Engine {
         }
     }
 
+    /// Whether nothing is left to do before the file read next is read on, apart from
+    /// tokens already read from it: a command that looks ahead for an optional argument
+    /// leaves one behind.
+    fn between_commands_of_a_file(&self) -> bool {
+        let mut levels = std::iter::once(&self.cur).chain(self.input_stack.iter().rev());
+        let next = levels.find(|l| match l {
+            InputLevel::Backed { .. } => false,
+            InputLevel::Tokens(t) if t.kind == TokenType::BACKED_UP => false,
+            _ => !l.exhausted_token_list(),
+        });
+        self.mode == codes::VMODE as i32
+            && self.lists.nest.is_empty()
+            && !self.output_active
+            && matches!(next, Some(InputLevel::File(f)) if matches!(f.name, FileName::File(_)))
+    }
+
     /// Whether a paragraph end is one of the 1 in `paragraph_pause_spacing` that
     /// pause. The choice depends only on the text left to read, so a re-run after an
     /// edit pauses where the recorded run did once it is past the edit, and a
@@ -232,10 +253,61 @@ impl Engine {
         (left.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 40).is_multiple_of(spacing)
     }
 
+    /// Asks for a pause at the next command when a file the root file read has ended
+    /// before anything was typeset.
+    pub(crate) fn file_ended(&mut self) {
+        if self.keeps_places && self.in_open == 1 && !self.typeset_anything() {
+            self.pause_at_step = self.steps + 1;
+        }
+    }
+
+    /// Takes a checkpoint after a paragraph on the main vertical list when the journal
+    /// has grown by [`JOURNAL_BETWEEN_PLACES`] since the last such one. The commands
+    /// that ended the paragraph may have left something to expand.
+    fn keep_place_after_paragraph(&mut self) {
+        let last = self.places_to_visit.last().filter(|p| p.typeset_anything());
+        let far = last.is_none_or(|p| self.st.journal_len().saturating_sub(p.journal_len()) >= JOURNAL_BETWEEN_PLACES);
+        let outer = self.mode == codes::VMODE as i32 && self.lists.nest.is_empty() && !self.output_active;
+        if far && outer && self.typeset_anything() {
+            let place = self.checkpoint();
+            self.places_to_visit.push(place);
+        }
+    }
+
+    fn typeset_anything(&self) -> bool {
+        self.page.contents != EMPTY || self.dvi.total_pages + self.pdf.total_pages > 0
+    }
+
+    fn resume_to_mark(&mut self) -> R<RunState> {
+        let r = self.resume();
+        self.run_on_to_mark(r)
+    }
+
+    /// Takes a checkpoint between two commands of the root file at a pause
+    /// [`Engine::file_ended`] asked for and runs on, up to a paragraph end.
+    fn run_on_to_mark(&mut self, mut r: R<RunState>) -> R<RunState> {
+        while r == Ok(RunState::Paused) && self.steps == self.pause_at_step {
+            self.pause_at_step = match self.in_open {
+                1 if self.between_commands_of_a_file() => {
+                    let place = self.checkpoint();
+                    self.places_to_visit.push(place);
+                    u64::MAX
+                }
+                1 if self.mode != codes::HMODE as i32 => self.steps + 1,
+                _ => u64::MAX,
+            };
+            r = self.resume();
+        }
+        r
+    }
+
     pub(crate) fn paragraph_ended(&mut self) -> bool {
         if self.mode.unsigned_abs() == codes::HMODE {
             self.in_paragraph = true;
             return false;
+        }
+        if self.in_paragraph && self.keeps_places {
+            self.keep_place_after_paragraph();
         }
         if self.in_paragraph && self.quiescent_in_vertical_mode() {
             self.in_paragraph = false;
@@ -384,17 +456,20 @@ impl Engine {
         let mut marking = Duration::ZERO;
         let mut marks = Vec::new();
         self.paragraph_ends_seen = 0;
-        let mut r = self.start_run(first_line);
+        self.places_to_visit.clear();
+        self.keeps_places = true;
+        let r = self.start_run(first_line);
+        let mut r = self.run_on_to_mark(r);
         while r == Ok(RunState::Paused) {
             let t = Instant::now();
             marks.push(self.mark());
             if marks.len() == 1 {
-                r = self.resume();
+                r = self.resume_to_mark();
                 continue;
             }
             marking += t.elapsed();
             self.widen_pause_spacing(marking, marks.len() - 1, started.elapsed(), self.paragraph_ends_seen);
-            r = self.resume();
+            r = self.resume_to_mark();
         }
         (!self.interrupted()).then(|| self.recorded(marks, &r))
     }
@@ -437,7 +512,7 @@ impl Engine {
         let paragraph_ends_before = self.paragraph_ends_seen;
         let rerun_started = Instant::now();
         let r = loop {
-            let r = self.resume();
+            let r = self.resume_to_mark();
             if r != Ok(RunState::Paused) {
                 break r;
             }
@@ -490,7 +565,7 @@ impl Engine {
             return CatchUp::Advanced;
         }
         let Some(at) = rec.catch_up else { return CatchUp::Idle };
-        let r = self.resume();
+        let r = self.resume_to_mark();
         if r != Ok(RunState::Paused) {
             rec.catch_up = None;
             if self.interrupted() {

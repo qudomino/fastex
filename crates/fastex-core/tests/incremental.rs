@@ -10,12 +10,14 @@ use fastex_core::files::DateTime;
 use fastex_core::format::Format;
 use fastex_core::incremental::{CatchUp, Recorded, RerunReport, RunOutputs, first_differing_page};
 use fastex_core::input::FileSystem;
+use fastex_core::trial::TrialLimits;
 use fastex_display::spans::SpanTable;
 use fastex_font::FontStore;
 use fastex_kpse::Kpse;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Duration;
 
 fn work_dir() -> PathBuf {
     let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("incremental-empty-cwd");
@@ -345,6 +347,16 @@ fn marks_out_of_order(rec: &Recorded) -> Option<String> {
     ))
 }
 
+/// What is tried out between edits.
+const TRIED: [&str; 6] = [
+    "\\global\\advance\\count1 by 1 \\global\\parindent=1pt Text.\\par\\vfill\\eject\n",
+    "\\immediate\\openout3=tried \\immediate\\write3{x}\\write3{y}{\\bf x\n",
+    "\\gdef\\par{\\undefined}\\hyphenation{ex-am-ple}\\csname a name\\endcsname\\input nofile\n",
+    "\\def\\a{\\a\\a}\\a\n",
+    "\\setbox0\\hbox{$x^2$}\\copy0\\insert200{\\box0}\\mark{x}\\end\n",
+    "\\global\\font\\x=cmr17 \\x A\\special{x}\\errmessage{x}\\font\\tenrm=cmr7\\relax\n",
+];
+
 fn check_edit_sequence(
     case: &mut Case,
     seed: u64,
@@ -378,6 +390,20 @@ fn check_edit_sequence(
             return Ok(());
         }
         case.files.insert(case.edited.clone(), next);
+        let places = rec.marks.iter().filter_map(|m| m.checkpoint.as_ref());
+        for place in places.skip(rng.below(3) as usize).step_by(7) {
+            let text = TRIED[rng.below(TRIED.len() as u64) as usize];
+            let before = e.state_hash();
+            let limits = TrialLimits { time: Duration::from_millis(5), ..TrialLimits::default() };
+            e.visit(place, |e| e.run_trial(text, limits)).map_err(|err| err.to_string())?;
+            if e.state_hash() != before {
+                return Err(format!(
+                    "{} (seed {seed:#x}), before edit {}: {text:?} changes the state",
+                    case.name,
+                    i + 1
+                ));
+            }
+        }
         let idle_steps = [0, 3, usize::MAX][rng.below(3) as usize];
         for _ in 0..idle_steps {
             match e.catch_up(&mut rec) {

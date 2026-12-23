@@ -290,6 +290,7 @@ impl Engine {
         self.name_in_progress = false;
         let f = match self.already_loaded(&name, &area, s) {
             Some(f) => f,
+            None if self.trial.is_some() => self.st.eqtb.cur_font.v as usize,
             None => self.read_font_info(u, &name, &area, s)?,
         };
         self.finish_font_definition(u, t, f, global);
