@@ -1,0 +1,40 @@
+\relax
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY {title} {n} {l}
+INTEGERS {i}
+STRINGS {s}
+FUNCTION {f} {skip$}
+READ
+REVERSE {unknown}
+
+REVERSE {title}
+
+REVERSE {n}
+
+REVERSE {l}
+
+REVERSE {i}
+
+REVERSE {s}
+
+REVERSE {sort.key$}
+
+REVERSE {entry.max$}
+
+REVERSE f
+
+REVERSE {f x}
+
+REVERSE {}
+
+REVERSE {"f"}
+
+REVERSE {f
+
+REVERSE {#1}
+
+REVERSE%%% file: d.bib
+@article{a, title = {The Title}, author = {Ann Author and Bob von Writer, Jr., Carl}, year = 1990}

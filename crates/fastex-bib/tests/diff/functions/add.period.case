@@ -1,0 +1,34 @@
+\relax
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY { title author year } { number } { label }
+INTEGERS { i j }
+STRINGS { s t }
+FUNCTION {show} { write$ newline$ }
+FUNCTION {show.int} { int.to.str$ show }
+FUNCTION {article} { skip$ }
+FUNCTION {test}
+{ "a" add.period$ show
+  "a." add.period$ show
+  "a?" add.period$ show
+  "a!" add.period$ show
+  "a.}" add.period$ show
+  "a}}" add.period$ show
+  "a?}}" add.period$ show
+  "}" add.period$ show
+  "}}" add.period$ show
+  "" add.period$ show
+  "a. " add.period$ show
+  "." add.period$ show
+  "{.}" add.period$ show
+  "a.b" add.period$ show
+  "a" "b" * add.period$ show
+  "a" "." * add.period$ show
+  "a" "}" * add.period$ show
+}
+READ
+EXECUTE {test}
+%%% file: d.bib
+@article{a, title = {The Title}, author = {Ann Author and Bob von Writer, Jr., Carl}, year = 1990}

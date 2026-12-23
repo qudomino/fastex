@@ -1,0 +1,44 @@
+\relax
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY { title author year } { number } { label }
+INTEGERS { i j }
+STRINGS { s t }
+FUNCTION {show} { write$ newline$ }
+FUNCTION {show.int} { int.to.str$ show }
+FUNCTION {article} { skip$ }
+FUNCTION {test}
+{ "abcdef" purify$ "[" swap$ * "]" * show
+  "" purify$ "[" swap$ * "]" * show
+  "{abc}def" purify$ "[" swap$ * "]" * show
+  "{\'e}cole" purify$ "[" swap$ * "]" * show
+  "{\'{e}}cole" purify$ "[" swap$ * "]" * show
+  "a{b{c}d}e" purify$ "[" swap$ * "]" * show
+  "{{\o}}x" purify$ "[" swap$ * "]" * show
+  "a}b" purify$ "[" swap$ * "]" * show
+  "{\abc" purify$ "[" swap$ * "]" * show
+  "{" purify$ "[" swap$ * "]" * show
+  "}" purify$ "[" swap$ * "]" * show
+  "\{a}" purify$ "[" swap$ * "]" * show
+  "{\}" purify$ "[" swap$ * "]" * show
+  "{\ss}{\AE}{\oe}" purify$ "[" swap$ * "]" * show
+  "A-b~c d" purify$ "[" swap$ * "]" * show
+  "{\i}{\j}{\aa}{\AA}{\l}{\L}{\O}" purify$ "[" swap$ * "]" * show
+  "{\relax foo}" purify$ "[" swap$ * "]" * show
+  "{\b {c}\o x}" purify$ "[" swap$ * "]" * show
+  "{\"u}ber {U}BER: the {\"U}ber" purify$ "[" swap$ * "]" * show
+  "THE {TITLE} Of: A {\O}re. {\OE} b" purify$ "[" swap$ * "]" * show
+  "x{\^\i}y" purify$ "[" swap$ * "]" * show
+  "{\ss a}" purify$ "[" swap$ * "]" * show
+  "{\ae  bc}" purify$ "[" swap$ * "]" * show
+  "{\oe\ss\i}" purify$ "[" swap$ * "]" * show
+  "a: b:c : D  E" purify$ "[" swap$ * "]" * show
+  "tab	here" purify$ "[" swap$ * "]" * show
+  "!@#$%^&*()_+|<>?/.,;[]`'" purify$ "[" swap$ * "]" * show
+}
+READ
+EXECUTE {test}
+%%% file: d.bib
+@article{a, title = {The Title}, author = {Ann Author and Bob von Writer, Jr., Carl}, year = 1990}

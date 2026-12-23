@@ -1,0 +1,269 @@
+\relax
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY { title author year } { number } { label }
+INTEGERS { i j }
+STRINGS { s t }
+FUNCTION {show} { write$ newline$ }
+FUNCTION {show.int} { int.to.str$ show }
+FUNCTION {article} { skip$ }
+FUNCTION {test}
+{ "" width$ show.int
+  "" width$ show.int
+  "" width$ show.int
+  "" width$ show.int
+  "" width$ show.int
+  "" width$ show.int
+  "" width$ show.int
+  "" width$ show.int
+  "	" width$ show.int
+  "" width$ show.int
+  "" width$ show.int
+  "" width$ show.int
+  "" width$ show.int
+  "" width$ show.int
+  "" width$ show.int
+  "" width$ show.int
+  "" width$ show.int
+  "" width$ show.int
+  "" width$ show.int
+  "" width$ show.int
+  "" width$ show.int
+  "" width$ show.int
+  "" width$ show.int
+  "" width$ show.int
+  "" width$ show.int
+  "" width$ show.int
+  "" width$ show.int
+  "" width$ show.int
+  "" width$ show.int
+  " " width$ show.int
+  "!" width$ show.int
+  "#" width$ show.int
+  "$" width$ show.int
+  "%" width$ show.int
+  "&" width$ show.int
+  "'" width$ show.int
+  "(" width$ show.int
+  ")" width$ show.int
+  "*" width$ show.int
+  "+" width$ show.int
+  "," width$ show.int
+  "-" width$ show.int
+  "." width$ show.int
+  "/" width$ show.int
+  "0" width$ show.int
+  "1" width$ show.int
+  "2" width$ show.int
+  "3" width$ show.int
+  "4" width$ show.int
+  "5" width$ show.int
+  "6" width$ show.int
+  "7" width$ show.int
+  "8" width$ show.int
+  "9" width$ show.int
+  ":" width$ show.int
+  ";" width$ show.int
+  "<" width$ show.int
+  "=" width$ show.int
+  ">" width$ show.int
+  "?" width$ show.int
+  "@" width$ show.int
+  "A" width$ show.int
+  "B" width$ show.int
+  "C" width$ show.int
+  "D" width$ show.int
+  "E" width$ show.int
+  "F" width$ show.int
+  "G" width$ show.int
+  "H" width$ show.int
+  "I" width$ show.int
+  "J" width$ show.int
+  "K" width$ show.int
+  "L" width$ show.int
+  "M" width$ show.int
+  "N" width$ show.int
+  "O" width$ show.int
+  "P" width$ show.int
+  "Q" width$ show.int
+  "R" width$ show.int
+  "S" width$ show.int
+  "T" width$ show.int
+  "U" width$ show.int
+  "V" width$ show.int
+  "W" width$ show.int
+  "X" width$ show.int
+  "Y" width$ show.int
+  "Z" width$ show.int
+  "[" width$ show.int
+  "\" width$ show.int
+  "]" width$ show.int
+  "^" width$ show.int
+  "_" width$ show.int
+  "`" width$ show.int
+  "a" width$ show.int
+  "b" width$ show.int
+  "c" width$ show.int
+  "d" width$ show.int
+  "e" width$ show.int
+  "f" width$ show.int
+  "g" width$ show.int
+  "h" width$ show.int
+  "i" width$ show.int
+  "j" width$ show.int
+  "k" width$ show.int
+  "l" width$ show.int
+  "m" width$ show.int
+  "n" width$ show.int
+  "o" width$ show.int
+  "p" width$ show.int
+  "q" width$ show.int
+  "r" width$ show.int
+  "s" width$ show.int
+  "t" width$ show.int
+  "u" width$ show.int
+  "v" width$ show.int
+  "w" width$ show.int
+  "x" width$ show.int
+  "y" width$ show.int
+  "z" width$ show.int
+  "{" width$ show.int
+  "|" width$ show.int
+  "}" width$ show.int
+  "~" width$ show.int
+  "" width$ show.int
+  "Ä" width$ show.int
+  "Å" width$ show.int
+  "Ç" width$ show.int
+  "É" width$ show.int
+  "Ñ" width$ show.int
+  "Ö" width$ show.int
+  "Ü" width$ show.int
+  "á" width$ show.int
+  "à" width$ show.int
+  "â" width$ show.int
+  "ä" width$ show.int
+  "ã" width$ show.int
+  "å" width$ show.int
+  "ç" width$ show.int
+  "é" width$ show.int
+  "è" width$ show.int
+  "ê" width$ show.int
+  "ë" width$ show.int
+  "í" width$ show.int
+  "ì" width$ show.int
+  "î" width$ show.int
+  "ï" width$ show.int
+  "ñ" width$ show.int
+  "ó" width$ show.int
+  "ò" width$ show.int
+  "ô" width$ show.int
+  "ö" width$ show.int
+  "õ" width$ show.int
+  "ú" width$ show.int
+  "ù" width$ show.int
+  "û" width$ show.int
+  "ü" width$ show.int
+  "†" width$ show.int
+  "°" width$ show.int
+  "¢" width$ show.int
+  "£" width$ show.int
+  "§" width$ show.int
+  "•" width$ show.int
+  "¶" width$ show.int
+  "ß" width$ show.int
+  "®" width$ show.int
+  "©" width$ show.int
+  "™" width$ show.int
+  "´" width$ show.int
+  "¨" width$ show.int
+  "≠" width$ show.int
+  "Æ" width$ show.int
+  "Ø" width$ show.int
+  "∞" width$ show.int
+  "±" width$ show.int
+  "≤" width$ show.int
+  "≥" width$ show.int
+  "¥" width$ show.int
+  "µ" width$ show.int
+  "∂" width$ show.int
+  "∑" width$ show.int
+  "∏" width$ show.int
+  "π" width$ show.int
+  "∫" width$ show.int
+  "ª" width$ show.int
+  "º" width$ show.int
+  "Ω" width$ show.int
+  "æ" width$ show.int
+  "ø" width$ show.int
+  "¿" width$ show.int
+  "¡" width$ show.int
+  "¬" width$ show.int
+  "√" width$ show.int
+  "ƒ" width$ show.int
+  "≈" width$ show.int
+  "∆" width$ show.int
+  "«" width$ show.int
+  "»" width$ show.int
+  "…" width$ show.int
+  " " width$ show.int
+  "À" width$ show.int
+  "Ã" width$ show.int
+  "Õ" width$ show.int
+  "Œ" width$ show.int
+  "œ" width$ show.int
+  "–" width$ show.int
+  "—" width$ show.int
+  "“" width$ show.int
+  "”" width$ show.int
+  "‘" width$ show.int
+  "’" width$ show.int
+  "÷" width$ show.int
+  "◊" width$ show.int
+  "ÿ" width$ show.int
+  "Ÿ" width$ show.int
+  "⁄" width$ show.int
+  "€" width$ show.int
+  "‹" width$ show.int
+  "›" width$ show.int
+  "ﬁ" width$ show.int
+  "ﬂ" width$ show.int
+  "‡" width$ show.int
+  "·" width$ show.int
+  "‚" width$ show.int
+  "„" width$ show.int
+  "‰" width$ show.int
+  "Â" width$ show.int
+  "Ê" width$ show.int
+  "Á" width$ show.int
+  "Ë" width$ show.int
+  "È" width$ show.int
+  "Í" width$ show.int
+  "Î" width$ show.int
+  "Ï" width$ show.int
+  "Ì" width$ show.int
+  "Ó" width$ show.int
+  "Ô" width$ show.int
+  "" width$ show.int
+  "Ò" width$ show.int
+  "Ú" width$ show.int
+  "Û" width$ show.int
+  "Ù" width$ show.int
+  "ı" width$ show.int
+  "ˆ" width$ show.int
+  "˜" width$ show.int
+  "¯" width$ show.int
+  "˘" width$ show.int
+  "˙" width$ show.int
+  "˚" width$ show.int
+  "¸" width$ show.int
+  "˝" width$ show.int
+  "˛" width$ show.int
+  "ˇ" width$ show.int
+}
+READ
+EXECUTE {test}
+%%% file: d.bib
+@article{a, title = {The Title}, author = {Ann Author and Bob von Writer, Jr., Carl}, year = 1990}

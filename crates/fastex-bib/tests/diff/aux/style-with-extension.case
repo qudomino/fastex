@@ -1,0 +1,21 @@
+\citation{a}
+\bibstyle{s.bst}
+\bibdata{d}
+%%% file: s.bst
+ENTRY { title author year note } {} { label }
+STRINGS { s }
+FUNCTION {field} { duplicate$ missing$ { pop$ "MISSING" } { "[" swap$ * "]" * } if$ write$ newline$ }
+FUNCTION {article} { "article " cite$ * write$ newline$ title field author field year field note field }
+FUNCTION {book} { "book " cite$ * write$ newline$ title field crossref field author field }
+FUNCTION {default.type} { "default " cite$ * type$ * write$ newline$ title field }
+MACRO {jan} {"January"}
+MACRO {spaced} {"  two   words  "}
+MACRO {empty} {""}
+READ
+FUNCTION {begin} { preamble$ write$ newline$ }
+EXECUTE {begin}
+ITERATE {call.type$}
+%%% file: d.bib
+@article{a, title = {The Title}, author = {Ann Author and Bob von Writer, Jr., Carl}, year = 1990}
+%%% file: e.bib
+@book{b, title={B}}

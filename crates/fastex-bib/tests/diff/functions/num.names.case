@@ -1,0 +1,44 @@
+\relax
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY { title author year } { number } { label }
+INTEGERS { i j }
+STRINGS { s t }
+FUNCTION {show} { write$ newline$ }
+FUNCTION {show.int} { int.to.str$ show }
+FUNCTION {article} { skip$ }
+FUNCTION {test}
+{ "abcdef" num.names$ show.int
+  "" num.names$ show.int
+  "{abc}def" num.names$ show.int
+  "{\'e}cole" num.names$ show.int
+  "{\'{e}}cole" num.names$ show.int
+  "a{b{c}d}e" num.names$ show.int
+  "{{\o}}x" num.names$ show.int
+  "a}b" num.names$ show.int
+  "{\abc" num.names$ show.int
+  "{" num.names$ show.int
+  "}" num.names$ show.int
+  "\{a}" num.names$ show.int
+  "{\}" num.names$ show.int
+  "{\ss}{\AE}{\oe}" num.names$ show.int
+  "A-b~c d" num.names$ show.int
+  "{\i}{\j}{\aa}{\AA}{\l}{\L}{\O}" num.names$ show.int
+  "{\relax foo}" num.names$ show.int
+  "{\b {c}\o x}" num.names$ show.int
+  "{\"u}ber {U}BER: the {\"U}ber" num.names$ show.int
+  "THE {TITLE} Of: A {\O}re. {\OE} b" num.names$ show.int
+  "x{\^\i}y" num.names$ show.int
+  "{\ss a}" num.names$ show.int
+  "{\ae  bc}" num.names$ show.int
+  "{\oe\ss\i}" num.names$ show.int
+  "a: b:c : D  E" num.names$ show.int
+  "tab	here" num.names$ show.int
+  "!@#$%^&*()_+|<>?/.,;[]`'" num.names$ show.int
+}
+READ
+EXECUTE {test}
+%%% file: d.bib
+@article{a, title = {The Title}, author = {Ann Author and Bob von Writer, Jr., Carl}, year = 1990}

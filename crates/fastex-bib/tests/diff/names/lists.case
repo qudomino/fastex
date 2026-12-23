@@ -1,0 +1,173 @@
+\relax
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY { title author year } { number } { label }
+INTEGERS { i j }
+STRINGS { s t }
+FUNCTION {show} { write$ newline$ }
+FUNCTION {show.int} { int.to.str$ show }
+FUNCTION {article} { skip$ }
+FUNCTION {test}
+{ "" num.names$ show.int
+  "" #-1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "" #0 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "" #1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "" #2 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "" #3 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A" num.names$ show.int
+  "A" #-1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A" #0 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A" #1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A" #2 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A" #3 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and B" num.names$ show.int
+  "A and B" #-1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and B" #0 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and B" #1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and B" #2 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and B" #3 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and B and C" num.names$ show.int
+  "A and B and C" #-1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and B and C" #0 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and B and C" #1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and B and C" #2 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and B and C" #3 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A AND B" num.names$ show.int
+  "A AND B" #-1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A AND B" #0 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A AND B" #1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A AND B" #2 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A AND B" #3 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A aNd B" num.names$ show.int
+  "A aNd B" #-1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A aNd B" #0 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A aNd B" #1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A aNd B" #2 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A aNd B" #3 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and" num.names$ show.int
+  "A and" #-1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and" #0 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and" #1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and" #2 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and" #3 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "and B" num.names$ show.int
+  "and B" #-1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "and B" #0 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "and B" #1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "and B" #2 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "and B" #3 "{ff }{vv }{ll}{, jj}" format.name$ show
+  " and B" num.names$ show.int
+  " and B" #-1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  " and B" #0 "{ff }{vv }{ll}{, jj}" format.name$ show
+  " and B" #1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  " and B" #2 "{ff }{vv }{ll}{, jj}" format.name$ show
+  " and B" #3 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and and B" num.names$ show.int
+  "A and and B" #-1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and and B" #0 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and and B" #1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and and B" #2 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and and B" #3 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and  and B" num.names$ show.int
+  "A and  and B" #-1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and  and B" #0 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and  and B" #1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and  and B" #2 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and  and B" #3 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A  and  B" num.names$ show.int
+  "A  and  B" #-1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A  and  B" #0 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A  and  B" #1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A  and  B" #2 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A  and  B" #3 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A	and	B" num.names$ show.int
+  "A	and	B" #-1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A	and	B" #0 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A	and	B" #1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A	and	B" #2 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A	and	B" #3 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "{A and B} and C" num.names$ show.int
+  "{A and B} and C" #-1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "{A and B} and C" #0 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "{A and B} and C" #1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "{A and B} and C" #2 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "{A and B} and C" #3 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A {and} B" num.names$ show.int
+  "A {and} B" #-1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A {and} B" #0 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A {and} B" #1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A {and} B" #2 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A {and} B" #3 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and{B}" num.names$ show.int
+  "A and{B}" #-1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and{B}" #0 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and{B}" #1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and{B}" #2 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and{B}" #3 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A}and B" num.names$ show.int
+  "A}and B" #-1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A}and B" #0 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A}and B" #1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A}and B" #2 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A}and B" #3 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A} and B" num.names$ show.int
+  "A} and B" #-1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A} and B" #0 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A} and B" #1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A} and B" #2 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A} and B" #3 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A {and B" num.names$ show.int
+  "A {and B" #-1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A {and B" #0 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A {and B" #1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A {and B" #2 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A {and B" #3 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "Aand B" num.names$ show.int
+  "Aand B" #-1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "Aand B" #0 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "Aand B" #1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "Aand B" #2 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "Aand B" #3 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A andB" num.names$ show.int
+  "A andB" #-1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A andB" #0 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A andB" #1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A andB" #2 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A andB" #3 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and B, and C" num.names$ show.int
+  "A and B, and C" #-1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and B, and C" #0 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and B, and C" #1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and B, and C" #2 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and B, and C" #3 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and , and B" num.names$ show.int
+  "A and , and B" #-1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and , and B" #0 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and , and B" #1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and , and B" #2 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and , and B" #3 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "a and" num.names$ show.int
+  "a and" #-1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "a and" #0 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "a and" #1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "a and" #2 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "a and" #3 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and others" num.names$ show.int
+  "A and others" #-1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and others" #0 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and others" #1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and others" #2 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A and others" #3 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A, and B," num.names$ show.int
+  "A, and B," #-1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A, and B," #0 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A, and B," #1 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A, and B," #2 "{ff }{vv }{ll}{, jj}" format.name$ show
+  "A, and B," #3 "{ff }{vv }{ll}{, jj}" format.name$ show
+}
+READ
+EXECUTE {test}
+%%% file: d.bib
+@article{a, title = {The Title}, author = {Ann Author and Bob von Writer, Jr., Carl}, year = 1990}

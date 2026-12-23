@@ -1,0 +1,8 @@
+\relax
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY {title} {} {} READ EXECUTE {nothing}
+%%% file: d.bib
+@article{a, title={A rather long line in the database so that something remains}}

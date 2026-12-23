@@ -1,0 +1,25 @@
+\relax
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY { title author year } { number } { label }
+INTEGERS { i j }
+STRINGS { s t }
+FUNCTION {show} { write$ newline$ }
+FUNCTION {show.int} { int.to.str$ show }
+FUNCTION {article} { skip$ }
+FUNCTION {test}
+{ #5 'i :=
+  {i #0 >} {i show.int i #1 - 'i :=} while$
+  #3 'i :=
+  {i} {i show.int i #1 - 'i := #2 'j := {j} {j show.int j #1 - 'j :=} while$} while$
+  {"x"} {skip$} while$
+  {skip$} {skip$} while$
+  {#0} 'skip$ while$
+  #0 'i := {i #3 <} {"left" i #1 + 'i :=} while$ stack$
+}
+READ
+EXECUTE {test}
+%%% file: d.bib
+@article{a, title = {The Title}, author = {Ann Author and Bob von Writer, Jr., Carl}, year = 1990}

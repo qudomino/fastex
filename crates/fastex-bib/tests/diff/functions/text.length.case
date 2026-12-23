@@ -1,0 +1,44 @@
+\relax
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY { title author year } { number } { label }
+INTEGERS { i j }
+STRINGS { s t }
+FUNCTION {show} { write$ newline$ }
+FUNCTION {show.int} { int.to.str$ show }
+FUNCTION {article} { skip$ }
+FUNCTION {test}
+{ "abcdef" text.length$ show.int
+  "" text.length$ show.int
+  "{abc}def" text.length$ show.int
+  "{\'e}cole" text.length$ show.int
+  "{\'{e}}cole" text.length$ show.int
+  "a{b{c}d}e" text.length$ show.int
+  "{{\o}}x" text.length$ show.int
+  "a}b" text.length$ show.int
+  "{\abc" text.length$ show.int
+  "{" text.length$ show.int
+  "}" text.length$ show.int
+  "\{a}" text.length$ show.int
+  "{\}" text.length$ show.int
+  "{\ss}{\AE}{\oe}" text.length$ show.int
+  "A-b~c d" text.length$ show.int
+  "{\i}{\j}{\aa}{\AA}{\l}{\L}{\O}" text.length$ show.int
+  "{\relax foo}" text.length$ show.int
+  "{\b {c}\o x}" text.length$ show.int
+  "{\"u}ber {U}BER: the {\"U}ber" text.length$ show.int
+  "THE {TITLE} Of: A {\O}re. {\OE} b" text.length$ show.int
+  "x{\^\i}y" text.length$ show.int
+  "{\ss a}" text.length$ show.int
+  "{\ae  bc}" text.length$ show.int
+  "{\oe\ss\i}" text.length$ show.int
+  "a: b:c : D  E" text.length$ show.int
+  "tab	here" text.length$ show.int
+  "!@#$%^&*()_+|<>?/.,;[]`'" text.length$ show.int
+}
+READ
+EXECUTE {test}
+%%% file: d.bib
+@article{a, title = {The Title}, author = {Ann Author and Bob von Writer, Jr., Carl}, year = 1990}

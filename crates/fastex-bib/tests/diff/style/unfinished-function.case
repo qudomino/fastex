@@ -1,0 +1,15 @@
+\relax
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY {title} {} {}
+FUNCTION {first} {"first" write$ newline$}
+FUNCTION {broken x} {}
+
+FUNCTION {broken} no
+
+READ
+EXECUTE {broken}
+%%% file: d.bib
+@article{a, title = {The Title}, author = {Ann Author and Bob von Writer, Jr., Carl}, year = 1990}

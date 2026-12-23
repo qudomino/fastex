@@ -1,0 +1,23 @@
+\relax
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY { title author year } { number } { label }
+INTEGERS { i j }
+STRINGS { s t }
+FUNCTION {show} { write$ newline$ }
+FUNCTION {show.int} { int.to.str$ show }
+FUNCTION {article} { skip$ }
+FUNCTION {test}
+{ "{{{{x" purify$ show
+  "Al Bo" #0 "{ff}{xyz~}{~}ab{cd~}{, ~}" format.name$ show
+  "Al Bo Cy De Ef" #1 "{ff~}{ll~}" format.name$ show
+  "{{{x" width$ show.int
+  "Al Bo Cy De Ef" #0 "{,,,~}" format.name$ show
+  "{Al Bo Cy" #1 "{ff}{ll~}" format.name$ show
+}
+READ
+EXECUTE {test}
+%%% file: d.bib
+@article{a, title = {The Title}, author = {Ann Author and Bob von Writer, Jr., Carl}, year = 1990}

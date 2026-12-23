@@ -1,0 +1,128 @@
+\relax
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY { title author year } { number } { label }
+INTEGERS { i j }
+STRINGS { s t }
+FUNCTION {show} { write$ newline$ }
+FUNCTION {show.int} { int.to.str$ show }
+FUNCTION {article} { skip$ }
+FUNCTION {test}
+{ "abcdef" #0 #0 substring$ "[" swap$ * "]" * show
+  "abcdef" #0 #1 substring$ "[" swap$ * "]" * show
+  "abcdef" #0 #2 substring$ "[" swap$ * "]" * show
+  "abcdef" #0 #5 substring$ "[" swap$ * "]" * show
+  "abcdef" #0 #6 substring$ "[" swap$ * "]" * show
+  "abcdef" #0 #7 substring$ "[" swap$ * "]" * show
+  "abcdef" #0 #-1 substring$ "[" swap$ * "]" * show
+  "abcdef" #0 #2147483647 substring$ "[" swap$ * "]" * show
+  "abcdef" #1 #0 substring$ "[" swap$ * "]" * show
+  "abcdef" #1 #1 substring$ "[" swap$ * "]" * show
+  "abcdef" #1 #2 substring$ "[" swap$ * "]" * show
+  "abcdef" #1 #5 substring$ "[" swap$ * "]" * show
+  "abcdef" #1 #6 substring$ "[" swap$ * "]" * show
+  "abcdef" #1 #7 substring$ "[" swap$ * "]" * show
+  "abcdef" #1 #-1 substring$ "[" swap$ * "]" * show
+  "abcdef" #1 #2147483647 substring$ "[" swap$ * "]" * show
+  "abcdef" #2 #0 substring$ "[" swap$ * "]" * show
+  "abcdef" #2 #1 substring$ "[" swap$ * "]" * show
+  "abcdef" #2 #2 substring$ "[" swap$ * "]" * show
+  "abcdef" #2 #5 substring$ "[" swap$ * "]" * show
+  "abcdef" #2 #6 substring$ "[" swap$ * "]" * show
+  "abcdef" #2 #7 substring$ "[" swap$ * "]" * show
+  "abcdef" #2 #-1 substring$ "[" swap$ * "]" * show
+  "abcdef" #2 #2147483647 substring$ "[" swap$ * "]" * show
+  "abcdef" #5 #0 substring$ "[" swap$ * "]" * show
+  "abcdef" #5 #1 substring$ "[" swap$ * "]" * show
+  "abcdef" #5 #2 substring$ "[" swap$ * "]" * show
+  "abcdef" #5 #5 substring$ "[" swap$ * "]" * show
+  "abcdef" #5 #6 substring$ "[" swap$ * "]" * show
+  "abcdef" #5 #7 substring$ "[" swap$ * "]" * show
+  "abcdef" #5 #-1 substring$ "[" swap$ * "]" * show
+  "abcdef" #5 #2147483647 substring$ "[" swap$ * "]" * show
+  "abcdef" #6 #0 substring$ "[" swap$ * "]" * show
+  "abcdef" #6 #1 substring$ "[" swap$ * "]" * show
+  "abcdef" #6 #2 substring$ "[" swap$ * "]" * show
+  "abcdef" #6 #5 substring$ "[" swap$ * "]" * show
+  "abcdef" #6 #6 substring$ "[" swap$ * "]" * show
+  "abcdef" #6 #7 substring$ "[" swap$ * "]" * show
+  "abcdef" #6 #-1 substring$ "[" swap$ * "]" * show
+  "abcdef" #6 #2147483647 substring$ "[" swap$ * "]" * show
+  "abcdef" #7 #0 substring$ "[" swap$ * "]" * show
+  "abcdef" #7 #1 substring$ "[" swap$ * "]" * show
+  "abcdef" #7 #2 substring$ "[" swap$ * "]" * show
+  "abcdef" #7 #5 substring$ "[" swap$ * "]" * show
+  "abcdef" #7 #6 substring$ "[" swap$ * "]" * show
+  "abcdef" #7 #7 substring$ "[" swap$ * "]" * show
+  "abcdef" #7 #-1 substring$ "[" swap$ * "]" * show
+  "abcdef" #7 #2147483647 substring$ "[" swap$ * "]" * show
+  "abcdef" #-1 #0 substring$ "[" swap$ * "]" * show
+  "abcdef" #-1 #1 substring$ "[" swap$ * "]" * show
+  "abcdef" #-1 #2 substring$ "[" swap$ * "]" * show
+  "abcdef" #-1 #5 substring$ "[" swap$ * "]" * show
+  "abcdef" #-1 #6 substring$ "[" swap$ * "]" * show
+  "abcdef" #-1 #7 substring$ "[" swap$ * "]" * show
+  "abcdef" #-1 #-1 substring$ "[" swap$ * "]" * show
+  "abcdef" #-1 #2147483647 substring$ "[" swap$ * "]" * show
+  "abcdef" #-2 #0 substring$ "[" swap$ * "]" * show
+  "abcdef" #-2 #1 substring$ "[" swap$ * "]" * show
+  "abcdef" #-2 #2 substring$ "[" swap$ * "]" * show
+  "abcdef" #-2 #5 substring$ "[" swap$ * "]" * show
+  "abcdef" #-2 #6 substring$ "[" swap$ * "]" * show
+  "abcdef" #-2 #7 substring$ "[" swap$ * "]" * show
+  "abcdef" #-2 #-1 substring$ "[" swap$ * "]" * show
+  "abcdef" #-2 #2147483647 substring$ "[" swap$ * "]" * show
+  "abcdef" #-5 #0 substring$ "[" swap$ * "]" * show
+  "abcdef" #-5 #1 substring$ "[" swap$ * "]" * show
+  "abcdef" #-5 #2 substring$ "[" swap$ * "]" * show
+  "abcdef" #-5 #5 substring$ "[" swap$ * "]" * show
+  "abcdef" #-5 #6 substring$ "[" swap$ * "]" * show
+  "abcdef" #-5 #7 substring$ "[" swap$ * "]" * show
+  "abcdef" #-5 #-1 substring$ "[" swap$ * "]" * show
+  "abcdef" #-5 #2147483647 substring$ "[" swap$ * "]" * show
+  "abcdef" #-6 #0 substring$ "[" swap$ * "]" * show
+  "abcdef" #-6 #1 substring$ "[" swap$ * "]" * show
+  "abcdef" #-6 #2 substring$ "[" swap$ * "]" * show
+  "abcdef" #-6 #5 substring$ "[" swap$ * "]" * show
+  "abcdef" #-6 #6 substring$ "[" swap$ * "]" * show
+  "abcdef" #-6 #7 substring$ "[" swap$ * "]" * show
+  "abcdef" #-6 #-1 substring$ "[" swap$ * "]" * show
+  "abcdef" #-6 #2147483647 substring$ "[" swap$ * "]" * show
+  "abcdef" #-7 #0 substring$ "[" swap$ * "]" * show
+  "abcdef" #-7 #1 substring$ "[" swap$ * "]" * show
+  "abcdef" #-7 #2 substring$ "[" swap$ * "]" * show
+  "abcdef" #-7 #5 substring$ "[" swap$ * "]" * show
+  "abcdef" #-7 #6 substring$ "[" swap$ * "]" * show
+  "abcdef" #-7 #7 substring$ "[" swap$ * "]" * show
+  "abcdef" #-7 #-1 substring$ "[" swap$ * "]" * show
+  "abcdef" #-7 #2147483647 substring$ "[" swap$ * "]" * show
+  "abcdef" #2147483647 #0 substring$ "[" swap$ * "]" * show
+  "abcdef" #2147483647 #1 substring$ "[" swap$ * "]" * show
+  "abcdef" #2147483647 #2 substring$ "[" swap$ * "]" * show
+  "abcdef" #2147483647 #5 substring$ "[" swap$ * "]" * show
+  "abcdef" #2147483647 #6 substring$ "[" swap$ * "]" * show
+  "abcdef" #2147483647 #7 substring$ "[" swap$ * "]" * show
+  "abcdef" #2147483647 #-1 substring$ "[" swap$ * "]" * show
+  "abcdef" #2147483647 #2147483647 substring$ "[" swap$ * "]" * show
+  "abcdef" #-2147483648 #0 substring$ "[" swap$ * "]" * show
+  "abcdef" #-2147483648 #1 substring$ "[" swap$ * "]" * show
+  "abcdef" #-2147483648 #2 substring$ "[" swap$ * "]" * show
+  "abcdef" #-2147483648 #5 substring$ "[" swap$ * "]" * show
+  "abcdef" #-2147483648 #6 substring$ "[" swap$ * "]" * show
+  "abcdef" #-2147483648 #7 substring$ "[" swap$ * "]" * show
+  "abcdef" #-2147483648 #-1 substring$ "[" swap$ * "]" * show
+  "abcdef" #-2147483648 #2147483647 substring$ "[" swap$ * "]" * show
+  "abc" "def" * #1 #4 substring$ show
+  "abc" "def" * #2 #4 substring$ show
+  "abc" "def" * #-1 #4 substring$ show
+  "abc" "def" * #-2 #4 substring$ show
+  "abc" "def" * #1 #9 substring$ "x" * show
+  "" #1 #1 substring$ show
+  "" #-1 #0 substring$ show
+}
+READ
+EXECUTE {test}
+%%% file: d.bib
+@article{a, title = {The Title}, author = {Ann Author and Bob von Writer, Jr., Carl}, year = 1990}

@@ -1,7 +1,9 @@
 //! A reader for BibTeX databases: entries, their keys and fields, with their
 //! byte offsets, tolerant of the half-typed entry being edited. The language
-//! server uses it for citation keys; in-process bibliography processing will
-//! build on it.
+//! server uses it for citation keys. [`bibtex`] processes bibliographies, and
+//! has a reader of its own that accepts exactly what BibTeX accepts.
+
+pub mod bibtex;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Field {

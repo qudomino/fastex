@@ -1,0 +1,33 @@
+\relax
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY { title author year } { number } { label }
+INTEGERS { i j }
+STRINGS { s t }
+FUNCTION {show} { write$ newline$ }
+FUNCTION {show.int} { int.to.str$ show }
+FUNCTION {article} { skip$ }
+FUNCTION {test}
+{ "text" preamble$ stack$
+  "" preamble$ stack$
+  "  " preamble$ stack$
+  #5 preamble$ stack$
+  #-1 preamble$ stack$
+  'skip$ preamble$ stack$
+  'show preamble$ stack$
+   preamble$ stack$
+}
+FUNCTION {each}
+{ title preamble$ stack$
+  crossref preamble$ stack$
+  "text" preamble$ stack$
+  #5 preamble$ stack$
+   preamble$ stack$
+}
+READ
+EXECUTE {test}
+ITERATE {each}
+%%% file: d.bib
+@article{a, title = {The Title}, author = {Ann Author and Bob von Writer, Jr., Carl}, year = 1990}

@@ -336,6 +336,10 @@ dependencies = [
 [[package]]
 name = "fastex-bib"
 version = "0.1.0"
+dependencies = [
+ "md-5",
+ "memchr",
+]
 
 [[package]]
 name = "fastex-core"

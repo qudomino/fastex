@@ -1,0 +1,136 @@
+\relax
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY { title author year } { number } { label }
+INTEGERS { i j }
+STRINGS { s t }
+FUNCTION {show} { write$ newline$ }
+FUNCTION {show.int} { int.to.str$ show }
+FUNCTION {article} { skip$ }
+FUNCTION {test}
+{ "w0 " write$
+  "w1 " write$
+  "w2 " write$
+  "w3 " write$
+  "w4 " write$
+  "w5 " write$
+  "w6 " write$
+  "w7 " write$
+  "w8 " write$
+  "w9 " write$
+  "w10 " write$
+  "w11 " write$
+  "w12 " write$
+  "w13 " write$
+  "w14 " write$
+  "w15 " write$
+  "w16 " write$
+  "w17 " write$
+  "w18 " write$
+  "w19 " write$
+  "w20 " write$
+  "w21 " write$
+  "w22 " write$
+  "w23 " write$
+  "w24 " write$
+  "w25 " write$
+  "w26 " write$
+  "w27 " write$
+  "w28 " write$
+  "w29 " write$
+  "w30 " write$
+  "w31 " write$
+  "w32 " write$
+  "w33 " write$
+  "w34 " write$
+  "w35 " write$
+  "w36 " write$
+  "w37 " write$
+  "w38 " write$
+  "w39 " write$
+  "w40 " write$
+  "w41 " write$
+  "w42 " write$
+  "w43 " write$
+  "w44 " write$
+  "w45 " write$
+  "w46 " write$
+  "w47 " write$
+  "w48 " write$
+  "w49 " write$
+  "w50 " write$
+  "w51 " write$
+  "w52 " write$
+  "w53 " write$
+  "w54 " write$
+  "w55 " write$
+  "w56 " write$
+  "w57 " write$
+  "w58 " write$
+  "w59 " write$ newline$ "w0" write$
+  "w1" write$
+  "w2" write$
+  "w3" write$
+  "w4" write$
+  "w5" write$
+  "w6" write$
+  "w7" write$
+  "w8" write$
+  "w9" write$
+  "w10" write$
+  "w11" write$
+  "w12" write$
+  "w13" write$
+  "w14" write$
+  "w15" write$
+  "w16" write$
+  "w17" write$
+  "w18" write$
+  "w19" write$
+  "w20" write$
+  "w21" write$
+  "w22" write$
+  "w23" write$
+  "w24" write$
+  "w25" write$
+  "w26" write$
+  "w27" write$
+  "w28" write$
+  "w29" write$
+  "w30" write$
+  "w31" write$
+  "w32" write$
+  "w33" write$
+  "w34" write$
+  "w35" write$
+  "w36" write$
+  "w37" write$
+  "w38" write$
+  "w39" write$
+  "w40" write$
+  "w41" write$
+  "w42" write$
+  "w43" write$
+  "w44" write$
+  "w45" write$
+  "w46" write$
+  "w47" write$
+  "w48" write$
+  "w49" write$
+  "w50" write$
+  "w51" write$
+  "w52" write$
+  "w53" write$
+  "w54" write$
+  "w55" write$
+  "w56" write$
+  "w57" write$
+  "w58" write$
+  "w59" write$ newline$
+}
+READ
+EXECUTE {test}
+%%% file: d.bib
+@article{a, title = {The Title}, author = {Ann Author and Bob von Writer, Jr., Carl}, year = 1990}

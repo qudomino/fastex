@@ -1,0 +1,33 @@
+\citation{*}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY {title} {n} {l}
+FUNCTION {key} {title 'sort.key$ :=}
+FUNCTION {show} {cite$ " " * title * write$ newline$}
+READ
+SORT
+ITERATE {show}
+ITERATE {key}
+SORT
+ITERATE {show}
+REVERSE {show}
+FUNCTION {again} {title #2 #5 substring$ 'sort.key$ :=}
+ITERATE {again}
+SORT
+ITERATE {show}
+%%% file: d.bib
+@article{k0, title={b}}
+@article{k1, title={a}}
+@article{k2, title={B}}
+@article{k3, title={}}
+@article{k4, title={ab}}
+@article{k5, title={a }}
+@article{k6, title={{a}}}
+@article{k7, title={é}}
+@article{k8, title={a}}
+@article{k9, title={~}}
+@article{k10, title={1}}
+@article{k11, title={Z}}
+@article{k12, title={aa}}
+@article{k13, title={b}}

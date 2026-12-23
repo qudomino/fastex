@@ -1,0 +1,24 @@
+\relax
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY { title author year } { number } { label }
+INTEGERS { i j }
+STRINGS { s t }
+FUNCTION {show} { write$ newline$ }
+FUNCTION {show.int} { int.to.str$ show }
+FUNCTION {article} { skip$ }
+FUNCTION {test}
+{ #1 {"yes"} {"no"} if$ show
+  #0 {"yes"} {"no"} if$ show
+  #-1 {"yes"} {"no"} if$ show
+  #1 #1 'skip$ 'pop$ if$ 'skip$ 'pop$ if$
+  stack$
+  #1 #2 'show.int 'show if$
+  #1 {#1 {"inner" show} 'skip$ if$} 'skip$ if$
+}
+READ
+EXECUTE {test}
+%%% file: d.bib
+@article{a, title = {The Title}, author = {Ann Author and Bob von Writer, Jr., Carl}, year = 1990}
