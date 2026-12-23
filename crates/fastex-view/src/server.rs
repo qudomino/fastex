@@ -11,12 +11,17 @@
 //! - `{"t":"inverse","id":1,"page":0,"x":…,"y":…}`, a point on a page in sp,
 //!   answers `{"t":"inverse","id":1,"gen":…,"source":{"file":…,"line":…,"column":…}}`
 //!   or `"source":null`;
+//! - `{"t":"open", …}` with the fields of `inverse` answers like it, as
+//!   `{"t":"open", …}`, and asks the editor to show the source;
 //! - `{"t":"forward","id":2,"file":…,"line":…,"column":…}` answers
 //!   `{"t":"forward","id":2,"gen":…,"targets":[{"page":0,"x":…,"y":…,"w":…,"h":…}]}`.
 //!
 //! Lines count from 1 and columns are byte offsets counted from 0, or null.
 //! `/inverse?page=&x=&y=` and `/forward?file=&line=&column=` answer the same over
 //! HTTP.
+//!
+//! The server also sends `{"t":"reveal","gen":…,"targets":[…]}` without being asked,
+//! when the client is to show the position the editor named; `targets` is never empty.
 
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
@@ -29,9 +34,10 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use axum::Router;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path as UrlPath, Query, State};
+use axum::extract::{FromRef, Path as UrlPath, Query, State};
 use axum::response::{Html, IntoResponse, Json};
 use axum::routing::get;
+use crossbeam_channel::Sender;
 use fastex_display::graphics::{
     Affine, Drawn, DrawnKind, FillRule, ImageFormat, ImageRef, StrokeStyle, TransformIndex,
 };
@@ -42,6 +48,7 @@ use fastex_display::{
 };
 use fastex_dvi::Converter;
 use fastex_font::FontStore;
+use fastex_lsp::{Project, Revealed, SourceLocation};
 use serde_json::json;
 use tokio::sync::watch;
 
@@ -80,6 +87,51 @@ pub struct Snapshot {
     convert_ms: f64,
     source_map: Arc<SourceMap>,
     document: Option<PathBuf>,
+    /// The [`Project::generation`] the pages were built from.
+    buffers: u64,
+}
+
+/// The position the editor wants shown.
+#[derive(Clone, Debug)]
+pub struct Cue {
+    revealed: Revealed,
+    /// The generation of the snapshot that was current when the position arrived.
+    arrived_at: u64,
+}
+
+impl Cue {
+    pub fn new(revealed: Revealed, current: &Snapshot) -> Cue {
+        Cue { revealed, arrived_at: current.generation }
+    }
+
+    /// Whether `snapshot` may lack the text the position points into.
+    fn is_newer_than(&self, snapshot: &Snapshot) -> bool {
+        snapshot.generation <= self.arrived_at || snapshot.buffers < self.revealed.generation
+    }
+
+    /// The message that makes a client showing `snapshot` show the position, when the
+    /// position landed on a page.
+    fn message(&self, snapshot: &Snapshot) -> Option<String> {
+        let SourceLocation { file, line, column } = &self.revealed.source;
+        let targets = snapshot.source_map.forward(file, *line, *column);
+        (!targets.is_empty())
+            .then(|| json!({ "t": "reveal", "gen": snapshot.generation, "targets": targets }).to_string())
+    }
+}
+
+/// What the preview server shares with the builds and the language server.
+#[derive(Clone)]
+pub struct Preview {
+    pub snapshots: watch::Receiver<Arc<Snapshot>>,
+    pub cue: watch::Receiver<Option<Cue>>,
+    /// Takes the sources the editor is to show.
+    pub clicks: Sender<SourceLocation>,
+}
+
+impl FromRef<Preview> for watch::Receiver<Arc<Snapshot>> {
+    fn from_ref(preview: &Preview) -> Self {
+        preview.snapshots.clone()
+    }
 }
 
 impl Snapshot {
@@ -94,10 +146,11 @@ impl Snapshot {
         )
     }
 
-    /// Names the document the snapshot shows, which clients use to remember
-    /// their place in it.
-    pub fn with_document(mut self, document: &Path) -> Snapshot {
-        self.document = Some(document.to_path_buf());
+    /// Names the project the snapshot shows; clients remember their place in its
+    /// root document.
+    pub fn built_from(mut self, project: &Project) -> Snapshot {
+        self.document = Some(project.main.clone());
+        self.buffers = project.generation;
         self
     }
 
@@ -487,23 +540,28 @@ fn doc_value(s: &Snapshot) -> serde_json::Value {
     })
 }
 
-fn inverse_reply(s: &Snapshot, page: usize, x: i32, y: i32) -> serde_json::Value {
-    json!({ "t": "inverse", "gen": s.generation, "source": s.source_map.inverse(page, x, y) })
-}
-
 fn forward_reply(s: &Snapshot, file: &Path, line: u32, column: Option<u32>) -> serde_json::Value {
     json!({ "t": "forward", "gen": s.generation, "targets": s.source_map.forward(file, line, column) })
 }
 
 /// The reply to a source-map query from a client, or an explanation of what is
-/// wrong with it.
-fn answer(s: &Snapshot, query: &serde_json::Value) -> Result<serde_json::Value, String> {
+/// wrong with it. The source of an `open` query also goes to `clicks`.
+fn answer(
+    s: &Snapshot,
+    query: &serde_json::Value,
+    clicks: &Sender<SourceLocation>,
+) -> Result<serde_json::Value, String> {
     let int =
         |name: &str| query[name].as_i64().ok_or_else(|| format!("a {} query needs an integer `{name}`", query["t"]));
     let mut reply = match query["t"].as_str() {
-        Some("inverse") => {
+        Some(kind @ ("inverse" | "open")) => {
             let page = usize::try_from(int("page")?).map_err(|_| "`page` counts from 0".to_string())?;
-            inverse_reply(s, page, int("x")? as i32, int("y")? as i32)
+            let source = s.source_map.inverse(page, int("x")? as i32, int("y")? as i32);
+            let reply = json!({ "t": kind, "gen": s.generation, "source": source });
+            if let Some(source) = source.filter(|_| kind == "open") {
+                let _ = clicks.send(source);
+            }
+            reply
         }
         Some("forward") => {
             let file = query["file"].as_str().ok_or("a forward query needs a `file`")?;
@@ -511,7 +569,7 @@ fn answer(s: &Snapshot, query: &serde_json::Value) -> Result<serde_json::Value, 
             let column = query["column"].as_u64().map(|c| c as u32);
             forward_reply(s, Path::new(file), line, column)
         }
-        other => return Err(format!("unknown query type {other:?}; expected \"inverse\" or \"forward\"")),
+        other => return Err(format!("unknown query type {other:?}; expected \"inverse\", \"open\" or \"forward\"")),
     };
     reply["id"] = query["id"].clone();
     Ok(reply)
@@ -531,7 +589,7 @@ async fn inverse(
     let x = number(&query, "x").map_err(bad)?;
     let y = number(&query, "y").map_err(bad)?;
     let s = snapshots.borrow().clone();
-    Ok(Json(inverse_reply(&s, page, x, y)))
+    Ok(Json(json!({ "t": "inverse", "gen": s.generation, "source": s.source_map.inverse(page, x, y) })))
 }
 
 async fn forward(
@@ -580,8 +638,8 @@ async fn log(State(snapshots): State<watch::Receiver<Arc<Snapshot>>>) -> impl In
     ([(axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8")], log.to_string())
 }
 
-async fn websocket(ws: WebSocketUpgrade, State(snapshots): State<watch::Receiver<Arc<Snapshot>>>) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| serve_client(socket, snapshots))
+async fn websocket(ws: WebSocketUpgrade, State(preview): State<Preview>) -> impl IntoResponse {
+    ws.on_upgrade(move |socket| serve_client(socket, preview))
 }
 
 /// What one client holds. After each `doc` message both sides forget the pages
@@ -655,26 +713,42 @@ impl ClientState {
     }
 }
 
-async fn serve_client(mut socket: WebSocket, mut snapshots: watch::Receiver<Arc<Snapshot>>) {
+async fn serve_client(mut socket: WebSocket, preview: Preview) {
+    let Preview { mut snapshots, mut cue, clicks } = preview;
+    cue.mark_unchanged();
+    let mut reveal_due = true;
     let mut state = ClientState::default();
     let mut shown: Arc<Snapshot> = Arc::default();
     loop {
         let snapshot = snapshots.borrow_and_update().clone();
-        if snapshot.generation > 0 && snapshot.generation != shown.generation {
-            for message in state.messages_for(&snapshot) {
+        if snapshot.generation > 0 {
+            let mut messages = Vec::new();
+            let wanted = cue.borrow().clone();
+            if snapshot.generation != shown.generation {
+                messages = state.messages_for(&snapshot);
+                reveal_due |= wanted.as_ref().is_some_and(|cue| cue.is_newer_than(&shown));
+                shown = snapshot;
+            }
+            if std::mem::take(&mut reveal_due) {
+                messages.extend(wanted.and_then(|cue| cue.message(&shown)));
+            }
+            for message in messages {
                 if socket.send(Message::Text(message.into())).await.is_err() {
                     return;
                 }
             }
-            shown = snapshot;
         }
         tokio::select! {
             changed = snapshots.changed() => if changed.is_err() { return },
+            changed = cue.changed() => match changed {
+                Ok(()) => reveal_due = true,
+                Err(_) => return,
+            },
             incoming = socket.recv() => match incoming {
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
                 Some(Ok(Message::Text(text))) => {
                     let reply = match serde_json::from_str(&text) {
-                        Ok(query) => answer(&shown, &query).unwrap_or_else(|error| json!({ "t": "error", "error": error })),
+                        Ok(query) => answer(&shown, &query, &clicks).unwrap_or_else(|error| json!({ "t": "error", "error": error })),
                         Err(error) => json!({ "t": "error", "error": format!("a query must be JSON: {error}") }),
                     };
                     if socket.send(Message::Text(reply.to_string().into())).await.is_err() {
@@ -692,9 +766,9 @@ pub async fn bind(port: u16) -> Result<tokio::net::TcpListener> {
     tokio::net::TcpListener::bind(address).await.with_context(|| format!("cannot listen on {address}"))
 }
 
-/// Serves the viewer page and pushes every snapshot published on `snapshots` to
-/// connected clients.
-pub async fn serve(listener: tokio::net::TcpListener, snapshots: watch::Receiver<Arc<Snapshot>>) -> Result<()> {
+/// Serves the viewer page and pushes every snapshot and cue published on `preview`
+/// to connected clients.
+pub async fn serve(listener: tokio::net::TcpListener, preview: Preview) -> Result<()> {
     let app = Router::new()
         .route("/", get(index))
         .route("/client.css", get(client_css))
@@ -707,7 +781,7 @@ pub async fn serve(listener: tokio::net::TcpListener, snapshots: watch::Receiver
         .route("/inverse", get(inverse))
         .route("/forward", get(forward))
         .route("/image/{id}", get(image))
-        .with_state(snapshots);
+        .with_state(preview);
     axum::serve(listener, app).await?;
     Ok(())
 }
@@ -716,6 +790,16 @@ pub async fn serve(listener: tokio::net::TcpListener, snapshots: watch::Receiver
 mod tests {
     use super::*;
     use fastex_display::graphics::{Canvas, user_to_device};
+
+    #[test]
+    fn a_position_is_shown_again_until_the_pages_hold_its_text() {
+        let snapshot = |generation, buffers| Snapshot { generation, buffers, ..Snapshot::default() };
+        let source = SourceLocation { file: PathBuf::from("/doc/main.tex"), line: 1, column: None };
+        let cue = Cue::new(Revealed { source, generation: 7 }, &snapshot(3, 5));
+        assert!(cue.is_newer_than(&snapshot(3, 5)), "the snapshot shown when the position arrived");
+        assert!(cue.is_newer_than(&snapshot(4, 6)), "a build that was already running");
+        assert!(!cue.is_newer_than(&snapshot(5, 7)));
+    }
 
     #[test]
     fn graphics_go_to_the_client_as_vectors() {
