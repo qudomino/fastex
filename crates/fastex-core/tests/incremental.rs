@@ -524,6 +524,7 @@ fn insert_a_line(text_before_bye: &str) -> (RerunReport, Vec<String>) {
         };
         let mut e = case.engine();
         e.enable_display(FontStore::new());
+        e.max_paragraph_pause_spacing = 1;
         let mut rec = e.run_recorded("lines").unwrap();
         let lines_before = last_page_lines(&rec.out.pages, &e.span_table());
         let inserted = "\nan inserted source line";
@@ -560,7 +561,7 @@ fn an_edit_before_an_earlier_one_cuts_off_within_a_few_marks() {
         let mut case = generated("earlier", docs::plain_document(90, 7), PLAIN_SECTION, None);
         let mut e = case.engine();
         e.enable_display(FontStore::new());
-        e.paragraph_pause_spacing = 1;
+        e.max_paragraph_pause_spacing = 1;
         let mut rec = e.run_recorded("earlier").unwrap();
         let mut reports = Vec::new();
         for paragraph in [70, 50, 30, 10] {

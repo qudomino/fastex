@@ -169,6 +169,8 @@ pub struct Engine {
     pub pause_at_step: u64,
     pub pause_at_paragraph_ends: bool,
     pub paragraph_pause_spacing: u32,
+    /// How far a run may space out its checkpoints when they take it too long.
+    pub max_paragraph_pause_spacing: u32,
     pub paragraph_ends_seen: u64,
     pub in_paragraph: bool,
     pub paused: bool,
@@ -334,6 +336,7 @@ impl Engine {
             pause_at_step: u64::MAX,
             pause_at_paragraph_ends: false,
             paragraph_pause_spacing: 1,
+            max_paragraph_pause_spacing: 32,
             paragraph_ends_seen: 0,
             in_paragraph: false,
             paused: false,
