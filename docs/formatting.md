@@ -1,6 +1,6 @@
 # Formatting
 
-Status: being built.
+Status: `.tex` files done, `.bib` files not started. Decided on 23 December 2026.
 
 fastex formats LaTeX source on request. `.tex` files come first, then `.bib` files. Where this page decides nothing, Typst's formatter, typstyle, is the guide.
 

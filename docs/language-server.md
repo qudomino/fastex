@@ -36,7 +36,24 @@ Requests are answered from the last build that finished, also while the next one
 | Workspace symbols | The document symbols of every document file and `.bib` file. |
 | Folding | Those groups, the outline entries, runs of comment lines, and `.bib` entries. |
 | Document links | Files the engine opened at document sites whose name appears in the call, to the file it actually found. |
+| Formatting | What is laid out is in `formatting.md`; what may move and what the commands are is learnt as the next section says. The request is answered from the build of exactly the text that is open. If that build has not finished, the answer waits for it; if the text changes first, the request fails with `ContentModified`. A file that the previewed document does not read is refused. |
 | Inlay hints | Steps of numbering registers at document sites, named by the control sequence `\countdef`'d to the register, with the page the step's call was typeset on. |
+
+## What formatting learns from the record
+
+The layout (`crates/fastex-lsp/src/formatting/layout.rs`) sees lines cut into words, white space, and what begins and ends something. It knows no names. `facts.rs` finds these in the record:
+
+- **White space that may move.** Under ordinary category codes and an `\endlinechar` of 13, a stretch of spaces inside a line and a line end each give TeX one space token, and the spaces at the beginning of a line give none. So one may be put for the other, and no space is ever added where there was none. A line stays as it is when it was read under other codes, read twice in different ways, never read, or copied to a file and read back, and when it holds ignored characters or `^^`. A file whose lines `\read` took stays as a whole.
+- **Paragraphs.** The entries for paragraphs say from where to where TeX was making one, and each line whether it was loaded inside one. Only there are lines refilled. The lines of a preamble, of an argument and of an alignment are not.
+- **Environments** are the commands that another command ends with the same argument, as in the outline. One that keeps no group open, as `document` does not, indents nothing.
+- **Displayed equations** are the formulas whose end the record calls displayed, with what begins and ends them there. A command counts as a delimiter such as `\[` only if each of its calls begins or ends a formula.
+- **Items.** The command that comes before all text of an environment, comes there again, always ends the paragraph before it, and mostly has text before and after it. What is found in one list holds for all of them.
+- **Rows.** The command at the end of the line of every row but the last.
+- **Forced line ends.** The calls that added a penalty of −10000 to a paragraph; the line end after them stays.
+
+A buffer that then changes to the text the edits give is marked as formatted (`Project::reformats`). Once its build has settled, its pages are compared with those of the build before (`crates/fastex-view/src/reformatted.rs`), unless another edit or a new bibliography came between.
+
+`tools/format-sweep.py` formats every file of the documents of the LaTeX sweep's corpus, and requires that only white space changed, that a second formatting changes nothing, that the check gave no warning, and that the DVI file is the same byte for byte.
 
 ## When a document is built
 
@@ -125,4 +142,4 @@ The language features are on by default; the setting `fastex.languageFeatures` (
 - A command that no document file has called yet has no known kind of argument, so the first `\input{` of a document offers no files, and the first `\cite{` no keys.
 - The record grows with everything the run does, with its index at about 20 to 60 MB for each second TeX runs. Most documents need 0.2 to 0.5 GB in all, but one that draws for minutes, such as the `circuitikz` or the `glossaries` manual, needs 5 to 7 GB, and the `datatool` manual 10 GB, of which the engine needs 3.5 GB without the record. `languageFeatures` turns the record off.
 - For the language features, `.bib` files are read by a small reader of their own (entries, keys and fields), not by BibTeX.
-- Formatting is out of scope.
+- Formatting covers `.tex` files, not yet `.bib` files. Text in arguments that are carried out later, such as a long `\caption` or the body of a `beamer` frame, is indented but not refilled, since the record does not say which of its spaces TeX used in a paragraph. Columns are lined up only by widening the space that is there, so a table without spaces around its `&` stays as it is.

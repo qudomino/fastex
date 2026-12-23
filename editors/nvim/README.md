@@ -104,6 +104,19 @@ options.
 The server is an ordinary Neovim language client named `fastex`, so
 `vim.lsp.config("fastex", …)` can change the rest of its configuration.
 
+With `language_features = true` the server also formats `.tex` files. Nothing is
+formatted until you ask for it:
+
+```lua
+vim.keymap.set("n", "<localleader>=", function()
+  vim.lsp.buf.format({ name = "fastex", timeout_ms = 10000 })
+end)
+```
+
+The answer waits for the build of the text as it is now, hence the longer
+timeout. `gq` formats the paragraphs and environments in the lines it is given,
+as Neovim does with any server that formats ranges.
+
 ## Tests
 
 From the root of the repository:

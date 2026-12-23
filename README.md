@@ -59,17 +59,19 @@ Open a `.tex` file and run **fastex: Open Preview to the Side**. **fastex: Make 
 
 ## Project settings
 
-A `fastex.toml` in the project's directory, or in one above it, fixes how the project is built. Every key is optional:
+A `fastex.toml` in the project's directory, or in one above it, fixes how the project is built and formatted. Every key is optional:
 
 ```toml
 main = "main.tex"         # the root document, relative to this file
 format = "latex"          # or "plain"
 output-directory = "out"  # relative to the root document's directory
+refill-paragraphs = false # keep the line breaks of paragraphs when formatting
 ```
 
 - `main`: without it, the root document is the one a `% !TEX root = …` line names, or the open file that is a complete document.
 - `format`: without it, the format is the one a `%&pdflatex` or `%&pdftex` first line names, and otherwise LaTeX if the document or a file it reads with `\input` has `\documentclass`.
 - `output-directory`: where `fastex pdf` puts the PDF and its SyncTeX file, and where other runs of TeX, such as latexmk with `$out_dir`, write their files. fastex looks there first for the files the document reads, as pdfTeX does with `-output-directory`. The preview writes nothing there. Without it, the PDF is put beside the root document.
+- `refill-paragraphs`: formatting fills the lines of paragraphs to 80 columns unless this is `false`.
 
 Options of `fastex lsp` and `fastex pdf` take precedence over `fastex.toml`, which takes precedence over the settings an editor sends.
 
@@ -81,7 +83,7 @@ Options of `fastex lsp` and `fastex pdf` take precedence over `fastex.toml`, whi
 
 - The language features keep a record of everything TeX does. Most documents need 0.2 to 0.5 GB of memory; a manual that draws for minutes can need several.
 - The language features start once the first build has finished.
-- There is no formatter.
+- `.tex` files can be formatted ([rules](docs/formatting.md)), `.bib` files not yet.
 
 ## Features
 
