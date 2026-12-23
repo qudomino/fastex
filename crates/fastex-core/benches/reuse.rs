@@ -117,13 +117,18 @@ fn measure(d: &Document, store: &mut FontStore) {
     if std::env::var_os("FASTEX_BENCH_PASSES_ONLY").is_some() {
         return;
     }
-    for (what, insert) in [("page shift", None), ("numbered item", Some(d.numbered_item))] {
+    for (what, insert) in
+        [("page shift", None), ("page shift on one line", None), ("numbered item", Some(d.numbered_item))]
+    {
         for place in PLACES {
             let starts = &d.generated.paragraph_starts;
             let at = starts[(starts.len() as f64 * place) as usize];
             let mut rng = SplitMix::new(17);
             let paragraph = docs::edit_in_paragraph(&mut rng, text, at, EditKind::InsertParagraph, "").insert;
-            let insert = insert.map_or(paragraph.repeat(3), str::to_string);
+            let mut insert = insert.map_or(paragraph.repeat(3), str::to_string);
+            if what.ends_with("on one line") {
+                insert = insert.replace('\n', " ");
+            }
             for takes_over in [false, true] {
                 let mut costs = Vec::new();
                 let mut rest = 0.0;
