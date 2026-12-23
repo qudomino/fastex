@@ -853,16 +853,16 @@ fn a_line_number_a_latex_environment_stores_is_read_only_when_used() {
     );
 }
 
-#[test]
-fn a_rerun_after_an_interrupted_one_equals_a_build_from_scratch() {
+fn check_interrupted_reruns(make: fn() -> Case) {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     const FIRST: &str = "\\section{Typed while the build ran}\n\n";
-    let (failures, resumed) = with_deep_stack(|| {
+    let (failures, resumed) = with_deep_stack(move || {
         let mut failures = Vec::new();
         let mut resumed = 0;
+        let mut taken_over = 0;
         let uninterrupted = {
-            let case = generated("interrupted", docs::plain_document(120, 21), PLAIN_SECTION, None);
+            let case = make();
             let mut e = case.engine();
             e.enable_display(FontStore::new());
             let mut rec = e.run_recorded("interrupted").unwrap();
@@ -874,8 +874,7 @@ fn a_rerun_after_an_interrupted_one_equals_a_build_from_scratch() {
         };
         for fraction in [0.1, 0.3, 0.5, 0.7, 0.9] {
             let delay = uninterrupted.mul_f64(fraction);
-            let g = docs::plain_document(120, 21);
-            let mut case = generated("interrupted", g, PLAIN_SECTION, None);
+            let mut case = make();
             let mut e = case.engine();
             e.enable_display(FontStore::new());
             let flag = Arc::new(AtomicBool::new(false));
@@ -905,13 +904,24 @@ fn a_rerun_after_an_interrupted_one_equals_a_build_from_scratch() {
             let (expected, _) = fresh_outputs(&case, store_of(&mut e));
             let problems =
                 differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+            taken_over += second.segments_taken_over;
             resumed += (first.interrupted && second.restored > first.restored) as usize;
             if !problems.is_empty() || second.restored.is_none() {
                 failures.push(format!("interrupted after {delay:?} ({first:?}), then ({second:?}): {problems:?}"));
             }
         }
+        assert!(taken_over > 0, "re-runs after an interruption take segments over");
         (failures, resumed)
     });
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert!(resumed > 0, "some re-run restores a checkpoint an interrupted one took");
+}
+
+#[test]
+fn a_rerun_after_an_interrupted_one_equals_a_build_from_scratch() {
+    check_interrupted_reruns(|| generated("interrupted", docs::plain_document(120, 21), PLAIN_SECTION, None));
+    check_interrupted_reruns(|| {
+        let latex = format("pdflatex.ini", "pdflatex");
+        generated("interrupted", docs::latex_document(120, 21), LATEX_SECTION, Some(latex))
+    });
 }
