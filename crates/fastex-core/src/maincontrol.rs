@@ -1222,7 +1222,7 @@ impl Engine {
                 let line = written.get(start..).unwrap_or_default();
                 let hash = crate::provenance::line_hash(line.strip_suffix(b"\n").unwrap_or(line));
                 let name = self.write_names[j as usize].clone().unwrap_or_default();
-                let file = self.prov.text(name);
+                let file = self.prov.text(&name);
                 self.note(crate::provenance::Event::Write { file, hash, site });
             } else if terminal {
                 let ns = self.begin_new_string();

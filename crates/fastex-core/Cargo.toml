@@ -10,6 +10,7 @@ stats = []
 
 [dependencies]
 fastex-kpse.workspace = true
+fastex-record.workspace = true
 fastex-display.workspace = true
 fastex-dvi.workspace = true
 fastex-font.workspace = true

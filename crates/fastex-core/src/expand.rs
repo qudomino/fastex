@@ -297,7 +297,7 @@ impl Engine {
         if self.prov.enabled && read_from_file {
             let site = self.prov_site();
             let math = self.mode.unsigned_abs() == codes::MMODE;
-            self.note(crate::provenance::Event::Call { cs, site, math });
+            self.note(crate::provenance::Event::Call { name: cs.0, site, math });
         }
         self.warning_index = Some(cs);
         let Meaning::Macro(mac) = self.meaning(cs).clone() else {
