@@ -44,7 +44,7 @@ Correctness is not negotiable. The cached path must produce exactly what a from-
 | M5: checkpoints and early cut-off | incremental builds in the preview: paragraph-end checkpoints, triage by read log and read position, cut-off with the line-number read rule, splicing of pages, log, written files, DVI and spans, verified against builds from scratch (`core-design.md`, "Incremental runs"); not yet: marks that follow later edits, line numbers stored in token lists, liveness, re-tokenising triage, viewport-first scheduling |
 | Benchmark suite | in progress |
 | M9: single-pass speed | profiled; the first round of hot-path changes and PGO measured on prototypes |
-| M10: language server | in progress: diagnostics, definitions, hover, completion, signature help, semantic tokens, references, rename, symbols, folding, links and inlay hints from the engine's record of the preview's build (`language-server.md`) |
+| M10: language server | done: diagnostics, definitions, hover, completion, signature help, semantic tokens, references, rename, symbols, folding, links and inlay hints from the engine's record of the preview's build (`language-server.md`) |
 | M6–M8 | not started |
 | M11: PDF output | last |
 
