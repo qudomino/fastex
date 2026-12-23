@@ -11,6 +11,7 @@ use serde::Serialize;
 
 mod compose;
 pub mod graphics;
+mod object;
 pub mod runs;
 pub mod shading;
 pub mod spans;
