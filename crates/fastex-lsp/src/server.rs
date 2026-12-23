@@ -862,6 +862,7 @@ fn build_loop_with(
         let cancelled = || {
             let pending = shared.lock();
             pending.stopping
+                || again && pending.woken
                 || pending.project.as_ref().is_some_and(|p| p.generation > project.generation)
                     && shared.settled(&pending)
         };

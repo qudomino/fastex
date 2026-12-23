@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use common::{Preview, Server, insert, uri};
+use common::{Preview, Server, insert, until_quiet, uri};
 use serde_json::{Value, json};
 
 const MAIN: &str = r"\documentclass{article}
@@ -36,13 +36,12 @@ async fn unsaved_edits_reach_the_preview() {
     assert_eq!(doc["errors"], json!([]), "{doc}");
     assert_eq!(preview.pages.len(), 2, "{doc}");
     let saved = preview.pages.clone();
+    until_quiet(&mut preview).await;
 
     server.open(&chapter, CHAPTER);
     server.change(&chapter, 2, insert(1, 0, "\\newpage\nA third page, never saved.\n"));
     preview.next_build().await;
-    if preview.pages.len() == 2 {
-        preview.next_build().await;
-    }
+    until_quiet(&mut preview).await;
     assert_eq!(preview.pages.len(), 3, "the unsaved buffer adds a page");
     assert_eq!(preview.pages[0], saved[0], "page 1 is untouched");
     assert_eq!(std::fs::read_to_string(&chapter).unwrap(), CHAPTER, "nothing is written to the project");
@@ -61,10 +60,12 @@ async fn unsaved_edits_reach_the_preview() {
     server.change(&main, 2, json!([{"text": main_text.replace("\\newpage\n", "")}]));
     preview.next_build().await;
     assert_eq!(preview.pages.len(), 2, "a full-text change to the main file");
+    until_quiet(&mut preview).await;
 
     server.notify("textDocument/didClose", json!({"textDocument": {"uri": uri(&chapter)}}));
     preview.next_build().await;
     assert_eq!(preview.pages.len(), 1, "closing falls back to the saved chapter");
+    until_quiet(&mut preview).await;
 
     server.change(&main, 3, json!([{"text": main_text}]));
     preview.next_build().await;
@@ -88,7 +89,11 @@ VERSION
     let (mut server, url) = Server::start(&root, json!({"debounceMs": 10}));
     let mut preview = Preview::connect(&url).await;
     server.open(&main, text);
-    preview.next_build().await;
+    for _build_until_it_settles in 0..2 {
+        preview.next_build().await;
+    }
+    server.drain_logs();
+    server.logs.clear();
 
     server.change(&main, 2, insert(4, 0, "first "));
     tokio::time::sleep(Duration::from_millis(60)).await;
@@ -101,7 +106,7 @@ VERSION
         server.logs
     );
     let built = server.logs.iter().filter(|l| l.starts_with("fastex: built ")).count();
-    assert_eq!(built, 2, "only the opening and the latest edit finish building");
+    assert_eq!(built, 1, "only the latest edit finishes building");
     server.shutdown();
 }
 
@@ -134,6 +139,7 @@ async fn edits_arrive_as_run_diffs() {
     preview.next_build().await;
     assert_eq!(preview.pages.len(), 1);
     let first = preview.sent[0].clone();
+    until_quiet(&mut preview).await;
     let total = first["runs"].as_array().unwrap().len();
     assert_eq!(first["defs"].as_object().unwrap().len(), distinct_runs(&first), "the first page arrives whole");
     assert!(total > 20, "one run per line: {total}");

@@ -5,7 +5,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
-use common::{Preview, Server, insert};
+use common::{Preview, Server, insert, until_quiet};
 use serde_json::{Value, json};
 
 fn write(root: &Path, files: &[(&str, &str)]) {
@@ -100,6 +100,7 @@ async fn a_file_that_appears_in_the_output_directory_is_read_by_the_next_build()
     server.change(&root.join("main.tex"), 4, insert(2, 0, "More. "));
     preview.next_build().await;
     assert_eq!(preview.pages.len(), 3, "the new file is read");
+    until_quiet(&mut preview).await;
     write(&root, &[("out/main.list", "\\newpage Two again.\n")]);
     server.change(&root.join("main.tex"), 5, insert(2, 0, "More. "));
     preview.next_build().await;
@@ -113,9 +114,8 @@ async fn the_preview_s_own_auxiliary_files_replace_those_in_the_output_directory
     let aux = "\\relax\n\\newlabel{old}{{1}{1}}\n";
     let settings = "output-directory = \"out\"\n";
     let (_dir, root) = directory(&[("main.tex", main), ("out/main.aux", aux), ("fastex.toml", settings)]);
-    let (mut server, mut preview, _) = first_build(&root, json!({"debounceMs": 10}), &[]).await;
+    let (server, mut preview, _) = first_build(&root, json!({"debounceMs": 10}), &[]).await;
     assert_eq!(preview.pages.len(), 2, "the first build reads the auxiliary file on disk");
-    server.change(&root.join("main.tex"), 2, insert(2, 0, "More. "));
     preview.next_build().await;
     assert_eq!(preview.pages.len(), 1, "the second build reads the one the first wrote");
     assert_eq!(std::fs::read_to_string(root.join("out/main.aux")).unwrap(), aux, "nothing is written to the project");
@@ -138,6 +138,7 @@ async fn fastex_toml_names_the_root_document_and_its_mistakes_are_shown() {
     assert_eq!(doc["document"], json!(root.join("main.tex")), "{doc}");
     assert_eq!(doc["errors"], json!([]), "{doc}");
     let pages = preview.pages.clone();
+    until_quiet(&mut preview).await;
 
     write(&root, &[("fastex.toml", "main = \"main.tex\"\noutput = \"out\"\n")]);
     server.change(&figure, 2, insert(2, 0, "More. "));

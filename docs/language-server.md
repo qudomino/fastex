@@ -38,6 +38,19 @@ Requests are answered from the last build that finished, also while the next one
 | Document links | Files the engine opened at document sites whose name appears in the call, to the file it actually found. |
 | Inlay hints | Steps of numbering registers at document sites, named by the control sequence `\countdef`'d to the register, with the page the step's call was typeset on. |
 
+## When a document is built
+
+Every edit is built once the buffers have been quiet for the debounce interval, and an edit supersedes a build that is still running. A LaTeX document also reads files that its previous build wrote, such as the `.aux` and `.toc` files with its references and its table of contents. fastex keeps these files in memory, and builds the document again without an edit until they settle (`crates/fastex-view/src/settling.rs`, `carried.rs`).
+
+- **When another build follows.** After a build, each file it wrote is compared with what the build read under that name. If they differ, or if the build looked for the file before it wrote it and found none, the next build would read something else, so it is started at once. Files that no build looks for do not count, and neither names nor packages play a part. A document opened with up-to-date files on disk is thus built once, and so is an edit that moves no reference.
+- **What an edit does meanwhile.** It supersedes such a build as it does any other.
+- **What is not repeated.** A build that an error ended before the document's end.
+- **A limit.** After eight builds without an edit the document is taken never to settle, as when it counts its own runs in a file. The editor's log says so once. From then on each edit is followed by at most one more build, until the document settles after all; a new bibliography is still shown.
+- **Which files are kept.** Every file a build wrote, also when a later build does not write it again, as on disk: the labels of a chapter that `\includeonly` leaves out stay known. The exception is a file that a build writes only where it does not find it, as LaTeX's `filecontents` environment does. It is not given to the next build, so that every build writes it from the source as it is now.
+- **What the language features see.** The last of these builds. The ones before it publish no diagnostics, so no warning about an undefined reference appears that the next build removes. While a document is opened, the features become available after that last build.
+
+With `--engine texlive` a document is built only after an edit.
+
 ## The preview in a browser
 
 An editor that shows the preview in a browser window keeps the two together through the server, with or without the language features:
@@ -59,7 +72,7 @@ The request `fastex/pdf` takes `{"textDocument": {"uri": …}}`, naming a file o
 How the PDF is made (`crates/fastex-view/src/pdf.rs`):
 
 - TeX reads the files on disk, not the editor's buffers, so an editor saves them first. The root document, the format and the output directory are chosen as for the preview.
-- TeX writes into a private temporary directory. It is first filled with the files fastex's engine wrote in its last build of the document, such as `.aux` and `.toc` files, and with the `.bbl` made for the preview or, without one, that in the project's output directory. On the command line there is no such build, so TeX usually runs two or three times.
+- TeX writes into a private temporary directory. It is first filled with the files fastex's engine keeps for its next build of the document, such as `.aux` and `.toc` files, and with the `.bbl` made for the preview or, without one, that in the project's output directory. On the command line there is no such build, so TeX usually runs two or three times.
 - After each run, the bibliography is made from the files on disk if they differ from those the `.bbl` was made from, as when a buffer was not saved. The first errors of BibTeX and biber are listed in `errors` too.
 - After each run, the files TeX wrote are compared with those it started from. If any differ, TeX runs again, at most five times in all. If they still differ then, the PDF is kept and `errors` says that the document does not settle.
 - pdfTeX does not create directories. When a run ends because a file such as `chapters/one.aux` has no directory to go to, the directory is made and the run repeated. Such an incomplete run is not counted.
@@ -74,7 +87,7 @@ fastex makes the bibliography itself while the user types (`crates/fastex-view/s
 - **When it is made.** The inputs are, for BibTeX, those lines in order, the `.bst` file and the `.bib` files; for biber, the `.bcf` file, the data files it names and the project's `biber.conf`. A run starts when they differ from the inputs of the last run. It has a thread of its own, so builds do not wait for it, and a newer build whose inputs differ stops it.
 - **Where files are found.** Styles and databases are looked up as `bibtex` does, with `BSTINPUTS` and `BIBINPUTS`; the editor's buffers come first.
 - **BibTeX** is fastex's own (`fastex-bib`), run in process. **biber** is the installed program, run in a private directory on copies of its inputs, one run at a time. As it takes a second or more, it starts only after its inputs have stayed the same for half a second.
-- **What happens then.** If the `.bbl` differs from the one the last build read, the document is built again with it, and again until the files it writes stay the same: at most eight builds without an edit, after which the editor's log says that the document does not settle.
+- **What happens then.** If the `.bbl` differs from the one the last build read, the document is built again with it, in place of a build that was started without an edit and is still running, and then until it settles (["When a document is built"](#when-a-document-is-built)).
 - **Where the `.bbl` is.** In memory only. It takes precedence over one in the output directory or beside the document, which is read until the first one is made. An open buffer of that `.bbl` is ignored as well.
 - **Errors.** After a run with errors the last good bibliography stays; where there is none, not even on disk, the result of the failed run is used. The logs of BibTeX and biber follow TeX's at `/log`, and the language features publish their messages as diagnostics (below).
 

@@ -1,4 +1,5 @@
 mod bibliography;
+mod carried;
 mod compare;
 mod fastex;
 mod incremental;
@@ -6,6 +7,7 @@ mod language;
 mod lsp_preview;
 mod pdf;
 mod server;
+mod settling;
 mod sourcemap;
 mod synctex;
 mod texlive;

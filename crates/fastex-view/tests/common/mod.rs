@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -12,6 +12,9 @@ use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
 
 pub const BUILD_WAIT: Duration = Duration::from_secs(if cfg!(debug_assertions) { 600 } else { 60 });
+
+/// Longer than any pause between the builds that follow an edit.
+pub const QUIET: Duration = Duration::from_millis(1500);
 
 pub struct Server {
     child: Child,
@@ -555,4 +558,65 @@ impl Preview {
             .map(|r| (self.runs[r[0].as_str().unwrap()].clone(), r[1].clone(), r[2].clone()))
             .collect()
     }
+}
+
+pub fn project(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    write(&root, files);
+    (dir, root)
+}
+
+pub fn write(root: &Path, files: &[(&str, &str)]) {
+    for (name, text) in files {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+}
+
+/// The text of all pages without spaces, which depend on how runs are split.
+pub fn text(preview: &Preview) -> String {
+    let pages = (0..preview.pages.len()).flat_map(|i| preview.texts(i));
+    pages.collect::<String>().split_whitespace().collect()
+}
+
+pub fn assert_exact(doc: &Value) {
+    let errors = doc["errors"].to_string();
+    assert!(!errors.contains("differs from a build from scratch"), "{errors}");
+}
+
+/// Waits for the build whose pages contain every one of `wanted`, and returns the
+/// number of builds it took.
+pub async fn until(preview: &mut Preview, wanted: &[&str]) -> usize {
+    let deadline = Instant::now() + BUILD_WAIT;
+    for builds in 1.. {
+        let doc = preview.next_build().await;
+        assert_exact(&doc);
+        let shown = text(preview);
+        if wanted.iter().all(|w| shown.contains(w)) {
+            return builds;
+        }
+        assert!(Instant::now() < deadline, "no build shows {wanted:?}; the last shows {shown}");
+    }
+    unreachable!()
+}
+
+/// Waits until no more builds arrive and returns how many did.
+pub async fn until_quiet(preview: &mut Preview) -> usize {
+    let mut builds = 0;
+    while let Ok(doc) = tokio::time::timeout(QUIET, preview.next_build()).await {
+        assert_exact(&doc);
+        builds += 1;
+        assert!(builds < 20, "the builds do not stop");
+    }
+    builds
+}
+
+pub async fn open(root: &Path, options: Value) -> (Server, Preview, PathBuf) {
+    let (mut server, url) = Server::start(root, options);
+    let preview = Preview::connect(&url).await;
+    let main = root.join("main.tex");
+    server.open(&main, &std::fs::read_to_string(&main).unwrap());
+    (server, preview, main)
 }

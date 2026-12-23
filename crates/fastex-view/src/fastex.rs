@@ -85,7 +85,7 @@ pub struct Done {
     pub spans: Option<SpanTable>,
     /// How much of the document the build re-ran, and where its time went.
     pub incremental: Option<String>,
-    /// What the build leaves for the bibliography, unless it ended early.
+    /// What the build leaves for the bibliography and the next build, unless it ended early.
     pub traces: Option<Traces>,
 }
 
@@ -102,8 +102,8 @@ pub struct WrittenFiles {
 }
 
 impl WrittenFiles {
-    /// The files the last build of the root document `main` wrote, by name; none when
-    /// there was no build, or when `cancelled` returns true before a running one ends.
+    /// The files the builds of the root document `main` left for the next one, by name;
+    /// none when there was no build, or when `cancelled` returns true before a running one ends.
     pub fn of(&self, main: &Path, cancelled: &dyn Fn() -> bool) -> Vec<(String, Vec<u8>)> {
         let (reply, answer) = crossbeam_channel::bounded(1);
         if self.jobs.send(Message::Written(main.to_path_buf(), reply)).is_err() {
@@ -160,7 +160,7 @@ impl FastexEngine {
                     match message {
                         Message::Idle(store) => idle_store = Some(store),
                         Message::Written(main, reply) => {
-                            let _ = reply.send(worker.sessions.written_by(&main));
+                            let _ = reply.send(worker.sessions.carried_by(&main));
                         }
                         Message::Export(reply) => {
                             let store = idle_store.as_ref();

@@ -1,8 +1,8 @@
 //! Bibliographies made while the user types. The `.aux` and `.bcf` files a build
 //! wrote say what is wanted: `\bibdata`, `\bibstyle` and `\citation` lines call for
 //! BibTeX, a `.bcf` file for biber. When those or the files they name have changed,
-//! the bibliography is made again, and the document is built with it until the files
-//! it writes stay the same. The `.bbl` files are kept in memory only.
+//! the bibliography is made again, and the document is built with it
+//! (see [`crate::settling`]). The `.bbl` files are kept in memory only.
 
 pub mod background;
 mod biber;
@@ -20,8 +20,7 @@ use fastex_lsp::analysis::{Bibliography, BibliographyMessage, BibliographyProgra
 use fastex_bib::bibtex::History;
 use inputs::{Inputs, Sources};
 
-/// How often a document is built without an edit before it is taken never to settle.
-pub const MOST_BUILDS_TO_SETTLE: u32 = 8;
+use crate::settling::Settling;
 
 /// A file by the name the document knows it under.
 pub type NamedFile = (String, Arc<[u8]>);
@@ -41,15 +40,14 @@ impl std::fmt::Display for Program {
     }
 }
 
-/// What a build leaves for the bibliography.
+/// What a build leaves for the bibliography and for the next build.
 #[derive(Clone, Debug, Default)]
 pub struct Traces {
     /// The files the build wrote that a bibliography can depend on.
     pub written: Vec<NamedFile>,
     /// The `.bbl` files it read.
     pub read: Vec<NamedFile>,
-    /// Every file it wrote is the same as the one it started from, so that another
-    /// build would change nothing.
+    /// The next build would read the same files, so that it would change nothing.
     pub settled: bool,
 }
 
@@ -181,18 +179,12 @@ struct Made {
     databases: Vec<(PathBuf, Arc<str>)>,
 }
 
-/// The bibliographies of one root document, and whether it is to be built again.
+/// The bibliographies of one root document.
 #[derive(Default)]
 pub struct Bibliographies {
     made: BTreeMap<String, Made>,
     read: Vec<NamedFile>,
     written: Vec<NamedFile>,
-    settling: bool,
-    settled: bool,
-    /// The last build ran to its end, so that another can improve on it.
-    complete: bool,
-    generation: u64,
-    builds: u32,
 }
 
 impl Bibliographies {
@@ -209,21 +201,10 @@ impl Bibliographies {
         self.made.values().filter(|made| made.sound).filter_map(|made| made.bbl.clone()).collect()
     }
 
-    /// Takes note of a build of the sources numbered `generation`; `None` stands for a
-    /// build that ended early.
-    pub fn built(&mut self, generation: u64, traces: Option<&Traces>) {
-        if self.generation != generation {
-            self.generation = generation;
-            self.builds = 0;
-        }
-        self.builds += 1;
-        self.complete = traces.is_some();
-        if let Some(traces) = traces {
-            self.read = traces.read.clone();
-            self.written = traces.written.clone();
-            self.settled = traces.settled;
-            self.settling &= !traces.settled;
-        }
+    /// Takes note of a build that ran to its end.
+    pub fn built(&mut self, traces: &Traces) {
+        self.read = traces.read.clone();
+        self.written = traces.written.clone();
     }
 
     fn last_read(&self, name: &str) -> Option<&Arc<[u8]>> {
@@ -233,9 +214,10 @@ impl Bibliographies {
         self.read.iter().rev().find(|(read, _)| is_it(read)).map(|(_, bytes)| bytes)
     }
 
-    /// Takes the end of a run. A run with errors replaces only the result of another
-    /// such run, so that the last good bibliography stays.
-    pub fn finish(&mut self, finished: Finished) {
+    /// Takes the end of a run, and returns whether another build would show something new
+    /// of it. A run with errors replaces only the result of another such run, so that the
+    /// last good bibliography stays.
+    pub fn finish(&mut self, finished: Finished) -> bool {
         let (name, program) = (finished.inputs.name.clone(), finished.inputs.program);
         let read = self.last_read(&name).cloned();
         let made = self.made.entry(name.clone()).or_default();
@@ -258,18 +240,9 @@ impl Bibliographies {
             }
         };
         let read_another = made.bbl.as_ref().is_some_and(|(_, bbl)| Some(bbl) != read.as_ref());
-        self.settling |= read_another || made.messages != messages || !self.settled;
+        let changed = read_another || made.messages != messages;
         made.messages = messages;
-    }
-
-    /// Whether another build of the same sources would show more.
-    pub fn wants_another_build(&self) -> bool {
-        self.settling && self.complete && self.builds < MOST_BUILDS_TO_SETTLE
-    }
-
-    /// Whether the builds were given up although each still changed the files it wrote.
-    pub fn never_settles(&self) -> bool {
-        self.settling && self.complete && self.builds == MOST_BUILDS_TO_SETTLE
+        changed
     }
 
     /// The logs of the last runs, to follow TeX's own.
@@ -306,7 +279,8 @@ impl Bibliographies {
 }
 
 /// Builds the root document `main` with `build`, which is given the `.bbl` files made
-/// so far, and makes the bibliographies it asks for, until neither changes any more.
+/// so far, and makes the bibliographies it asks for, until neither they nor the files it
+/// writes change any more.
 pub fn build_until_settled<T>(
     maker: &mut Maker,
     main: &Path,
@@ -314,11 +288,13 @@ pub fn build_until_settled<T>(
     mut build: impl FnMut(Vec<NamedFile>) -> Result<(T, Option<Traces>)>,
 ) -> Result<T> {
     maker.forget(main);
-    let mut bibliographies = Bibliographies { settling: true, ..Bibliographies::default() };
+    let mut bibliographies = Bibliographies::default();
+    let mut settling = Settling::default();
     loop {
         let (result, traces) = build(bibliographies.files())?;
-        bibliographies.built(0, traces.as_ref());
+        settling.built(0, traces.as_ref().map(|t| t.settled));
         if let Some(traces) = traces {
+            bibliographies.built(&traces);
             let built = Built {
                 main: main.to_path_buf(),
                 output_directory: output_directory.map(str::to_string),
@@ -329,24 +305,18 @@ pub fn build_until_settled<T>(
                 if let (false, problem) = finished.summary() {
                     eprintln!("{problem}");
                 }
-                bibliographies.finish(finished);
+                if bibliographies.finish(finished) {
+                    settling.bibliography_changed();
+                }
             }
         }
-        if bibliographies.never_settles() {
-            eprintln!("{}", never_settles(main));
+        if let Some(warning) = settling.warning(main) {
+            eprintln!("{warning}");
         }
-        if !bibliographies.wants_another_build() {
+        if !settling.wants_another_build() {
             return Ok(result);
         }
     }
-}
-
-/// The message for a document that is given up on.
-pub fn never_settles(main: &Path) -> String {
-    format!(
-        "fastex: {} does not settle: after {MOST_BUILDS_TO_SETTLE} builds, each still changes the files the next one reads",
-        main.display()
-    )
 }
 
 #[cfg(test)]
@@ -370,9 +340,9 @@ mod tests {
         }
     }
 
-    fn traces(read: &[(&str, &str)], settled: bool) -> Traces {
+    fn traces(read: &[(&str, &str)]) -> Traces {
         let read = read.iter().map(|(name, text)| (name.to_string(), Arc::from(text.as_bytes()))).collect();
-        Traces { written: Vec::new(), read, settled }
+        Traces { written: Vec::new(), read, settled: true }
     }
 
     fn text(bibliographies: &Bibliographies) -> Option<String> {
@@ -383,7 +353,7 @@ mod tests {
     #[test]
     fn a_failed_run_keeps_the_last_good_bibliography() {
         let mut b = Bibliographies::default();
-        b.built(1, Some(&traces(&[], true)));
+        b.built(&traces(&[]));
         b.finish(finished(History::Errors, "flawed", "a mistake"));
         assert_eq!(text(&b).as_deref(), Some("flawed"), "better than none");
         b.finish(finished(History::Warnings, "good", "a warning"));
@@ -398,42 +368,20 @@ mod tests {
     #[test]
     fn a_failed_run_does_not_hide_a_bibliography_on_disk() {
         let mut b = Bibliographies::default();
-        b.built(1, Some(&traces(&[("out/main.bbl", "on disk")], true)));
+        b.built(&traces(&[("out/main.bbl", "on disk")]));
         b.finish(finished(History::Errors, "flawed", "a mistake"));
         assert_eq!(text(&b), None);
     }
 
     #[test]
-    fn builds_follow_until_the_files_settle_or_the_limit_is_reached() {
+    fn only_a_bibliography_the_last_build_did_not_show_calls_for_another() {
         let mut b = Bibliographies::default();
-        b.built(1, Some(&traces(&[], false)));
-        assert!(!b.wants_another_build(), "nothing was made");
-        b.finish(finished(History::Spotless, "new", ""));
-        assert!(b.wants_another_build());
-        b.built(1, Some(&traces(&[("./main.bbl", "new")], false)));
-        assert!(b.wants_another_build(), "the build changed its files");
-        b.built(1, Some(&traces(&[("./main.bbl", "new")], true)));
-        assert!(!b.wants_another_build());
-        b.finish(finished(History::Spotless, "new", ""));
-        assert!(!b.wants_another_build(), "the build read this bibliography");
-        b.finish(finished(History::Spotless, "newer", ""));
-        for _ in 3..MOST_BUILDS_TO_SETTLE {
-            assert!(b.wants_another_build());
-            b.built(1, Some(&traces(&[("./main.bbl", "newer")], false)));
-        }
-        assert!(b.never_settles() && !b.wants_another_build());
-        b.built(2, Some(&traces(&[("./main.bbl", "newer")], false)));
-        assert!(b.wants_another_build(), "an edit starts afresh");
-    }
-
-    #[test]
-    fn a_build_that_ended_early_is_not_repeated() {
-        let mut b = Bibliographies::default();
-        b.built(1, Some(&traces(&[], false)));
-        b.finish(finished(History::Spotless, "new", ""));
-        b.built(2, None);
-        assert!(!b.wants_another_build());
-        b.built(3, Some(&traces(&[("./main.bbl", "new")], false)));
-        assert!(b.wants_another_build());
+        b.built(&traces(&[]));
+        assert!(b.finish(finished(History::Spotless, "new", "")));
+        b.built(&traces(&[("./main.bbl", "new")]));
+        assert!(!b.finish(finished(History::Spotless, "new", "")), "the build read this bibliography");
+        assert!(b.finish(finished(History::Spotless, "newer", "")));
+        b.built(&traces(&[("./main.bbl", "newer")]));
+        assert!(b.finish(finished(History::Warnings, "newer", "a warning")), "its messages are shown as well");
     }
 }
