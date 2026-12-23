@@ -45,7 +45,7 @@ Correctness is not negotiable. The cached path must produce exactly what a from-
 | Benchmark suite | in progress |
 | M9: single-pass speed | profiled; the first round of hot-path changes and PGO measured on prototypes |
 | M10: language server | done: diagnostics, definitions, hover, completion, signature help, semantic tokens, references, rename, symbols, folding, links and inlay hints from the engine's record of the preview's build (`language-server.md`) |
-| Neovim plugin | in progress, in `editors/nvim`: the preview in a Chrome app window opened by `<localleader>p`, following the cursor, with clicks jumping to the source; fastex's language features are off there while texlab provides them |
+| Neovim plugin | done, in `editors/nvim`: the preview in a Chrome app window opened by `<localleader>p`, following the cursor, with clicks jumping to the source; fastex's language features are off there while texlab provides them |
 | Bibliographies | planned: BibTeX, with its `.bst` language, rewritten in Rust and run in memory on unsaved text, checked byte for byte against `bibtex`; documents that use biber run the installed `biber` in the background for now, and biber is to be rewritten in Rust later. The result stays in memory, takes precedence over a `.bbl` in the output directory, and is never written into the project. Checks of `.bib` files (BibTeX's own messages at the entry that causes them, duplicate keys, citations of missing keys) and formatting (layout only, never on save by default) belong to the language features and are switched on and off with them |
 | M6–M8 | not started |
 | M11: PDF output | last |
