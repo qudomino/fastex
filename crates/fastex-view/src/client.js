@@ -291,6 +291,13 @@ function svgInk() {
     return `matrix(${num(m[0] * k)} ${num(m[1] * k)} ${num(m[2] * k)} ${num(m[3] * k)} ${num(m[4] / UNIT)} ${num(m[5] / UNIT)})`;
   }
 
+  function strokeAttributes(st) {
+    let a = ` stroke="${st.c}" stroke-width="${st.w}" stroke-linecap="${["butt", "round", "square"][st.cap] || "butt"}"` +
+      ` stroke-linejoin="${["miter", "round", "bevel"][st.join] || "miter"}" stroke-miterlimit="${Math.max(1, st.ml)}"`;
+    if (st.dash.length) a += ` stroke-dasharray="${st.dash.join(" ")}" stroke-dashoffset="${st.off}"`;
+    return a;
+  }
+
   function shapeMarkup(v, pending) {
     let fill = "none";
     if (v.fill !== null) {
@@ -306,12 +313,7 @@ function svgInk() {
       }
     }
     let a = ` fill="${fill}"` + (v.fill ? ` fill-rule="evenodd"` : "");
-    if (v.stroke) {
-      const st = v.stroke;
-      a += ` stroke="${st.c}" stroke-width="${st.w}" stroke-linecap="${["butt", "round", "square"][st.cap] || "butt"}"` +
-        ` stroke-linejoin="${["miter", "round", "bevel"][st.join] || "miter"}" stroke-miterlimit="${Math.max(1, st.ml)}"`;
-      if (st.dash.length) a += ` stroke-dasharray="${st.dash.join(" ")}" stroke-dashoffset="${st.off}"`;
-    }
+    if (v.stroke) a += strokeAttributes(v.stroke);
     return `<path d="${v.d}"${a} transform="${unitMatrix(v.m, false)}"/>`;
   }
 
@@ -320,7 +322,7 @@ function svgInk() {
     for (const v of list) {
       const at = ` transform="${unitMatrix(v.m, true)}"`;
       let body;
-      if (v.glyph) body = `<use href="#${glyphRef(v.glyph[0], v.glyph[1], pending)}" fill="${v.f}"${at}/>`;
+      if (v.glyph) body = `<use href="#${glyphRef(v.glyph[0], v.glyph[1], pending)}" fill="${v.fill === null ? "none" : v.f}"${v.stroke ? strokeAttributes(v.stroke) : ""}${at}/>`;
       else if (v.rect) body = `<rect width="${v.rect[0] / UNIT}" height="${v.rect[1] / UNIT}" fill="${v.f}"${at}/>`;
       else if (v.outline) body = `<rect width="${v.outline[0] / UNIT}" height="${v.outline[1] / UNIT}" fill="none" stroke="${v.f}" stroke-width="${u(13107)}"${at}/>`;
       else if (v.image) body = `<image href="image/${v.image[0]}" width="${v.image[1] / UNIT}" height="${v.image[2] / UNIT}" preserveAspectRatio="none"${at}/>`;

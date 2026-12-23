@@ -17,8 +17,8 @@ use fastex_core::input::FileSystem;
 use fastex_display::Page;
 use fastex_display::spans::SpanTable;
 use fastex_font::FontStore;
+use fastex_lsp::format::Format;
 
-use crate::format::Format;
 use crate::incremental::Sessions;
 
 /// The `-translate-file` TeX Live's fmtutil.cnf gives every pdfTeX format, which
@@ -40,6 +40,9 @@ pub struct Job {
     pub main: String,
     pub buffers: Vec<(PathBuf, Arc<str>)>,
     pub format: Format,
+    /// The directory the job's files are written to and first looked for in, relative to
+    /// `dir`; `dir` itself when unset.
+    pub output_directory: Option<String>,
     pub store: FontStore,
 }
 

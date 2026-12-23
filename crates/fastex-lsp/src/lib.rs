@@ -7,15 +7,18 @@
 //! `fastex lsp`, fastex's own engine or TeX Live's pdfTeX.
 
 pub mod documents;
+pub mod format;
 pub mod root;
 mod server;
+pub mod settings;
 pub mod shadow;
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub use server::{Options, serve, serve_stdio};
+pub use settings::Settings;
 
 /// The sources one build sees.
 #[derive(Clone, Debug)]
@@ -24,6 +27,8 @@ pub struct Project {
     pub main: PathBuf,
     /// Every open buffer by its path on disk; these take precedence over the files.
     pub buffers: BTreeMap<PathBuf, Arc<str>>,
+    /// What the project fixes about the build, or why its `fastex.toml` cannot be used.
+    pub settings: Result<Settings, String>,
     /// Increases with every change to `main` or `buffers`.
     pub generation: u64,
 }
@@ -32,6 +37,11 @@ impl Project {
     /// The directory relative names in the document resolve against.
     pub fn dir(&self) -> PathBuf {
         self.main.parent().map(PathBuf::from).unwrap_or_default()
+    }
+
+    /// The text of `path` as the build sees it.
+    pub fn read(&self, path: &Path) -> Option<Arc<str>> {
+        self.buffers.get(path).cloned().or_else(|| root::read_from_disk(path))
     }
 }
 

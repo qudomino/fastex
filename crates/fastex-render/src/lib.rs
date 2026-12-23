@@ -185,7 +185,7 @@ impl Rasterizer {
                 }
             };
             match drawn.kind {
-                DrawnKind::Glyph { font, glyph } => {
+                DrawnKind::Glyph { font, glyph, paint: glyph_paint } => {
                     let Some(instance) = glyphs.font(font) else {
                         continue;
                     };
@@ -196,6 +196,15 @@ impl Rasterizer {
                     let Some(path) = path else { continue };
                     let [fa, fb, fc, fd] = instance.matrix;
                     let mut t = m.then(&Affine([fa, fb, fc, fd, 0.0, 0.0]));
+                    if let Some(glyph_paint) = glyph_paint {
+                        if glyph_paint.fill {
+                            pixmap.fill_path(path, &paint, FillRule::Winding, skia(&t), mask);
+                        }
+                        if let Some(style) = glyph_paint.stroke_in(&instance) {
+                            pixmap.stroke_path(path, &paint_for(style.color), &stroke_for(&style, &t), skia(&t), mask);
+                        }
+                        continue;
+                    }
                     if axis_aligned && options.glyph_placement == GlyphPlacement::SplashCompatible {
                         t.0[4] = (t.0[4] * 4.0).floor() / 4.0;
                         t.0[5] = t.0[5].floor();
@@ -230,7 +239,7 @@ impl Rasterizer {
                         let stroke_paint = paint_for(style.color);
                         let snapped = options.snap_rules
                             && axis_aligned
-                            && thin_stroke_rects(shape, style, &m).is_some_and(|rects| {
+                            && straight_stroke_rects(shape, style, &m).is_some_and(|rects| {
                                 for rect in rects {
                                     pixmap.fill_rect(rect, &stroke_paint, Transform::identity(), mask);
                                 }
@@ -302,13 +311,14 @@ impl Rasterizer {
     }
 }
 
-/// The device rectangles covering a stroke thinner than two pixels whose segments
-/// are all horizontal or vertical, dashes included, snapped to whole pixels as
-/// poppler's stroke adjustment does.
-fn thin_stroke_rects(shape: &Shape, style: &graphics::StrokeStyle, m: &Affine) -> Option<Vec<Rect>> {
+/// The device rectangles covering a stroke whose segments are all horizontal or
+/// vertical, dashes included, snapped to whole pixels as poppler's stroke adjustment
+/// does. Strokes of two pixels or more qualify only without round or bevelled corners.
+fn straight_stroke_rects(shape: &Shape, style: &graphics::StrokeStyle, m: &Affine) -> Option<Vec<Rect>> {
     let scale = mean_scale(m);
     let width = style.width as f64 * scale;
-    if width > 2.0 || shape.commands.is_empty() {
+    let square = style.join == 0 && style.cap != 1;
+    if width > 2.0 && !square || shape.commands.is_empty() {
         return None;
     }
     let half = width / 2.0;
@@ -507,20 +517,24 @@ fn shape_attributes(shape: &Shape, fill: &str) -> String {
         Some(graphics::FillRule::NonZero) => format!(r#" fill="{fill}""#),
         Some(graphics::FillRule::EvenOdd) => format!(r#" fill="{fill}" fill-rule="evenodd""#),
     };
-    if let Some(s) = &shape.stroke {
-        let _ = write!(
-            attrs,
-            r#" stroke="{}" stroke-width="{}" stroke-linecap="{}" stroke-linejoin="{}" stroke-miterlimit="{}""#,
-            css(s.color),
-            s.width,
-            ["butt", "round", "square"][s.cap as usize % 3],
-            ["miter", "round", "bevel"][s.join as usize % 3],
-            s.miter_limit.max(1.0)
-        );
-        if !s.dash.is_empty() {
-            let dash: Vec<String> = s.dash.iter().map(|v| v.to_string()).collect();
-            let _ = write!(attrs, r#" stroke-dasharray="{}" stroke-dashoffset="{}""#, dash.join(" "), s.dash_phase);
-        }
+    if let Some(stroke) = &shape.stroke {
+        attrs.push_str(&stroke_attributes(stroke));
+    }
+    attrs
+}
+
+fn stroke_attributes(s: &graphics::StrokeStyle) -> String {
+    let mut attrs = format!(
+        r#" stroke="{}" stroke-width="{}" stroke-linecap="{}" stroke-linejoin="{}" stroke-miterlimit="{}""#,
+        css(s.color),
+        s.width,
+        ["butt", "round", "square"][s.cap as usize % 3],
+        ["miter", "round", "bevel"][s.join as usize % 3],
+        s.miter_limit.max(1.0)
+    );
+    if !s.dash.is_empty() {
+        let dash: Vec<String> = s.dash.iter().map(|v| v.to_string()).collect();
+        let _ = write!(attrs, r#" stroke-dasharray="{}" stroke-dashoffset="{}""#, dash.join(" "), s.dash_phase);
     }
     attrs
 }
@@ -584,7 +598,7 @@ pub fn render_svg(page: &Page, glyphs: &dyn GlyphSource) -> String {
         let fill = css(drawn.color);
         let m = to_bp.then(&drawn.matrix);
         let element = match drawn.kind {
-            DrawnKind::Glyph { font, glyph } => {
+            DrawnKind::Glyph { font, glyph, paint } => {
                 let Some(instance) = glyphs.font(font) else { continue };
                 let Some(outline) = glyphs.outline(instance.face, glyph) else { continue };
                 let id = format!("g{}-{}", instance.face.0, glyph.0);
@@ -593,7 +607,13 @@ pub fn render_svg(page: &Page, glyphs: &dyn GlyphSource) -> String {
                 }
                 let [fa, fb, fc, fd] = instance.matrix;
                 let t = m.then(&Affine([fa, fb, fc, fd, 0.0, 0.0]));
-                format!(r##"<use href="#{id}" fill="{fill}" transform="{}"/>"##, svg_matrix(&t))
+                let fill = if paint.is_none_or(|p| p.fill) { &fill } else { "none" };
+                let stroke = paint.and_then(|p| p.stroke_in(&instance)).map(|s| stroke_attributes(&s));
+                format!(
+                    r##"<use href="#{id}" fill="{fill}"{} transform="{}"/>"##,
+                    stroke.unwrap_or_default(),
+                    svg_matrix(&t)
+                )
             }
             DrawnKind::Rule { width, height } => {
                 format!(r#"<rect width="{width}" height="{height}" fill="{fill}" transform="{}"/>"#, svg_matrix(&m))

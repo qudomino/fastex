@@ -58,7 +58,12 @@
         "fastex.main": {
           "type": "string",
           "default": "",
-          "description": "The root document, absolute or relative to the first workspace folder. Empty infers it from `% !TEX root` lines and \\documentclass."
+          "description": "The root document, absolute or relative to the first workspace folder. Empty infers it from `% !TEX root` lines and \\documentclass. A `main` in the project's fastex.toml takes precedence."
+        },
+        "fastex.outputDirectory": {
+          "type": "string",
+          "default": "",
+          "description": "Where other runs of TeX on the document write their files, such as latexmk's $out_dir, relative to the root document's directory. The preview looks there first for the files the document reads. An `output-directory` in the project's fastex.toml takes precedence."
         },
         "fastex.engine": {
           "type": "string",
@@ -81,12 +86,12 @@
             "latex"
           ],
           "enumDescriptions": [
-            "The format a `%&pdftex` or `%&pdflatex` first line names; without one, LaTeX if the root document has \\documentclass outside a comment, plain TeX otherwise.",
+            "The format a `%&pdftex` or `%&pdflatex` first line names; without one, LaTeX if the root document or a file it reads with \\input has \\documentclass outside a comment, plain TeX otherwise.",
             "Plain TeX (TeX Live's pdftex format).",
             "LaTeX (TeX Live's pdflatex format)."
           ],
           "default": "",
-          "description": "The format the preview builds the root document with. Restart the server after changing it."
+          "description": "The format the preview builds the root document with. A `format` in the project's fastex.toml takes precedence. Restart the server after changing it."
         },
         "fastex.port": {
           "type": "number",

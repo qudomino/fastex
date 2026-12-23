@@ -476,7 +476,7 @@ fn main() -> ExitCode {
                         Some(o) => o,
                         None => {
                             let o = case.run(Path::new("pdftex"), &work_root.join("pdftex").join(case.id()));
-                            if !reference_run_lost_its_files(&o) {
+                            if o.exit != "timeout" && !reference_run_lost_its_files(&o) {
                                 store(&cache_dir, &o);
                             }
                             o

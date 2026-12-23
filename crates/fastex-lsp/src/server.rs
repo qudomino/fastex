@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -18,8 +18,9 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::documents::{Encoding, apply_change};
-use crate::root::{normalise, root_of};
-use crate::{BuildOutcome, Builder, Project};
+use crate::format::Format;
+use crate::root::{normalise, read_from_disk, root_of};
+use crate::{BuildOutcome, Builder, Project, Settings};
 
 /// The request that answers with the preview's address, as `{"url": …}`.
 pub const PREVIEW_REQUEST: &str = "fastex/preview";
@@ -28,8 +29,9 @@ pub const PREVIEW_REQUEST: &str = "fastex/preview";
 pub struct Options {
     /// How long the buffers must stay unchanged before a build starts.
     pub debounce: Duration,
-    /// The root document; when unset it is inferred from the buffers.
-    pub main: Option<PathBuf>,
+    /// Settings that take precedence over the project's `fastex.toml`, which in turn takes
+    /// precedence over those the editor sends.
+    pub settings: Settings,
     pub preview_url: String,
 }
 
@@ -38,6 +40,8 @@ pub struct Options {
 struct InitializationOptions {
     debounce_ms: Option<u64>,
     main: Option<PathBuf>,
+    format: Option<Format>,
+    output_directory: Option<String>,
 }
 
 pub fn serve_stdio(builder: impl Builder, options: Options) -> Result<()> {
@@ -51,15 +55,16 @@ pub fn serve_stdio(builder: impl Builder, options: Options) -> Result<()> {
 pub fn serve(connection: Connection, builder: impl Builder, mut options: Options) -> Result<()> {
     let (id, params) = connection.initialize_start().context("the client did not initialize")?;
     let params: InitializeParams = serde_json::from_value(params).context("malformed initialize parameters")?;
+    let mut editor = Settings::default();
     if let Some(value) = params.initialization_options {
-        let overrides: InitializationOptions = serde_json::from_value(value)
-            .context("initializationOptions must look like {\"debounceMs\": 80, \"main\": \"path/to/main.tex\"}")?;
-        if let Some(ms) = overrides.debounce_ms {
+        let sent: InitializationOptions = serde_json::from_value(value).context(
+            "initializationOptions must look like \
+             {\"debounceMs\": 80, \"main\": \"path/to/main.tex\", \"format\": \"latex\", \"outputDirectory\": \"out\"}",
+        )?;
+        if let Some(ms) = sent.debounce_ms {
             options.debounce = Duration::from_millis(ms);
         }
-        if overrides.main.is_some() {
-            options.main = overrides.main;
-        }
+        editor = Settings { main: sent.main, format: sent.format, output_directory: sent.output_directory };
     }
     let encoding =
         Encoding::negotiate(params.capabilities.general.as_ref().and_then(|g| g.position_encodings.as_deref()));
@@ -86,7 +91,9 @@ pub fn serve(connection: Connection, builder: impl Builder, mut options: Options
     let scheduler = Scheduler::start(builder, options.debounce, connection.sender.clone());
     let mut session = Session {
         documents: HashMap::new(),
-        fixed_main: options.main.as_deref().map(normalise),
+        explicit: options.settings.clone(),
+        editor,
+        active: PathBuf::new(),
         inferred_main: None,
         encoding,
         generation: 0,
@@ -135,7 +142,9 @@ fn log(sender: &Sender<Message>, typ: MessageType, message: String) {
 
 struct Session {
     documents: HashMap<PathBuf, Arc<str>>,
-    fixed_main: Option<PathBuf>,
+    explicit: Settings,
+    editor: Settings,
+    active: PathBuf,
     inferred_main: Option<PathBuf>,
     encoding: Encoding,
     generation: u64,
@@ -186,20 +195,29 @@ impl Session {
     }
 
     fn update(&mut self, path: PathBuf, text: Arc<str>) {
-        if let Some(root) = root_of(&path, &text) {
+        self.documents.insert(path.clone(), text.clone());
+        let read = |path: &Path| self.documents.get(path).cloned().or_else(|| read_from_disk(path));
+        if let Some(root) = root_of(&path, &text, self.inferred_main.as_deref(), &read) {
             self.inferred_main = Some(root);
         } else if self.inferred_main.is_none() {
             self.inferred_main = Some(path.clone());
         }
-        self.documents.insert(path, text);
+        self.active = path;
         self.generation += 1;
     }
 
     fn project(&self) -> Option<Project> {
-        let main = self.fixed_main.clone().or_else(|| self.inferred_main.clone())?;
+        let settings_for = |file: &Path| {
+            let project = Settings::of_project(file).map_err(|error| format!("{error:#}"))?;
+            Ok::<Settings, String>(self.explicit.clone().or(project).or(self.editor.clone()))
+        };
+        let active = settings_for(&self.active);
+        let chosen = active.as_ref().map_or(&self.explicit.main, |s| &s.main);
+        let main = chosen.as_deref().map(normalise).or_else(|| self.inferred_main.clone())?;
+        let settings = active.and_then(|_| settings_for(&main));
         let buffers: BTreeMap<PathBuf, Arc<str>> =
             self.documents.iter().map(|(path, text)| (path.clone(), text.clone())).collect();
-        Some(Project { main, buffers, generation: self.generation })
+        Some(Project { main, buffers, settings, generation: self.generation })
     }
 }
 

@@ -21,6 +21,7 @@ hayro-syntax.workspace = true
 stacker.workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
 fastex-render.workspace = true
 
 [[test]]
