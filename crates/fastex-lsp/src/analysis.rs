@@ -109,6 +109,23 @@ pub trait Typeset: Send + Sync {
     fn svg_of(&self, file: &Path, from: (u32, u32), to: (u32, u32)) -> Option<String>;
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BibliographyProgram {
+    Bibtex,
+    Biber,
+}
+
+/// What BibTeX and biber report in the same way for every style.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BibliographyProblem {
+    /// No database has an entry with the key.
+    MissingEntry,
+    /// The key belongs to an earlier entry too.
+    RepeatedEntry,
+    #[default]
+    Other,
+}
+
 /// Something BibTeX or biber said about the document's bibliography.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BibliographyMessage {
@@ -120,6 +137,36 @@ pub struct BibliographyMessage {
     pub line: Option<u32>,
     /// The citation key it is about.
     pub key: Option<String>,
+    pub problem: BibliographyProblem,
+    /// biber's number for the part of the document it is about.
+    pub section: u32,
+    /// The text of the line, when that is in a file the document wrote.
+    pub written: Option<String>,
+}
+
+/// A line the document wrote for BibTeX or biber.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WrittenCommand {
+    /// The file's name as the document gives it.
+    pub file: String,
+    pub text: String,
+    /// The keys or the databases it names.
+    pub arguments: Vec<String>,
+    /// biber's number for the part of the document it is about.
+    pub section: u32,
+}
+
+/// One of the document's bibliographies.
+#[derive(Clone, Debug)]
+pub struct Bibliography {
+    pub program: BibliographyProgram,
+    /// What the last run said.
+    pub messages: Vec<BibliographyMessage>,
+    /// The databases, in the order they are read, with the text the last run read.
+    pub databases: Vec<(PathBuf, Arc<str>)>,
+    /// What cites entries, and what names the databases, in the files the last build wrote.
+    pub citations: Vec<WrittenCommand>,
+    pub naming: Vec<WrittenCommand>,
 }
 
 /// A build's record, in terms the language server can use on any thread.
@@ -144,8 +191,8 @@ pub struct Analysis {
     pub initial_sites: HashMap<NameId, (PathBuf, u32, u32)>,
     pub initial_catcodes: Option<Arc<[u8; 256]>>,
     pub typeset: Option<Arc<dyn Typeset>>,
-    /// What the last runs of BibTeX and biber said.
-    pub bibliography: Vec<BibliographyMessage>,
+    /// The bibliographies the build asked for.
+    pub bibliographies: Vec<Bibliography>,
 }
 
 impl Analysis {

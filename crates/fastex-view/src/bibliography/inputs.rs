@@ -11,6 +11,7 @@ use std::time::SystemTime;
 
 use fastex_bib::bibtex::Options;
 use fastex_kpse::{Format, Kpse};
+use fastex_lsp::analysis::WrittenCommand;
 use fastex_lsp::root::normalise;
 
 use super::{Built, NamedFile, Program};
@@ -74,6 +75,95 @@ impl Inputs {
     /// The file on disk, or the buffer's path, behind a name in a message of BibTeX's.
     pub fn path_of(&self, name: &str) -> Option<PathBuf> {
         self.sources.iter().find(|s| s.name == name || s.kind.file_name(&s.name) == name)?.path.clone()
+    }
+
+    /// The databases found, in the order they are read. One the document wrote itself
+    /// has only the name it was given.
+    pub fn databases(&self) -> Vec<(PathBuf, Arc<str>)> {
+        let mut found: Vec<&Source> = self.sources.iter().filter(|s| s.kind == SourceKind::Database).collect();
+        if self.program == Program::Biber {
+            let order = datasources(&String::from_utf8_lossy(&self.commands));
+            found.sort_by_key(|s| order.iter().position(|d| d.name == s.name));
+        }
+        let text = |s: &Source| Some(Arc::from(String::from_utf8_lossy(s.bytes.as_deref()?).as_ref()));
+        let path = |s: &Source| s.path.clone().unwrap_or_else(|| PathBuf::from(s.kind.file_name(&s.name)));
+        found.into_iter().filter_map(|s| Some((path(s), text(s)?))).collect()
+    }
+
+    /// The text of a line of an `.aux` file.
+    pub fn auxiliary_line(&self, name: &str, line: usize) -> Option<String> {
+        let (_, bytes) = self.auxiliary.iter().find(|(n, _)| n == name)?;
+        let line = bytes.split(|&b| b == b'\n').nth(line.checked_sub(1)?)?;
+        Some(String::from_utf8_lossy(line).into_owned())
+    }
+
+    /// What asks for this bibliography in `written`, the files a build wrote. A file it
+    /// did not write is taken as it was when the bibliography was made.
+    pub fn commands_in(&self, written: &[NamedFile]) -> Asked {
+        let mut asked = Asked::default();
+        match self.program {
+            Program::Bibtex => self.auxiliary_commands(written, format!("{}.aux", self.name), &mut asked),
+            Program::Biber => {
+                let name = format!("{}.bcf", self.name);
+                if let Some((_, bcf)) = written.iter().rfind(|(n, _)| *n == name) {
+                    control_file_commands(&name, &String::from_utf8_lossy(bcf), &mut asked);
+                }
+            }
+        }
+        asked
+    }
+
+    fn auxiliary_commands(&self, written: &[NamedFile], name: String, asked: &mut Asked) {
+        if asked.seen.contains(&name) {
+            return;
+        }
+        asked.seen.push(name.clone());
+        let named = |(n, _): &&NamedFile| *n == name;
+        let Some((_, aux)) = written.iter().rfind(named).or_else(|| self.auxiliary.iter().find(named)) else { return };
+        for command in commands(aux) {
+            let kind = match command.name {
+                "\\@input" => {
+                    self.auxiliary_commands(written, command.argument, asked);
+                    continue;
+                }
+                "\\citation" => &mut asked.citations,
+                "\\bibdata" => &mut asked.naming,
+                _ => continue,
+            };
+            kind.push(WrittenCommand {
+                file: name.clone(),
+                text: String::from_utf8_lossy(command.line).into_owned(),
+                arguments: command.argument.split(',').map(str::to_string).collect(),
+                section: 0,
+            });
+        }
+    }
+}
+
+/// The lines of the files a build wrote that ask for a bibliography.
+#[derive(Default)]
+pub struct Asked {
+    pub citations: Vec<WrittenCommand>,
+    pub naming: Vec<WrittenCommand>,
+    seen: Vec<String>,
+}
+
+fn control_file_commands(file: &str, bcf: &str, asked: &mut Asked) {
+    let mut section = 0;
+    for line in bcf.lines() {
+        let command = line.trim_start();
+        let number = ["<bcf:section number=\"", "<bcf:bibdata section=\""].iter().find_map(|s| command.strip_prefix(s));
+        if let Some(number) = number.and_then(|rest| rest.split('"').next()?.parse().ok()) {
+            section = number;
+        }
+        let kind = match command {
+            _ if command.starts_with("<bcf:citekey ") => &mut asked.citations,
+            _ if command.starts_with("<bcf:datasource ") => &mut asked.naming,
+            _ => continue,
+        };
+        let Some(argument) = command.split_once('>').and_then(|(_, rest)| rest.split('<').next()) else { continue };
+        let arguments = vec![unescape_xml(argument)];
+        kind.push(WrittenCommand { file: file.to_string(), text: line.to_string(), arguments, section });
     }
 }
 
@@ -382,6 +472,32 @@ mod tests {
         assert_eq!(wanted[0].sources.len(), 1);
         assert_eq!((wanted[0].sources[0].name.as_str(), text(&wanted[0].sources[0])), ("a&b.bib", Some("unsaved")));
         assert_eq!(escape_xml("a&b<c"), "a&amp;b&lt;c");
+    }
+
+    #[test]
+    fn the_last_build_says_what_asks_for_a_bibliography() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = "\\@input{one.aux}\n\\citation{b}\n\\bibstyle{plain}\n\\bibdata{refs,more}\n";
+        let first = built(dir.path(), &[("main.aux", main), ("one.aux", "\\citation{a}\n")], &[]);
+        let inputs = &Sources::default().inputs(&first)[0];
+        let asked = |written: &[(&str, &str)]| {
+            let asked = inputs.commands_in(&built(dir.path(), written, &[]).written);
+            let arguments = |c: Vec<WrittenCommand>| c.into_iter().flat_map(|c| c.arguments).collect::<Vec<_>>();
+            (arguments(asked.citations), arguments(asked.naming))
+        };
+        let of = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(asked(&[("main.aux", main)]), (of(&["a", "b"]), of(&["refs", "more"])));
+        assert_eq!(asked(&[("main.aux", main), ("one.aux", "\\citation{c}\n")]).0, of(&["c", "b"]));
+        assert_eq!(asked(&[("main.aux", "\\citation{b}\n")]), (of(&["b"]), Vec::new()));
+
+        let bcf = "  <bcf:bibdata section=\"0\">\n    <bcf:datasource type=\"file\">a.bib</bcf:datasource>\n\
+                   <bcf:section number=\"3\">\n    <bcf:citekey order=\"1\">x&amp;y</bcf:citekey>\n";
+        let inputs = &Sources::default().inputs(&built(dir.path(), &[("main.bcf", bcf)], &[]))[0];
+        let asked = inputs.commands_in(&built(dir.path(), &[("main.bcf", bcf)], &[]).written);
+        let citation = &asked.citations[0];
+        assert_eq!((citation.arguments[0].as_str(), citation.section), ("x&y", 3));
+        assert_eq!(citation.text, "    <bcf:citekey order=\"1\">x&amp;y</bcf:citekey>");
+        assert_eq!((asked.naming[0].arguments[0].as_str(), asked.naming[0].section), ("a.bib", 0));
     }
 
     #[test]

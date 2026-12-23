@@ -344,6 +344,8 @@ impl Exporter {
             if let Some(data) = &r.data
                 && path.starts_with(dir)
             {
+                let edits = std::iter::successors(engine.fs.edit_of(data), |edit| engine.fs.edit_of(&edit.to));
+                let data = edits.last().map_or(data, |edit| &edit.to);
                 sources.entry(path).or_insert_with(|| Arc::from(String::from_utf8_lossy(data).as_ref()));
             }
         }
@@ -363,7 +365,7 @@ impl Exporter {
             initial_sites: self.initial_sites.clone(),
             initial_catcodes: self.initial_catcodes.clone(),
             typeset: None,
-            bibliography: Vec::new(),
+            bibliographies: Vec::new(),
         })
     }
 }

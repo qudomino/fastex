@@ -448,6 +448,7 @@ dependencies = [
  "fastex-lsp",
  "fastex-render",
  "futures-util",
+ "md-5",
  "serde",
  "serde_json",
  "tempfile",

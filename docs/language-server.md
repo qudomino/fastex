@@ -22,7 +22,7 @@ Requests are answered from the last build that finished, also while the next one
 
 | feature | derived from |
 |---|---|
-| Diagnostics | TeX's errors (with their help text), box warnings and the messages the document wrote to the terminal with `\message` or `\write`, each at its site in a document file, or at the deepest document file position on the input stack when it arose in a library file, which is then given as related information. Errors are errors, overfull boxes and terminal messages warnings, underfull boxes information; log-only writes are not reported. A position in a file the build wrote (such as the `.aux`) is replaced by the site of the `\write` that wrote that line. Constructs fastex does not implement are errors. |
+| Diagnostics | TeX's errors (with their help text), box warnings and the messages the document wrote to the terminal with `\message` or `\write`, each at its site in a document file, or at the deepest document file position on the input stack when it arose in a library file, which is then given as related information. Errors are errors, overfull boxes and terminal messages warnings, underfull boxes information; log-only writes are not reported. A position in a file the build wrote (such as the `.aux`) is replaced by the site of the `\write` that wrote that line. Constructs fastex does not implement are errors. What BibTeX and biber say is reported as ["Bibliographies"](#bibliographies) describes. |
 | Go to definition, control sequence | The site of the assignment in force at the cursor, at the name's token: read just before the site (`\def\name`), or the first token of the call the assignment was made in, or of that call's first brace group (`\newcommand{\name}`). |
 | Go to definition, argument | The names the calls around the cursor's brace group built with `\csname` or `\ifcsname` from its text, and their assignments. When the assignment was read from a file the build wrote, the definition is the site of the `\write` that wrote that line: `\ref{x}` finds `\r@x`, assigned while reading the `.aux`, whose line `\label{x}` wrote. If no name was assigned, a key of a `.bib` file in the workspace with that text. If the call opened a file, that file. |
 | Hover | The meaning in force as `\meaning` gives it, where it was assigned, and what the call typeset: the characters on the pages whose source span lies in the call and its arguments. For a brace group argument, the meanings of the names built from it (a reference's number among them) and what its call typeset. Inside a formula (between recorded math-mode entry and exit), an SVG of the page region its material covers. On a `.bib` key, the entry's fields. |
@@ -76,11 +76,25 @@ fastex makes the bibliography itself while the user types (`crates/fastex-view/s
 - **BibTeX** is fastex's own (`fastex-bib`), run in process. **biber** is the installed program, run in a private directory on copies of its inputs, one run at a time. As it takes a second or more, it starts only after its inputs have stayed the same for half a second.
 - **What happens then.** If the `.bbl` differs from the one the last build read, the document is built again with it, and again until the files it writes stay the same: at most eight builds without an edit, after which the editor's log says that the document does not settle.
 - **Where the `.bbl` is.** In memory only. It takes precedence over one in the output directory or beside the document, which is read until the first one is made. An open buffer of that `.bbl` is ignored as well.
-- **Errors.** After a run with errors the last good bibliography stays; where there is none, not even on disk, the result of the failed run is used. The logs of BibTeX and biber follow TeX's at `/log`, and `Analysis::bibliography` holds their messages with files, lines and keys, not yet published as diagnostics.
+- **Errors.** After a run with errors the last good bibliography stays; where there is none, not even on disk, the result of the failed run is used. The logs of BibTeX and biber follow TeX's at `/log`, and the language features publish their messages as diagnostics (below).
 
 `fastex render`, `fastex compare` and `fastex pdf` make bibliographies in the same way from the files on disk. The preview with `--engine texlive` does not: it reads a `.bbl` that is there.
 
-Limits: data files that a `.bcf` file names by a pattern (`glob=true`) are read by biber from disk, without unsaved buffers, and a change to them alone starts no run. A `.bib` or `.bst` file changed on disk by another program is noticed at the next build.
+### Diagnostics
+
+With the language features on, the messages of the last run (`Analysis::bibliographies`) are published as diagnostics, errors as errors and warnings as warnings, with the source `bibtex` or `biber` (`crates/fastex-lsp/src/bibliography.rs`).
+
+- **In a `.bib` file** a message is on the key of the entry it names. It is on the name of a field instead if it quotes the name or the whole value of exactly one field of the entry, or, when it quotes nothing but the key, if exactly one field name is among its words. A message that names no entry belongs to the one at its line, or marks the line if there is none. Only the databases the document names are considered, and only those open in the editor get diagnostics.
+- **After an edit** the entry is found again by its key in the text as it is now, and among entries with the same key by its rank; a line outside entries is found by the line map. If that text is gone, so is the diagnostic. This bridges the time until the next run, whose messages replace these.
+- **Syntax errors.** Each entry has at most one, on its key, and everything else said about that entry is left out. An entry that is never closed is noticed only where the next one begins or at the end of the file; the small reader of `fastex-bib` tells which it is. The entries behind it, which BibTeX did not reach, are not reported as missing.
+- **A repeated key** is marked at each later entry, with the first as related information, over all databases of a bibliography in the order they are read. BibTeX is silent about a repeated key that is not cited; fastex then gives a warning of its own, with the source `fastex`.
+- **A key without an entry** is a warning at the key wherever it is cited. What the document wrote for the program names the keys, a `\citation` line in an `.aux` file or a `citekey` element in a `.bcf` file, and the record says which call wrote each line. The key is looked for between the commas of the brace groups that the call had read; when it is not there, because a macro supplied it, the command is marked. The document's own message about that key at that place is then left out.
+- **Other messages**, about the style, an `.aux` file or a missing file, are at the call that wrote the line they name. The rest, such as an error in carrying out the style, are at the command that names the databases, which is the call that wrote the `\bibdata` line or, for biber, the first that built a control sequence name ending in the file's name.
+- **What has no such place** is only in the log: a missing key that only the `.bbl` or a cross-reference names, a message about an entry that cannot be found, and any about a database the document wrote itself or that is not open.
+
+### Limits
+
+Data files that a `.bcf` file names by a pattern (`glob=true`) are read by biber from disk, without unsaved buffers, and a change to them alone starts no run. Their messages have no diagnostics. A `.bib` or `.bst` file changed on disk by another program is noticed at the next build.
 
 ## Sharing the editor with texlab
 
@@ -90,5 +104,5 @@ The language features are on by default; the setting `fastex.languageFeatures` (
 
 - The features need fastex's engine. With `--engine texlive` the server synchronises documents for the preview only.
 - A document that fastex cannot run to the end has a record up to where it stopped.
-- `.bib` files are read by a small reader of their own (entries, keys and fields), not by BibTeX.
+- For the language features, `.bib` files are read by a small reader of their own (entries, keys and fields), not by BibTeX.
 - Formatting is out of scope.
