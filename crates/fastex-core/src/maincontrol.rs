@@ -1143,9 +1143,9 @@ impl Engine {
     }
 
     fn immediate_extension(&mut self) -> R<()> {
-        self.segments.uses(Uses::OUTSIDE);
         match self.cur_chr {
             codes::OPEN_NODE => {
+                self.segments.uses(Uses::OUTSIDE);
                 self.scan_four_bit_int()?;
                 let j = self.cur_val as usize;
                 self.scan_optional_equals()?;
@@ -1161,6 +1161,7 @@ impl Engine {
                 self.write_out(j, &TokList::new(toks), site)?;
             }
             _ => {
+                self.segments.uses(Uses::OUTSIDE);
                 self.scan_four_bit_int()?;
                 let j = self.cur_val as usize;
                 self.close_write(j);
@@ -1201,12 +1202,16 @@ impl Engine {
     /// Writes `toks` to stream `j`, for a `\write` given at `site`.
     pub fn write_out(&mut self, j: i32, toks: &TokList, site: crate::spans::SourcePos) -> R<()> {
         let expanded = self.expand_write_tokens(toks)?;
+        let open = (0..16).contains(&j) && self.out.writes[j as usize].is_some();
+        if open || j == 18 {
+            self.segments.uses(Uses::OUTSIDE);
+        }
         let old = self.out.selector;
         let mut to_file = None;
         let mut terminal = false;
         if j == 18 {
             self.out.selector = Selector::NEW_STRING;
-        } else if (0..16).contains(&j) && self.out.writes[j as usize].is_some() {
+        } else if open {
             self.out.selector = Selector(j as u8);
             to_file = Some(self.out.writes[j as usize].as_ref().map_or(0, |w| w.len()));
         } else {

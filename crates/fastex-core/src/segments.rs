@@ -123,8 +123,8 @@ pub struct Effect {
     pub(crate) surroundings: H128,
     /// The nodes that waited for the page builder when it started.
     pub(crate) waiting: H128,
-    /// The hyphenation patterns, fonts and colour stacks there were, which nothing
-    /// records reading.
+    /// The hyphenation patterns, fonts, colour stacks and open output files there were,
+    /// which nothing records reading.
     pub(crate) loaded: H128,
     pub(crate) before: Before,
     /// The line being read of each open text when it started.
@@ -397,6 +397,9 @@ impl Engine {
             s.h(*f);
         }
         s.usize(self.pdf.colorstacks.len());
+        for w in &self.out.writes {
+            s.bool(w.is_some());
+        }
         let h = s.finish();
         self.segments.loaded = Some(h);
         h

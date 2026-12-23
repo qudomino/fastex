@@ -176,7 +176,6 @@ fn a_segment_that_depends_on_state_outside_the_locations_is_marked() {
             "\\count255=\\insertpenalties",
             "\\deadcycles=0 ",
             "\\setbox0\\hbox{\\botmark}",
-            "\\immediate\\write-1{x}",
             "\\immediate\\openout3=x.tmp \\immediate\\closeout3 ",
             "\\openin3=x.tmp \\closein3 ",
             "\\ifeof3 \\fi",
@@ -200,6 +199,7 @@ fn a_segment_that_depends_on_state_outside_the_locations_is_marked() {
         }
         for (body, uses) in [
             ("\\message{x}", Uses::PRINTER),
+            ("\\immediate\\write-1{x}", Uses::PRINTER),
             ("\\count255=\\badness", Uses::BADNESS),
             ("\\par\\skip255=\\lastskip", Uses::LAST_ITEM),
             ("\\begingroup", Uses::LEAVES_OPEN),
@@ -207,5 +207,8 @@ fn a_segment_that_depends_on_state_outside_the_locations_is_marked() {
             let (_, segments) = run("", &format!("A {body} paragraph.\\par"));
             assert!(count(&segments, uses) > count(&plain, uses), "{body}");
         }
+        let write_when = |setup: &str| run(setup, "A \\immediate\\write3{x} paragraph.\\par").1;
+        assert_eq!(count(&write_when(""), Uses::OUTSIDE), baseline, "a \\write to a stream not open only prints");
+        assert!(count(&write_when("\\immediate\\openout3=x.tmp "), Uses::OUTSIDE) > baseline, "a \\write to a file");
     });
 }
