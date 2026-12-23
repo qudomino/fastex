@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use fastex_lsp::analysis::BibliographyMessage;
+use fastex_lsp::analysis::{Bibliography, BibliographyMessage, BibliographyProgram};
 
 use fastex_bib::bibtex::History;
 use inputs::{Inputs, Sources};
@@ -176,6 +176,9 @@ struct Made {
     sound: bool,
     log: String,
     messages: Vec<BibliographyMessage>,
+    /// What the last run was given.
+    given: Option<Arc<Inputs>>,
+    databases: Vec<(PathBuf, Arc<str>)>,
 }
 
 /// The bibliographies of one root document, and whether it is to be built again.
@@ -183,6 +186,7 @@ struct Made {
 pub struct Bibliographies {
     made: BTreeMap<String, Made>,
     read: Vec<NamedFile>,
+    written: Vec<NamedFile>,
     settling: bool,
     settled: bool,
     /// The last build ran to its end, so that another can improve on it.
@@ -216,6 +220,7 @@ impl Bibliographies {
         self.complete = traces.is_some();
         if let Some(traces) = traces {
             self.read = traces.read.clone();
+            self.written = traces.written.clone();
             self.settled = traces.settled;
             self.settling &= !traces.settled;
         }
@@ -234,6 +239,8 @@ impl Bibliographies {
         let (name, program) = (finished.inputs.name.clone(), finished.inputs.program);
         let read = self.last_read(&name).cloned();
         let made = self.made.entry(name.clone()).or_default();
+        made.databases = finished.inputs.databases();
+        made.given = Some(finished.inputs.clone());
         let messages = match finished.result {
             Ok(output) => {
                 let sound = output.history < History::Errors;
@@ -272,6 +279,29 @@ impl Bibliographies {
 
     pub fn messages(&self) -> Vec<BibliographyMessage> {
         self.made.values().flat_map(|made| made.messages.iter().cloned()).collect()
+    }
+
+    /// The bibliographies the last build asked for, for the language features.
+    pub fn reports(&self) -> Vec<Bibliography> {
+        let mut reports = Vec::new();
+        for made in self.made.values() {
+            let Some(given) = &made.given else { continue };
+            let asked = given.commands_in(&self.written);
+            if asked.naming.is_empty() {
+                continue;
+            }
+            reports.push(Bibliography {
+                program: match given.program {
+                    Program::Bibtex => BibliographyProgram::Bibtex,
+                    Program::Biber => BibliographyProgram::Biber,
+                },
+                messages: made.messages.clone(),
+                databases: made.databases.clone(),
+                citations: asked.citations,
+                naming: asked.naming,
+            });
+        }
+        reports
     }
 }
 

@@ -26,6 +26,7 @@ fastex-bib.workspace = true
 fastex-kpse.workspace = true
 crossbeam-channel.workspace = true
 tempfile.workspace = true
+md5.workspace = true
 
 [dev-dependencies]
 tokio-tungstenite = "0.28"

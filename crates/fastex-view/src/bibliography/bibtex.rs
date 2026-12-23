@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 use fastex_bib::bibtex::{self, Failure, FileKind, Message, Options, Severity};
-use fastex_lsp::analysis::BibliographyMessage;
+use fastex_lsp::analysis::{BibliographyMessage, BibliographyProblem};
 
 use super::Output;
 use super::inputs::{Inputs, SourceKind};
@@ -37,11 +37,20 @@ pub fn run(inputs: &Inputs, options: &Options, cancelled: &dyn Fn() -> bool) -> 
 }
 
 fn located(message: Message, inputs: &Inputs) -> BibliographyMessage {
+    let problem = match message.text.as_str() {
+        "Repeated entry" => BibliographyProblem::RepeatedEntry,
+        text if text.starts_with("I didn't find a database entry for ") => BibliographyProblem::MissingEntry,
+        _ => BibliographyProblem::Other,
+    };
+    let place = message.file.as_deref().zip(message.line);
     BibliographyMessage {
         error: message.severity != Severity::Warning,
         text: message.text,
+        problem,
+        written: place.and_then(|(name, line)| inputs.auxiliary_line(name, line)),
         file: message.file.map(|name| inputs.path_of(&name).unwrap_or(PathBuf::from(name))),
         line: message.line.and_then(|line| line.try_into().ok()),
         key: message.entry,
+        ..BibliographyMessage::default()
     }
 }

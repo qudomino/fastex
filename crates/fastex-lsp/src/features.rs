@@ -45,7 +45,7 @@ pub struct Context<'a> {
     pub bibs: &'a [BibFile],
 }
 
-fn url(path: &Path) -> Option<Url> {
+pub(crate) fn url(path: &Path) -> Option<Url> {
     Url::from_file_path(path).ok()
 }
 
@@ -54,7 +54,7 @@ fn escape_markdown(text: &str) -> String {
 }
 
 /// The name of a token as the analysis spells it.
-fn token_name(tok: &Tok) -> Option<String> {
+pub(crate) fn token_name(tok: &Tok) -> Option<String> {
     match &tok.kind {
         TokKind::Cs(name) => Some(name.clone()),
         TokKind::Active(c) => Some(format!("\0{}", *c as char)),
@@ -209,7 +209,7 @@ impl<'a> Context<'a> {
 
     /// When `site` lies in a file this build wrote, the site of the `\write`
     /// that wrote that line.
-    fn through_writes(&self, site: Pos) -> Option<Pos> {
+    pub(crate) fn through_writes(&self, site: Pos) -> Option<Pos> {
         let index = self.index?;
         let analysis = &index.analysis;
         let path = analysis.file(site.file)?;
@@ -1012,6 +1012,7 @@ impl<'a> Context<'a> {
         let mut out: HashMap<PathBuf, Vec<Diagnostic>> = HashMap::new();
         let Some(index) = self.index else { return out };
         let analysis = &index.analysis;
+        let bibliographies = self.bibliography_diagnostics(index);
         for e in &analysis.events {
             let Event::Message { kind, text, site, end, stack } = *e else { continue };
             let severity = match kind {
@@ -1047,17 +1048,21 @@ impl<'a> Context<'a> {
                 MessageKind::Unsupported => format!("fastex does not implement this yet: {}", analysis.string(text)),
                 _ => analysis.string(text).trim().to_string(),
             };
-            if message.is_empty() {
+            let range = doc.range(start, finish);
+            if message.is_empty() || kind == MessageKind::Terminal && bibliographies.repeats(path, range, &message) {
                 continue;
             }
             out.entry(path.to_path_buf()).or_default().push(Diagnostic {
-                range: doc.range(start, finish),
+                range,
                 severity: Some(severity),
                 source: Some("fastex".to_string()),
                 message,
                 related_information: (!related.is_empty()).then_some(related),
                 ..Diagnostic::default()
             });
+        }
+        for (path, found) in bibliographies.found {
+            out.entry(path).or_default().extend(found);
         }
         out
     }
@@ -1627,7 +1632,7 @@ fn fold(from: u32, to: u32, kind: Option<FoldingRangeKind>) -> FoldingRange {
     }
 }
 
-fn is_tex(path: &Path) -> bool {
+pub(crate) fn is_tex(path: &Path) -> bool {
     !path
         .extension()
         .is_some_and(|e| matches!(&*e.to_string_lossy(), "aux" | "bbl" | "toc" | "lof" | "lot" | "out" | "bib"))
@@ -1716,7 +1721,7 @@ fn bib_markdown(e: &fastex_bib::Entry) -> String {
     s
 }
 
-fn xxhash(bytes: &[u8]) -> u64 {
+pub(crate) fn xxhash(bytes: &[u8]) -> u64 {
     xxhash_rust::xxh3::xxh3_64(bytes)
 }
 

@@ -327,7 +327,7 @@ impl Builder for PreviewBuilder {
         let mut analysis = self.fastex.as_ref()?.export(cancelled)?;
         self.recorded = None;
         analysis.generation = generation;
-        analysis.bibliography = self.bibliographies.get(&self.main).map(Bibliographies::messages).unwrap_or_default();
+        analysis.bibliographies = self.bibliographies.get(&self.main).map(Bibliographies::reports).unwrap_or_default();
         Some(analysis)
     }
 

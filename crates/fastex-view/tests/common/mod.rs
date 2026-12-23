@@ -246,7 +246,12 @@ impl Server {
     /// that the log of a build whose pages just arrived is in [`Server::logs`]:
     /// the server logs a build after publishing its pages.
     pub fn drain_logs(&mut self) {
-        while let Ok(message) = self.incoming.recv_timeout(Duration::from_millis(300)) {
+        self.drain_for(Duration::from_millis(300));
+    }
+
+    /// Reads what the server has sent until it has been quiet for `quiet`.
+    pub fn drain_for(&mut self, quiet: Duration) {
+        while let Ok(message) = self.incoming.recv_timeout(quiet) {
             match message["method"].as_str() {
                 Some("window/logMessage") => {
                     let text = message["params"]["message"].as_str().unwrap().to_string();
