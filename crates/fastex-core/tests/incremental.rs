@@ -271,12 +271,14 @@ struct Tally {
     restored: usize,
     cut_off: usize,
     from_scratch: usize,
+    taken_over: usize,
     by_kind: BTreeMap<String, (usize, usize)>,
     blocked: BTreeMap<String, [usize; 5]>,
 }
 
 fn record(tally: &mut Tally, kind: EditKind, report: &RerunReport) {
     tally.builds += 1;
+    tally.taken_over += report.segments_taken_over;
     let entry = tally.by_kind.entry(format!("{kind:?}")).or_default();
     entry.0 += 1;
     match report.restored {
@@ -332,12 +334,17 @@ impl Order {
 /// ends, and outputs that only grow.
 fn marks_out_of_order(rec: &Recorded) -> Option<String> {
     let pair = rec.marks.windows(2).enumerate().find(|(_, w)| {
-        w[1].paragraph_end <= w[0].paragraph_end || w[1].out.log < w[0].out.log || w[1].out.dvi < w[0].out.dvi
+        w[1].paragraph_end <= w[0].paragraph_end
+            || w[1].segments <= w[0].segments
+            || w[1].out.log < w[0].out.log
+            || w[1].out.dvi < w[0].out.dvi
     })?;
     let (i, w) = pair;
     Some(format!(
-        "marks {i} and {} are out of order: paragraph ends {} and {}, log lengths {} and {}",
+        "marks {i} and {} are out of order: segments {} and {}, paragraph ends {} and {}, log lengths {} and {}",
         i + 1,
+        w[0].segments,
+        w[1].segments,
         w[0].paragraph_end,
         w[1].paragraph_end,
         w[0].out.log,
@@ -350,12 +357,14 @@ fn check_edit_sequence(
     seed: u64,
     order: Order,
     edits: usize,
+    takes_over: bool,
     tally: &mut Tally,
 ) -> Result<(), String> {
     let mut rng = SplitMix::new(seed);
     let mut e = case.engine();
     e.enable_display(FontStore::new());
     e.paragraph_pause_spacing = 1 << (seed % 3);
+    e.takes_over_segments = takes_over;
     let mut rec: Recorded = e.run_recorded(&case.first_line()).expect("not interrupted");
     let (expected, store) = fresh_outputs(case, store_of(&mut e));
     put_store(&mut e, store);
@@ -403,13 +412,14 @@ fn check_edit_sequence(
         let report = e.rerun_recorded(&mut rec, std::slice::from_ref(&case.edited));
         record(tally, kind, &report);
         if let Some(problem) = marks_out_of_order(&rec) {
-            return Err(format!("{} (seed {seed:#x}), re-running edit {}: {problem}", case.name, i + 1));
+            return Err(format!("{} (seed {seed:#x}), re-running edit {} {report:?}: {problem}", case.name, i + 1));
         }
         if report.restored.is_none() {
             let store = store_of(&mut e);
             e = case.engine();
             e.enable_display(store);
             e.paragraph_pause_spacing = 1 << (seed % 3);
+            e.takes_over_segments = takes_over;
             rec = e.run_recorded(&case.first_line()).expect("not interrupted");
         }
         let (expected, store) = fresh_outputs(case, store_of(&mut e));
@@ -433,12 +443,25 @@ fn with_deep_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) ->
     std::thread::Builder::new().stack_size(1 << 30).spawn(f).unwrap().join().unwrap()
 }
 
-fn run_cases(make: impl FnOnce() -> Vec<Case> + Send + 'static, seeds: &'static [(u64, Order)], edits: usize) {
+/// `seeds`, and as many further ones as `FASTEX_EXTRA_SEEDS` says.
+fn with_extra_seeds(seeds: &[(u64, Order)]) -> Vec<(u64, Order)> {
+    let extra = std::env::var("FASTEX_EXTRA_SEEDS").map_or(0, |n| n.parse().expect("a number of seeds"));
+    let orders = [Order::Random, Order::Ascending, Order::Descending];
+    let further = (0..extra).map(|i| (0x100 + i, orders[i as usize % 3]));
+    seeds.iter().copied().chain(further).collect()
+}
+
+fn run_cases(
+    make: impl FnOnce() -> Vec<Case> + Send + 'static,
+    seeds: &'static [(u64, Order)],
+    edits: usize,
+    takes_over: bool,
+) {
     let (failures, tally) = with_deep_stack(move || {
         let mut tally = Tally::default();
         let mut failures = Vec::new();
         for mut case in make() {
-            for &(seed, order) in seeds {
+            for (seed, order) in with_extra_seeds(seeds) {
                 let mut case_copy = Case {
                     name: case.name,
                     files: case.files.clone(),
@@ -447,17 +470,24 @@ fn run_cases(make: impl FnOnce() -> Vec<Case> + Send + 'static, seeds: &'static 
                     section: case.section,
                     format: case.format.clone(),
                 };
-                if let Err(e) = check_edit_sequence(&mut case_copy, seed, order, edits, &mut tally) {
+                if let Err(e) = check_edit_sequence(&mut case_copy, seed, order, edits, takes_over, &mut tally) {
                     failures.push(e);
                 }
             }
             case.files.clear();
         }
+        assert_eq!(tally.taken_over > 0, takes_over, "segments are taken over exactly when that is turned on");
         let summary = format!(
-            "{} incremental builds: {} restored a checkpoint, {} from scratch, {} cut off early; by edit (builds, cut off): {:?}; \
+            "{} segments taken over; {} incremental builds: {} restored a checkpoint, {} from scratch, {} cut off early; by edit (builds, cut off): {:?}; \
              paragraph ends at a recorded position kept from cutting off by (state, line numbers read later, changed file \
              read later, written file read back, DVI size digits): {:?}",
-            tally.builds, tally.restored, tally.from_scratch, tally.cut_off, tally.by_kind, tally.blocked
+            tally.taken_over,
+            tally.builds,
+            tally.restored,
+            tally.from_scratch,
+            tally.cut_off,
+            tally.by_kind,
+            tally.blocked
         );
         (failures, summary)
     });
@@ -465,43 +495,128 @@ fn run_cases(make: impl FnOnce() -> Vec<Case> + Send + 'static, seeds: &'static 
     assert!(failures.is_empty(), "{} edit sequences differ from scratch:\n\n{}", failures.len(), failures.join("\n\n"));
 }
 
+fn plain_cases() -> Vec<Case> {
+    vec![
+        generated("generated", docs::plain_document(90, 7), PLAIN_SECTION, None),
+        story(),
+        observing_line_numbers(),
+        chapters(1),
+        chapters(2),
+    ]
+}
+
+fn pdf_mode_cases() -> Vec<Case> {
+    let latex = format("pdflatex.ini", "pdflatex");
+    vec![
+        generated("article", docs::latex_document(40, 9), LATEX_SECTION, Some(latex.clone())),
+        latex_corpus(latex),
+        pdf_plain(format("pdfetex.ini", "pdftex")),
+    ]
+}
+
 #[test]
 fn incremental_plain_builds_equal_builds_from_scratch_under_random_edits() {
-    run_cases(
-        || {
-            vec![
-                generated("generated", docs::plain_document(90, 7), PLAIN_SECTION, None),
-                story(),
-                observing_line_numbers(),
-                chapters(1),
-                chapters(2),
-            ]
-        },
-        &[
-            (0x1, Order::Random),
-            (0x2, Order::Random),
-            (0x3, Order::Random),
-            (0x4, Order::Ascending),
-            (0x5, Order::Descending),
-        ],
-        10,
-    );
+    const SEEDS: &[(u64, Order)] = &[
+        (0x1, Order::Random),
+        (0x2, Order::Random),
+        (0x3, Order::Random),
+        (0x4, Order::Ascending),
+        (0x5, Order::Descending),
+    ];
+    run_cases(plain_cases, SEEDS, 10, true);
 }
 
 #[test]
 fn incremental_pdf_mode_builds_from_tex_live_formats_equal_builds_from_scratch_under_random_edits() {
-    run_cases(
-        || {
-            let latex = format("pdflatex.ini", "pdflatex");
-            vec![
-                generated("article", docs::latex_document(40, 9), LATEX_SECTION, Some(latex.clone())),
-                latex_corpus(latex),
-                pdf_plain(format("pdfetex.ini", "pdftex")),
-            ]
-        },
-        &[(0x11, Order::Random), (0x12, Order::Random), (0x13, Order::Ascending), (0x14, Order::Descending)],
-        8,
-    );
+    const SEEDS: &[(u64, Order)] =
+        &[(0x11, Order::Random), (0x12, Order::Random), (0x13, Order::Ascending), (0x14, Order::Descending)];
+    run_cases(pdf_mode_cases, SEEDS, 8, true);
+}
+
+#[test]
+fn incremental_builds_that_take_no_segments_over_equal_builds_from_scratch() {
+    run_cases(plain_cases, &[(0x21, Order::Random), (0x22, Order::Ascending)], 6, false);
+    run_cases(pdf_mode_cases, &[(0x23, Order::Random)], 6, false);
+}
+
+/// Kinds of state, each with an edit that changes it and text that shows it.
+const SHOWN_STATE: &[(&str, &str, &str)] = &[
+    ("meaning", "\\gdef\\probe{changed}", "\\message{\\probe}"),
+    ("undefined meaning", "\\gdef\\fresh{}", "\\ifx\\fresh\\undefined\\message{undefined}\\fi"),
+    ("meaning by \\csname", "\\gdef\\fresh{}", "\\ifcsname fresh\\endcsname\\message{defined}\\fi"),
+    ("integer parameter", "\\global\\showboxdepth=77", "\\message{\\the\\showboxdepth}"),
+    ("dimension parameter", "\\global\\overfullrule=7pt", "\\message{\\the\\overfullrule}"),
+    ("glue parameter", "\\global\\tabskip=7pt", "\\message{\\the\\tabskip}"),
+    ("token parameter", "\\global\\everydisplay{\\relax}", "\\message{\\the\\everydisplay}"),
+    ("paragraph parameter", "\\global\\parindent=7pt", ""),
+    ("\\count", "\\global\\count200=7", "\\message{\\the\\count200}"),
+    ("\\count by \\advance", "\\global\\count200=7", "\\global\\advance\\count200 by 1 "),
+    ("\\dimen", "\\global\\dimen200=7pt", "\\message{\\the\\dimen200}"),
+    ("\\skip", "\\global\\skip200=7pt plus 1fil", "\\message{\\the\\skip200}"),
+    ("\\muskip", "\\global\\muskip200=7mu", "\\message{\\the\\muskip200}"),
+    ("\\toks", "\\global\\toks200={changed}", "\\message{\\the\\toks200}"),
+    ("\\box", "\\global\\setbox200\\hbox{changed}", "\\copy200 "),
+    ("box dimension", "\\global\\setbox200\\hbox{changed}", "\\message{\\the\\wd200}"),
+    ("void box", "\\global\\setbox200\\box201", "\\ifvoid200 \\message{void}\\fi"),
+    ("\\catcode", "\\global\\catcode`\\?=13 \\gdef?{!}", "\\message{?}"),
+    ("\\lccode", "\\global\\lccode`\\?=`x", "\\lowercase{\\message{?}}"),
+    ("\\uccode", "\\global\\uccode`\\?=`x", "\\uppercase{\\message{?}}"),
+    ("\\sfcode", "\\global\\sfcode`\\?=2000", "really? yes "),
+    ("\\mathcode", "\\global\\mathcode`\\?=`x", "$?$"),
+    ("\\delcode", "\\global\\delcode`\\/=0", "$\\left/x\\right.$"),
+    ("math font", "\\global\\textfont5=\\tenbf", "$\\fam5 x$"),
+    ("font dimension", "\\fontdimen2\\unused=20pt", "{\\unused a b}"),
+    ("\\hyphenchar", "\\hyphenchar\\unused=-1", "\\message{\\the\\hyphenchar\\unused}"),
+    ("\\skewchar", "\\skewchar\\unused=7", "\\message{\\the\\skewchar\\unused}"),
+    ("interaction mode", "\\scrollmode", "\\message{\\the\\interactionmode}"),
+    ("hyphenation exceptions", "\\hyphenation{hy-phen-a-tion}", "\\showhyphens{hyphenation}"),
+    ("\\tracingassigns", "\\global\\tracingassigns=1", "\\def\\probe{same}\\def\\probe{same}"),
+    ("\\pagetotal", "\\vskip1sp", "\\message{\\the\\pagetotal}"),
+    ("\\parshape", "\\global\\parshape 1 10pt 200pt", ""),
+    ("a line number", "%\n", "\\message{\\the\\inputlineno}"),
+    ("a line number stored in a macro", "%\n", "\\xdef\\probe{\\the\\inputlineno}\\message{\\probe}"),
+    ("a file being written", "\\immediate\\openout5=shown.tmp ", "\\immediate\\write5{shown}"),
+    ("column of the terminal", "\\message{a rather long message, which moves the column}", "\\message{x}"),
+];
+
+#[test]
+fn a_segment_that_shows_state_an_edit_changed_runs_again() {
+    let failures = with_deep_stack(|| {
+        let mut failures = Vec::new();
+        for (kind, edit, reader) in SHOWN_STATE {
+            let words = "Some words that fill a paragraph of this document. ".repeat(6);
+            let filler = format!("{words}\\par\n").repeat(12);
+            let before = format!(
+                "\\input plain\n\\def\\probe{{x}}\\font\\unused=cmr7 scaled 1234 \\global\\setbox200\\hbox{{x}}\n{words}\\par\n"
+            );
+            let after = format!("{filler}{words} {reader} {words}\\par\n{filler}\\bye\n");
+            let mut case = Case {
+                name: "shown",
+                files: BTreeMap::from([("shown.tex".into(), format!("{before}{after}"))]),
+                edited: "shown.tex".into(),
+                paragraphs: Vec::new(),
+                section: PLAIN_SECTION,
+                format: None,
+            };
+            let mut e = case.engine();
+            e.enable_display(FontStore::new());
+            let mut rec = e.run_recorded("shown").unwrap();
+            let edit = format!("{edit}{}", if edit.ends_with(['\n', ' ']) { "" } else { "\\relax " });
+            e.fs.apply_edit("shown.tex", before.len()..before.len(), edit.as_bytes()).unwrap();
+            let report = e.rerun_recorded(&mut rec, &["shown.tex".to_string()]);
+            case.files.insert("shown.tex".into(), format!("{before}{edit}{after}"));
+            let (expected, _) = fresh_outputs(&case, store_of(&mut e));
+            let problems =
+                differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+            if !problems.is_empty() {
+                failures.push(format!("{kind} ({report:?}): {problems:?}"));
+            } else if report.segments_taken_over == 0 && report.cut_off.is_none() {
+                eprintln!("{kind}: nothing is taken over");
+            }
+        }
+        failures
+    });
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 fn last_page_lines(pages: &[std::sync::Arc<fastex_display::Page>], spans: &SpanTable) -> Vec<u32> {
