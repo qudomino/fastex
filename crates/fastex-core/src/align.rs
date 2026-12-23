@@ -101,6 +101,10 @@ impl AlignLevel {
 }
 
 impl Alignments {
+    pub fn is_active(&self) -> bool {
+        !self.stack.is_empty()
+    }
+
     pub fn hash(&self) -> H128 {
         let mut s = Stream::new(Domain::Node);
         s.push(self.stack.len() as u64);

@@ -27,11 +27,11 @@ fn random_record(random: &mut Random, len: usize) -> (Record, Vec<Event>) {
     let (mut record, mut expected) = (Record::default(), Vec::new());
     for _ in 0..len {
         let (site, end, name, level) = (random.place(), random.place(), random.number(), random.below(300) as u16);
-        let event = match random.below(13) {
+        let event = match random.below(16) {
             0 => Event::Define { name, site, level, meaning: random.number(), implicit: random.flag() },
             1 => Event::Restore { name, retained: random.flag() },
             2 => Event::Catcodes { at: end, table: name },
-            3 => Event::Line { file: site.file, line: site.line },
+            3 => Event::Line { file: site.file, line: site.line, paragraph: random.flag() },
             4 => Event::Call { name, site, math: random.flag() },
             5 => Event::Lookup { name, site, end, defined: random.flag() },
             6 => {
@@ -52,9 +52,12 @@ fn random_record(random: &mut Random, len: usize) -> (Record, Vec<Event>) {
                 expected.push(record.last().unwrap());
                 continue;
             }
-            9 => Event::Math { at: end, entering: random.flag() },
+            9 => Event::Math { at: end, entering: random.flag(), display: random.flag() },
             10 => Event::Count { register: name as u16, value: name as i32, level, site, end },
             11 => Event::Group { open: random.flag(), level, site, at: end },
+            12 => Event::Paragraph { open: random.flag(), direct: random.flag(), at: end },
+            13 => Event::LineBreak,
+            14 => Event::LineEnd { value: name as i32 },
             _ => Event::Outline { count: name as i32, title: random.number(), site },
         };
         record.push(event);

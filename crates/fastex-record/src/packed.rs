@@ -24,6 +24,9 @@ const MATH: u8 = 9;
 const COUNT: u8 = 10;
 const GROUP: u8 = 11;
 const OUTLINE: u8 = 12;
+const PARAGRAPH: u8 = 13;
+const LINE_BREAK: u8 = 14;
+const LINE_END: u8 = 15;
 
 const KIND: u8 = 0b1111;
 const FLAG: u8 = 1 << 4;
@@ -214,9 +217,9 @@ impl Packer {
                 self.head(CATCODES, false, places);
                 self.number(table);
             }
-            Event::Line { file, line } => {
+            Event::Line { file, line, paragraph } => {
                 let places = self.site(Pos { file, line, column: 0 });
-                self.head(LINE, false, places);
+                self.head(LINE, paragraph, places);
             }
             Event::Call { name, site, math } => {
                 let places = self.site(site);
@@ -248,9 +251,10 @@ impl Packer {
                 self.number(text);
                 self.message_count += 1;
             }
-            Event::Math { at, entering } => {
+            Event::Math { at, entering, display } => {
                 let places = self.end(at);
                 self.head(MATH, entering, places);
+                self.code.push(display as u8);
             }
             Event::Count { register, value, level, site, end } => {
                 let places = self.site(site) | self.end(end);
@@ -269,6 +273,16 @@ impl Packer {
                 self.head(OUTLINE, false, places);
                 self.signed(count);
                 self.number(title);
+            }
+            Event::Paragraph { open, direct, at } => {
+                let places = self.end(at);
+                self.head(PARAGRAPH, open, places);
+                self.code.push(direct as u8);
+            }
+            Event::LineBreak => self.head(LINE_BREAK, false, 0),
+            Event::LineEnd { value } => {
+                self.head(LINE_END, false, 0);
+                self.signed(value);
             }
         }
         self.len += 1;
@@ -343,7 +357,7 @@ impl Iterator for Entries<'_> {
             }
             RESTORE => Event::Restore { name: self.number(), retained: flag },
             CATCODES => Event::Catcodes { at: end, table: self.number() },
-            LINE => Event::Line { file: site.file, line: site.line },
+            LINE => Event::Line { file: site.file, line: site.line, paragraph: flag },
             CALL => Event::Call { name: self.number(), site, math: flag },
             LOOKUP => Event::Lookup { name: self.number(), site, end, defined: flag },
             OPEN => {
@@ -359,13 +373,16 @@ impl Iterator for Entries<'_> {
                 self.stack += 1;
                 Event::Message { kind, text: self.number(), site, end, stack: self.stack - 1 }
             }
-            MATH => Event::Math { at: end, entering: flag },
+            MATH => Event::Math { at: end, entering: flag, display: self.byte() != 0 },
             COUNT => {
                 let (register, value) = (self.number() as u16, self.signed());
                 Event::Count { register, value, level: self.number() as u16, site, end }
             }
             GROUP => Event::Group { open: flag, level: self.number() as u16, site, at: end },
-            _ => Event::Outline { count: self.signed(), title: self.number(), site },
+            OUTLINE => Event::Outline { count: self.signed(), title: self.number(), site },
+            PARAGRAPH => Event::Paragraph { open: flag, direct: self.byte() != 0, at: end },
+            LINE_BREAK => Event::LineBreak,
+            _ => Event::LineEnd { value: self.signed() },
         })
     }
 }

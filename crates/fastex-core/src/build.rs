@@ -275,6 +275,9 @@ impl Engine {
     }
 
     pub fn new_graf(&mut self, indented: bool) -> R<()> {
+        if self.prov.enabled {
+            self.note_paragraph(true);
+        }
         self.prev_graf = 0;
         if self.mode == codes::VMODE as i32 || !self.cur_list.is_empty() {
             let g = self.st.eqtb.glue(codes::PAR_SKIP_CODE);
@@ -363,6 +366,9 @@ impl Engine {
             self.lists.lr_save.clear();
             self.normal_paragraph();
             self.error_count = 0;
+            if self.prov.enabled {
+                self.note_paragraph(false);
+            }
         }
         Ok(())
     }
@@ -686,6 +692,9 @@ impl Engine {
     fn append_penalty(&mut self) -> R<()> {
         self.scan_int()?;
         self.cur_list.push(Node::Penalty(self.cur_val));
+        if self.prov.enabled {
+            self.note_penalty(self.cur_val);
+        }
         if self.mode == codes::VMODE as i32 {
             self.build_page()?;
         }

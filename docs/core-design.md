@@ -251,16 +251,19 @@ Each entry carries a *site* or a *read position*, both a file, line and byte col
 | `Define` | `Engine::define` for a meaning, and the derived-font assignments that bypass it | the control sequence; the site right after its name's token, which `get_r_token` notes when the name was read from a file; the level (1 when global); the meaning; whether it is the `\relax` that `\csname` gives an undefined name |
 | `Restore` | `restore_saved` for a meaning | whether the saved meaning was restored or retained |
 | `Catcodes` | `define` and `restore_saved` for the catcodes of characters 0–255 | the whole table, at the read position; consecutive changes at one position share an entry |
-| `Line` | `next_line` and `start_input` | the file and line loaded into the buffer |
+| `Line` | `next_line` and `start_input` | the file and line loaded into the buffer, and whether TeX was making a paragraph outside alignments then |
 | `Call` | `macro_call`, for macros read straight from a file | the macro, its site, whether in math mode |
 | `Lookup` | `\csname`, `\ifcsname` | the name built (interned, which nothing observes), whether it was defined, the site, and the read position after the call's arguments |
 | `Open` | `\input`, `\openin` | the name found, site and read position |
 | `Write` | `write_out` to an open stream | the file, a hash of the line, and the site of the `\write`: immediate writes take the current site, whatsits carry the span of the site where they were made |
 | `Message` | `error`, the box warnings of `hpack` and `vpack`, `\message`, `\write` to the terminal, constructs fastex does not implement | TeX's classification, the text (an error's message and help), the site, an end (for box warnings the source of the box's first and last characters), and every file level's read position |
-| `Math` | `init_math`, `after_math` | the read position where a formula starts and ends |
+| `Math` | `init_math`, `after_math` | the read position where a formula starts and ends; at its end also whether it was displayed |
 | `Count` | `define` for a global `\count` assignment outside the output routine | the register, its value, the group level, the site and the read position |
 | `Group` | `new_save_level`, `unsave`, while the innermost file read lies in the job's directory | whether it began or ended, its level, site and read position |
 | `Outline` | `\pdfoutline` | its `count`, its title and the site |
+| `Paragraph` | `new_graf`, `end_graf`, outside alignments and the output routine, while the innermost file read lies in the job's directory | whether it began or ended, whether a token straight from the file did it, and the read position |
+| `LineBreak` | `append_penalty` for a penalty of −10000 or less that an expansion makes in such a paragraph | nothing; the last `Call` before it made the line end |
+| `LineEnd` | `define` and `restore_saved` for `\endlinechar` | its value |
 
 Meanings are kept as they were assigned; a font's meaning is kept as its text, since a restore may unload the font. Assignments to the engine's own control sequences, which no source can name (`Frozen`, font identifiers), are not recorded.
 

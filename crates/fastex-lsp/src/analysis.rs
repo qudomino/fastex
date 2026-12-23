@@ -462,7 +462,7 @@ impl Index {
                     }
                 }
                 Event::Catcodes { at, table } => catcodes.push((t, table, at)),
-                Event::Math { at, entering } => math.push((t, entering, at)),
+                Event::Math { at, entering, .. } => math.push((t, entering, at)),
                 Event::Message { .. } => messages.push(t),
                 Event::Outline { .. } => outline.push(t),
                 Event::Lookup { name, site, end, .. } => {
@@ -958,8 +958,8 @@ pub fn position_of(e: &Event) -> Option<Pos> {
         | Event::Outline { site, .. } => Some(site),
         Event::Group { at, .. } => Some(at),
         Event::Lookup { end, .. } | Event::Open { end, .. } | Event::Message { end, .. } => Some(end),
-        Event::Catcodes { at, .. } | Event::Math { at, .. } => Some(at),
-        Event::Restore { .. } | Event::Line { .. } => None,
+        Event::Catcodes { at, .. } | Event::Math { at, .. } | Event::Paragraph { at, .. } => Some(at),
+        Event::Restore { .. } | Event::Line { .. } | Event::LineBreak | Event::LineEnd { .. } => None,
     }
 }
 
@@ -967,7 +967,7 @@ fn read_lines(analysis: &Analysis) -> FxHashMap<u32, Vec<ReadLine>> {
     let mut lines: FxHashMap<u32, Vec<ReadLine>> = FxHashMap::default();
     let mut reading: Vec<(u32, usize)> = Vec::new();
     for (t, e) in (0..).zip(analysis.record.entries()) {
-        let Event::Line { file, line } = e else { continue };
+        let Event::Line { file, line, .. } = e else { continue };
         if let Some(depth) = reading.iter().rposition(|&(f, _)| f == file) {
             for (f, i) in reading.drain(depth..) {
                 if let Some(l) = lines.get_mut(&f) {
@@ -1030,7 +1030,7 @@ fn trace_copied_lines(
                 }
                 content.lines.push((hash, site));
             }
-            Event::Line { file, line } => {
+            Event::Line { file, line, .. } => {
                 let n = nth_read.entry(file).or_default();
                 let read = lines[&file][*n];
                 *n += 1;
@@ -1375,13 +1375,13 @@ mod tests {
         let define = |name, site| Event::Define { name, site, level: 1, meaning: 0, implicit: false };
         let analysis = Analysis {
             record: [
-                Event::Line { file: 1, line: 1 },
+                Event::Line { file: 1, line: 1, paragraph: false },
                 Event::Call { name: 0, site: at(1, 1, 6), math: false },
-                Event::Line { file: 2, line: 1 },
+                Event::Line { file: 2, line: 1, paragraph: false },
                 define(1, at(2, 1, 5)),
-                Event::Line { file: 2, line: 2 },
+                Event::Line { file: 2, line: 2, paragraph: false },
                 define(2, at(2, 2, 5)),
-                Event::Line { file: 1, line: 2 },
+                Event::Line { file: 1, line: 2, paragraph: false },
             ]
             .into_iter()
             .collect(),
@@ -1426,7 +1426,7 @@ mod tests {
                     let file = random.below(FILES);
                     line[file as usize] += 1;
                     place = Pos { file: file + 1, line: line[file as usize] % LINES as u32 + 1, column: 0 };
-                    events.push(Event::Line { file: place.file, line: place.line });
+                    events.push(Event::Line { file: place.file, line: place.line, paragraph: false });
                 }
                 1..=3 => place.column = random.below(COLUMNS),
                 4 => events.push(Event::Call { name, site: place, math: false }),
@@ -1473,7 +1473,7 @@ mod tests {
     /// When the engine had read `line` of `file` up to `column`, by going through the
     /// entries of its first reading.
     fn time_after_reading(events: &[Event], (file, line): (u32, u32), column: u32) -> Option<u32> {
-        let is_line = |e: &Event| *e == Event::Line { file, line };
+        let is_line = |e: &Event| *e == Event::Line { file, line, paragraph: false };
         let start = events.iter().position(is_line)?;
         let next = |e: &Event| matches!(e, Event::Line { file: f, .. } if *f == file);
         let mut end = events[start + 1..].iter().position(next).map_or(events.len(), |n| start + 1 + n);
@@ -1558,7 +1558,7 @@ mod tests {
     fn only_assignments_in_force_at_a_position_are_kept() {
         let at = |line, column| Pos { file: 1, line, column };
         let define = |level, site| Event::Define { name: 1, site, level, meaning: 0, implicit: false };
-        let mut events = vec![Event::Line { file: 1, line: 1 }, define(1, at(1, 2))];
+        let mut events = vec![Event::Line { file: 1, line: 1, paragraph: false }, define(1, at(1, 2))];
         for _ in 0..1000 {
             events.extend([define(2, at(1, 5)), define(2, at(1, 5)), Event::Restore { name: 1, retained: false }]);
         }
@@ -1575,7 +1575,7 @@ mod tests {
             |file, line| Event::Define { name: 1, site: at(file, line), level: 1, meaning: 0, implicit: false };
         let write = |line: u32, text: &str| Event::Write { file: 0, hash: xxhash(text.as_bytes()), site: at(1, line) };
         let events = [
-            Event::Line { file: 1, line: 1 },
+            Event::Line { file: 1, line: 1, paragraph: false },
             write(1, "one"),
             write(2, "two"),
             lookup(1, 1, 1),

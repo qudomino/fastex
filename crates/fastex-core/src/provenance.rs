@@ -6,6 +6,7 @@
 //! registers were stepped. The rules are in `docs/core-design.md`
 //! ("Provenance").
 
+use crate::codes;
 use crate::engine::Engine;
 use crate::input::InputLevel;
 use crate::spans::{LineShift, SourcePos, moved_through};
@@ -335,6 +336,7 @@ impl Engine {
                 self.note(Event::Define { name: cs.0, site, level, meaning, implicit: false });
             }
             Loc::Cat(c) if c < 256 => self.note_catcodes(),
+            Loc::IntPar(p) if p as u32 == codes::END_LINE_CHAR_CODE => self.note_line_end(),
             Loc::Count(register) if level == LEVEL_ONE && !self.output_active => {
                 let value = self.st.eqtb.count(register);
                 let (site, end) = (self.prov_site(), self.read_position());
@@ -349,6 +351,7 @@ impl Engine {
         match loc {
             Loc::Meaning(cs) if !self.cs.is_frozen(cs) => self.note(Event::Restore { name: cs.0, retained }),
             Loc::Cat(c) if c < 256 && !retained => self.note_catcodes(),
+            Loc::IntPar(p) if p as u32 == codes::END_LINE_CHAR_CODE && !retained => self.note_line_end(),
             _ => {}
         }
     }
@@ -376,15 +379,76 @@ impl Engine {
         prov.current_catcodes = Some(table);
     }
 
-    /// Records a group's beginning or end when the innermost file read is part of
-    /// the document.
-    pub(crate) fn note_group(&mut self, open: bool) {
+    fn note_line_end(&mut self) {
+        let value = self.int_par(codes::END_LINE_CHAR_CODE);
+        self.note(Event::LineEnd { value });
+    }
+
+    /// Whether the innermost file read is part of the document.
+    fn reads_document(&self) -> bool {
         let mut levels = std::iter::once(&self.cur).chain(self.input_stack.iter().rev());
         let document = levels.find_map(|l| match l {
             InputLevel::File(f) if f.span_file != 0 => Some(f.document),
             _ => None,
         });
-        if document == Some(true) {
+        document == Some(true)
+    }
+
+    /// Whether the token being carried out was read straight from a file.
+    fn reads_file_directly(&self) -> bool {
+        match (&self.cur, self.input_stack.last()) {
+            (InputLevel::File(_), _) => true,
+            (InputLevel::Backed { .. }, Some(below)) => matches!(below, InputLevel::File(_)),
+            _ => false,
+        }
+    }
+
+    fn in_alignment(&self) -> bool {
+        self.lists.align.is_active()
+    }
+
+    /// Whether TeX is making a paragraph outside alignments, or a formula in a line of one.
+    fn makes_paragraph(&self) -> bool {
+        let inline_formula = -(codes::MMODE as i32);
+        let mut modes = std::iter::once(self.mode).chain(self.lists.nest.iter().rev().map(|l| l.mode));
+        modes.find(|&m| m != inline_formula) == Some(codes::HMODE as i32) && !self.in_alignment()
+    }
+
+    pub(crate) fn note_line(&mut self, file: u32, line: u32) {
+        let paragraph = self.makes_paragraph();
+        self.note(Event::Line { file, line, paragraph });
+    }
+
+    pub(crate) fn note_paragraph(&mut self, open: bool) {
+        if !self.output_active && !self.in_alignment() && self.reads_document() {
+            let (direct, at) = (self.reads_file_directly(), self.read_position());
+            self.note(Event::Paragraph { open, direct, at });
+        }
+    }
+
+    /// Records that a penalty of `penalty` ends the line of a paragraph.
+    pub(crate) fn note_penalty(&mut self, penalty: i32) {
+        if penalty <= crate::linebreak::EJECT_PENALTY
+            && !self.output_active
+            && !self.reads_file_directly()
+            && self.makes_paragraph()
+            && self.reads_document()
+        {
+            self.note(Event::LineBreak);
+        }
+    }
+
+    pub(crate) fn note_formula_end(&mut self) {
+        let at = self.read_position();
+        let display = codes::MMODE as i32;
+        let numbers_display = self.lists.nest.last().is_some_and(|below| below.mode == display);
+        self.note(Event::Math { at, entering: false, display: self.mode == display || numbers_display });
+    }
+
+    /// Records a group's beginning or end when the innermost file read is part of
+    /// the document.
+    pub(crate) fn note_group(&mut self, open: bool) {
+        if self.reads_document() {
             let (site, at) = (self.prov_site(), self.read_position());
             let level = if open { self.cur_level } else { self.cur_level + 1 };
             self.note(Event::Group { open, level, site, at });
@@ -543,7 +607,9 @@ impl Engine {
                 Event::Catcodes { at: p, table } => {
                     format!("catcodes at {}: {:?}", at(p), &self.prov.catcodes_of(table)[..])
                 }
-                Event::Line { file, line } => format!("line {}:{line}", log.file_name(file).unwrap_or("-")),
+                Event::Line { file, line, paragraph } => {
+                    format!("line {}:{line} paragraph {paragraph}", log.file_name(file).unwrap_or("-"))
+                }
                 Event::Call { name, site, math } => format!("call {} at {} math {math}", named(name), at(site)),
                 Event::Lookup { name, site, end, defined } => {
                     format!("lookup {} at {}..{} defined {defined}", named(name), at(site), at(end))
@@ -558,7 +624,14 @@ impl Engine {
                     let stack: Vec<String> = log.record.stacks[stack as usize].iter().map(|&p| at(p)).collect();
                     format!("message {kind:?} at {}..{} in {stack:?}: {}", at(site), at(end), self.prov.text_of(text))
                 }
-                Event::Math { at: p, entering } => format!("math {entering} at {}", at(p)),
+                Event::Math { at: p, entering, display } => {
+                    format!("math {entering} display {display} at {}", at(p))
+                }
+                Event::Paragraph { open, direct, at: p } => {
+                    format!("paragraph {open} direct {direct} at {}", at(p))
+                }
+                Event::LineBreak => "line break".to_string(),
+                Event::LineEnd { value } => format!("line end {value}"),
                 Event::Count { register, value, level, site, end } => {
                     format!("count{register}={value} level {level} at {}..{}", at(site), at(end))
                 }
