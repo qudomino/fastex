@@ -221,6 +221,20 @@ impl Db {
         })
     }
 
+    /// The names that end in `suffix`, without it, of the files `path_elt` covers.
+    pub(crate) fn names_with_suffix<'a>(
+        &'a self,
+        suffix: &'a [u8],
+        path_elt: &'a [u8],
+    ) -> impl Iterator<Item = &'a [u8]> + 'a {
+        self.entries.iter().filter_map(move |entry| {
+            let name = self.entry_name(entry).strip_suffix(suffix)?;
+            let (start, len) = self.dirs[entry.dir as usize];
+            let dir = &self.dir_arena[start as usize..(start + len) as usize];
+            (!name.is_empty() && db_match(&concat(&[dir, name]), path_elt)).then_some(name)
+        })
+    }
+
     fn readable_entry(
         &self,
         index: usize,

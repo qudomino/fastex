@@ -270,6 +270,12 @@ impl Kpse {
         self.state().find(name, format, false, true, self.cwd.as_deref())
     }
 
+    /// The names, without `suffix`, of the files ending in it that lie on the search path
+    /// of `format`, sorted. Files listed in a database are not looked for on disk.
+    pub fn names_with_suffix(&self, suffix: &str, format: Format) -> Vec<String> {
+        self.state().names_with_suffix(suffix, format, self.cwd.as_deref())
+    }
+
     /// The expanded value of a configuration variable, as `kpsewhich -var-value`.
     pub fn var_value(&self, var: &str) -> Option<String> {
         self.state().vars.value(var)
