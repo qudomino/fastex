@@ -119,6 +119,35 @@ fn observing_line_numbers() -> Case {
     }
 }
 
+/// A document whose names often have the very same macro, not just equal ones, so that
+/// assigning one to another changes nothing. The provenance record tells the two apart.
+fn sharing_macros() -> Case {
+    let g = docs::plain_document(60, 33);
+    let mut text = g.text.clone();
+    let kinds = [
+        "\\def\\normal{the size}",
+        "\\let\\current\\normal ",
+        "{\\let\\current\\normal \\def\\normal{the size}\\let\\current\\normal}",
+        "\\global\\let\\kept\\current ",
+        "\\let\\current\\kept \\let\\normal\\current ",
+        "\\begingroup\\let\\current\\normal ",
+        "\\let\\normal\\current \\endgroup ",
+    ];
+    for (i, &at) in g.paragraph_starts.iter().enumerate().rev().filter(|(i, _)| i + 7 - i % 7 < 60) {
+        text.insert_str(at, kinds[i % 7]);
+    }
+    let body = text.find("\\headline").unwrap();
+    let paragraphs = paragraph_starts_after(&text, body);
+    Case {
+        name: "sharing",
+        files: BTreeMap::from([("sharing.tex".into(), text)]),
+        edited: "sharing.tex".into(),
+        paragraphs,
+        section: PLAIN_SECTION,
+        format: None,
+    }
+}
+
 fn chapters(edited: usize) -> Case {
     let g1 = docs::plain_document(40, 41);
     let g2 = docs::plain_document(40, 42);
@@ -183,6 +212,71 @@ fn latex_corpus(format: Rc<Format>) -> Case {
         name: "latex-ams",
         files: BTreeMap::from([("latex-ams.tex".into(), text)]),
         edited: "latex-ams.tex".into(),
+        paragraphs,
+        section: LATEX_SECTION,
+        format: Some(format),
+    }
+}
+
+const FEATURES_PREAMBLE: &str = r"\documentclass[twoside]{article}
+\usepackage{amsmath,amsthm,xcolor,multicol,longtable,enumitem}
+\usepackage[colorlinks]{hyperref}
+\newtheorem{claim}{Claim}[section]
+\newcommand\shade[1]{\textcolor{blue!40!black}{#1}}
+\newcounter{seen}
+\pagestyle{headings}
+\begin{document}
+\tableofcontents
+";
+
+const FEATURES: &str = r"\section{Part NUMBER}\label{part:NUMBER}
+Opening words\footnote{A note of part NUMBER.} with \shade{coloured text} and a link to \hyperref[part:NUMBER]{itself}.
+
+\begin{figure}[tbp]\centering\fbox{\rule{0pt}{2cm}A picture}\caption{Figure of part NUMBER}\label{figure:NUMBER}\end{figure}
+Text beside Figure~\ref{figure:NUMBER} that goes on for a while, so that lines are broken and hyphenation is tried.
+
+\begin{enumerate}[label=(\roman*)]
+\item First of all, a longer item whose text needs more than one line of the page to be set in full.
+\begin{itemize}\item Nested once.
+\begin{itemize}\item Nested twice.\end{itemize}\end{itemize}
+\item\stepcounter{seen}Second, after \arabic{seen} steps.
+\end{enumerate}
+
+\begin{claim}\label{claim:NUMBER}Every claim, as this one, has \emph{a proof}.\end{claim}
+\begin{proof}By Claim~\ref{claim:NUMBER} and
+\begin{align}a_{NUMBER} &= b + \int_0^1 f(x)\,dx \\ &\le \sum_{i=1}^n c_i\end{align}
+nothing is left.\end{proof}
+
+\subsection{Columns and tables}
+\begin{multicols}{2}
+Balanced columns hold this text, which is somewhat longer, so that there is something to balance.
+\end{multicols}
+
+{\small\renewcommand\shade[1]{\textit{#1}}A smaller paragraph with \shade{its own meaning} of a command, \verb|\verbatim| words.\par}
+
+\begin{longtable}{l|r}\hline Name & Value\\\hline\endhead one & NUMBER\\ two & 2\\ three & 3\\\hline\end{longtable}
+
+\begin{verbatim}
+  \raw{text} % kept
+\end{verbatim}
+After it, a last paragraph with a very overfulllinewithoutanyplacetobreakitatallwhichgoesonandonandonbeyondthemarginofthepage end.
+
+";
+
+fn latex_features(format: Rc<Format>) -> Case {
+    let mut text = FEATURES_PREAMBLE.to_string();
+    let body = text.len();
+    for i in 1..=8 {
+        text.push_str(&FEATURES.replace("NUMBER", &i.to_string()));
+    }
+    text.push_str("\\end{document}\n");
+    let paragraphs = (body..text.len())
+        .filter(|&i| text[..i].ends_with('\n') && text[i..].starts_with(|c: char| c.is_ascii_alphabetic()))
+        .collect();
+    Case {
+        name: "features",
+        files: BTreeMap::from([("features.tex".into(), text)]),
+        edited: "features.tex".into(),
         paragraphs,
         section: LATEX_SECTION,
         format: Some(format),
@@ -500,6 +594,7 @@ fn plain_cases() -> Vec<Case> {
         generated("generated", docs::plain_document(90, 7), PLAIN_SECTION, None),
         story(),
         observing_line_numbers(),
+        sharing_macros(),
         chapters(1),
         chapters(2),
     ]
@@ -509,7 +604,8 @@ fn pdf_mode_cases() -> Vec<Case> {
     let latex = format("pdflatex.ini", "pdflatex");
     vec![
         generated("article", docs::latex_document(40, 9), LATEX_SECTION, Some(latex.clone())),
-        latex_corpus(latex),
+        latex_corpus(latex.clone()),
+        latex_features(latex),
         pdf_plain(format("pdfetex.ini", "pdftex")),
     ]
 }
@@ -575,6 +671,7 @@ const SHOWN_STATE: &[(&str, &str, &str)] = &[
     ("\\parshape", "\\global\\parshape 1 10pt 200pt", ""),
     ("a line number", "%\n", "\\message{\\the\\inputlineno}"),
     ("a line number stored in a macro", "%\n", "\\xdef\\probe{\\the\\inputlineno}\\message{\\probe}"),
+    ("a file opened", "\\immediate\\openout6=opened.tmp ", "\\immediate\\write6{shown}"),
     ("a file being written", "\\immediate\\openout5=shown.tmp ", "\\immediate\\write5{shown}"),
     ("column of the terminal", "\\message{a rather long message, which moves the column}", "\\message{x}"),
 ];
