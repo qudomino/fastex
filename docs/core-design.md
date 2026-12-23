@@ -254,7 +254,7 @@ Each entry carries a *site* or a *read position*, both a file, line and byte col
 | `Line` | `next_line` and `start_input` | the file and line loaded into the buffer, and whether TeX was making a paragraph outside alignments then |
 | `Call` | `macro_call`, for macros read straight from a file | the macro, its site, whether in math mode |
 | `Lookup` | `\csname`, `\ifcsname` | the name built (interned, which nothing observes), whether it was defined, the site, and the read position after the call's arguments |
-| `Open` | `\input`, `\openin` | the name found, site and read position |
+| `Open` | `\input`, `\openin`, and the first `\read` from a stream | the name found, what was done with it, the site and read position |
 | `Write` | `write_out` to an open stream | the file, a hash of the line, and the site of the `\write`: immediate writes take the current site, whatsits carry the span of the site where they were made |
 | `Message` | `error`, the box warnings of `hpack` and `vpack`, `\message`, `\write` to the terminal, constructs fastex does not implement | TeX's classification, the text (an error's message and help), the site, an end (for box warnings the source of the box's first and last characters), and every file level's read position |
 | `Math` | `init_math`, `after_math` | the read position where a formula starts and ends; at its end also whether it was displayed |

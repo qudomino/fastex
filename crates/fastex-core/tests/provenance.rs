@@ -311,3 +311,20 @@ fn an_alignment_has_no_paragraphs_and_a_line_end_character_is_recorded() {
         ["line 3 false", "line 4 false", "line 5 false", "line end -1", "line 6 false", "line end 13", "line 7 false"];
     assert_eq!(paragraphs(main), expected);
 }
+
+#[test]
+fn a_file_is_said_to_be_read_as_text_once_a_line_of_it_is_taken() {
+    let main = r"\openin1=sub \closein1 \openin2=sub \read2 to\x \read2 to\x \end
+";
+    let (e, log) = run(&format!("{PLAIN_CATCODES}\n{main}"), &[("sub.tex", "a\nb\n")]);
+    let opened: Vec<(OpenKind, &str, u32)> = log
+        .record
+        .entries()
+        .filter_map(|ev| match ev {
+            Event::Open { path, kind, site, .. } if site.line == 2 => Some((kind, e.prov.text_of(path), site.column)),
+            _ => None,
+        })
+        .collect();
+    let expected = [(OpenKind::Read, 13), (OpenKind::Read, 36), (OpenKind::Lines, 47)];
+    assert_eq!(opened, expected.map(|(kind, column)| (kind, "sub.tex", column)));
+}

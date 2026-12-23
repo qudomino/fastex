@@ -35,7 +35,8 @@ fn random_record(random: &mut Random, len: usize) -> (Record, Vec<Event>) {
             4 => Event::Call { name, site, math: random.flag() },
             5 => Event::Lookup { name, site, end, defined: random.flag() },
             6 => {
-                let kind = [OpenKind::Input, OpenKind::Read, OpenKind::Image][random.below(3) as usize];
+                let kind =
+                    [OpenKind::Input, OpenKind::Read, OpenKind::Image, OpenKind::Lines][random.below(4) as usize];
                 Event::Open { path: name, kind, site, end }
             }
             7 => Event::Write { file: name, hash: random.0, site },

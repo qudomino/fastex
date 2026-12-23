@@ -197,6 +197,7 @@ pub struct Unsupported {
 
 #[derive(Clone)]
 pub struct ReadFile {
+    pub path: Rc<str>,
     pub data: Rc<[u8]>,
     pub pos: usize,
 }

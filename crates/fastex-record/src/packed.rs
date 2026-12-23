@@ -41,7 +41,7 @@ const MESSAGE_KINDS: [MessageKind; 5] = [
     MessageKind::Terminal,
     MessageKind::Unsupported,
 ];
-const OPEN_KINDS: [OpenKind; 3] = [OpenKind::Input, OpenKind::Read, OpenKind::Image];
+const OPEN_KINDS: [OpenKind; 4] = [OpenKind::Input, OpenKind::Read, OpenKind::Image, OpenKind::Lines];
 
 #[derive(Clone)]
 pub struct Block {

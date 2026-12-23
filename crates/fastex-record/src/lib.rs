@@ -36,6 +36,8 @@ pub enum OpenKind {
     Input,
     Read,
     Image,
+    /// `\read` took the first line of a file opened before.
+    Lines,
 }
 
 /// One entry of the record. A site is where the command that caused it comes

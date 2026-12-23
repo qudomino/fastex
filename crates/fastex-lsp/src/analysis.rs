@@ -1260,7 +1260,7 @@ impl Arguments {
                         }
                     }
                 }
-                Event::Open { path, kind, end, .. } => {
+                Event::Open { path, kind, end, .. } if kind != OpenKind::Lines => {
                     let Some((command, site)) = last_call.filter(|(_, site)| site.file == end.file) else { continue };
                     let Some(text) = texts.get(&site.file) else { continue };
                     let path = Path::new(analysis.string(path));
