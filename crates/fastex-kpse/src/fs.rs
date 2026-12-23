@@ -17,6 +17,7 @@ pub(crate) struct CaseCache(Mutex<HashMap<PathBuf, bool>>);
 #[derive(Clone, Copy)]
 pub(crate) struct Fs<'a> {
     pub cwd: Option<&'a Path>,
+    #[cfg_attr(not(target_os = "macos"), expect(dead_code, reason = "only macOS folds the case of names"))]
     pub case_cache: &'a CaseCache,
 }
 
