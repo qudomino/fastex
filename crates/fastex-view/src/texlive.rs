@@ -7,6 +7,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
+use fastex_lsp::Settings;
 use fastex_lsp::format::Format;
 use fastex_lsp::root::read_from_disk;
 
@@ -24,8 +25,10 @@ pub struct Engine {
     pub out_dir: PathBuf,
     /// The directory TeX runs in, against which relative `\input` names resolve.
     pub working_dir: PathBuf,
-    /// A directory searched before every other `TEXINPUTS` entry.
-    pub search_first: Option<PathBuf>,
+    /// The editor's unsaved buffers, searched before every other directory.
+    pub shadow: Option<PathBuf>,
+    /// Where the project's own runs of TeX write their files, searched after `shadow`.
+    pub project_output: Option<PathBuf>,
 }
 
 pub struct RunResult {
@@ -42,14 +45,16 @@ pub struct RunResult {
 impl Engine {
     pub fn new(source: &Path, format: Option<Format>, out_dir: PathBuf) -> Result<Engine> {
         let source = source.canonicalize().with_context(|| format!("cannot find {}", source.display()))?;
-        let format = match format {
-            Some(f) => f,
+        let settings = Settings::of_project(&source)?;
+        let format = match format.or(settings.format) {
+            Some(format) => format,
             None => detect_format(&source)?,
         };
         std::fs::create_dir_all(&out_dir)
             .with_context(|| format!("cannot create output directory {}", out_dir.display()))?;
         let working_dir = source.parent().unwrap_or(Path::new(".")).to_path_buf();
-        Ok(Engine { source, format, out_dir, working_dir, search_first: None })
+        let project_output = settings.output_directory.map(|directory| working_dir.join(directory));
+        Ok(Engine { source, format, out_dir, working_dir, shadow: None, project_output })
     }
 
     pub fn jobname(&self) -> String {
@@ -91,8 +96,9 @@ impl Engine {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        if let Some(first) = &self.search_first {
-            command.env("TEXINPUTS", texinputs_with_first(first));
+        let first: Vec<&PathBuf> = self.shadow.iter().chain(&self.project_output).collect();
+        if !first.is_empty() {
+            command.env("TEXINPUTS", texinputs_with_first(&first));
         }
         let mut child = command.spawn().with_context(|| format!("cannot run {program}; is TeX Live on PATH?"))?;
         let status = loop {
@@ -133,7 +139,7 @@ impl Engine {
     }
 
     fn source_map(&self, synctex: &Path) -> Option<SourceMap> {
-        let shadow = self.search_first.as_deref().map(normalize);
+        let shadow = self.shadow.as_deref().map(normalize);
         let working_dir = normalize(&self.working_dir);
         let rename = |path: PathBuf| match shadow.as_deref().and_then(|s| path.strip_prefix(s).ok()) {
             Some(relative) => normalize(&working_dir.join(relative)),
@@ -155,9 +161,12 @@ pub fn detect_format(source: &Path) -> Result<Format> {
     Ok(Format::detect(source, &text, &read_from_disk))
 }
 
-fn texinputs_with_first(first: &Path) -> OsString {
-    let mut value = first.as_os_str().to_os_string();
-    value.push(":");
+fn texinputs_with_first(first: &[&PathBuf]) -> OsString {
+    let mut value = OsString::new();
+    for dir in first {
+        value.push(dir);
+        value.push(":");
+    }
     if let Some(existing) = std::env::var_os("TEXINPUTS") {
         value.push(existing);
     }

@@ -8,7 +8,7 @@
 //! Setting `FASTEX_VERIFY_INCREMENTAL=1` also builds every incremental result
 //! from scratch and reports any difference as an error on the build.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -30,6 +30,14 @@ use crate::fastex::{Done, Job, Outcome, describe_unsupported, errors_in, panic_m
 
 type Texts = BTreeMap<String, Rc<[u8]>>;
 
+fn file_system(job: &Job) -> FileSystem {
+    let mut fs = FileSystem::with_progname(&job.dir, job.format.progname());
+    if let Some(directory) = &job.output_directory {
+        fs.set_output_directory(directory);
+    }
+    fs
+}
+
 struct Inputs {
     texts: Texts,
     buffers: Vec<Vec<String>>,
@@ -38,8 +46,9 @@ struct Inputs {
 impl Inputs {
     fn of(job: &Job, written: &[(String, Rc<[u8]>)]) -> Inputs {
         let mut texts = Texts::new();
+        let fs = file_system(job);
         for (name, data) in written {
-            texts.insert(format!("./{name}"), data.clone());
+            texts.insert(fs.written_name(name), data.clone());
         }
         let mut buffers = Vec::new();
         for (path, text) in &job.buffers {
@@ -58,7 +67,7 @@ impl Inputs {
     }
 
     fn file_system(&self, job: &Job) -> FileSystem {
-        let mut fs = FileSystem::with_progname(&job.dir, job.format.progname());
+        let mut fs = file_system(job);
         for (name, data) in &self.texts {
             fs.add_overlay(name.clone(), data.clone());
         }
@@ -90,32 +99,49 @@ fn stamp(path: &Path) -> DiskStamp {
     (path.to_path_buf(), meta)
 }
 
-struct Document {
-    dir: PathBuf,
-    main: String,
-    recorded_inputs: Texts,
-    installed: Texts,
-    recorded: Recorded,
-    disk: Vec<DiskStamp>,
+/// The files on disk whose change or appearance makes the recorded run out of date.
+#[derive(Default)]
+struct Disk {
+    read: Vec<DiskStamp>,
+    /// Paths where the run would have found a file, had there been one.
+    absent: BTreeSet<PathBuf>,
+    /// The directories of `absent`, whose times change when a file appears in them.
+    directories: Vec<DiskStamp>,
+    lookups_seen: usize,
 }
 
-impl Document {
-    fn disk_files_read(dir: &Path, recorded: &Recorded, installed: &Texts) -> Vec<DiskStamp> {
-        let mut paths: Vec<PathBuf> = recorded
+impl Disk {
+    fn update(&mut self, job: &Job, fs: &FileSystem, recorded: &Recorded, installed: &Texts) {
+        let output = job.output_directory.as_ref().map(|d| job.dir.join(d));
+        let in_project = |p: &PathBuf| p.starts_with(&job.dir) || output.as_ref().is_some_and(|o| p.starts_with(o));
+        let read: BTreeSet<PathBuf> = recorded
             .reads
             .iter()
             .filter(|r| !installed.contains_key(&r.name))
-            .map(|r| dir.join(&r.name))
-            .filter(|p| p.starts_with(dir))
+            .map(|r| job.dir.join(&r.name))
+            .filter(in_project)
             .collect();
-        paths.sort();
-        paths.dedup();
-        paths.iter().map(|p| stamp(p)).collect()
+        self.read = read.iter().map(|p| stamp(p)).collect();
+        self.absent.extend(fs.unused_candidates_since(self.lookups_seen).into_iter().filter(|p| !p.exists()));
+        self.lookups_seen = fs.lookups_mark();
+        let directories: BTreeSet<&Path> = self.absent.iter().filter_map(|p| p.parent()).collect();
+        self.directories = directories.into_iter().map(stamp).collect();
     }
 
-    fn disk_unchanged(&self) -> bool {
-        self.disk.iter().all(|(path, before)| stamp(path).1 == *before)
+    fn unchanged(&self) -> bool {
+        let same = |stamps: &[DiskStamp]| stamps.iter().all(|(path, before)| stamp(path).1 == *before);
+        same(&self.read) && (same(&self.directories) || !self.absent.iter().any(|p| p.exists()))
     }
+}
+
+struct Document {
+    dir: PathBuf,
+    main: String,
+    output_directory: Option<String>,
+    recorded_inputs: Texts,
+    installed: Texts,
+    recorded: Recorded,
+    disk: Disk,
 }
 
 struct Session {
@@ -262,10 +288,12 @@ fn build_in(session: &mut Session, job: &Job, inputs: &Inputs) -> Built {
     session.engine.restart_with(&session.start, fs).expect("a checkpoint taken before any job has no files open");
     let Some(recorded) = session.engine.run_recorded(&job.main) else { return Built::Interrupted };
     let installed = inputs.texts.clone();
-    let disk = Document::disk_files_read(&job.dir, &recorded, &installed);
+    let mut disk = Disk::default();
+    disk.update(job, &session.engine.fs, &recorded, &installed);
     session.document = Some(Document {
         dir: job.dir.clone(),
         main: job.main.clone(),
+        output_directory: job.output_directory.clone(),
         recorded_inputs: installed.clone(),
         installed,
         recorded,
@@ -277,7 +305,8 @@ fn build_in(session: &mut Session, job: &Job, inputs: &Inputs) -> Built {
 fn rebuild(session: &mut Session, job: &Job, inputs: &Inputs) -> Option<Built> {
     let doc = session.document.as_mut()?;
     let same_files = doc.installed.keys().eq(inputs.texts.keys()) && doc.recorded_inputs.keys().eq(inputs.texts.keys());
-    if doc.dir != job.dir || doc.main != job.main || !same_files || !doc.disk_unchanged() {
+    let same_job = doc.dir == job.dir && doc.main == job.main && doc.output_directory == job.output_directory;
+    if !same_job || !same_files || !doc.disk.unchanged() {
         return None;
     }
     let mut changed = changed_names(&doc.recorded_inputs, &inputs.texts);
@@ -316,7 +345,7 @@ fn rebuild(session: &mut Session, job: &Job, inputs: &Inputs) -> Option<Built> {
     }
     report.restored?;
     doc.recorded_inputs = doc.installed.clone();
-    doc.disk = Document::disk_files_read(&job.dir, &doc.recorded, &doc.installed);
+    doc.disk.update(job, &engine.fs, &doc.recorded, &doc.installed);
     Some(Built::Recorded(Some(report)))
 }
 

@@ -40,6 +40,9 @@ pub struct Job {
     pub main: String,
     pub buffers: Vec<(PathBuf, Arc<str>)>,
     pub format: Format,
+    /// The directory the job's files are written to and first looked for in, relative to
+    /// `dir`; `dir` itself when unset.
+    pub output_directory: Option<String>,
     pub store: FontStore,
 }
 

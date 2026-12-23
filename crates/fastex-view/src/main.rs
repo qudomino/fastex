@@ -13,6 +13,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use fastex_dvi::{Conversion, Converter};
 use fastex_font::FontStore;
+use fastex_lsp::Settings;
 use fastex_lsp::format::Format;
 use fastex_render::{GlyphPlacement, RasterOptions, Rasterizer};
 
@@ -30,14 +31,21 @@ struct Cli {
 enum Command {
     /// Run a language server on stdio that previews the editor's unsaved buffers.
     Lsp {
-        /// The root document; inferred from the open buffers when omitted.
+        /// The root document. This option, `--format` and `--output-directory` take
+        /// precedence over the project's `fastex.toml`. When none of them nor the editor
+        /// names a root document, it is inferred from the open buffers.
         #[arg(long)]
         main: Option<PathBuf>,
-        /// The format; when omitted, the one a `%&pdftex` or `%&pdflatex` first line
+        /// `latex` or `plain`; when unset, the one a `%&pdftex` or `%&pdflatex` first line
         /// names, and otherwise LaTeX if the root document or a file it reads with
         /// `\input` has `\documentclass`.
         #[arg(long)]
         format: Option<Format>,
+        /// Where other runs of TeX on the document write their files, such as latexmk's
+        /// `$out_dir`, relative to the root document's directory. It is searched as pdfTeX
+        /// searches its `-output-directory`.
+        #[arg(long)]
+        output_directory: Option<String>,
         /// The engine that builds the preview: fastex, or TeX Live's pdfTeX for comparison.
         #[arg(long, value_enum, default_value_t = EngineChoice::Fastex)]
         engine: EngineChoice,
@@ -165,8 +173,9 @@ fn render(
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
-        Command::Lsp { main, format, engine, port, debounce_ms, stdio: _ } => {
-            lsp_preview::run(main, format, engine, port, std::time::Duration::from_millis(debounce_ms))
+        Command::Lsp { main, format, output_directory, engine, port, debounce_ms, stdio: _ } => {
+            let settings = Settings { main, format, output_directory };
+            lsp_preview::run(settings, engine, port, std::time::Duration::from_millis(debounce_ms))
         }
         Command::Render { source, page, output, dpi, format, out_dir, no_snap_rules } => {
             render(&source, page, &output, dpi, format, out_dir, !no_snap_rules)

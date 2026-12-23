@@ -88,8 +88,8 @@ function mainDocument(configured: string): string | undefined {
   return folder ? path.join(folder.uri.fsPath, configured) : configured;
 }
 
-function formatArguments(configured: string): string[] {
-  return configured === "" ? [] : ["--format", configured];
+function unlessEmpty(configured: string): string | undefined {
+  return configured === "" ? undefined : configured;
 }
 
 function isExecutable(file: string): boolean {
@@ -130,7 +130,6 @@ async function startServer(): Promise<void> {
       String(config.get<number>("port", 0)),
       "--engine",
       config.get<string>("engine", "fastex"),
-      ...formatArguments(config.get<string>("format", "")),
     ],
     transport: TransportKind.stdio,
   };
@@ -142,6 +141,8 @@ async function startServer(): Promise<void> {
     initializationOptions: {
       debounceMs: config.get<number>("debounceMs", 80),
       main: mainDocument(config.get<string>("main", "")),
+      format: unlessEmpty(config.get<string>("format", "")),
+      outputDirectory: unlessEmpty(config.get<string>("outputDirectory", "")),
     },
     outputChannelName: "fastex",
   };

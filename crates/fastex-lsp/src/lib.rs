@@ -10,6 +10,7 @@ pub mod documents;
 pub mod format;
 pub mod root;
 mod server;
+pub mod settings;
 pub mod shadow;
 
 use std::collections::BTreeMap;
@@ -17,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub use server::{Options, serve, serve_stdio};
+pub use settings::Settings;
 
 /// The sources one build sees.
 #[derive(Clone, Debug)]
@@ -25,6 +27,8 @@ pub struct Project {
     pub main: PathBuf,
     /// Every open buffer by its path on disk; these take precedence over the files.
     pub buffers: BTreeMap<PathBuf, Arc<str>>,
+    /// What the project fixes about the build, or why its `fastex.toml` cannot be used.
+    pub settings: Result<Settings, String>,
     /// Increases with every change to `main` or `buffers`.
     pub generation: u64,
 }

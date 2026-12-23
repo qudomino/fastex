@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use fastex_lsp::format::Format;
 use fastex_lsp::shadow::{Overlay, ShadowTree};
-use fastex_lsp::{BuildOutcome, Builder, Options, Project};
+use fastex_lsp::{BuildOutcome, Builder, Options, Project, Settings};
 use tokio::sync::watch;
 
 use crate::fastex::{Done, FastexEngine, Job, Outcome};
@@ -45,6 +45,7 @@ impl TexLive {
     fn run(
         &mut self,
         project: &Project,
+        settings: &Settings,
         format: Format,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Option<(Result<RunResult>, Overlay)>> {
@@ -60,7 +61,8 @@ impl TexLive {
             if overlay.overlaid.iter().any(|p| p == main) { job.shadow.path_of(main) } else { project.main.clone() };
         let mut engine = Engine::new(&source, Some(format), job.out_dir.clone())?;
         engine.working_dir = dir.clone();
-        engine.search_first = Some(job.shadow.dir().to_path_buf());
+        engine.shadow = Some(job.shadow.dir().to_path_buf());
+        engine.project_output = settings.output_directory.as_ref().map(|directory| dir.join(directory));
         let aux = job.out_dir.join(format!("{}.aux", engine.jobname()));
         let aux_before = job.out_dir.join(format!("{}.aux-before-run", engine.jobname()));
         let had_aux = std::fs::copy(&aux, &aux_before).is_ok();
@@ -93,11 +95,17 @@ enum Attempt {
     Failed(String),
 }
 
+fn format_of(project: &Project, settings: &Settings) -> Format {
+    settings.format.unwrap_or_else(|| {
+        let text = project.read(&project.main).unwrap_or_default();
+        Format::detect(&project.main, &text, &|path| project.read(path))
+    })
+}
+
 /// Builds each project with the chosen engine and publishes its pages.
 pub struct PreviewBuilder {
     _session: tempfile::TempDir,
     choice: EngineChoice,
-    format: Option<Format>,
     texlive: TexLive,
     fastex: Option<FastexEngine>,
     pages: Pages,
@@ -106,7 +114,7 @@ pub struct PreviewBuilder {
 }
 
 impl PreviewBuilder {
-    pub fn new(choice: EngineChoice, format: Option<Format>, publish: watch::Sender<Arc<Snapshot>>) -> Result<Self> {
+    pub fn new(choice: EngineChoice, publish: watch::Sender<Arc<Snapshot>>) -> Result<Self> {
         let session =
             tempfile::Builder::new().prefix("fastex-lsp-").tempdir().context("cannot create the session directory")?;
         let formats = session.path().join("formats");
@@ -119,20 +127,11 @@ impl PreviewBuilder {
             texlive: TexLive { session: session.path().to_path_buf(), jobs: HashMap::new() },
             _session: session,
             choice,
-            format,
             fastex,
             pages: Pages::default(),
             current: Arc::new(Snapshot::default()),
             publish,
         })
-    }
-
-    fn format_of(&self, project: &Project) -> Format {
-        if let Some(format) = self.format {
-            return format;
-        }
-        let text = project.read(&project.main).unwrap_or_default();
-        Format::detect(&project.main, &text, &|path| project.read(path))
     }
 
     fn publish(&mut self, snapshot: Snapshot, project: &Project) -> String {
@@ -143,7 +142,13 @@ impl PreviewBuilder {
         summary
     }
 
-    fn try_fastex(&mut self, project: &Project, format: Format, cancelled: &dyn Fn() -> bool) -> Attempt {
+    fn try_fastex(
+        &mut self,
+        project: &Project,
+        settings: &Settings,
+        format: Format,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Attempt {
         let Some(fastex) = &self.fastex else {
             return Attempt::Failed("fastex is not running".to_string());
         };
@@ -159,6 +164,7 @@ impl PreviewBuilder {
             main,
             buffers: project.buffers.iter().map(|(path, text)| (path.clone(), text.clone())).collect(),
             format,
+            output_directory: settings.output_directory.clone(),
             store: std::mem::take(&mut self.pages.store),
         };
         let done: Done = match fastex.build(job, cancelled) {
@@ -205,8 +211,14 @@ impl PreviewBuilder {
         ))
     }
 
-    fn texlive(&mut self, project: &Project, format: Format, cancelled: &dyn Fn() -> bool) -> Result<Option<String>> {
-        let Some((run, overlay)) = self.texlive.run(project, format, cancelled)? else {
+    fn texlive(
+        &mut self,
+        project: &Project,
+        settings: &Settings,
+        format: Format,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<String>> {
+        let Some((run, overlay)) = self.texlive.run(project, settings, format, cancelled)? else {
             return Ok(None);
         };
         let snapshot = self.pages.snapshot(run, &self.current);
@@ -224,16 +236,24 @@ impl PreviewBuilder {
 
 impl Builder for PreviewBuilder {
     fn build(&mut self, project: &Project, cancelled: &dyn Fn() -> bool) -> BuildOutcome {
-        let format = self.format_of(project);
+        let settings = match &project.settings {
+            Ok(settings) => settings,
+            Err(error) => {
+                let snapshot = self.pages.snapshot(Err(anyhow!("{error}")), &self.current);
+                self.publish(snapshot, project);
+                return BuildOutcome::Failed(error.clone());
+            }
+        };
+        let format = format_of(project, settings);
         match self.choice {
-            EngineChoice::Fastex => match self.try_fastex(project, format, cancelled) {
+            EngineChoice::Fastex => match self.try_fastex(project, settings, format, cancelled) {
                 Attempt::Published(summary) => BuildOutcome::Built(summary),
                 Attempt::Cancelled => BuildOutcome::Cancelled,
                 Attempt::Failed(reason) => {
                     BuildOutcome::Failed(format!("fastex could not build this document: {reason}"))
                 }
             },
-            EngineChoice::Texlive => match self.texlive(project, format, cancelled) {
+            EngineChoice::Texlive => match self.texlive(project, settings, format, cancelled) {
                 Ok(Some(summary)) => BuildOutcome::Built(summary),
                 Ok(None) => BuildOutcome::Cancelled,
                 Err(error) => BuildOutcome::Failed(format!("{error:#}")),
@@ -244,13 +264,7 @@ impl Builder for PreviewBuilder {
 
 /// Serves the preview over HTTP and the language server on stdio until the editor
 /// shuts the server down.
-pub fn run(
-    main: Option<PathBuf>,
-    format: Option<Format>,
-    engine: EngineChoice,
-    port: u16,
-    debounce: Duration,
-) -> Result<()> {
+pub fn run(settings: Settings, engine: EngineChoice, port: u16, debounce: Duration) -> Result<()> {
     let (publish, snapshots) = watch::channel(Arc::new(Snapshot::default()));
     let runtime = tokio::runtime::Runtime::new()?;
     let listener = runtime.block_on(server::bind(port))?;
@@ -261,8 +275,8 @@ pub fn run(
             eprintln!("fastex: the preview server stopped: {error:#}");
         }
     });
-    let builder = PreviewBuilder::new(engine, format, publish)?;
-    let options = Options { debounce, main, preview_url };
+    let builder = PreviewBuilder::new(engine, publish)?;
+    let options = Options { debounce, settings, preview_url };
     fastex_lsp::serve_stdio(builder, options)?;
     runtime.shutdown_background();
     Ok(())
