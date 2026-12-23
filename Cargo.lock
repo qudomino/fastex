@@ -422,6 +422,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "fastex-record"
+version = "0.1.0"
+
+[[package]]
 name = "fastex-render"
 version = "0.1.0"
 dependencies = [
