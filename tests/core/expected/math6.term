@@ -1,7 +1,6 @@
-(./math6.tex (/usr/local/texlive/2025/texmf-dist/tex/plain/base/plain.tex
-Preloading the plain format: codes, registers, parameters, fonts, more fonts,
-macros, math definitions, output routines, hyphenation
-(/usr/local/texlive/2025/texmf-dist/tex/generic/hyphen/hyphen.tex))
+(./math6.tex (./plain.tex Preloading the plain format: codes, registers,
+parameters, fonts, more fonts, macros, math definitions, output routines,
+hyphenation (./hyphen.tex))
 > \box1=
 \hbox(60.0+54.50058)x47.86671
 .\mathon

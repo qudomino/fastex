@@ -1,7 +1,6 @@
-(./stress1.tex (/usr/local/texlive/2025/texmf-dist/tex/plain/base/plain.tex
-Preloading the plain format: codes, registers, parameters, fonts, more fonts,
-macros, math definitions, output routines, hyphenation
-(/usr/local/texlive/2025/texmf-dist/tex/generic/hyphen/hyphen.tex))
+(./stress1.tex (./plain.tex Preloading the plain format: codes, registers,
+parameters, fonts, more fonts, macros, math definitions, output routines,
+hyphenation (./hyphen.tex))
 > \box1=
 \vbox(5310.15079+2.22223)x300.0
 .\hbox(6.15079+0.0)x90.0

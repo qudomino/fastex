@@ -1,5 +1,4 @@
-(./align4.tex (/usr/local/texlive/2025/texmf-dist/tex/plain/base/plain.tex
-Preloading the plain format: codes, registers,
+(./align4.tex (./plain.tex Preloading the plain format: codes, registers,
 \maxdimen=\dimen10
 \hideskip=\skip10
 \centering=\skip11
@@ -7,7 +6,8 @@ Preloading the plain format: codes, registers,
 \z@=\dimen12
 \z@skip=\skip12
 \voidb@x=\box10
- parameters,
+
+parameters,
 \smallskipamount=\skip13
 \medskipamount=\skip14
 \bigskipamount=\skip15
@@ -22,8 +22,7 @@ Preloading the plain format: codes, registers,
 \slfam=\fam5
 \bffam=\fam6
 \ttfam=\fam7
-
-macros,
+ macros,
 \strutbox=\box11
 \mscount=\count25
 \tabs=\box12
@@ -37,8 +36,8 @@ macros,
 \footline=\toks11
 \footins=\insert254
 \topins=\insert253
- hyphenation
-(/usr/local/texlive/2025/texmf-dist/tex/generic/hyphen/hyphen.tex))
+
+hyphenation (./hyphen.tex))
 > \box1=
 \vbox(180.94444+0.0)x289.07999
 .\hbox(6.94444+1.94444)x289.07999, glue set 189.96872fil

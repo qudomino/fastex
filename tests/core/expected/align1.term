@@ -1,7 +1,6 @@
-(./align1.tex (/usr/local/texlive/2025/texmf-dist/tex/plain/base/plain.tex
-Preloading the plain format: codes, registers, parameters, fonts, more fonts,
-macros, math definitions, output routines, hyphenation
-(/usr/local/texlive/2025/texmf-dist/tex/generic/hyphen/hyphen.tex))
+(./align1.tex (./plain.tex Preloading the plain format: codes, registers,
+parameters, fonts, more fonts, macros, math definitions, output routines,
+hyphenation (./hyphen.tex))
 > \box1=
 \vbox(49.77335+0.0)x125.43877
 .\hbox(8.14003+1.94444)x125.43877

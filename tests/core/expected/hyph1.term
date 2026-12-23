@@ -1,7 +1,6 @@
-(./hyph1.tex (/usr/local/texlive/2025/texmf-dist/tex/plain/base/plain.tex
-Preloading the plain format: codes, registers, parameters, fonts, more fonts,
-macros, math definitions, output routines, hyphenation
-(/usr/local/texlive/2025/texmf-dist/tex/generic/hyphen/hyphen.tex))
+(./hyph1.tex (./plain.tex Preloading the plain format: codes, registers,
+parameters, fonts, more fonts, macros, math definitions, output routines,
+hyphenation (./hyphen.tex))
 Underfull \hbox (badness 10000) in paragraph at lines 4--4
 [] \tenrm af-flic-tion dif-fi-cult ef-flo-res-cence hy-phen-ation tab-u-la-tion
 

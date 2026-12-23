@@ -409,6 +409,7 @@ impl Engine {
             pause_at_step: _,
             pause_at_paragraph_ends: _,
             paragraph_pause_spacing,
+            max_paragraph_pause_spacing: _,
             paragraph_ends_seen,
             in_paragraph,
             paused: _,

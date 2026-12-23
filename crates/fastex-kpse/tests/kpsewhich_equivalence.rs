@@ -173,7 +173,7 @@ fn add_font_map_samples(cases: &mut Cases, kpse: &Kpse) {
     }
 }
 
-fn add_handwritten(cases: &mut Cases) {
+fn add_handwritten(cases: &mut Cases, kpse: &Kpse) {
     for name in [
         "fastex-no-such-file",
         "fastex-no-such-file.sty",
@@ -195,8 +195,6 @@ fn add_handwritten(cases: &mut Cases) {
         "$TEXMFDIST/tex/latex/base/article.cls",
         "${TEXMFDIST}/tex/plain/base/plain.tex",
         "$UNDEFINED_FASTEX_VAR/plain.tex",
-        "/usr/local/texlive/2025/texmf-dist/tex/latex/base/article.cls",
-        "/usr/local/texlive/2025/texmf-dist/tex/latex/base/article",
         "../article.cls",
         "texmf.cnf",
         "color.cfg",
@@ -207,6 +205,10 @@ fn add_handwritten(cases: &mut Cases) {
         "ls-R",
     ] {
         cases.add(Format::Tex, name);
+    }
+    let texmf = kpse.var_value("TEXMFDIST").expect("TEXMFDIST is set");
+    for name in ["article.cls", "article"] {
+        cases.add(Format::Tex, format!("{texmf}/tex/latex/base/{name}"));
     }
     for format in Format::ALL {
         for name in ["cmr10", "cmr10.tfm", "cmr10.pfb", "8r", "8r.enc", "pdftex", "pdftex.map", "ptmr7t", "ec-lmr10"] {
@@ -465,7 +467,7 @@ fn lookups_match_kpsewhich() {
     let probe = Kpse::builder("pdflatex").current_dir(&empty_cwd).build();
     add_database_samples(&mut corpus, &probe);
     add_font_map_samples(&mut corpus, &probe);
-    add_handwritten(&mut corpus);
+    add_handwritten(&mut corpus, &probe);
     eprintln!(
         "corpus: {} names ({} also compared with -all)",
         corpus.count(),

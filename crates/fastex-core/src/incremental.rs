@@ -183,7 +183,6 @@ impl ChangedNames<'_> {
 }
 
 const MARKING_BUDGET: f64 = 0.03;
-const MAX_PARAGRAPH_PAUSE_SPACING: u32 = 32;
 /// How many paragraph ends a re-run checks at the spacing of the checkpoint it
 /// restored before it spaces its checkpoints out by the marking budget. Most edits
 /// that converge do so within a few, and are checked at every one the recording was.
@@ -367,7 +366,7 @@ impl Engine {
         let per_paragraph = elapsed.as_secs_f64() / paragraph_ends.max(1) as f64;
         let wanted = (per_mark / (MARKING_BUDGET * per_paragraph)).ceil() as u32;
         self.paragraph_pause_spacing =
-            self.paragraph_pause_spacing.max(wanted.next_power_of_two()).min(MAX_PARAGRAPH_PAUSE_SPACING);
+            self.paragraph_pause_spacing.max(wanted.next_power_of_two()).min(self.max_paragraph_pause_spacing);
     }
 
     /// Runs the job from the start, checkpointing at every paragraph end. Returns
