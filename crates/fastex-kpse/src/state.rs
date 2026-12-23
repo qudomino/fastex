@@ -1,6 +1,6 @@
-use std::collections::HashMap;
-use std::ffi::OsString;
-use std::os::unix::ffi::OsStringExt;
+use std::collections::{BTreeSet, HashMap};
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::SystemTime;
@@ -384,6 +384,26 @@ impl State {
             casefold: self.casefold,
             fs: Fs { cwd, case_cache: &self.case_cache },
         }
+    }
+
+    /// The names, without `suffix`, of the files ending in it on the path of `format`, sorted.
+    pub(crate) fn names_with_suffix(&self, suffix: &str, format: Format, cwd: Option<&Path>) -> Vec<String> {
+        let searcher = self.searcher(cwd);
+        let mut names = BTreeSet::new();
+        for element in &self.format_info(format).elements {
+            if element.in_db {
+                let found = self.db.names_with_suffix(suffix.as_bytes(), &element.text);
+                names.extend(found.map(|name| String::from_utf8_lossy(name).into_owned()));
+            } else if element.disk {
+                for dir in searcher.element_dirs(element).iter() {
+                    let dir = Path::new(OsStr::from_bytes(dir));
+                    let dir = cwd.map_or_else(|| dir.to_path_buf(), |cwd| cwd.join(dir));
+                    let files = std::fs::read_dir(dir).into_iter().flatten().flatten();
+                    names.extend(files.filter_map(|f| Some(f.file_name().to_str()?.strip_suffix(suffix)?.to_string())));
+                }
+            }
+        }
+        names.into_iter().filter(|name| !name.is_empty()).collect()
     }
 
     /// kpathsea's `kpathsea_find_file_generic`, without running mktex scripts.

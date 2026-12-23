@@ -188,3 +188,12 @@ fn shared_across_threads() {
         scope.spawn(|| latex.refresh());
     });
 }
+
+#[test]
+fn names_with_a_suffix_come_from_the_database_and_from_trees_without_one() {
+    let tree = tree();
+    let latex = kpse(&tree, "pdflatex");
+    assert_eq!(latex.names_with_suffix(".cls", Format::Tex), ["article"]);
+    assert_eq!(latex.names_with_suffix(".sty", Format::Tex), ["mine"], "unlisted.sty is in no database");
+    assert_eq!(latex.names_with_suffix(".tex", Format::Tex), ["doc", "shared"], "plain.tex is not on LaTeX's path");
+}

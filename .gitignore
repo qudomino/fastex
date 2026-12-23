@@ -7,3 +7,4 @@
 /tests/corpus/*.log
 /tests/corpus/*.pdf
 /tests/corpus/*.dvi
+/tools/__pycache__

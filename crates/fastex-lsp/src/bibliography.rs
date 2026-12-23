@@ -3,7 +3,6 @@
 //! asked for what is missing. `docs/language-server.md` says how places are found.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -14,8 +13,9 @@ use lsp_types::{Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, Lo
 
 use crate::analysis::{
     Bibliography, BibliographyMessage, BibliographyProblem, BibliographyProgram, Event, Index, Pos, WrittenCommand,
+    xxhash,
 };
-use crate::features::{Context, is_tex, token_name, url, xxhash};
+use crate::features::{Context, token_name, url};
 use crate::source::{Doc, LineMap, Text};
 use crate::syntax::{self, LineTok, TokKind};
 
@@ -331,7 +331,6 @@ struct Calls<'a> {
     built: HashMap<&'a str, Vec<Site>>,
     /// How far the engine had read when it had obeyed what it read up to a position.
     ends: HashMap<Pos, Pos>,
-    docs: RefCell<HashMap<u32, Option<Rc<Doc>>>>,
 }
 
 /// Where a call in the document did something.
@@ -351,11 +350,6 @@ impl Site {
     }
 }
 
-/// Whether `place` is in the user's own text rather than in a file TeX or BibTeX wrote.
-fn own(index: &Index, place: Pos) -> bool {
-    index.analysis.is_document(place.file) && index.analysis.file(place.file).is_some_and(is_tex)
-}
-
 /// The source of a call: the command and what follows it.
 struct Call {
     doc: Rc<Doc>,
@@ -369,14 +363,7 @@ impl<'a> Calls<'a> {
     fn new(cx: &'a Context<'a>, index: &'a Index, lines: &HashSet<&str>, databases: &HashSet<&'a str>) -> Calls<'a> {
         let hashes: HashSet<u64> = lines.iter().map(|line| xxhash(line.as_bytes())).collect();
         let analysis = &index.analysis;
-        let mut calls = Calls {
-            cx,
-            index,
-            sites: HashMap::new(),
-            built: HashMap::new(),
-            ends: HashMap::new(),
-            docs: RefCell::default(),
-        };
+        let mut calls = Calls { cx, index, sites: HashMap::new(), built: HashMap::new(), ends: HashMap::new() };
         let mut last_call = None;
         for event in &analysis.events {
             match *event {
@@ -390,7 +377,7 @@ impl<'a> Calls<'a> {
                     let name = analysis.name(name);
                     for &database in databases.iter().filter(|d| name.ends_with(**d)) {
                         let there = calls.built.entry(database).or_default();
-                        if own(index, site) && there.last().is_none_or(|last| last.reached != site) {
+                        if index.is_source(site.file) && there.last().is_none_or(|last| last.reached != site) {
                             there.push(Site::of(site, last_call));
                             calls.ends.insert(site, site);
                         }
@@ -406,10 +393,10 @@ impl<'a> Calls<'a> {
     /// The call that acted at `site`, or the one that wrote the line `site` is in, if it is
     /// in the user's own text. `last_call` is the last macro read from a file before.
     fn in_source(&self, site: Pos, last_call: Option<Pos>) -> Option<Site> {
-        if own(self.index, site) {
+        if self.index.is_source(site.file) {
             return Some(Site::of(site, last_call));
         }
-        self.cx.through_writes(site).filter(|&p| own(self.index, p)).map(|p| Site { call: p, reached: p })
+        self.index.written_from(site).filter(|p| self.index.is_source(p.file)).map(|p| Site { call: p, reached: p })
     }
 
     fn find_ends(&mut self) {
@@ -432,8 +419,7 @@ impl<'a> Calls<'a> {
     }
 
     fn call(&self, site: Site) -> Option<Call> {
-        let read_doc = || self.cx.doc(self.index.analysis.file(site.call.file)?).map(Rc::new);
-        let doc = self.docs.borrow_mut().entry(site.call.file).or_insert_with(read_doc).clone()?;
+        let doc = self.cx.doc(self.index.analysis.file(site.call.file)?)?;
         let index = Some(self.index);
         let at = doc.current(site.call)?;
         let tokens = doc.tokens(index, at.0);
@@ -588,7 +574,7 @@ impl Context<'_> {
         let then = fastex_bib::items(text);
         let entries = if now == *text { then.clone() } else { fastex_bib::items(&now) };
         let run = Text::new(text.clone());
-        let now = Doc::new(path, now, None, None, self.encoding);
+        let now = Doc::new(path, now, None, None, self.client.encoding);
         let lines = LineMap::new(&run, &now.text);
         Database { path, open: self.open.contains_key(path), run, then, now, entries, lines }
     }

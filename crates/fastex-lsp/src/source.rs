@@ -2,7 +2,10 @@
 //! with the map between the two and the conversions between byte columns and
 //! the client's position encoding.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use lsp_types::{Position, Range};
@@ -59,19 +62,29 @@ impl Text {
         (start + column as usize).min(self.text.len())
     }
 
-    pub fn all_lines(&self) -> Vec<&str> {
-        (1..=self.lines()).map(|n| self.line(n)).collect()
+    /// The text from `from` to `to`, each a line (from 1) and a byte column.
+    pub fn between(&self, from: (u32, u32), to: (u32, u32)) -> String {
+        let last = to.0.min(self.lines());
+        let lines: Vec<&str> = (from.0..=last).map(|n| self.line(n)).collect();
+        let to = if to.0 > last { u32::MAX } else { to.1 };
+        syntax::text_between(&lines, (1, from.1), (last.saturating_sub(from.0) + 1, to))
     }
 }
 
-/// Which lines of the text now correspond to which lines of the text built: the
-/// equal lines at the start and at the end; lines between are new.
-#[derive(Clone, Copy, Debug)]
+/// Which lines of the text now are which lines of the text built: the equal
+/// lines at the start and at the end and, between them, those around each line
+/// that occurs once in both.
+#[derive(Clone, Debug)]
 pub struct LineMap {
-    prefix: u32,
-    suffix: u32,
+    /// Runs of equal lines, in order.
+    runs: Vec<Run>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Run {
     built: u32,
     current: u32,
+    lines: u32,
 }
 
 impl LineMap {
@@ -80,37 +93,90 @@ impl LineMap {
         let prefix = (1..=b.min(c)).take_while(|&n| built.line(n) == current.line(n)).count() as u32;
         let room = b.min(c) - prefix;
         let suffix = (0..room).take_while(|&k| built.line(b - k) == current.line(c - k)).count() as u32;
-        LineMap { prefix, suffix, built: b, current: c }
+        let mut runs = vec![Run { built: 1, current: 1, lines: prefix }];
+        let (b_end, c_end) = (b - suffix, c - suffix);
+        for (b_anchor, c_anchor) in lines_in_both_once(built, current, prefix + 1..b_end + 1, prefix + 1..c_end + 1) {
+            let last = runs[runs.len() - 1];
+            let (b_free, c_free) = (last.built + last.lines, last.current + last.lines);
+            if b_anchor < b_free || c_anchor < c_free {
+                continue;
+            }
+            let equal = |b: u32, c: u32| built.line(b) == current.line(c);
+            let before = (1..=(b_anchor - b_free).min(c_anchor - c_free))
+                .take_while(|&k| equal(b_anchor - k, c_anchor - k))
+                .count() as u32;
+            let after = (1..=(b_end - b_anchor).min(c_end - c_anchor))
+                .take_while(|&k| equal(b_anchor + k, c_anchor + k))
+                .count() as u32;
+            runs.push(Run { built: b_anchor - before, current: c_anchor - before, lines: before + 1 + after });
+        }
+        runs.push(Run { built: b_end + 1, current: c_end + 1, lines: suffix });
+        runs.retain(|r| r.lines > 0);
+        LineMap { runs }
     }
 
     pub fn identity(lines: u32) -> LineMap {
-        LineMap { prefix: lines, suffix: 0, built: lines, current: lines }
+        LineMap { runs: vec![Run { built: 1, current: 1, lines }] }
     }
 
     pub fn to_built(&self, line: u32) -> Option<u32> {
-        if line <= self.prefix {
-            Some(line)
-        } else if line > self.current - self.suffix {
-            Some(line + self.built - self.current)
-        } else {
-            None
-        }
+        let run = self.runs[..self.runs.partition_point(|r| r.current <= line)].last()?;
+        (line < run.current + run.lines).then(|| run.built + (line - run.current))
     }
 
     pub fn to_current(&self, line: u32) -> Option<u32> {
-        if line <= self.prefix {
-            Some(line)
-        } else if line > self.built - self.suffix && line <= self.built {
-            Some(line + self.current - self.built)
-        } else {
-            None
-        }
+        let run = self.runs[..self.runs.partition_point(|r| r.built <= line)].last()?;
+        (line < run.built + run.lines).then(|| run.current + (line - run.built))
     }
 
-    /// The built line at or before `line` that still exists.
+    /// The last built line at or before `line` that still exists, or 0.
     pub fn nearest_built(&self, line: u32) -> u32 {
-        self.to_built(line).unwrap_or(self.prefix.max(1))
+        match self.runs[..self.runs.partition_point(|r| r.current <= line)].last() {
+            Some(run) => run.built + (line - run.current).min(run.lines - 1),
+            None => 0,
+        }
     }
+}
+
+/// The lines that occur once in `b_lines` of `built` and once in `c_lines` of
+/// `current`, as the longest sequence of pairs in which both increase.
+fn lines_in_both_once(
+    built: &Text,
+    current: &Text,
+    b_lines: std::ops::Range<u32>,
+    c_lines: std::ops::Range<u32>,
+) -> Vec<(u32, u32)> {
+    let mut seen: HashMap<&str, (u32, u32, u32, u32)> = HashMap::new();
+    for n in b_lines {
+        let entry = seen.entry(built.line(n)).or_default();
+        (entry.0, entry.1) = (entry.0 + 1, n);
+    }
+    for n in c_lines {
+        let Some(entry) = seen.get_mut(current.line(n)) else { continue };
+        (entry.2, entry.3) = (entry.2 + 1, n);
+    }
+    let mut pairs: Vec<(u32, u32)> =
+        seen.values().filter(|e| e.0 == 1 && e.2 == 1).map(|&(_, b, _, c)| (b, c)).collect();
+    pairs.sort_unstable();
+    let mut ends: Vec<usize> = Vec::new();
+    let mut before: Vec<Option<usize>> = Vec::with_capacity(pairs.len());
+    for (i, &(_, c)) in pairs.iter().enumerate() {
+        let length = ends.partition_point(|&k| pairs[k].1 < c);
+        before.push(length.checked_sub(1).map(|k| ends[k]));
+        if length == ends.len() {
+            ends.push(i);
+        } else {
+            ends[length] = i;
+        }
+    }
+    let mut out = Vec::with_capacity(ends.len());
+    let mut at = ends.last().copied();
+    while let Some(i) = at {
+        out.push(pairs[i]);
+        at = before[i];
+    }
+    out.reverse();
+    out
 }
 
 /// The byte column of `units` code units into `line`.
@@ -149,16 +215,18 @@ pub struct Doc {
     pub file: Option<u32>,
     pub map: LineMap,
     pub encoding: Encoding,
+    /// The tokens of the lines tokenised so far.
+    tokens: RefCell<HashMap<u32, Rc<[Tok]>>>,
 }
 
 impl Doc {
-    pub fn new(path: &Path, current: Arc<str>, built: Option<Arc<str>>, file: Option<u32>, encoding: Encoding) -> Doc {
+    pub fn new(path: &Path, current: Arc<str>, built: Option<&Text>, file: Option<u32>, encoding: Encoding) -> Doc {
         let text = Text::new(current);
-        let map = match &built {
-            Some(b) if **b != *text.text => LineMap::new(&Text::new(b.clone()), &text),
+        let map = match built {
+            Some(b) if *b.text != *text.text => LineMap::new(b, &text),
             _ => LineMap::identity(text.lines()),
         };
-        Doc { path: path.to_path_buf(), text, file, map, encoding }
+        Doc { path: path.to_path_buf(), text, file, map, encoding, tokens: RefCell::default() }
     }
 
     pub fn position(&self, line: u32, column: u32) -> Position {
@@ -185,7 +253,7 @@ impl Doc {
         let file = self.file?;
         match self.map.to_built(line) {
             Some(built) => index.time_at(file, built, column),
-            None => index.time_at(file, self.map.nearest_built(line), u32::MAX),
+            None => index.time_after(file, self.map.nearest_built(line)),
         }
     }
 
@@ -200,7 +268,7 @@ impl Doc {
                 if tables.is_empty() { fallback() } else { tables }
             }
             None => {
-                let time = index.time_at(file, self.map.nearest_built(line), u32::MAX);
+                let time = index.end_of_line(file, self.map.nearest_built(line));
                 match time.and_then(|t| index.catcodes_at(t)) {
                     Some(t) => vec![(0, *t)],
                     None => fallback(),
@@ -209,19 +277,23 @@ impl Doc {
         }
     }
 
-    pub fn tokens(&self, index: Option<&Index>, line: u32) -> Vec<Tok> {
+    /// The tokens of `line`; `index` is the one this document was made with.
+    pub fn tokens(&self, index: Option<&Index>, line: u32) -> Rc<[Tok]> {
+        if let Some(known) = self.tokens.borrow().get(&line) {
+            return known.clone();
+        }
         let tables = self.tables(index, line);
         let refs: Vec<(u32, &[u8; 256])> = tables.iter().map(|(c, t)| (*c, t)).collect();
-        syntax::tokenize(self.text.line(line).as_bytes(), &refs)
+        let tokens: Rc<[Tok]> = syntax::tokenize(self.text.line(line).as_bytes(), &refs).into();
+        self.tokens.borrow_mut().insert(line, tokens.clone());
+        tokens
     }
 
     /// The tokens of lines `from` to `to`.
     pub fn tokens_between(&self, index: Option<&Index>, from: u32, to: u32) -> Vec<LineTok> {
         let mut out = Vec::new();
         for line in from.max(1)..=to.min(self.text.lines()) {
-            for tok in self.tokens(index, line) {
-                out.push(LineTok { line, tok });
-            }
+            out.extend(self.tokens(index, line).iter().map(|tok| LineTok { line, tok: tok.clone() }));
         }
         out
     }
@@ -242,6 +314,20 @@ mod tests {
         assert_eq!(map.to_current(3), Some(4));
         assert_eq!(map.to_current(2), None);
         assert_eq!(map.nearest_built(3), 1);
+    }
+
+    #[test]
+    fn lines_between_two_edits_keep_their_correspondence() {
+        let built = Text::new("a\nb\nx\nc\nx\nd\ne\n".into());
+        let now = Text::new("a\nB\nx\nc\nx\nnew\nD\ne\n".into());
+        let map = LineMap::new(&built, &now);
+        assert_eq!(
+            (2..=8).map(|n| map.to_built(n)).collect::<Vec<_>>(),
+            [None, Some(3), Some(4), Some(5), None, None, Some(7)]
+        );
+        assert_eq!(map.to_current(4), Some(4));
+        assert_eq!(map.to_current(6), None);
+        assert_eq!(map.nearest_built(7), 5);
     }
 
     #[test]

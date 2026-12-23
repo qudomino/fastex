@@ -12,22 +12,23 @@ use lsp_types::notification::{
 };
 use lsp_types::request::{Request as _, ShowDocument, Shutdown};
 use lsp_types::{
-    CompletionOptions, CompletionParams, CompletionResponse, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
-    DidOpenTextDocumentParams, DocumentHighlightParams, DocumentLinkOptions, DocumentLinkParams, DocumentSymbolParams,
-    DocumentSymbolResponse, FoldingRangeParams, FoldingRangeProviderCapability, GotoDefinitionParams, HoverParams,
-    HoverProviderCapability, InitializeParams, InitializeResult, InlayHintParams, LogMessageParams, MessageType, OneOf,
-    Position, PublishDiagnosticsParams, Range, ReferenceParams, RenameOptions, RenameParams, SemanticTokenType,
-    SemanticTokens, SemanticTokensFullOptions, SemanticTokensLegend, SemanticTokensOptions, SemanticTokensParams,
-    SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo, ShowDocumentParams, SignatureHelpOptions,
-    SignatureHelpParams, TextDocumentIdentifier, TextDocumentPositionParams, TextDocumentSyncCapability,
-    TextDocumentSyncKind, TextDocumentSyncOptions, Url, WorkspaceSymbolParams,
+    ClientCapabilities, CompletionOptions, CompletionParams, CompletionResponse, Diagnostic,
+    DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams, DocumentHighlightParams,
+    DocumentLinkOptions, DocumentLinkParams, DocumentSymbolParams, DocumentSymbolResponse, FoldingRangeParams,
+    FoldingRangeProviderCapability, GotoDefinitionParams, HoverParams, HoverProviderCapability, InitializeParams,
+    InitializeResult, InlayHintParams, LogMessageParams, MessageType, OneOf, Position, PublishDiagnosticsParams, Range,
+    ReferenceParams, RenameOptions, RenameParams, SemanticTokenType, SemanticTokens, SemanticTokensFullOptions,
+    SemanticTokensLegend, SemanticTokensOptions, SemanticTokensParams, SemanticTokensServerCapabilities,
+    ServerCapabilities, ServerInfo, ShowDocumentParams, SignatureHelpOptions, SignatureHelpParams,
+    TextDocumentIdentifier, TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind,
+    TextDocumentSyncOptions, Url, WorkspaceSymbolParams,
 };
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::analysis::Index;
 use crate::documents::{Encoding, apply_change};
-use crate::features::{self, BibFile, TOKEN_TYPES};
+use crate::features::{self, BibFile, Client, DocCache, TOKEN_TYPES};
 use crate::format::Format;
 use crate::pdf::{PDF_REQUEST, PdfMaker, PdfRuns};
 use crate::root::{normalise, read_from_disk, root_of};
@@ -145,7 +146,15 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
         encoding,
         generation: 0,
     };
-    let mut language = Language { enabled: language, ..Language::default() };
+    let mut language = Language {
+        enabled: language,
+        client: client_of(&params.capabilities, encoding),
+        refreshes: refreshes_of(&params.capabilities),
+        docs: DocCache::default(),
+        index: None,
+        bibs: Vec::new(),
+        diagnosed: HashSet::new(),
+    };
     let mut pdfs = PdfRuns::new(options.pdf.clone());
     let pdf_finished = pdfs.finished.clone();
     loop {
@@ -186,6 +195,7 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
                     }
                     Message::Notification(notification) => match session.notify(notification) {
                         Ok(Some(path)) => {
+                            language.docs.clear();
                             if path.extension().is_some_and(|e| e == "bib") {
                                 language.refresh_bibs(&session);
                             }
@@ -225,10 +235,31 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
     Ok(())
 }
 
+fn client_of(capabilities: &ClientCapabilities, encoding: Encoding) -> Client {
+    let completion = capabilities.text_document.as_ref().and_then(|t| t.completion.as_ref());
+    let item = completion.and_then(|c| c.completion_item.as_ref());
+    Client {
+        encoding,
+        snippets: item.and_then(|i| i.snippet_support).unwrap_or(false),
+        images: capabilities.general.as_ref().is_some_and(|g| g.markdown.is_some()),
+    }
+}
+
+fn refreshes_of(capabilities: &ClientCapabilities) -> [bool; 2] {
+    let workspace = capabilities.workspace.as_ref();
+    [
+        workspace.and_then(|w| w.semantic_tokens.as_ref()).and_then(|s| s.refresh_support).unwrap_or(false),
+        workspace.and_then(|w| w.inlay_hint.as_ref()).and_then(|h| h.refresh_support).unwrap_or(false),
+    ]
+}
+
 /// What the language features keep between requests.
-#[derive(Default)]
 struct Language {
     enabled: bool,
+    client: Client,
+    /// Whether the client takes requests to ask for semantic tokens and for inlay hints again.
+    refreshes: [bool; 2],
+    docs: DocCache,
     index: Option<Arc<Index>>,
     bibs: Vec<BibFile>,
     diagnosed: HashSet<PathBuf>,
@@ -239,16 +270,31 @@ impl Language {
         features::Context {
             index: self.index.as_deref(),
             open: &session.documents,
-            encoding: session.encoding,
+            client: self.client,
             bibs: &self.bibs,
+            docs: &self.docs,
         }
     }
 
+    /// Answers from `index` from now on. A run that stopped at an error only
+    /// gives its diagnostics, as long as there is a complete one of the document.
     fn adopt(&mut self, index: Arc<Index>, sender: &Sender<Message>, session: &Session) {
-        self.index = Some(index);
         self.refresh_bibs(session);
-        self.publish_diagnostics(sender, session);
-        refresh(sender);
+        let covers = |old: &Arc<Index>| old.analysis.complete && old.analysis.main == index.analysis.main;
+        if !index.analysis.complete && self.index.as_ref().is_some_and(covers) {
+            let docs = DocCache::default();
+            let context = features::Context { index: Some(&index), docs: &docs, ..self.context(session) };
+            let found = diagnostics_of(&context, sender);
+            self.publish_diagnostics(found, sender);
+            return;
+        }
+        if let Some(old) = self.index.replace(index) {
+            std::thread::spawn(move || drop(old));
+        }
+        self.docs.clear();
+        let found = diagnostics_of(&self.context(session), sender);
+        self.publish_diagnostics(found, sender);
+        refresh(sender, self.refreshes);
     }
 
     /// Reads the `.bib` files of the document's directory, open buffers first.
@@ -260,19 +306,12 @@ impl Language {
         };
         let mut paths: Vec<PathBuf> =
             session.documents.keys().filter(|p| p.extension().is_some_and(|e| e == "bib")).cloned().collect();
-        let mut stack = vec![(dir, 0)];
-        while let Some((d, depth)) = stack.pop() {
-            let Ok(entries) = std::fs::read_dir(&d) else { continue };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() && depth < 3 && !path.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))
-                {
-                    stack.push((path, depth + 1));
-                } else if path.extension().is_some_and(|e| e == "bib") {
-                    paths.push(normalise(&path));
-                }
-            }
-        }
+        paths.extend(
+            features::files_below(&dir)
+                .iter()
+                .filter(|p| p.extension().is_some_and(|e| e == "bib"))
+                .map(|p| normalise(p)),
+        );
         paths.sort();
         paths.dedup();
         self.bibs = paths
@@ -288,16 +327,8 @@ impl Language {
             .collect();
     }
 
-    fn publish_diagnostics(&mut self, sender: &Sender<Message>, session: &Session) {
-        let context = self.context(session);
-        let found = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| context.diagnostics())) {
-            Ok(found) => found,
-            Err(payload) => {
-                let why = panic_text(payload.as_ref());
-                log(sender, MessageType::ERROR, format!("fastex failed while finding diagnostics: {why}"));
-                return;
-            }
-        };
+    fn publish_diagnostics(&mut self, found: Option<Found>, sender: &Sender<Message>) {
+        let Some(found) = found else { return };
         let mut published = HashSet::new();
         for (path, diagnostics) in found
             .iter()
@@ -313,9 +344,24 @@ impl Language {
     }
 }
 
+type Found = HashMap<PathBuf, Vec<Diagnostic>>;
+
+/// The diagnostics of a build, or none and a line in the log if finding them panics.
+fn diagnostics_of(context: &features::Context, sender: &Sender<Message>) -> Option<Found> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| context.diagnostics())) {
+        Ok(found) => Some(found),
+        Err(payload) => {
+            let why = panic_text(payload.as_ref());
+            log(sender, MessageType::ERROR, format!("fastex failed while finding diagnostics: {why}"));
+            None
+        }
+    }
+}
+
 /// Asks the client to request the features that depend on the build again.
-fn refresh(sender: &Sender<Message>) {
-    for (i, method) in ["workspace/semanticTokens/refresh", "workspace/inlayHint/refresh"].iter().enumerate() {
+fn refresh(sender: &Sender<Message>, supported: [bool; 2]) {
+    let methods = ["workspace/semanticTokens/refresh", "workspace/inlayHint/refresh"];
+    for (i, method) in methods.iter().enumerate().filter(|&(i, _)| supported[i]) {
         let id =
             lsp_server::RequestId::from(format!("fastex-refresh-{i}-{}", REFRESHES.fetch_add(1, Ordering::Relaxed)));
         let _ = sender.send(Request::new(id, method.to_string(), serde_json::Value::Null).into());
@@ -724,8 +770,8 @@ fn build_loop(mut builder: impl Builder, shared: &Arc<Shared>, sender: &Sender<M
                 for (analysis, exported) in to_index {
                     let indexing = Instant::now();
                     let events = analysis.events.len();
-                    let index = Arc::new(Index::new(Arc::new(analysis)));
-                    let _ = indexes.send(index);
+                    let index = Arc::new(Index::new(analysis));
+                    let indexed = indexing.elapsed();
                     let ms = |d: Duration| d.as_secs_f64() * 1000.0;
                     log(
                         &sender,
@@ -733,9 +779,11 @@ fn build_loop(mut builder: impl Builder, shared: &Arc<Shared>, sender: &Sender<M
                         format!(
                             "fastex: language index of {events} entries, exported in {:.1} ms, indexed in {:.1} ms",
                             ms(exported),
-                            ms(indexing.elapsed())
+                            ms(indexed)
                         ),
                     );
+                    let _ = indexes.send(index.clone());
+                    index.structure();
                 }
             })
             .expect("cannot start the indexing thread")
@@ -841,5 +889,28 @@ fn build_loop_with(
                 log(sender, MessageType::ERROR, format!("fastex: cannot build {}: {error}", project.main.display()))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_client_gets_only_what_it_says_it_supports() {
+        let capabilities = |json| serde_json::from_value::<ClientCapabilities>(json).unwrap();
+        let bare = capabilities(serde_json::json!({}));
+        let client = client_of(&bare, Encoding::Utf16);
+        assert!(!client.snippets && !client.images);
+        assert_eq!(refreshes_of(&bare), [false, false]);
+
+        let full = capabilities(serde_json::json!({
+            "general": {"markdown": {"parser": "marked"}},
+            "textDocument": {"completion": {"completionItem": {"snippetSupport": true}}},
+            "workspace": {"semanticTokens": {"refreshSupport": true}, "inlayHint": {"refreshSupport": true}},
+        }));
+        let client = client_of(&full, Encoding::Utf16);
+        assert!(client.snippets && client.images);
+        assert_eq!(refreshes_of(&full), [true, true]);
     }
 }
