@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
-use common::{Preview, Server, uri};
+use common::{Preview, Server, until_quiet, uri};
 use serde_json::{Value, json};
 
 const BOOK: &str = r"\documentclass{article}
@@ -66,14 +66,13 @@ fn text_of(pdf: &Path) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-async fn build_twice(root: &Path, text: &str, options: Value) -> (Server, Preview) {
+async fn open_and_settle(root: &Path, text: &str, options: Value) -> (Server, Preview) {
     let (mut server, url) = Server::start(root, options);
     let mut preview = Preview::connect(&url).await;
     let main = root.join("main.tex");
     server.open(&main, text);
     preview.next_build().await;
-    server.change(&main, 2, json!([]));
-    preview.next_build().await;
+    until_quiet(&mut preview).await;
     (server, preview)
 }
 
@@ -85,7 +84,7 @@ fn document(path: &Path) -> Value {
 async fn the_preview_s_auxiliary_files_make_one_run_enough() {
     let (_dir, root) = directory(&BOOK_FILES);
     write(&root, &[("fastex.toml", "output-directory = \"out\"\n")]);
-    let (mut server, _preview) = build_twice(&root, BOOK, json!({"debounceMs": 10})).await;
+    let (mut server, _preview) = open_and_settle(&root, BOOK, json!({"debounceMs": 10})).await;
     let expected = json!({"path": root.join("out/main.pdf"), "runs": 1});
     assert_eq!(server.request("fastex/pdf", json!(null)), expected);
     assert_eq!(server.request("fastex/pdf", document(&root.join("chapters/one.tex"))), expected);
@@ -102,7 +101,7 @@ async fn the_pdf_is_made_from_the_files_on_disk_and_the_last_one_survives_a_fail
     let saved = "\\documentclass{article}\n\\begin{document}\nSaved.\n\\end{document}\n";
     let (_dir, root) = directory(&[("main.tex", saved)]);
     let (mut server, _preview) =
-        build_twice(&root, &saved.replace("Saved", "Unsaved"), json!({"debounceMs": 10})).await;
+        open_and_settle(&root, &saved.replace("Saved", "Unsaved"), json!({"debounceMs": 10})).await;
     let main = root.join("main.tex");
     assert_eq!(server.request("fastex/pdf", document(&main))["path"], json!(root.join("main.pdf")));
     let made = std::fs::read(root.join("main.pdf")).unwrap();
@@ -121,13 +120,13 @@ async fn the_pdf_is_made_from_the_files_on_disk_and_the_last_one_survives_a_fail
 async fn requests_are_answered_during_a_run_and_a_shutdown_stops_it() {
     let saved = "\\loop\\iftrue\\repeat\n\\bye\n";
     let (_dir, root) = directory(&[("main.tex", saved)]);
-    let (mut server, mut preview) = build_twice(&root, "Text.\n\\bye\n", json!({"debounceMs": 10})).await;
+    let (mut server, mut preview) = open_and_settle(&root, "Text.\n\\bye\n", json!({"debounceMs": 10})).await;
     let main = root.join("main.tex");
     for id in ["first", "second"] {
         server.send(json!({"jsonrpc": "2.0", "id": id, "method": "fastex/pdf", "params": document(&main)}));
     }
     server.request("fastex/preview", json!(null));
-    server.change(&main, 3, json!([{"text": "Other text.\n\\bye\n"}]));
+    server.change(&main, 2, json!([{"text": "Other text.\n\\bye\n"}]));
     preview.next_build().await;
     std::thread::sleep(Duration::from_millis(300));
     let started = Instant::now();

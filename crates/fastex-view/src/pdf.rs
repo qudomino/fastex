@@ -188,7 +188,7 @@ impl Job<'_> {
         };
         let written = files(&Traces::concerns)?;
         let read = files(&|name| name.ends_with(".bbl"))?;
-        bibliographies.built(0, Some(&Traces { written: Vec::new(), read, settled: true }));
+        bibliographies.built(&Traces { written: Vec::new(), read, settled: true });
         let built = Built {
             main: self.main.to_path_buf(),
             output_directory: settings.output_directory.clone(),

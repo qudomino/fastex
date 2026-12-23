@@ -1,6 +1,6 @@
 mod common;
 
-use common::{Preview, Server};
+use common::{Preview, Server, until_quiet};
 use serde_json::{Value, json};
 
 const WORDS: &[&str] =
@@ -108,6 +108,7 @@ async fn edit_and_verify(name: &str, (mut lines, from): (Vec<String>, usize), ed
     let doc = preview.next_build().await;
     assert_eq!(doc["errors"], json!([]), "{name}: {doc}");
     assert!(preview.pages.len() >= 10, "{name} should span many pages, not {}", preview.pages.len());
+    until_quiet(&mut preview).await;
     let mut rng = Rng(7);
     for version in 2..2 + edits as i32 {
         let change = edit(&mut rng, &mut lines, from);
@@ -117,6 +118,7 @@ async fn edit_and_verify(name: &str, (mut lines, from): (Vec<String>, usize), ed
         assert!(!errors.contains("differs from a build from scratch"), "{name}, after {change}: {errors}");
         assert_eq!(doc["engine"], "fastex", "{name}: {doc}");
     }
+    until_quiet(&mut preview).await;
     server.drain_logs();
     let built: Vec<&String> = server.logs.iter().filter(|l| l.starts_with("fastex: built ")).collect();
     let rerun = built.iter().filter(|l| l.contains("re-ran from paragraph end")).count();

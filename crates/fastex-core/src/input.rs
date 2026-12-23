@@ -306,25 +306,20 @@ impl FileSystem {
         self.overlay_hit(std::slice::from_ref(&path)).or_else(|| self.cwd.join(&path).is_file().then_some(path))
     }
 
-    /// The paths at which a file would be found ahead of, or in place of, what the
-    /// lookups from `mark` on found, and where there was none in the overlay.
-    pub fn unused_candidates_since(&self, mark: usize) -> Vec<PathBuf> {
+    /// The names, relative to the current directory, under which a file would be found
+    /// ahead of, or in place of, what the lookups from `mark` on found.
+    pub fn unused_candidates_since(&self, mark: usize) -> Vec<String> {
         let lookups = self.lookups.borrow();
-        let mut paths = Vec::new();
+        let mut names = Vec::new();
         for lookup in &lookups[mark.min(lookups.len())..] {
             let Some(name) = lookup.key.strip_prefix("tex:").filter(|n| !Path::new(n).is_absolute()) else { continue };
+            let name = name.strip_prefix("./").unwrap_or(name);
             let in_output = self.output_directory.iter().map(|d| format!("{d}/{name}"));
-            for candidate in in_output.chain([name.to_string(), format!("{name}.tex")]) {
-                let found = lookup.found.as_deref().is_some_and(|f| f.trim_start_matches("./") == candidate);
-                if !found
-                    && !self.overlay.contains_key(&format!("./{candidate}"))
-                    && !self.overlay.contains_key(&candidate)
-                {
-                    paths.push(self.cwd.join(candidate));
-                }
-            }
+            let found = lookup.found.as_deref().map(|f| f.strip_prefix("./").unwrap_or(f));
+            let candidates = in_output.chain([name.to_string(), format!("{name}.tex")]);
+            names.extend(candidates.filter(|candidate| found != Some(candidate)));
         }
-        paths
+        names
     }
 
     pub fn lookups_mark(&self) -> usize {

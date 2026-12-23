@@ -8,7 +8,7 @@
 //! Setting `FASTEX_VERIFY_INCREMENTAL=1` also builds every incremental result
 //! from scratch and reports any difference as an error on the build.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -29,6 +29,7 @@ use fastex_lsp::format::Format;
 use fastex_lsp::root::normalise;
 
 use crate::bibliography::Traces;
+use crate::carried::{CarriedFiles, Run, bare, same};
 use crate::fastex::{Done, Job, Outcome, describe_unsupported, errors_in, panic_message};
 use crate::language::{Exporter, FormatSites, TypesetCache};
 
@@ -49,10 +50,10 @@ struct Inputs {
 }
 
 impl Inputs {
-    fn of(job: &Job, written: &[(String, Rc<[u8]>)]) -> Inputs {
+    fn of(job: &Job, carried: Option<&CarriedFiles>) -> Inputs {
         let mut texts = Texts::new();
         let fs = file_system(job);
-        for (name, data) in written {
+        for (name, data) in carried.into_iter().flat_map(CarriedFiles::iter) {
             texts.insert(fs.written_name(name), data.clone());
         }
         let mut buffers = Vec::new();
@@ -86,14 +87,6 @@ impl Inputs {
     }
 }
 
-fn bare(name: &str) -> &str {
-    name.strip_prefix("./").unwrap_or(name)
-}
-
-fn same(a: &Rc<[u8]>, b: &Rc<[u8]>) -> bool {
-    Rc::ptr_eq(a, b) || a[..] == b[..]
-}
-
 fn changed_names(from: &Texts, to: &Texts) -> Vec<String> {
     to.iter().filter(|(name, data)| !from.get(*name).is_some_and(|d| same(d, data))).map(|(n, _)| n.clone()).collect()
 }
@@ -122,6 +115,8 @@ struct Disk {
     absent: BTreeSet<PathBuf>,
     /// The directories of `absent`, whose times change when a file appears in them.
     directories: Vec<DiskStamp>,
+    /// Every name under which the run would have found a file, had there been one.
+    looked_for: HashSet<String>,
     lookups_seen: usize,
 }
 
@@ -137,7 +132,14 @@ impl Disk {
             .filter(in_project)
             .collect();
         self.read = read.iter().map(|p| stamp(p)).collect();
-        self.absent.extend(fs.unused_candidates_since(self.lookups_seen).into_iter().filter(|p| !p.exists()));
+        for name in fs.unused_candidates_since(self.lookups_seen) {
+            let path = job.dir.join(&name);
+            let installed = fs.overlay.contains_key(&name) || fs.overlay.contains_key(&format!("./{name}"));
+            if !installed && !path.exists() {
+                self.absent.insert(path);
+            }
+            self.looked_for.insert(name);
+        }
         self.lookups_seen = fs.lookups_mark();
         let directories: BTreeSet<&Path> = self.absent.iter().filter_map(|p| p.parent()).collect();
         self.directories = directories.into_iter().map(stamp).collect();
@@ -222,15 +224,12 @@ enum Built {
     Interrupted,
 }
 
-/// The files a job wrote, by name, which the next job of the same document reads.
-type WrittenFiles = Vec<(String, Rc<[u8]>)>;
-
 pub struct Sessions {
     scratch: PathBuf,
     sessions: HashMap<Format, Session>,
     last: Option<Format>,
     typeset: TypesetCache,
-    writes: HashMap<PathBuf, WrittenFiles>,
+    carried: HashMap<PathBuf, CarriedFiles>,
     verify: bool,
 }
 
@@ -242,15 +241,15 @@ impl Sessions {
             sessions: HashMap::new(),
             last: None,
             typeset: TypesetCache::default(),
-            writes: HashMap::new(),
+            carried: HashMap::new(),
             verify,
         }
     }
 
-    /// The files the last build of the root document `main` wrote, by name.
-    pub fn written_by(&self, main: &Path) -> Vec<(String, Vec<u8>)> {
-        let written = self.writes.get(main).map_or(&[][..], |files| &files[..]);
-        written.iter().map(|(name, data)| (name.clone(), data.to_vec())).collect()
+    /// The files the builds of the root document `main` left for the next one, by name.
+    pub fn carried_by(&self, main: &Path) -> Vec<(String, Vec<u8>)> {
+        let carried = self.carried.get(main).into_iter().flat_map(CarriedFiles::iter);
+        carried.map(|(name, data)| (name.clone(), data.to_vec())).collect()
     }
 
     pub fn catching_up(&self) -> bool {
@@ -319,7 +318,7 @@ impl Sessions {
     ) {
         let started = Instant::now();
         let main_path = job.dir.join(&job.main);
-        let inputs = Inputs::of(job, self.writes.get(&main_path).map_or(&[][..], |w| &w[..]));
+        let inputs = Inputs::of(job, self.carried.get(&main_path));
         if self.sessions.get(&job.format).is_some_and(|s| s.exporter.is_some() != job.language) {
             self.sessions.remove(&job.format);
         }
@@ -376,30 +375,32 @@ impl Sessions {
             }
         }
         if let Outcome::Finished { .. } = done.outcome {
-            let written: WrittenFiles = session.document.as_ref().map_or(Vec::new(), |d| {
-                d.recorded.out.written.iter().map(|w| (w.name.clone(), w.data.clone())).collect()
-            });
-            let recorded = session.document.as_ref().map(|d| &d.recorded);
-            if recorded.is_some_and(|r| r.out.fatal) && self.writes.contains_key(&main_path) {
-                return;
-            }
-            let before = self.writes.insert(main_path, written.clone()).unwrap_or_default();
-            done.traces = recorded.filter(|r| !r.out.fatal).map(|r| traces(&before, &written, r));
+            let carried = self.carried.entry(main_path).or_default();
+            done.traces = session.document.as_ref().and_then(|d| leave(carried, d, &session.engine.fs));
         }
     }
 }
 
-fn traces(before: &WrittenFiles, written: &WrittenFiles, recorded: &Recorded) -> Traces {
-    let shared = |name: &str, data: &Rc<[u8]>| (name.to_string(), Arc::from(&data[..]));
-    let read = recorded.reads.iter().filter(|r| r.name.ends_with(".bbl"));
-    Traces {
-        written: written.iter().filter(|(name, _)| Traces::concerns(name)).map(|(n, d)| shared(n, d)).collect(),
-        read: read.filter_map(|r| Some(shared(&r.name, r.data.as_ref()?))).collect(),
-        settled: written.iter().all(|(name, data)| {
-            let latest = written.iter().rfind(|(n, _)| n == name).map_or(data, |(_, data)| data);
-            before.iter().rfind(|(n, _)| n == name).is_some_and(|(_, d)| same(d, latest))
-        }),
+/// Leaves the files of the last run for the next one. A run that a fatal error ended
+/// leaves none if there are earlier ones, and no traces.
+fn leave(carried: &mut CarriedFiles, document: &Document, fs: &FileSystem) -> Option<Traces> {
+    let Recorded { reads, out, .. } = &document.recorded;
+    if out.fatal && !carried.is_empty() {
+        return None;
     }
+    let settled = carried.update(Run {
+        reads,
+        looked_for: &document.disk.looked_for,
+        written: &out.written,
+        name_when_read: &|name| fs.written_name(name),
+    });
+    let shared = |name: &str, data: &Rc<[u8]>| (name.to_string(), Arc::from(&data[..]));
+    let read = reads.iter().filter(|r| r.name.ends_with(".bbl"));
+    (!out.fatal).then(|| Traces {
+        written: out.written.iter().filter(|w| Traces::concerns(&w.name)).map(|w| shared(&w.name, &w.data)).collect(),
+        read: read.filter_map(|r| Some(shared(&r.name, r.data.as_ref()?))).collect(),
+        settled,
+    })
 }
 
 fn build_in(session: &mut Session, job: &Job, inputs: &Inputs) -> Built {

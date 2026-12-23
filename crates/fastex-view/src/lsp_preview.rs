@@ -13,10 +13,11 @@ use fastex_lsp::{BuildOutcome, Builder, Host, Options, Project, Revealed, Settin
 use tokio::sync::watch;
 
 use crate::bibliography::background::Background;
-use crate::bibliography::{Bibliographies, Built, Maker, Shared, never_settles};
+use crate::bibliography::{Bibliographies, Built, Maker, Shared};
 use crate::fastex::{Done, FastexEngine, Job, Outcome};
 use crate::pdf::TexLivePdf;
 use crate::server::{self, Cue, Pages, Preview, Report, Snapshot};
+use crate::settling::Settling;
 use crate::sourcemap::SourceMap;
 use crate::texlive::{Engine, Output, RunResult};
 use fastex_lsp::analysis::Analysis;
@@ -106,6 +107,13 @@ fn format_of(project: &Project, settings: &Settings) -> Format {
     })
 }
 
+/// What the builds of a root document leave for later ones.
+#[derive(Default)]
+struct Document {
+    bibliographies: Bibliographies,
+    settling: Settling,
+}
+
 /// Builds each project with the chosen engine and publishes its pages.
 pub struct PreviewBuilder {
     choice: EngineChoice,
@@ -119,7 +127,7 @@ pub struct PreviewBuilder {
     recorded: Option<u64>,
     /// The root document built last.
     main: PathBuf,
-    bibliographies: HashMap<PathBuf, Bibliographies>,
+    documents: HashMap<PathBuf, Document>,
     background: Option<Background>,
     /// The good bibliographies, for the PDFs.
     good: Shared,
@@ -151,7 +159,7 @@ impl PreviewBuilder {
             language: false,
             recorded: None,
             main: PathBuf::new(),
-            bibliographies: HashMap::new(),
+            documents: HashMap::new(),
             background: None,
             good: Shared::default(),
             host: None,
@@ -177,7 +185,7 @@ impl PreviewBuilder {
         let Some(fastex) = &self.fastex else {
             return Attempt::Failed("fastex is not running".to_string());
         };
-        let bibliographies = self.bibliographies.entry(project.main.clone()).or_default();
+        let Document { bibliographies, settling } = self.documents.entry(project.main.clone()).or_default();
         self.main = project.main.clone();
         let dir = project.dir();
         let main = project
@@ -201,11 +209,12 @@ impl PreviewBuilder {
             Err(error) => return Attempt::Failed(format!("fastex failed: {error:#}")),
         };
         if !matches!(done.outcome, Outcome::Interrupted) {
-            bibliographies.built(project.generation, done.traces.as_ref());
-            if bibliographies.never_settles()
-                && let Some(host) = &self.host
-            {
-                host.warn(never_settles(&project.main));
+            settling.built(project.generation, done.traces.as_ref().map(|t| t.settled));
+            if let Some(traces) = &done.traces {
+                bibliographies.built(traces);
+            }
+            if let (Some(host), Some(warning)) = (&self.host, settling.warning(&project.main)) {
+                host.warn(warning);
             }
         }
         self.pages.store = done.store;
@@ -294,8 +303,10 @@ impl PreviewBuilder {
                 }
             }
             let main = finished.inputs.main.clone();
-            let bibliographies = self.bibliographies.entry(main.clone()).or_default();
-            bibliographies.finish(finished);
+            let Document { bibliographies, settling } = self.documents.entry(main.clone()).or_default();
+            if bibliographies.finish(finished) {
+                settling.bibliography_changed();
+            }
             self.good.lock().unwrap_or_else(|e| e.into_inner()).insert(main, bibliographies.good());
         }
     }
@@ -315,7 +326,7 @@ impl Builder for PreviewBuilder {
 
     fn wants_another_build(&mut self) -> bool {
         self.take_finished_bibliographies();
-        self.bibliographies.get(&self.main).is_some_and(Bibliographies::wants_another_build)
+        self.documents.get(&self.main).is_some_and(|document| document.settling.wants_another_build())
     }
 
     fn record_for_language_features(&mut self) {
@@ -327,7 +338,8 @@ impl Builder for PreviewBuilder {
         let mut analysis = self.fastex.as_ref()?.export(cancelled)?;
         self.recorded = None;
         analysis.generation = generation;
-        analysis.bibliographies = self.bibliographies.get(&self.main).map(Bibliographies::reports).unwrap_or_default();
+        analysis.bibliographies =
+            self.documents.get(&self.main).map(|document| document.bibliographies.reports()).unwrap_or_default();
         Some(analysis)
     }
 

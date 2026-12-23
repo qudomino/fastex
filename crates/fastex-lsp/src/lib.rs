@@ -107,8 +107,10 @@ pub trait Builder: Send + 'static {
     fn build(&mut self, project: &Project, cancelled: &dyn Fn() -> bool) -> BuildOutcome;
 
     /// Whether the project built last should be built again although its sources are
-    /// the same, because something else the build reads has changed. It is asked after
-    /// each build and whenever the builder calls [`Host::wake`].
+    /// the same, because it left files for the next build that differ from those it read,
+    /// or something else the build reads has changed. It is asked after each build and
+    /// whenever the builder calls [`Host::wake`], which also cancels a build made because
+    /// this returned true.
     fn wants_another_build(&mut self) -> bool {
         false
     }

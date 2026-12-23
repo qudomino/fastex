@@ -8,12 +8,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime};
 
-use common::{BUILD_WAIT, Preview, Server, insert, uri};
-use serde_json::{Value, json};
+use common::{
+    BUILD_WAIT, Preview, QUIET, Server, assert_exact, insert, open, project, text, until, until_quiet, uri, write,
+};
+use serde_json::json;
 
 const PDF_MODE_SP: i64 = 34;
-/// Longer than any pause between the builds that follow an edit.
-const QUIET: Duration = Duration::from_millis(1500);
 
 const BIBTEX: &str = "\\documentclass{article}\n\\begin{document}\n\\section{One}\\label{one}\n\
     A word \\cite{knuth}, and Section~\\ref{one}.\n\n\\bibliographystyle{unsrt}\n\\bibliography{refs}\n\\end{document}\n";
@@ -25,21 +25,6 @@ const REFS: &str = "@book{knuth, author = {Donald E. Knuth}, title = {Computers}
     @article{zebra, author = {Zoe Zebra}, title = {Stripes}, journal = {Zoology}, year = 1999}\n";
 const LINE_WITH_CITATION: u32 = 3;
 const BIBLATEX_LINE_WITH_CITATION: u32 = 5;
-
-fn project(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
-    write(&root, files);
-    (dir, root)
-}
-
-fn write(root: &Path, files: &[(&str, &str)]) {
-    for (name, text) in files {
-        let path = root.join(name);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-    }
-}
 
 fn contents(root: &Path) -> BTreeMap<PathBuf, (SystemTime, Vec<u8>)> {
     let mut found = BTreeMap::new();
@@ -64,44 +49,6 @@ fn runs(program: &str) -> bool {
         eprintln!("skipped: {program} is not installed");
     }
     found
-}
-
-/// The text of all pages without spaces, which depend on how runs are split.
-fn text(preview: &Preview) -> String {
-    let pages = (0..preview.pages.len()).flat_map(|i| preview.texts(i));
-    pages.collect::<String>().split_whitespace().collect()
-}
-
-fn assert_exact(doc: &Value) {
-    let errors = doc["errors"].to_string();
-    assert!(!errors.contains("differs from a build from scratch"), "{errors}");
-}
-
-/// Waits for the build whose pages contain every one of `wanted`, and returns the
-/// number of builds it took.
-async fn until(preview: &mut Preview, wanted: &[&str]) -> usize {
-    let deadline = Instant::now() + BUILD_WAIT;
-    for builds in 1.. {
-        let doc = preview.next_build().await;
-        assert_exact(&doc);
-        let shown = text(preview);
-        if wanted.iter().all(|w| shown.contains(w)) {
-            return builds;
-        }
-        assert!(Instant::now() < deadline, "no build shows {wanted:?}; the last shows {shown}");
-    }
-    unreachable!()
-}
-
-/// Waits until no more builds arrive and returns how many did.
-async fn until_quiet(preview: &mut Preview) -> usize {
-    let mut builds = 0;
-    while let Ok(doc) = tokio::time::timeout(QUIET, preview.next_build()).await {
-        assert_exact(&doc);
-        builds += 1;
-        assert!(builds < 20, "the builds do not stop");
-    }
-    builds
 }
 
 fn drawn(preview: &Preview) -> Vec<Vec<String>> {
@@ -143,14 +90,6 @@ fn with_line_changed(text: &str, line: u32, at: u32, inserted: &str) -> String {
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
     lines[line as usize].insert_str(at as usize, inserted);
     lines.join("\n") + "\n"
-}
-
-async fn open(root: &Path, options: Value) -> (Server, Preview, PathBuf) {
-    let (mut server, url) = Server::start(root, options);
-    let preview = Preview::connect(&url).await;
-    let main = root.join("main.tex");
-    server.open(&main, &std::fs::read_to_string(&main).unwrap());
-    (server, preview, main)
 }
 
 async fn log_page(url: &str) -> String {
