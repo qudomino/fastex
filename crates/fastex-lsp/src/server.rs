@@ -10,7 +10,7 @@ use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response
 use lsp_types::notification::{
     DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, LogMessage, Notification as _, PublishDiagnostics,
 };
-use lsp_types::request::{Request as _, ShowDocument};
+use lsp_types::request::{Request as _, ShowDocument, Shutdown};
 use lsp_types::{
     CompletionOptions, CompletionParams, CompletionResponse, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
     DidOpenTextDocumentParams, DocumentHighlightParams, DocumentLinkOptions, DocumentLinkParams, DocumentSymbolParams,
@@ -19,8 +19,8 @@ use lsp_types::{
     Position, PublishDiagnosticsParams, Range, ReferenceParams, RenameOptions, RenameParams, SemanticTokenType,
     SemanticTokens, SemanticTokensFullOptions, SemanticTokensLegend, SemanticTokensOptions, SemanticTokensParams,
     SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo, ShowDocumentParams, SignatureHelpOptions,
-    SignatureHelpParams, TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind,
-    TextDocumentSyncOptions, Url, WorkspaceSymbolParams,
+    SignatureHelpParams, TextDocumentIdentifier, TextDocumentPositionParams, TextDocumentSyncCapability,
+    TextDocumentSyncKind, TextDocumentSyncOptions, Url, WorkspaceSymbolParams,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -29,6 +29,7 @@ use crate::analysis::Index;
 use crate::documents::{Encoding, apply_change};
 use crate::features::{self, BibFile, TOKEN_TYPES};
 use crate::format::Format;
+use crate::pdf::{PDF_REQUEST, PdfMaker, PdfRuns};
 use crate::root::{normalise, read_from_disk, root_of};
 use crate::source::{Text, byte_column, unit_column};
 use crate::{BuildOutcome, Builder, Project, Settings, SourceLocation};
@@ -60,6 +61,13 @@ pub struct Options {
     /// Receives each position the editor asks the preview to show, and `None` when the
     /// preview is to forget the last one.
     pub reveal: Box<dyn Fn(Option<Revealed>) + Send>,
+    pub pdf: Arc<dyn PdfMaker>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PdfParams {
+    text_document: TextDocumentIdentifier,
 }
 
 #[derive(Default, Deserialize)]
@@ -138,14 +146,31 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
         generation: 0,
     };
     let mut language = Language { enabled: language, ..Language::default() };
+    let mut pdfs = PdfRuns::new(options.pdf.clone());
+    let pdf_finished = pdfs.finished.clone();
     loop {
         crossbeam_channel::select! {
             recv(connection.receiver) -> message => {
                 let Ok(message) = message else { break };
                 match message {
                     Message::Request(request) => {
+                        if request.method == Shutdown::METHOD {
+                            for response in pdfs.stop() {
+                                connection.sender.send(response.into())?;
+                            }
+                        }
                         if connection.handle_shutdown(&request)? {
                             break;
+                        }
+                        if request.method == PDF_REQUEST {
+                            match session.pdf_document(&request) {
+                                Ok((main, settings)) => pdfs.request(request.id, main, settings),
+                                Err(Failure(code, message)) => {
+                                    let response = Response::new_err(request.id, code as i32, message);
+                                    connection.sender.send(response.into())?;
+                                }
+                            }
+                            continue;
                         }
                         while let Ok(index) = built.try_recv() {
                             language.adopt(index, &connection.sender, &session);
@@ -178,6 +203,12 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
                 let Ok(index) = index else { continue };
                 language.adopt(index, &connection.sender, &session);
             }
+            recv(pdf_finished) -> finished => {
+                let Ok(finished) = finished else { continue };
+                for response in pdfs.finish(finished) {
+                    connection.sender.send(response.into())?;
+                }
+            }
             recv(options.clicked) -> source => {
                 let Ok(source) = source else {
                     options.clicked = crossbeam_channel::never();
@@ -189,6 +220,7 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
             }
         }
     }
+    drop(pdfs);
     scheduler.stop();
     Ok(())
 }
@@ -560,23 +592,52 @@ impl Session {
         if path.extension().is_some_and(|e| e == "bib") {
             return;
         }
-        let read = |path: &Path| self.documents.get(path).cloned().or_else(|| read_from_disk(path));
-        if let Some(root) = root_of(&path, &text, self.inferred_main.as_deref(), &read) {
-            self.inferred_main = Some(root);
-        } else if self.inferred_main.is_none() {
-            self.inferred_main = Some(path.clone());
-        }
+        self.inferred_main = Some(self.root_for(&path, &text));
         self.active = path;
     }
 
+    /// The root document the preview shows once `path`, whose contents are `text`, changes,
+    /// when no setting names one.
+    fn root_for(&self, path: &Path, text: &str) -> PathBuf {
+        let read = |path: &Path| self.documents.get(path).cloned().or_else(|| read_from_disk(path));
+        let current = self.inferred_main.as_deref();
+        root_of(path, text, current, &read).unwrap_or_else(|| current.unwrap_or(path).to_path_buf())
+    }
+
+    /// The root document of which a [`PDF_REQUEST`] asks for the PDF, with its settings.
+    fn pdf_document(&self, request: &Request) -> Result<(PathBuf, Settings), Failure> {
+        let failed = |message: String| Failure(ErrorCode::RequestFailed, message);
+        let project = match parse::<Option<PdfParams>>(request)? {
+            None => self.project(),
+            Some(params) => {
+                let path = path_of(&params.text_document.uri)?;
+                let root = if path.extension().is_some_and(|e| e == "bib") {
+                    self.inferred_main.clone()
+                } else {
+                    let text = self.documents.get(&path).cloned().or_else(|| read_from_disk(&path));
+                    let text = text.ok_or_else(|| failed(format!("cannot read {}", path.display())))?;
+                    Some(self.root_for(&path, &text))
+                };
+                self.project_of(&path, root)
+            }
+        };
+        let project = project.ok_or_else(|| failed("no TeX document is open".to_string()))?;
+        Ok((project.main, project.settings.map_err(failed)?))
+    }
+
     fn project(&self) -> Option<Project> {
+        self.project_of(&self.active, self.inferred_main.clone())
+    }
+
+    /// The project of `file`, whose root document is `inferred` when no setting names it.
+    fn project_of(&self, file: &Path, inferred: Option<PathBuf>) -> Option<Project> {
         let settings_for = |file: &Path| {
             let project = Settings::of_project(file).map_err(|error| format!("{error:#}"))?;
             Ok::<Settings, String>(self.explicit.clone().or(project).or(self.editor.clone()))
         };
-        let active = settings_for(&self.active);
+        let active = settings_for(file);
         let chosen = active.as_ref().map_or(&self.explicit.main, |s| &s.main);
-        let main = chosen.as_deref().map(normalise).or_else(|| self.inferred_main.clone())?;
+        let main = chosen.as_deref().map(normalise).or(inferred)?;
         let settings = active.and_then(|_| settings_for(&main));
         let buffers: BTreeMap<PathBuf, Arc<str>> =
             self.documents.iter().map(|(path, text)| (path.clone(), text.clone())).collect();

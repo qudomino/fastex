@@ -3,6 +3,7 @@ mod fastex;
 mod incremental;
 mod language;
 mod lsp_preview;
+mod pdf;
 mod server;
 mod sourcemap;
 mod synctex;
@@ -42,9 +43,9 @@ enum Command {
         /// `\input` has `\documentclass`.
         #[arg(long)]
         format: Option<Format>,
-        /// Where other runs of TeX on the document write their files, such as latexmk's
-        /// `$out_dir`, relative to the root document's directory. It is searched as pdfTeX
-        /// searches its `-output-directory`.
+        /// Where the PDF is put and other runs of TeX on the document write their files,
+        /// such as latexmk's `$out_dir`, relative to the root document's directory. It is
+        /// searched as pdfTeX searches its `-output-directory`.
         #[arg(long)]
         output_directory: Option<String>,
         /// The engine that builds the preview: fastex, or TeX Live's pdfTeX for comparison.
@@ -59,6 +60,23 @@ enum Command {
         /// Accepted for language clients that always pass it; stdio is the only transport.
         #[arg(long)]
         stdio: bool,
+    },
+    /// Make a PDF with TeX Live's pdfTeX, run until the auxiliary files stay the same, and
+    /// print its path.
+    Pdf {
+        /// The root document, or a file of its project.
+        file: PathBuf,
+        /// The root document. This option, `--format` and `--output-directory` take
+        /// precedence over the project's `fastex.toml`.
+        #[arg(long)]
+        main: Option<PathBuf>,
+        /// `latex` or `plain`; when unset, detected as by `fastex lsp`.
+        #[arg(long)]
+        format: Option<Format>,
+        /// Where the PDF is put, relative to the root document's directory; that directory
+        /// itself when unset. Files of other runs of TeX are looked for there first.
+        #[arg(long)]
+        output_directory: Option<String>,
     },
     /// Render one page of a .tex or .dvi file to PNG or SVG.
     Render {
@@ -177,6 +195,14 @@ fn main() -> Result<()> {
         Command::Lsp { main, format, output_directory, engine, port, debounce_ms, stdio: _ } => {
             let settings = Settings { main, format, output_directory };
             lsp_preview::run(settings, engine, port, std::time::Duration::from_millis(debounce_ms))
+        }
+        Command::Pdf { file, main, format, output_directory } => {
+            let pdf = pdf::make_from_command_line(&file, Settings { main, format, output_directory })?;
+            for error in &pdf.errors {
+                eprintln!("{error}");
+            }
+            println!("{}", pdf.path.display());
+            Ok(())
         }
         Command::Render { source, page, output, dpi, format, out_dir, no_snap_rules } => {
             render(&source, page, &output, dpi, format, out_dir, !no_snap_rules)

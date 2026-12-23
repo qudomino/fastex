@@ -9,6 +9,7 @@ pub mod analysis;
 pub mod documents;
 pub mod features;
 pub mod format;
+mod pdf;
 pub mod root;
 mod server;
 pub mod settings;
@@ -22,6 +23,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 
+pub use pdf::{PDF_REQUEST, Pdf, PdfMaker};
 pub use server::{Options, Revealed, serve, serve_stdio};
 pub use settings::Settings;
 

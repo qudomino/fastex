@@ -16,9 +16,13 @@ output-directory = "out"  # relative to the root document's directory
 
 - `main`: without it, the root document is the one a `% !TEX root = …` line names, or the open file that is a complete document.
 - `format`: without it, the format is the one a `%&pdflatex` or `%&pdftex` first line names, and otherwise LaTeX if the document or a file it reads with `\input` has `\documentclass`.
-- `output-directory`: where other runs of TeX, such as latexmk with `$out_dir`, write their files. fastex writes nothing there, but looks there first for the files the document reads, as pdfTeX does with `-output-directory`.
+- `output-directory`: where `fastex pdf` puts the PDF and its SyncTeX file, and where other runs of TeX, such as latexmk with `$out_dir`, write their files. fastex looks there first for the files the document reads, as pdfTeX does with `-output-directory`. The preview writes nothing there. Without it, the PDF is put beside the root document.
 
-Options of `fastex lsp` take precedence over `fastex.toml`, which takes precedence over the settings an editor sends.
+Options of `fastex lsp` and `fastex pdf` take precedence over `fastex.toml`, which takes precedence over the settings an editor sends.
+
+## Making a PDF
+
+`fastex pdf main.tex`, or `:Fastex pdf` in Neovim, makes a PDF of the saved files. Until fastex writes PDFs itself, it runs TeX Live's `pdflatex` or `pdftex` as often as the document needs ([details](docs/language-server.md#a-pdf-on-request)).
 
 ## Links
 

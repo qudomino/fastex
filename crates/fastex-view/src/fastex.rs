@@ -87,6 +87,30 @@ enum Message {
     Job(Job),
     Idle(FontStore),
     Export(Sender<Option<Analysis>>),
+    Written(PathBuf, Sender<Vec<(String, Vec<u8>)>>),
+}
+
+/// Gives the files the engine wrote, which it keeps in memory.
+pub struct WrittenFiles {
+    jobs: Sender<Message>,
+}
+
+impl WrittenFiles {
+    /// The files the last build of the root document `main` wrote, by name; none when
+    /// there was no build, or when `cancelled` returns true before a running one ends.
+    pub fn of(&self, main: &Path, cancelled: &dyn Fn() -> bool) -> Vec<(String, Vec<u8>)> {
+        let (reply, answer) = crossbeam_channel::bounded(1);
+        if self.jobs.send(Message::Written(main.to_path_buf(), reply)).is_err() {
+            return Vec::new();
+        }
+        loop {
+            match answer.recv_timeout(Duration::from_millis(2)) {
+                Ok(written) => return written,
+                Err(RecvTimeoutError::Timeout) if !cancelled() => {}
+                Err(_) => return Vec::new(),
+            }
+        }
+    }
 }
 
 /// A handle on the engine thread.
@@ -129,6 +153,9 @@ impl FastexEngine {
                     };
                     match message {
                         Message::Idle(store) => idle_store = Some(store),
+                        Message::Written(main, reply) => {
+                            let _ = reply.send(worker.sessions.written_by(&main));
+                        }
                         Message::Export(reply) => {
                             let store = idle_store.as_ref();
                             let analysis = catch_unwind(AssertUnwindSafe(|| worker.sessions.export(&flag, store)));
@@ -173,6 +200,10 @@ impl FastexEngine {
                 Err(RecvTimeoutError::Disconnected) => bail!("the engine thread has stopped"),
             }
         }
+    }
+
+    pub fn written_files(&self) -> WrittenFiles {
+        WrittenFiles { jobs: self.jobs.clone() }
     }
 
     /// Lends the engine thread the font store until the next build, so that while

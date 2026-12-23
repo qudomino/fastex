@@ -48,6 +48,23 @@ An editor that shows the preview in a browser window keeps the two together thro
 
 An editor that shows the preview in a webview of its own, as the VS Code extension does, exchanges these positions with the page directly.
 
+## A PDF on request
+
+fastex cannot write PDFs itself yet, so it runs TeX Live's `pdflatex`, or `pdftex` for plain TeX, when a PDF is asked for. Saving a file never makes one, and latexmk is not used.
+
+The request `fastex/pdf` takes `{"textDocument": {"uri": …}}`, naming a file of the document, or `null` for the document being previewed. It works with or without the language features. When the PDF is made, the server answers `{"path": "/…/out/main.pdf", "runs": 1}`; if TeX reported errors but still made a PDF, `"errors"` lists the first ten, as `/…/main.tex:3: Undefined control sequence.` where TeX gives a file and a line. If there is no PDF, the request fails with a message that holds those errors on lines of their own. Other requests and the preview's builds go on in the meantime. Requests for a document whose PDF is being made share the result of that run, and the `shutdown` request stops it.
+
+`fastex pdf FILE` does the same without a server. It prints the PDF's path to standard output and TeX's errors to standard error, and takes `--main`, `--format` and `--output-directory`.
+
+How the PDF is made (`crates/fastex-view/src/pdf.rs`):
+
+- TeX reads the files on disk, not the editor's buffers, so an editor saves them first. The root document, the format and the output directory are chosen as for the preview.
+- TeX writes into a private temporary directory. It is first filled with the files fastex's engine wrote in its last build of the document, such as `.aux` and `.toc` files, and with the `.bbl` from the project's output directory unless fastex wrote one. On the command line there is no such build, so TeX usually runs two or three times.
+- After each run, the files TeX wrote are compared with those it started from. If any differ, TeX runs again, at most five times in all. If they still differ then, the PDF is kept and `errors` says that the document does not settle.
+- pdfTeX does not create directories. When a run ends because a file such as `chapters/one.aux` has no directory to go to, the directory is made and the run repeated. Such an incomplete run is not counted.
+- The PDF and its SyncTeX file replace the old ones in the output directory, or beside the root document if none is set. If no PDF is made, the old one stays.
+- `-shell-escape` is never passed, so the commands a document may run are those TeX Live's configuration allows. One of them, the conversion of EPS figures, writes the converted figure beside the original.
+
 ## Sharing the editor with texlab
 
 The language features are on by default; the setting `fastex.languageFeatures` (`languageFeatures` in the initialization options) turns them off, leaving only document synchronisation for the preview. With texlab also active, every hover, completion and diagnostic appears twice, so texlab should be disabled for workspaces that use fastex; the VS Code extension says so once when it finds texlab installed.
