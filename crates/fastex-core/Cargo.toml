@@ -47,3 +47,7 @@ harness = false
 [[bench]]
 name = "incremental"
 harness = false
+
+[[bench]]
+name = "reuse"
+harness = false

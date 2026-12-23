@@ -151,6 +151,8 @@ pub struct RerunReport {
     pub interrupted: bool,
     pub marks_taken: usize,
     pub marks_compared: usize,
+    /// How many commands the re-run executed.
+    pub steps_run: u64,
     pub blocked: Blocked,
     pub triage: Duration,
     pub rerun: Duration,
@@ -435,6 +437,7 @@ impl Engine {
         }
         self.pause_at_paragraph_ends = true;
         let paragraph_ends_before = self.paragraph_ends_seen;
+        let steps_before = self.steps;
         let rerun_started = Instant::now();
         let r = loop {
             let r = self.resume();
@@ -459,6 +462,7 @@ impl Engine {
             report.compare += comparing.elapsed();
             if let Some(o) = matched {
                 report.rerun = rerun_started.elapsed() - report.marking - report.compare;
+                report.steps_run = self.steps - steps_before;
                 let splicing = Instant::now();
                 self.splice(rec, k, fresh, n, o);
                 report.splice = splicing.elapsed();
@@ -468,6 +472,7 @@ impl Engine {
             fresh.push(n);
         };
         report.rerun = rerun_started.elapsed() - report.marking - report.compare;
+        report.steps_run = self.steps - steps_before;
         if self.interrupted() {
             report.interrupted = true;
             rec.interrupted = Some(InterruptedRerun { after: k, marks: fresh, reads: self.fs.reads_since(0) });
