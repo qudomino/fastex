@@ -29,11 +29,12 @@ function M.start(files, setup, ...)
     vim.opt.rtp:prepend(plugin)
     package.path = tests .. "/?.lua;" .. package.path
     vim.cmd("filetype plugin on | runtime! plugin/fastex.lua")
-    _G.notifications, _G.opened, _G.focused = {}, {}, 0
+    _G.notifications, _G.opened, _G.pdfs, _G.focused = {}, {}, {}, 0
     vim.notify = function(text) table.insert(_G.notifications, text) end
     _G.recording = {
       open = function(url) table.insert(_G.opened, url) end,
       focus = function() _G.focused = _G.focused + 1 end,
+      open_pdf = function(path, line, file) table.insert(_G.pdfs, { path, line, file }) end,
     }
   ]], plugin, here)
   child:lua(setup, ...)

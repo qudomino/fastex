@@ -10,6 +10,9 @@ local function answer(server, method)
     }
   elseif method == "fastex/preview" then
     return nil, { url = ("http://127.0.0.1:%d/"):format(server.port) }
+  elseif method == "fastex/pdf" then
+    local reply = table.remove(server.pdf, 1)
+    return reply.error, reply.result
   elseif method == "shutdown" then
     return nil, vim.NIL
   end
@@ -23,6 +26,7 @@ function M.cmd(options)
     local server = {
       port = options.port or M.port,
       encoding = options.encoding or "utf-8",
+      pdf = options.pdf or {},
       dispatchers = dispatchers,
       closing = false,
     }

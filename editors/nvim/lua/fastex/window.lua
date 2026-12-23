@@ -10,6 +10,8 @@ local BROWSERS = {
   "chromium-browser",
 }
 
+local SKIM = "/Applications/Skim.app/Contents/SharedSupport/displayline"
+
 local function open_in_default_browser(url)
   vim.notify_once(
     "fastex: neither Google Chrome nor Chromium is installed, so the preview opens in the default browser. "
@@ -33,6 +35,17 @@ function M.open(url)
     if result.code ~= 0 and result.signal == 0 then
       message.error("%s exited with code %d. The preview is at %s", browser, result.code, url)
     end
+  end))
+end
+
+function M.open_pdf(path, line, file)
+  if vim.fn.has("mac") == 0 or vim.fn.executable(SKIM) == 0 then
+    local _, err = vim.ui.open(path)
+    if err then message.error("cannot open %s: %s", path, err) end
+    return
+  end
+  vim.system({ SKIM, "-r", tostring(line), path, file }, { text = true }, vim.schedule_wrap(function(result)
+    if result.code ~= 0 then message.error("cannot show %s in Skim: %s", path, vim.trim(result.stderr or "")) end
   end))
 end
 

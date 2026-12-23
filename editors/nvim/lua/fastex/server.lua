@@ -54,13 +54,17 @@ function M.select_document(client, bufnr)
   })
 end
 
-local function is_file(bufnr)
+function M.is_file(bufnr)
   local name = vim.api.nvim_buf_get_name(bufnr)
   return vim.bo[bufnr].buftype == "" and name ~= "" and not name:match("^%a[%w+.-]*://")
 end
 
 local function root_of(bufnr)
   return vim.fs.root(bufnr, vim.lsp.config[M.name].root_markers)
+end
+
+function M.project(bufnr)
+  return project_of(root_of(bufnr))
 end
 
 local function missing_executable()
@@ -115,17 +119,22 @@ local function exited(code, signal, client_id)
   if code ~= 0 or was_starting or (signal ~= 0 and signal ~= 15) then report_exit(code, signal) end
 end
 
+local function wait(project, bufnr, action)
+  waiting[project] = waiting[project] or {}
+  waiting[project][action] = bufnr
+end
+
 function M.with_client(bufnr, action)
   local client = M.get(bufnr)
   if client then return action(client, bufnr) end
-  if not is_file(bufnr) then
+  if not M.is_file(bufnr) then
     return message.warn("this buffer has no file name, which the server needs. Name it with `:file NAME.tex` first.")
   end
   local problem = missing_executable()
   if problem then return message.error("%s", problem) end
-  local project = project_of(root_of(bufnr))
+  local project = M.project(bufnr)
   wanted[project] = true
-  waiting[project] = { bufnr = bufnr, action = action }
+  wait(project, bufnr, action)
   if next(on_stopped) == nil then M.enable() end
 end
 
@@ -155,7 +164,7 @@ function M.restart(address_of, resume)
     if address then
       ports[project] = address:match(":(%d+)")
       if bufnr then
-        waiting[project] = { bufnr = bufnr, action = function(successor) resume(successor, bufnr, address) end }
+        wait(project, bufnr, function(successor) resume(successor, bufnr, address) end)
       end
     end
     on_stopped[client.id] = function()
@@ -170,7 +179,7 @@ M.client_config = {
   filetypes = { "tex", "plaintex", "bib" },
   root_markers = { "fastex.toml", "latexmkrc", ".latexmkrc", ".git" },
   root_dir = function(bufnr, on_dir)
-    if not is_file(bufnr) then return end
+    if not M.is_file(bufnr) then return end
     local root = root_of(bufnr)
     if not (config.options.language_features or wanted[project_of(root)]) then return end
     local problem = missing_executable()
@@ -197,10 +206,14 @@ vim.api.nvim_create_autocmd("LspAttach", {
     if not client or client.name ~= M.name then return end
     emit("attach", client, event.buf)
     local project = project_of(client.root_dir)
-    local request = waiting[project]
-    if request and request.bufnr == event.buf then
-      waiting[project] = nil
-      request.action(client, event.buf)
+    local actions = waiting[project] or {}
+    waiting[project] = nil
+    for action, bufnr in pairs(actions) do
+      if bufnr == event.buf then
+        action(client, bufnr)
+      else
+        wait(project, bufnr, action)
+      end
     end
   end,
 })

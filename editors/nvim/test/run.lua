@@ -392,6 +392,123 @@ test("the build log opens in a read-only buffer and is refreshed", function()
   end)
 end)
 
+local function made(path, errors)
+  return { result = { path = path, runs = 1, errors = errors } }
+end
+
+local function quickfix(child)
+  return child:lua([[
+    return vim.iter(vim.fn.getqflist()):map(function(item)
+      return { vim.fs.basename(vim.api.nvim_buf_get_name(item.bufnr)), item.lnum, item.text }
+    end):totable()
+  ]])
+end
+
+test("the PDF is made from written files and shown at the cursor's line", function()
+  with_fake({}, function(child)
+    child:lua("vim.o.hidden = true")
+    for _, name in ipairs({ "paper/refs.bib", "paper/chapter.tex", "other/main.tex", "paper/main.tex" }) do
+      child:edit(name)
+      child:lua([[vim.api.nvim_buf_set_lines(0, 0, 0, false, { "% changed" })]])
+    end
+    child:lua("vim.cmd('4') vim.cmd('Fastex pdf')")
+    child:wait("the PDF", "return #_G.pdfs == 1")
+    equal({ { "/out/main.pdf", 4, child:path("paper/main.tex") } }, child:lua("return _G.pdfs"))
+    contains(child:notifications(), "making the PDF")
+    contains(child:notifications(), "the PDF is /out/main.pdf")
+    equal(
+      { textDocument = { uri = vim.uri_from_fname(child:path("paper/main.tex")) } },
+      sent(child, "fastex/pdf")[1].params
+    )
+    for name, first in pairs({
+      ["paper/refs.bib"] = "% changed",
+      ["paper/chapter.tex"] = "% changed",
+      ["paper/main.tex"] = "% changed",
+      ["other/main.tex"] = "\\documentclass{article}",
+    }) do
+      equal(first, vim.fn.readfile(child:path(name))[1])
+    end
+    equal({}, child:lua("return _G.opened"))
+    equal("", child:status())
+  end, { pdf = { made("/out/main.pdf") } })
+end)
+
+test("a preview and a PDF asked for while the server starts are both given", function()
+  with_fake({}, function(child)
+    child:edit("paper/main.tex")
+    child:lua([[require("fastex").preview() require("fastex").pdf() require("fastex").pdf()]])
+    child:wait("both", "return #_G.opened == 1 and #_G.pdfs == 1")
+    child:settle()
+    equal({ 1, 1, 1 }, child:lua("return { #_G.opened, #_G.pdfs, #_G.fake.servers }"))
+  end, { pdf = { made("/out/main.pdf") } })
+end)
+
+test("TeX's errors go to the quickfix list, and a PDF without errors empties it", function()
+  local failure = "TeX made no PDF of /p/main.tex:\n/p/main.tex:3: Undefined control sequence.\n/p/one.tex:7: Missing $ inserted."
+  with_fake({}, function(child)
+    child:edit("paper/main.tex")
+    child:lua("vim.cmd('Fastex pdf')")
+    child:wait("the failure", [[return table.concat(_G.notifications):find("main.tex:3: Undefined", 1, true)]])
+    contains(child:notifications(), "TeX made no PDF of /p/main.tex: main.tex:3: Undefined control sequence. `:copen` lists the errors in 2 places.")
+    equal({ { "main.tex", 3, "Undefined control sequence." }, { "one.tex", 7, "Missing $ inserted." } }, quickfix(child))
+    equal({}, child:lua("return _G.pdfs"))
+
+    child:lua("vim.cmd('Fastex pdf')")
+    child:wait("the PDF", "return #_G.pdfs == 1")
+    contains(child:notifications(), "the PDF was made with errors: one.tex:7: Missing $ inserted.")
+    equal({ { "one.tex", 7, "Missing $ inserted." } }, quickfix(child))
+
+    child:lua("vim.cmd('Fastex pdf')")
+    child:wait("the second PDF", "return #_G.pdfs == 2")
+    equal({}, quickfix(child))
+
+    child:lua([[vim.fn.setqflist({}, " ", { title = "mine", items = { { text = "kept" } } })]])
+    child:lua("vim.cmd('Fastex pdf')")
+    child:wait("the last failure", [[return table.concat(_G.notifications):find("cannot run pdflatex", 1, true)]])
+    equal("mine", child:lua("return vim.fn.getqflist({ title = 0 }).title"))
+  end, {
+    pdf = {
+      { error = { code = -32803, message = failure } },
+      made("/out/main.pdf", { "/p/one.tex:7: Missing $ inserted." }),
+      made("/out/main.pdf"),
+      { error = { code = -32803, message = "cannot run pdflatex; is TeX Live on PATH?" } },
+    },
+  })
+end)
+
+test("no PDF is made when a file cannot be written or the buffer is not TeX", function()
+  with_fake({}, function(child)
+    child:edit("paper/main.tex")
+    child:lua([[vim.bo.readonly = true vim.api.nvim_buf_set_lines(0, 0, 0, false, { "% changed" }) vim.cmd("Fastex pdf")]])
+    contains(child:notifications(), "no PDF was made, because a file cannot be written.")
+    contains(child:notifications(), "main.tex: E45")
+    child:lua("vim.cmd('edit! paper/refs.bib') vim.cmd('Fastex pdf')")
+    contains(child:notifications(), "this one has filetype `bib`")
+    equal(0, child:lua("return #_G.fake.servers"))
+  end)
+end)
+
+test("the PDF opens in Skim on macOS and otherwise in the default viewer", function()
+  with_fake({}, function(child)
+    child:lua([[
+      _G.commands, _G.viewed = {}, {}
+      vim.system = function(command) table.insert(_G.commands, command) end
+      vim.ui.open = function(path) table.insert(_G.viewed, path) end
+      _G.show = function(system, has_skim)
+        vim.fn.has = function(feature) return feature == system and 1 or 0 end
+        vim.fn.executable = function() return has_skim and 1 or 0 end
+        require("fastex.window").open_pdf("/out/main.pdf", 7, "/p/main.tex")
+      end
+      _G.show("mac", true)
+      _G.show("mac", false)
+      _G.show("linux", true)
+    ]])
+    local displayline = "/Applications/Skim.app/Contents/SharedSupport/displayline"
+    equal({ { displayline, "-r", "7", "/out/main.pdf", "/p/main.tex" } }, child:lua("return _G.commands"))
+    equal({ "/out/main.pdf", "/out/main.pdf" }, child:lua("return _G.viewed"))
+  end)
+end)
+
 test("a server that exits with an error is reported and can be started again", function()
   with_fake({}, function(child)
     child:edit("paper/main.tex")
@@ -459,7 +576,7 @@ end)
 
 test("commands are completed and unknown ones are reported", function()
   with_fake({}, function(child)
-    equal({ "follow", "log", "preview", "restart" }, child:lua([[return vim.fn.getcompletion("Fastex ", "cmdline")]]))
+    equal({ "follow", "log", "pdf", "preview", "restart" }, child:lua([[return vim.fn.getcompletion("Fastex ", "cmdline")]]))
     equal({ "restart" }, child:lua([[return vim.fn.getcompletion("Fastex r", "cmdline")]]))
     child:lua("vim.cmd('Fastex nothing')")
     contains(child:notifications(), "unknown command `nothing`")
@@ -583,6 +700,25 @@ test("the real server previews, follows the cursor, answers a click and serves i
     child:wait("the server to return", [[return require("fastex").status() ~= ""]])
     equal({ address }, child:lua("return _G.opened"))
     equal("", child:notifications())
+  end)
+end)
+
+test("the real server makes a PDF of the written files", function()
+  local binary = vim.env.FASTEX_BIN
+  if not binary then return "FASTEX_BIN is not set" end
+  with_child([[
+    require("fastex").setup(vim.tbl_extend("force", { cmd = { ..., "lsp" }, output_directory = "out" }, _G.recording))
+  ]], { binary }, function(child)
+    child:lua([[
+      vim.fn.writefile({ "Saved.", "\\bye" }, "paper/plain.tex")
+      vim.cmd.edit("paper/plain.tex")
+      vim.api.nvim_buf_set_lines(0, 0, 0, false, { "Added \\nothing." })
+      vim.cmd("Fastex pdf")
+    ]])
+    child:wait("the PDF", "return #_G.pdfs == 1")
+    equal({ { child:path("paper/out/plain.pdf"), 2, child:path("paper/plain.tex") } }, child:lua("return _G.pdfs"))
+    equal({ { "plain.tex", 1, "Undefined control sequence." } }, quickfix(child))
+    equal(1, vim.fn.filereadable(child:path("paper/out/plain.synctex.gz")))
   end)
 end)
 

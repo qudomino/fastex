@@ -1,4 +1,4 @@
-local subcommands = { "follow", "log", "preview", "restart" }
+local subcommands = { "follow", "log", "pdf", "preview", "restart" }
 
 vim.api.nvim_create_user_command("Fastex", function(command)
   if not vim.list_contains(subcommands, command.args) then

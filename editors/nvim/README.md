@@ -27,6 +27,7 @@ The keys are defined in `tex` and `plaintex` buffers.
 |---|---|---|
 | `<localleader>p` | `:Fastex preview` | Open the preview, or open its window again after it was closed. |
 | `<localleader>f` | `:Fastex follow` | Turn following on or off. |
+| | `:Fastex pdf` | Make a PDF and show it at the cursor's line. |
 | | `:Fastex log` | Show the log of the last build in a read-only buffer. Run it again to refresh it. |
 | | `:Fastex restart` | Restart the server, for example after installing a new version of fastex. |
 
@@ -52,6 +53,22 @@ there is none, the same search is made for `latexmkrc`, `.latexmkrc` and `.git`
 in turn. Files for which none is found share one server. The server receives the
 text of all TeX and BibTeX buffers of its project.
 
+### PDF
+
+`:Fastex pdf`, or `require("fastex").pdf()`, makes a PDF of the document of the
+current TeX buffer; saving a file never makes one. The PDF is made from the files
+on disk, so the command first writes the modified TeX and BibTeX buffers of the
+project. It starts the server if necessary, but opens no preview. fastex runs TeX
+Live's `pdflatex`, or `pdftex` for plain TeX, which must be on the `PATH`.
+
+The PDF is put in the output directory if one is set, and otherwise beside the
+root document. On macOS it opens in Skim, if Skim is in `/Applications`, at the
+cursor's line. Otherwise `vim.ui.open()` shows it.
+
+If TeX reports errors with a file and a line, they are put in the quickfix list,
+which `:copen` shows, also when there is a PDF in spite of them. If there is no
+PDF, the old one stays.
+
 ### Statusline
 
 `require("fastex").status()` returns a statusline item that shows whether the
@@ -72,12 +89,13 @@ error.
 | `cmd` | `{ "fastex", "lsp" }` | The server's command. A restart adds `--port` and a number at its end, unless it already contains `--port`. |
 | `main` | unset | The root document, relative to the project's directory. If unset, it is taken from a `% !TEX root = …` line or from the open files. |
 | `format` | unset | `"latex"` or `"plain"`. If unset, it is detected from the document. |
-| `output_directory` | unset | Where other runs of TeX write their files, such as latexmk's `$out_dir`, relative to the root document's directory. |
+| `output_directory` | unset | Where the PDF is put and other runs of TeX write their files, such as latexmk's `$out_dir`, relative to the root document's directory. |
 | `debounce_ms` | unset | How long the text must stay unchanged before a build starts, in milliseconds. If unset, the server's own default, 80, applies. |
 | `language_features` | `false` | Whether fastex answers language requests too. The server then starts with the first TeX or BibTeX buffer. Disable texlab if you turn this on, or every answer appears twice. |
 | `keys` | `{ preview = "<localleader>p", follow = "<localleader>f" }` | The keys. `false` in place of a key leaves it undefined. |
 | `open` | unset | `function(url)` that shows the preview, in place of the Chrome window. |
 | `focus` | unset | `function()` called after a click in the preview, in place of bringing Ghostty to the front. |
+| `open_pdf` | unset | `function(path, line, file)` that shows the PDF at `path`, in place of Skim. `line` is the cursor's line in the TeX file `file`. |
 
 `main`, `format` and `output_directory` apply to every project. For a single
 project, set them in its `fastex.toml`, which takes precedence over these
@@ -95,8 +113,8 @@ nvim --headless --clean -l editors/nvim/test/run.lua            # all
 nvim --headless --clean -l editors/nvim/test/run.lua 'click'    # those whose names contain the word
 ```
 
-They use a language server written in Lua and open no window. The test against
-the real server runs only when `FASTEX_BIN` is the path of a `fastex`
+They use a language server written in Lua and open no window. The tests against
+the real server run only when `FASTEX_BIN` is the path of a `fastex`
 executable:
 
 ```sh
@@ -104,4 +122,5 @@ FASTEX_BIN=$PWD/target/release/fastex nvim --headless --clean -l editors/nvim/te
 ```
 
 The tests of the browser window replace the browser with a script and run only
-on Linux. The build log is read with `curl`, which the tests also need.
+on Linux. The build log is read with `curl`, which the tests also need. The
+test that makes a PDF with the real server needs `pdftex`.

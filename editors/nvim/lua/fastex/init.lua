@@ -6,6 +6,8 @@ function M.preview() require("fastex.preview").open() end
 
 function M.follow() require("fastex.preview").toggle_following() end
 
+function M.pdf() require("fastex.pdf").make() end
+
 function M.log() require("fastex.log").open() end
 
 function M.restart() require("fastex.preview").restart() end

@@ -28,6 +28,7 @@ local rules = {
   keys = of_type("table"),
   open = of_type("function"),
   focus = of_type("function"),
+  open_pdf = of_type("function"),
 }
 
 local key_rule = rule(function(value) return type(value) == "string" or value == false end, "a key or false")
