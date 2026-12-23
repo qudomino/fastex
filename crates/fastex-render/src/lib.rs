@@ -230,7 +230,7 @@ impl Rasterizer {
                         let stroke_paint = paint_for(style.color);
                         let snapped = options.snap_rules
                             && axis_aligned
-                            && thin_stroke_rects(shape, style, &m).is_some_and(|rects| {
+                            && straight_stroke_rects(shape, style, &m).is_some_and(|rects| {
                                 for rect in rects {
                                     pixmap.fill_rect(rect, &stroke_paint, Transform::identity(), mask);
                                 }
@@ -302,13 +302,14 @@ impl Rasterizer {
     }
 }
 
-/// The device rectangles covering a stroke thinner than two pixels whose segments
-/// are all horizontal or vertical, dashes included, snapped to whole pixels as
-/// poppler's stroke adjustment does.
-fn thin_stroke_rects(shape: &Shape, style: &graphics::StrokeStyle, m: &Affine) -> Option<Vec<Rect>> {
+/// The device rectangles covering a stroke whose segments are all horizontal or
+/// vertical, dashes included, snapped to whole pixels as poppler's stroke adjustment
+/// does. Strokes of two pixels or more qualify only without round or bevelled corners.
+fn straight_stroke_rects(shape: &Shape, style: &graphics::StrokeStyle, m: &Affine) -> Option<Vec<Rect>> {
     let scale = mean_scale(m);
     let width = style.width as f64 * scale;
-    if width > 2.0 || shape.commands.is_empty() {
+    let square = style.join == 0 && style.cap != 1;
+    if width > 2.0 && !square || shape.commands.is_empty() {
         return None;
     }
     let half = width / 2.0;
