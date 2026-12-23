@@ -21,6 +21,8 @@ pub struct Settings {
     /// relative to the root document's directory. It is searched as pdfTeX searches its
     /// `-output-directory`.
     pub output_directory: Option<String>,
+    /// Whether formatting refills paragraphs; it does when unset.
+    pub refill_paragraphs: Option<bool>,
 }
 
 impl Settings {
@@ -30,6 +32,7 @@ impl Settings {
             main: self.main.or(fallback.main),
             format: self.format.or(fallback.format),
             output_directory: self.output_directory.or(fallback.output_directory),
+            refill_paragraphs: self.refill_paragraphs.or(fallback.refill_paragraphs),
         }
     }
 
@@ -64,13 +67,14 @@ mod tests {
         std::fs::write(dir.path().join(FILE_NAME), "format = \"plain\"\n").unwrap();
         std::fs::write(
             dir.path().join("paper").join(FILE_NAME),
-            "main = \"main.tex\"\nformat = \"latex\"\noutput-directory = \"out\"\n",
+            "main = \"main.tex\"\nformat = \"latex\"\noutput-directory = \"out\"\nrefill-paragraphs = false\n",
         )
         .unwrap();
         let expected = Settings {
             main: Some(dir.path().join("paper/main.tex")),
             format: Some(Format::Latex),
             output_directory: Some("out".to_string()),
+            refill_paragraphs: Some(false),
         };
         assert_eq!(Settings::of_project(&chapters.join("one.tex")).unwrap(), expected);
         let outside = Settings { format: Some(Format::Plain), ..Settings::default() };
@@ -92,8 +96,10 @@ mod tests {
     #[test]
     fn unset_settings_come_from_the_fallback() {
         let own = Settings { format: Some(Format::Plain), ..Settings::default() };
-        let fallback = Settings { main: None, format: Some(Format::Latex), output_directory: Some("out".to_string()) };
-        let expected = Settings { main: None, format: Some(Format::Plain), output_directory: Some("out".to_string()) };
+        let output_directory = Some("out".to_string());
+        let fallback =
+            Settings { format: Some(Format::Latex), output_directory: output_directory.clone(), ..Settings::default() };
+        let expected = Settings { format: Some(Format::Plain), output_directory, ..Settings::default() };
         assert_eq!(own.or(fallback), expected);
     }
 }
