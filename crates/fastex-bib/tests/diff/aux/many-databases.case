@@ -1,0 +1,152 @@
+\citation{*}
+\bibstyle{s}
+\bibdata{b0,b1,b2,b3,b4,b5,b6,b7,b8,b9,b10,b11,b12,b13,b14,b15,b16,b17,b18,b19,b20,b21,b22,b23,b24,b25,b26,b27,b28,b29,b30,b31,b32,b33,b34,b35,b36,b37,b38,b39,b40,b41,b42,b43,b44}
+%%% file: s.bst
+ENTRY { title author year note } {} { label }
+STRINGS { s }
+FUNCTION {field} { duplicate$ missing$ { pop$ "MISSING" } { "[" swap$ * "]" * } if$ write$ newline$ }
+FUNCTION {article} { "article " cite$ * write$ newline$ title field author field year field note field }
+FUNCTION {book} { "book " cite$ * write$ newline$ title field crossref field author field }
+FUNCTION {default.type} { "default " cite$ * type$ * write$ newline$ title field }
+MACRO {jan} {"January"}
+MACRO {spaced} {"  two   words  "}
+MACRO {empty} {""}
+READ
+FUNCTION {begin} { preamble$ write$ newline$ }
+EXECUTE {begin}
+ITERATE {call.type$}
+%%% file: b0.bib
+@article{k0,title={T0}}
+@preamble{"p0 "}
+%%% file: b1.bib
+@article{k1,title={T1}}
+@preamble{"p1 "}
+%%% file: b2.bib
+@article{k2,title={T2}}
+@preamble{"p2 "}
+%%% file: b3.bib
+@article{k3,title={T3}}
+@preamble{"p3 "}
+%%% file: b4.bib
+@article{k4,title={T4}}
+@preamble{"p4 "}
+%%% file: b5.bib
+@article{k5,title={T5}}
+@preamble{"p5 "}
+%%% file: b6.bib
+@article{k6,title={T6}}
+@preamble{"p6 "}
+%%% file: b7.bib
+@article{k7,title={T7}}
+@preamble{"p7 "}
+%%% file: b8.bib
+@article{k8,title={T8}}
+@preamble{"p8 "}
+%%% file: b9.bib
+@article{k9,title={T9}}
+@preamble{"p9 "}
+%%% file: b10.bib
+@article{k10,title={T10}}
+@preamble{"p10 "}
+%%% file: b11.bib
+@article{k11,title={T11}}
+@preamble{"p11 "}
+%%% file: b12.bib
+@article{k12,title={T12}}
+@preamble{"p12 "}
+%%% file: b13.bib
+@article{k13,title={T13}}
+@preamble{"p13 "}
+%%% file: b14.bib
+@article{k14,title={T14}}
+@preamble{"p14 "}
+%%% file: b15.bib
+@article{k15,title={T15}}
+@preamble{"p15 "}
+%%% file: b16.bib
+@article{k16,title={T16}}
+@preamble{"p16 "}
+%%% file: b17.bib
+@article{k17,title={T17}}
+@preamble{"p17 "}
+%%% file: b18.bib
+@article{k18,title={T18}}
+@preamble{"p18 "}
+%%% file: b19.bib
+@article{k19,title={T19}}
+@preamble{"p19 "}
+%%% file: b20.bib
+@article{k20,title={T20}}
+@preamble{"p20 "}
+%%% file: b21.bib
+@article{k21,title={T21}}
+@preamble{"p21 "}
+%%% file: b22.bib
+@article{k22,title={T22}}
+@preamble{"p22 "}
+%%% file: b23.bib
+@article{k23,title={T23}}
+@preamble{"p23 "}
+%%% file: b24.bib
+@article{k24,title={T24}}
+@preamble{"p24 "}
+%%% file: b25.bib
+@article{k25,title={T25}}
+@preamble{"p25 "}
+%%% file: b26.bib
+@article{k26,title={T26}}
+@preamble{"p26 "}
+%%% file: b27.bib
+@article{k27,title={T27}}
+@preamble{"p27 "}
+%%% file: b28.bib
+@article{k28,title={T28}}
+@preamble{"p28 "}
+%%% file: b29.bib
+@article{k29,title={T29}}
+@preamble{"p29 "}
+%%% file: b30.bib
+@article{k30,title={T30}}
+@preamble{"p30 "}
+%%% file: b31.bib
+@article{k31,title={T31}}
+@preamble{"p31 "}
+%%% file: b32.bib
+@article{k32,title={T32}}
+@preamble{"p32 "}
+%%% file: b33.bib
+@article{k33,title={T33}}
+@preamble{"p33 "}
+%%% file: b34.bib
+@article{k34,title={T34}}
+@preamble{"p34 "}
+%%% file: b35.bib
+@article{k35,title={T35}}
+@preamble{"p35 "}
+%%% file: b36.bib
+@article{k36,title={T36}}
+@preamble{"p36 "}
+%%% file: b37.bib
+@article{k37,title={T37}}
+@preamble{"p37 "}
+%%% file: b38.bib
+@article{k38,title={T38}}
+@preamble{"p38 "}
+%%% file: b39.bib
+@article{k39,title={T39}}
+@preamble{"p39 "}
+%%% file: b40.bib
+@article{k40,title={T40}}
+@preamble{"p40 "}
+%%% file: b41.bib
+@article{k41,title={T41}}
+@preamble{"p41 "}
+%%% file: b42.bib
+@article{k42,title={T42}}
+@preamble{"p42 "}
+%%% file: b43.bib
+@article{k43,title={T43}}
+@preamble{"p43 "}
+%%% file: b44.bib
+@article{k44,title={T44}}
+@preamble{"p44 "}

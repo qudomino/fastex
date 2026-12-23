@@ -1,0 +1,24 @@
+\relax
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY { title author year } { number } { label }
+INTEGERS { i j }
+STRINGS { s t }
+FUNCTION {show} { write$ newline$ }
+FUNCTION {show.int} { int.to.str$ show }
+FUNCTION {article} { skip$ }
+FUNCTION {test}
+{ #65 int.to.chr$ show
+  #0 int.to.chr$ show
+  #127 int.to.chr$ show
+  #128 int.to.chr$ show
+  #-1 int.to.chr$ show
+  #13 int.to.chr$ show
+  #10 int.to.chr$ show "z" show
+}
+READ
+EXECUTE {test}
+%%% file: d.bib
+@article{a, title = {The Title}, author = {Ann Author and Bob von Writer, Jr., Carl}, year = 1990}

@@ -1,0 +1,42 @@
+\relax
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY { title author year } { number } { label }
+INTEGERS { i j }
+STRINGS { s t }
+FUNCTION {show} { write$ newline$ }
+FUNCTION {show.int} { int.to.str$ show }
+FUNCTION {article} { skip$ }
+FUNCTION {test}
+{ "abc" "abc" = show.int
+  "abc" "abd" = show.int
+  "abc" "ab" = show.int
+  "" "" = show.int
+  "a" "b" * "c" * show
+  "" "b" * show
+  "b" "" * show
+  "" "" * show
+  "a" "b" * "" * show
+  "" "a" "b" * * show
+  "a" "b" * "c" "d" * * show
+  "x" "c" "d" * * show
+  "c" "d" * "x" * show
+  "a" 's := s "b" * 't := t s * show
+  s t = show.int
+  "a" "b" * 's := s s * show
+  s duplicate$ * show
+  "p" "q" * duplicate$ * show
+  "p" "q" * "r" "s" * swap$ * show
+  "p" "r" "s" * swap$ * show
+  "p" "q" * "r" swap$ * show
+  #1 "q" "r" * swap$ show.int show
+  "q" "r" * #1 swap$ show show.int
+  "p" "q" swap$ show show
+  'skip$ "a" "b" * swap$ pop$ show
+}
+READ
+EXECUTE {test}
+%%% file: d.bib
+@article{a, title = {The Title}, author = {Ann Author and Bob von Writer, Jr., Carl}, year = 1990}

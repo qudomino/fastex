@@ -1,0 +1,20 @@
+\relax
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY {title} {} {}
+FUNCTION {f}
+{ #x #- #1x #1"a" "ab"c "d"'e "g"}
+FUNCTION {g}
+{ unknown 'unknown {unknown} g 'g { g } "open
+ #5% comment
+ #6 "x"% comment
+ 'skip$% comment
+ pop$}
+FUNCTION {h} { ## "" ' '{ } #-5 #+5 #007 #7}
+READ
+EXECUTE {f}
+EXECUTE {h}
+%%% file: d.bib
+@article{a, title = {The Title}, author = {Ann Author and Bob von Writer, Jr., Carl}, year = 1990}

@@ -1,0 +1,52 @@
+\relax
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY { title author year } { number } { label }
+INTEGERS { i j }
+STRINGS { s t }
+FUNCTION {show} { write$ newline$ }
+FUNCTION {show.int} { int.to.str$ show }
+FUNCTION {article} { skip$ }
+FUNCTION {test}
+{ "abcdef" "x" change.case$ "[" swap$ * "]" * show
+  "" "x" change.case$ "[" swap$ * "]" * show
+  "{abc}def" "x" change.case$ "[" swap$ * "]" * show
+  "{\'e}cole" "x" change.case$ "[" swap$ * "]" * show
+  "{\'{e}}cole" "x" change.case$ "[" swap$ * "]" * show
+  "a{b{c}d}e" "x" change.case$ "[" swap$ * "]" * show
+  "{{\o}}x" "x" change.case$ "[" swap$ * "]" * show
+  "a}b" "x" change.case$ "[" swap$ * "]" * show
+  "{\abc" "x" change.case$ "[" swap$ * "]" * show
+  "{" "x" change.case$ "[" swap$ * "]" * show
+  "}" "x" change.case$ "[" swap$ * "]" * show
+  "\{a}" "x" change.case$ "[" swap$ * "]" * show
+  "{\}" "x" change.case$ "[" swap$ * "]" * show
+  "{\ss}{\AE}{\oe}" "x" change.case$ "[" swap$ * "]" * show
+  "A-b~c d" "x" change.case$ "[" swap$ * "]" * show
+  "{\i}{\j}{\aa}{\AA}{\l}{\L}{\O}" "x" change.case$ "[" swap$ * "]" * show
+  "{\relax foo}" "x" change.case$ "[" swap$ * "]" * show
+  "{\b {c}\o x}" "x" change.case$ "[" swap$ * "]" * show
+  "{\"u}ber {U}BER: the {\"U}ber" "x" change.case$ "[" swap$ * "]" * show
+  "THE {TITLE} Of: A {\O}re. {\OE} b" "x" change.case$ "[" swap$ * "]" * show
+  "x{\^\i}y" "x" change.case$ "[" swap$ * "]" * show
+  "{\ss a}" "x" change.case$ "[" swap$ * "]" * show
+  "{\ae  bc}" "x" change.case$ "[" swap$ * "]" * show
+  "{\oe\ss\i}" "x" change.case$ "[" swap$ * "]" * show
+  "a: b:c : D  E" "x" change.case$ "[" swap$ * "]" * show
+  "tab	here" "x" change.case$ "[" swap$ * "]" * show
+  "!@#$%^&*()_+|<>?/.,;[]`'" "x" change.case$ "[" swap$ * "]" * show
+  "End: " "x" change.case$ "[" swap$ * "]" * show
+  " Start" "x" change.case$ "[" swap$ * "]" * show
+  "colon:" "x" change.case$ "[" swap$ * "]" * show
+  ": x" "x" change.case$ "[" swap$ * "]" * show
+  "{x}: Y" "x" change.case$ "[" swap$ * "]" * show
+  "{\x: Y} Z" "x" change.case$ "[" swap$ * "]" * show
+  "A:{\OE}" "x" change.case$ "[" swap$ * "]" * show
+  "A: {\OE}X" "x" change.case$ "[" swap$ * "]" * show
+}
+READ
+EXECUTE {test}
+%%% file: d.bib
+@article{a, title = {The Title}, author = {Ann Author and Bob von Writer, Jr., Carl}, year = 1990}

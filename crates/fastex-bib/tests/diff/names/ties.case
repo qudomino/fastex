@@ -1,0 +1,77 @@
+\relax
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY { title author year } { number } { label }
+INTEGERS { i j }
+STRINGS { s t }
+FUNCTION {show} { write$ newline$ }
+FUNCTION {show.int} { int.to.str$ show }
+FUNCTION {article} { skip$ }
+FUNCTION {test}
+{ "A B" #1 "{ff~}{ll}" format.name$ "[" swap$ * "]" * show
+  "A B" #1 "{ff}~{ll}" format.name$ "[" swap$ * "]" * show
+  "A B" #1 "{ff~~}{ll}" format.name$ "[" swap$ * "]" * show
+  "A B" #1 "{f.~}{ll}" format.name$ "[" swap$ * "]" * show
+  "A B" #1 "{ll~}" format.name$ "[" swap$ * "]" * show
+  "A B" #1 "{f~}{l~}" format.name$ "[" swap$ * "]" * show
+  "Ab C" #1 "{ff~}{ll}" format.name$ "[" swap$ * "]" * show
+  "Ab C" #1 "{ff}~{ll}" format.name$ "[" swap$ * "]" * show
+  "Ab C" #1 "{ff~~}{ll}" format.name$ "[" swap$ * "]" * show
+  "Ab C" #1 "{f.~}{ll}" format.name$ "[" swap$ * "]" * show
+  "Ab C" #1 "{ll~}" format.name$ "[" swap$ * "]" * show
+  "Ab C" #1 "{f~}{l~}" format.name$ "[" swap$ * "]" * show
+  "Abc D" #1 "{ff~}{ll}" format.name$ "[" swap$ * "]" * show
+  "Abc D" #1 "{ff}~{ll}" format.name$ "[" swap$ * "]" * show
+  "Abc D" #1 "{ff~~}{ll}" format.name$ "[" swap$ * "]" * show
+  "Abc D" #1 "{f.~}{ll}" format.name$ "[" swap$ * "]" * show
+  "Abc D" #1 "{ll~}" format.name$ "[" swap$ * "]" * show
+  "Abc D" #1 "{f~}{l~}" format.name$ "[" swap$ * "]" * show
+  "A B C" #1 "{ff~}{ll}" format.name$ "[" swap$ * "]" * show
+  "A B C" #1 "{ff}~{ll}" format.name$ "[" swap$ * "]" * show
+  "A B C" #1 "{ff~~}{ll}" format.name$ "[" swap$ * "]" * show
+  "A B C" #1 "{f.~}{ll}" format.name$ "[" swap$ * "]" * show
+  "A B C" #1 "{ll~}" format.name$ "[" swap$ * "]" * show
+  "A B C" #1 "{f~}{l~}" format.name$ "[" swap$ * "]" * show
+  "Ab Cd E" #1 "{ff~}{ll}" format.name$ "[" swap$ * "]" * show
+  "Ab Cd E" #1 "{ff}~{ll}" format.name$ "[" swap$ * "]" * show
+  "Ab Cd E" #1 "{ff~~}{ll}" format.name$ "[" swap$ * "]" * show
+  "Ab Cd E" #1 "{f.~}{ll}" format.name$ "[" swap$ * "]" * show
+  "Ab Cd E" #1 "{ll~}" format.name$ "[" swap$ * "]" * show
+  "Ab Cd E" #1 "{f~}{l~}" format.name$ "[" swap$ * "]" * show
+  "A B C D E" #1 "{ff~}{ll}" format.name$ "[" swap$ * "]" * show
+  "A B C D E" #1 "{ff}~{ll}" format.name$ "[" swap$ * "]" * show
+  "A B C D E" #1 "{ff~~}{ll}" format.name$ "[" swap$ * "]" * show
+  "A B C D E" #1 "{f.~}{ll}" format.name$ "[" swap$ * "]" * show
+  "A B C D E" #1 "{ll~}" format.name$ "[" swap$ * "]" * show
+  "A B C D E" #1 "{f~}{l~}" format.name$ "[" swap$ * "]" * show
+  "{\'E}a B C" #1 "{ff~}{ll}" format.name$ "[" swap$ * "]" * show
+  "{\'E}a B C" #1 "{ff}~{ll}" format.name$ "[" swap$ * "]" * show
+  "{\'E}a B C" #1 "{ff~~}{ll}" format.name$ "[" swap$ * "]" * show
+  "{\'E}a B C" #1 "{f.~}{ll}" format.name$ "[" swap$ * "]" * show
+  "{\'E}a B C" #1 "{ll~}" format.name$ "[" swap$ * "]" * show
+  "{\'E}a B C" #1 "{f~}{l~}" format.name$ "[" swap$ * "]" * show
+  "{\'E} B" #1 "{ff~}{ll}" format.name$ "[" swap$ * "]" * show
+  "{\'E} B" #1 "{ff}~{ll}" format.name$ "[" swap$ * "]" * show
+  "{\'E} B" #1 "{ff~~}{ll}" format.name$ "[" swap$ * "]" * show
+  "{\'E} B" #1 "{f.~}{ll}" format.name$ "[" swap$ * "]" * show
+  "{\'E} B" #1 "{ll~}" format.name$ "[" swap$ * "]" * show
+  "{\'E} B" #1 "{f~}{l~}" format.name$ "[" swap$ * "]" * show
+  "{\'{E}}bc Q R" #1 "{ff~}{ll}" format.name$ "[" swap$ * "]" * show
+  "{\'{E}}bc Q R" #1 "{ff}~{ll}" format.name$ "[" swap$ * "]" * show
+  "{\'{E}}bc Q R" #1 "{ff~~}{ll}" format.name$ "[" swap$ * "]" * show
+  "{\'{E}}bc Q R" #1 "{f.~}{ll}" format.name$ "[" swap$ * "]" * show
+  "{\'{E}}bc Q R" #1 "{ll~}" format.name$ "[" swap$ * "]" * show
+  "{\'{E}}bc Q R" #1 "{f~}{l~}" format.name$ "[" swap$ * "]" * show
+  "Abcd Efgh Ijkl Mnop" #1 "{ff~}{ll}" format.name$ "[" swap$ * "]" * show
+  "Abcd Efgh Ijkl Mnop" #1 "{ff}~{ll}" format.name$ "[" swap$ * "]" * show
+  "Abcd Efgh Ijkl Mnop" #1 "{ff~~}{ll}" format.name$ "[" swap$ * "]" * show
+  "Abcd Efgh Ijkl Mnop" #1 "{f.~}{ll}" format.name$ "[" swap$ * "]" * show
+  "Abcd Efgh Ijkl Mnop" #1 "{ll~}" format.name$ "[" swap$ * "]" * show
+  "Abcd Efgh Ijkl Mnop" #1 "{f~}{l~}" format.name$ "[" swap$ * "]" * show
+}
+READ
+EXECUTE {test}
+%%% file: d.bib
+@article{a, title = {The Title}, author = {Ann Author and Bob von Writer, Jr., Carl}, year = 1990}

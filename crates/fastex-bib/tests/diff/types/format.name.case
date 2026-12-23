@@ -1,0 +1,51 @@
+\relax
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY { title author year } { number } { label }
+INTEGERS { i j }
+STRINGS { s t }
+FUNCTION {show} { write$ newline$ }
+FUNCTION {show.int} { int.to.str$ show }
+FUNCTION {article} { skip$ }
+FUNCTION {test}
+{ "a" "a" "a" format.name$ stack$
+  "a" "a" #1 format.name$ stack$
+  "a" "a" 'skip$ format.name$ stack$
+  "a" #1 "a" format.name$ stack$
+  "a" #1 #1 format.name$ stack$
+  "a" #1 'skip$ format.name$ stack$
+  "a" 'skip$ "a" format.name$ stack$
+  "a" 'skip$ #1 format.name$ stack$
+  "a" 'skip$ 'skip$ format.name$ stack$
+  #1 "a" "a" format.name$ stack$
+  #1 "a" #1 format.name$ stack$
+  #1 "a" 'skip$ format.name$ stack$
+  #1 #1 "a" format.name$ stack$
+  #1 #1 #1 format.name$ stack$
+  #1 #1 'skip$ format.name$ stack$
+  #1 'skip$ "a" format.name$ stack$
+  #1 'skip$ #1 format.name$ stack$
+  #1 'skip$ 'skip$ format.name$ stack$
+  'skip$ "a" "a" format.name$ stack$
+  'skip$ "a" #1 format.name$ stack$
+  'skip$ "a" 'skip$ format.name$ stack$
+  'skip$ #1 "a" format.name$ stack$
+  'skip$ #1 #1 format.name$ stack$
+  'skip$ #1 'skip$ format.name$ stack$
+  'skip$ 'skip$ "a" format.name$ stack$
+  'skip$ 'skip$ #1 format.name$ stack$
+  'skip$ 'skip$ 'skip$ format.name$ stack$
+  format.name$ stack$
+  #1 format.name$ stack$
+  #1 #1 format.name$ stack$
+}
+FUNCTION {each}
+{ crossref #1 #1 format.name$ stack$
+}
+READ
+EXECUTE {test}
+ITERATE {each}
+%%% file: d.bib
+@article{a, title = {The Title}, author = {Ann Author and Bob von Writer, Jr., Carl}, year = 1990}

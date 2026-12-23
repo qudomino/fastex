@@ -1,0 +1,73 @@
+\relax
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY { title author year } { number } { label }
+INTEGERS { i j }
+STRINGS { s t }
+FUNCTION {show} { write$ newline$ }
+FUNCTION {show.int} { int.to.str$ show }
+FUNCTION {article} { skip$ }
+FUNCTION {test}
+{ "Ann Author" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "Author, Ann" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "Author" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "von Author" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "Ann von Author" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "von Author, Ann" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "von Author, Jr, Ann" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "Ann von der Author" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "ann author" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "Ann B. C. Author" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "{Ann Author}" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "{ann} Author" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "{\'e}cole Author" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "{\'E}cole Author" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "Ann {\'e}cole Author" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "Ann {\OE}x Author" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "Ann {\oe}x Author" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "Ann {\ss} Author" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "Ann {\relax V}on Author" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "Ann {\relax v}on Author" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "Ann {von} Author" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "Ann {{\o}} x Author" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "Jean-Paul Sartre" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "J.-P. Sartre" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "Jean~Paul Sartre" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "A-b-c" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "a-b-c d-e" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "Ann-" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "-Ann" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "~Ann Author~" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  ",Ann" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "Ann," #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "Ann,," #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "," #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "a, b, c, d" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "a, b, c, d e, f" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "a,,b" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "Author, ,Ann" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "{Author" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "Auth}or, Ann" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "}" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "1 2 3" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "Ann 1st Author" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "A{b{c}d}e F" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "\AE lfric Author" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "{\AE}lfric Author" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "{\" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "{\a" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "x {\a" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "Vi{\'e}t D{\~u}ng" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "Charles Louis Xavier Joseph de la Vall{\'e}e Poussin" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "de la Vall{\'e}e Poussin, Charles Louis" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "others" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "A. von B. de C. D" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "a B c D e" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+  "Aa Bb cc, Dd ee Ff" #1 "{f.~}{vv~}{ll}{, jj}" format.name$ "[" swap$ * "]" * show
+}
+READ
+EXECUTE {test}
+%%% file: d.bib
+@article{a, title = {The Title}, author = {Ann Author and Bob von Writer, Jr., Carl}, year = 1990}

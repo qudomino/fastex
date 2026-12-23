@@ -1,0 +1,55 @@
+\relax
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY { title author year } { number } { label }
+INTEGERS { i j }
+STRINGS { s t }
+FUNCTION {show} { write$ newline$ }
+FUNCTION {show.int} { int.to.str$ show }
+FUNCTION {article} { skip$ }
+FUNCTION {test}
+{ "a" "a" while$ stack$
+  "a" #0 while$ stack$
+  "a" crossref while$ stack$
+  "a" {#0} while$ stack$
+  #0 "a" while$ stack$
+  #0 #0 while$ stack$
+  #0 crossref while$ stack$
+  #0 {#0} while$ stack$
+  crossref "a" while$ stack$
+  crossref #0 while$ stack$
+  crossref crossref while$ stack$
+  crossref {#0} while$ stack$
+  {#0} "a" while$ stack$
+  {#0} #0 while$ stack$
+  {#0} crossref while$ stack$
+  {#0} {#0} while$ stack$
+  while$ stack$
+  "a" while$ stack$
+  #1 while$ stack$
+}
+FUNCTION {each}
+{ "a" "a" while$ stack$
+  "a" #0 while$ stack$
+  "a" crossref while$ stack$
+  "a" {#0} while$ stack$
+  #0 "a" while$ stack$
+  #0 #0 while$ stack$
+  #0 crossref while$ stack$
+  #0 {#0} while$ stack$
+  crossref "a" while$ stack$
+  crossref #0 while$ stack$
+  crossref crossref while$ stack$
+  crossref {#0} while$ stack$
+  {#0} "a" while$ stack$
+  {#0} #0 while$ stack$
+  {#0} crossref while$ stack$
+  {#0} {#0} while$ stack$
+}
+READ
+EXECUTE {test}
+ITERATE {each}
+%%% file: d.bib
+@article{a, title = {The Title}, author = {Ann Author and Bob von Writer, Jr., Carl}, year = 1990}

@@ -1,0 +1,70 @@
+\@input{x1.aux}
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY { title author year note } {} { label }
+STRINGS { s }
+FUNCTION {field} { duplicate$ missing$ { pop$ "MISSING" } { "[" swap$ * "]" * } if$ write$ newline$ }
+FUNCTION {article} { "article " cite$ * write$ newline$ title field author field year field note field }
+FUNCTION {book} { "book " cite$ * write$ newline$ title field crossref field author field }
+FUNCTION {default.type} { "default " cite$ * type$ * write$ newline$ title field }
+MACRO {jan} {"January"}
+MACRO {spaced} {"  two   words  "}
+MACRO {empty} {""}
+READ
+FUNCTION {begin} { preamble$ write$ newline$ }
+EXECUTE {begin}
+ITERATE {call.type$}
+%%% file: d.bib
+@article{a, title = {The Title}, author = {Ann Author and Bob von Writer, Jr., Carl}, year = 1990}
+%%% file: e.bib
+@book{b, title={B}}
+%%% file: x1.aux
+\@input{x2.aux}
+%%% file: x2.aux
+\@input{x3.aux}
+%%% file: x3.aux
+\@input{x4.aux}
+%%% file: x4.aux
+\@input{x5.aux}
+%%% file: x5.aux
+\@input{x6.aux}
+%%% file: x6.aux
+\@input{x7.aux}
+%%% file: x7.aux
+\@input{x8.aux}
+%%% file: x8.aux
+\@input{x9.aux}
+%%% file: x9.aux
+\@input{x10.aux}
+%%% file: x10.aux
+\@input{x11.aux}
+%%% file: x11.aux
+\@input{x12.aux}
+%%% file: x12.aux
+\@input{x13.aux}
+%%% file: x13.aux
+\@input{x14.aux}
+%%% file: x14.aux
+\@input{x15.aux}
+%%% file: x15.aux
+\@input{x16.aux}
+%%% file: x16.aux
+\@input{x17.aux}
+%%% file: x17.aux
+\@input{x18.aux}
+%%% file: x18.aux
+\@input{x19.aux}
+%%% file: x19.aux
+\@input{x20.aux}
+%%% file: x20.aux
+\@input{x21.aux}
+%%% file: x21.aux
+\@input{x22.aux}
+%%% file: x22.aux
+\@input{x23.aux}
+%%% file: x23.aux
+\@input{x24.aux}
+%%% file: x24.aux
+\@input{x25.aux}

@@ -1,0 +1,29 @@
+\relax
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY {title} {} {}
+MACRO {one} {"1"}
+MACRO {ONE} {"2"}
+
+MACRO {two} {2}
+
+MACRO {three} {"3}
+
+MACRO two {"2"}
+
+MACRO {four} {"4" x}
+
+MACRO {five} "5"
+
+MACRO {si"x} {"6"}
+
+MACRO {} {"7"}
+
+MACRO {eight%
+} {"8"}
+READ
+MACRO {nine} {"9"}
+%%% file: d.bib
+@article{a, title = one # two # three # four # five # eight}

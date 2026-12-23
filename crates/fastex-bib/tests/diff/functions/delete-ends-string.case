@@ -1,0 +1,12 @@
+\relax
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY {title} {} {l m}
+STRINGS {s}
+FUNCTION {f} {"ab" #127 int.to.chr$ * "cd" * duplicate$ 'l := 's := l write$ newline$ s write$ newline$ l text.length$ int.to.str$ write$ newline$}
+READ
+ITERATE {f}
+%%% file: d.bib
+@article{a, title = {The Title}, author = {Ann Author and Bob von Writer, Jr., Carl}, year = 1990}

@@ -1,0 +1,27 @@
+%! min-crossrefs=3
+\citation{c1,p,c3,q,c5,r}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY { title author year note } {} { label }
+STRINGS { s }
+FUNCTION {field} { duplicate$ missing$ { pop$ "MISSING" } { "[" swap$ * "]" * } if$ write$ newline$ }
+FUNCTION {article} { "article " cite$ * write$ newline$ title field author field year field note field }
+FUNCTION {book} { "book " cite$ * write$ newline$ title field crossref field author field }
+FUNCTION {default.type} { "default " cite$ * type$ * write$ newline$ title field }
+MACRO {jan} {"January"}
+MACRO {spaced} {"  two   words  "}
+MACRO {empty} {""}
+READ
+FUNCTION {begin} { preamble$ write$ newline$ }
+EXECUTE {begin}
+ITERATE {call.type$}
+%%% file: d.bib
+@book{c1, crossref={p}, title={C1}}
+@book{c2, crossref={P}}
+@book{c3, crossref={q}}
+@book{c4, crossref={nowhere}}
+@book{c5, crossref={r}}
+@book{p, title={P}, author={PA}}
+@book{q, title={Q}, author={QA}}
+@book{r, title={R}, crossref={p}, author={RA}}

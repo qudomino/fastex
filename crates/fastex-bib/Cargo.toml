@@ -5,3 +5,15 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+memchr.workspace = true
+
+[dev-dependencies]
+md5.workspace = true
+
+[[test]]
+name = "diff"
+harness = false
+
+[[bench]]
+name = "bibtex"
+harness = false

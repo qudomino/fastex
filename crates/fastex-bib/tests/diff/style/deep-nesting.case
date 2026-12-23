@@ -1,0 +1,12 @@
+\relax
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY {title} {} {}
+FUNCTION {f}
+{#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 {#1 { "deep" write$ newline$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ } 'skip$ if$ }
+READ
+EXECUTE {f}
+%%% file: d.bib
+@article{a, title = {The Title}, author = {Ann Author and Bob von Writer, Jr., Carl}, year = 1990}

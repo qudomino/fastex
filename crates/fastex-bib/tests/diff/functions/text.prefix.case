@@ -1,0 +1,85 @@
+\relax
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY { title author year } { number } { label }
+INTEGERS { i j }
+STRINGS { s t }
+FUNCTION {show} { write$ newline$ }
+FUNCTION {show.int} { int.to.str$ show }
+FUNCTION {article} { skip$ }
+FUNCTION {test}
+{ "abcdef" #-1 text.prefix$ show
+  "abcdef" #0 text.prefix$ show
+  "abcdef" #1 text.prefix$ show
+  "abcdef" #2 text.prefix$ show
+  "abcdef" #3 text.prefix$ show
+  "abcdef" #100 text.prefix$ show
+  "" #-1 text.prefix$ show
+  "" #0 text.prefix$ show
+  "" #1 text.prefix$ show
+  "" #2 text.prefix$ show
+  "" #3 text.prefix$ show
+  "" #100 text.prefix$ show
+  "{abc}def" #-1 text.prefix$ show
+  "{abc}def" #0 text.prefix$ show
+  "{abc}def" #1 text.prefix$ show
+  "{abc}def" #2 text.prefix$ show
+  "{abc}def" #3 text.prefix$ show
+  "{abc}def" #100 text.prefix$ show
+  "{\'e}cole" #-1 text.prefix$ show
+  "{\'e}cole" #0 text.prefix$ show
+  "{\'e}cole" #1 text.prefix$ show
+  "{\'e}cole" #2 text.prefix$ show
+  "{\'e}cole" #3 text.prefix$ show
+  "{\'e}cole" #100 text.prefix$ show
+  "{\'{e}}cole" #-1 text.prefix$ show
+  "{\'{e}}cole" #0 text.prefix$ show
+  "{\'{e}}cole" #1 text.prefix$ show
+  "{\'{e}}cole" #2 text.prefix$ show
+  "{\'{e}}cole" #3 text.prefix$ show
+  "{\'{e}}cole" #100 text.prefix$ show
+  "a{b{c}d}e" #-1 text.prefix$ show
+  "a{b{c}d}e" #0 text.prefix$ show
+  "a{b{c}d}e" #1 text.prefix$ show
+  "a{b{c}d}e" #2 text.prefix$ show
+  "a{b{c}d}e" #3 text.prefix$ show
+  "a{b{c}d}e" #100 text.prefix$ show
+  "{{\o}}x" #-1 text.prefix$ show
+  "{{\o}}x" #0 text.prefix$ show
+  "{{\o}}x" #1 text.prefix$ show
+  "{{\o}}x" #2 text.prefix$ show
+  "{{\o}}x" #3 text.prefix$ show
+  "{{\o}}x" #100 text.prefix$ show
+  "a}b" #-1 text.prefix$ show
+  "a}b" #0 text.prefix$ show
+  "a}b" #1 text.prefix$ show
+  "a}b" #2 text.prefix$ show
+  "a}b" #3 text.prefix$ show
+  "a}b" #100 text.prefix$ show
+  "{\abc" #-1 text.prefix$ show
+  "{\abc" #0 text.prefix$ show
+  "{\abc" #1 text.prefix$ show
+  "{\abc" #2 text.prefix$ show
+  "{\abc" #3 text.prefix$ show
+  "{\abc" #100 text.prefix$ show
+  "{" #-1 text.prefix$ show
+  "{" #0 text.prefix$ show
+  "{" #1 text.prefix$ show
+  "{" #2 text.prefix$ show
+  "{" #3 text.prefix$ show
+  "{" #100 text.prefix$ show
+  "\{a}" #-1 text.prefix$ show
+  "\{a}" #0 text.prefix$ show
+  "\{a}" #1 text.prefix$ show
+  "\{a}" #2 text.prefix$ show
+  "\{a}" #3 text.prefix$ show
+  "\{a}" #100 text.prefix$ show
+  "{\o}" "xyz" * #2 text.prefix$ show
+  "{ab" "xyz" * #3 text.prefix$ show
+}
+READ
+EXECUTE {test}
+%%% file: d.bib
+@article{a, title = {The Title}, author = {Ann Author and Bob von Writer, Jr., Carl}, year = 1990}

@@ -1,0 +1,38 @@
+\relax
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY { title author year } { number } { label }
+INTEGERS { i j }
+STRINGS { s t }
+FUNCTION {show} { write$ newline$ }
+FUNCTION {show.int} { int.to.str$ show }
+FUNCTION {article} { skip$ }
+FUNCTION {test}
+{ #0 show.int
+  #-0 show.int
+  #2147483647 show.int
+  #2147483648 show.int
+  #-2147483648 show.int
+  #99999999999 show.int
+  #-99999999999 show.int
+  #2147483647 #1 + show.int
+  #-2147483647 #2 - show.int
+  #-2147483648 #1 - show.int
+  #5 #7 - show.int
+  #5 #-7 + show.int
+  #5 #7 < show.int
+  #5 #7 > show.int
+  #5 #5 = show.int
+  #5 #5 > show.int
+  #-5 #5 < show.int
+  entry.max$ show.int
+  global.max$ show.int
+  #17 'i := i i + 'j := j show.int i show.int
+  #50 'global.max$ := global.max$ show.int
+}
+READ
+EXECUTE {test}
+%%% file: d.bib
+@article{a, title = {The Title}, author = {Ann Author and Bob von Writer, Jr., Carl}, year = 1990}

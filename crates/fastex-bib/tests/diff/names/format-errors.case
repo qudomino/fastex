@@ -1,0 +1,48 @@
+\relax
+\citation{a}
+\bibstyle{s}
+\bibdata{d}
+%%% file: s.bst
+ENTRY { title author year } { number } { label }
+INTEGERS { i j }
+STRINGS { s t }
+FUNCTION {show} { write$ newline$ }
+FUNCTION {show.int} { int.to.str$ show }
+FUNCTION {article} { skip$ }
+FUNCTION {test}
+{ "Ann von Author, Jr, Bob" #1 "" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "plain" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "{x}" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "{f g}" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "{fff}" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "{f" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "}" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "a}b" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "{ll" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "{ll}}" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "{" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "{ff}{" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "{f1l}" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "{abc{def}}" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "{}" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "{, }" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "{1}" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "{{ll}}" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "{{{ll}}}" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "{ll{" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "{F}{V}{L}{J}" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "{FF}{Vv}{lL}{Jj}" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "{fF{x}}" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "~" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "{~}" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "{ff~~}" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "{ ll }" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "{\'l}" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "{{ff~}ll}" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "{l.{x}}" format.name$ "[" swap$ * "]" * show
+  "Ann von Author, Jr, Bob" #1 "{é}" format.name$ "[" swap$ * "]" * show
+}
+READ
+EXECUTE {test}
+%%% file: d.bib
+@article{a, title = {The Title}, author = {Ann Author and Bob von Writer, Jr., Carl}, year = 1990}
