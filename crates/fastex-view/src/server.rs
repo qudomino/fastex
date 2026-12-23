@@ -35,7 +35,8 @@ use anyhow::{Context, Result};
 use axum::Router;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{FromRef, Path as UrlPath, Query, State};
-use axum::response::{Html, IntoResponse, Json};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{Html, IntoResponse, Json, Response};
 use axum::routing::get;
 use crossbeam_channel::Sender;
 use fastex_display::graphics::{
@@ -638,8 +639,24 @@ async fn log(State(snapshots): State<watch::Receiver<Arc<Snapshot>>>) -> impl In
     ([(axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8")], log.to_string())
 }
 
-async fn websocket(ws: WebSocketUpgrade, State(preview): State<Preview>) -> impl IntoResponse {
+async fn websocket(headers: HeaderMap, ws: WebSocketUpgrade, State(preview): State<Preview>) -> Response {
+    if is_from_another_website(&headers) {
+        return (StatusCode::FORBIDDEN, "only the preview's own page may connect").into_response();
+    }
     ws.on_upgrade(move |socket| serve_client(socket, preview))
+}
+
+/// Browsers let any website open a WebSocket to a local server, and name the website
+/// in `Origin`. Editor webviews have origins that are not websites.
+fn is_from_another_website(headers: &HeaderMap) -> bool {
+    let Some(origin) = headers.get(header::ORIGIN) else { return false };
+    let Ok(origin) = origin.to_str() else { return true };
+    if origin == "null" {
+        return true;
+    }
+    let host = headers.get(header::HOST).and_then(|host| host.to_str().ok());
+    let website = origin.strip_prefix("http://").or_else(|| origin.strip_prefix("https://"));
+    website.is_some_and(|website| Some(website) != host)
 }
 
 /// What one client holds. After each `doc` message both sides forget the pages
@@ -790,6 +807,24 @@ pub async fn serve(listener: tokio::net::TcpListener, preview: Preview) -> Resul
 mod tests {
     use super::*;
     use fastex_display::graphics::{Canvas, user_to_device};
+
+    #[test]
+    fn only_the_previews_own_page_and_editors_may_connect() {
+        let from = |origin: Option<&str>| {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::HOST, "127.0.0.1:4000".parse().unwrap());
+            if let Some(origin) = origin {
+                headers.insert(header::ORIGIN, origin.parse().unwrap());
+            }
+            is_from_another_website(&headers)
+        };
+        assert!(!from(None));
+        assert!(!from(Some("http://127.0.0.1:4000")));
+        assert!(!from(Some("vscode-webview://0a1b2c")));
+        assert!(from(Some("https://example.org")));
+        assert!(from(Some("http://127.0.0.1:5000")));
+        assert!(from(Some("null")));
+    }
 
     #[test]
     fn a_position_is_shown_again_until_the_pages_hold_its_text() {
