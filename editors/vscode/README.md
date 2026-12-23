@@ -30,6 +30,9 @@ code --install-extension fastex-preview-0.1.0.vsix
 ## Use
 
 - **fastex: Open Preview to the Side** (also an editor-title button on `.tex` files) opens the preview panel.
+- **fastex: Make PDF** saves the changed TeX and BibTeX files, makes a PDF of the document in the active editor, and opens it. Until fastex writes PDFs itself, it runs TeX Live's `pdflatex` or `pdftex`. Saving a file never makes one.
+- **fastex: Toggle Following the Cursor** stops the preview from scrolling to the cursor, or starts it again.
+- **fastex: Show Build Log** opens the log of the last build.
 - **fastex: Restart Server** restarts `fastex lsp`, for example after rebuilding it.
 
 The server's log, including the preview's address, is in the **fastex** output channel. The same address also works in a browser; add `?debug=1` for the build details.
