@@ -27,6 +27,14 @@ impl ClipIndex {
     pub const NONE: ClipIndex = ClipIndex(0);
 }
 
+/// Index into [`Page::glyph_paints`], offset by one; 0 fills the glyph.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
+pub struct GlyphPaintIndex(pub u16);
+
+impl GlyphPaintIndex {
+    pub const FILL: GlyphPaintIndex = GlyphPaintIndex(0);
+}
+
 /// Index into [`Page::shapes`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 pub struct ShapeIndex(pub u32);
@@ -134,6 +142,37 @@ pub struct StrokeStyle {
     pub dash: Vec<f32>,
     pub dash_phase: f32,
     pub color: Color,
+}
+
+impl StrokeStyle {
+    /// The same stroke in coordinates `factor` times as large.
+    fn scaled(&self, factor: f64) -> StrokeStyle {
+        let scale = |v: f32| (v as f64 * factor) as f32;
+        StrokeStyle {
+            width: scale(self.width),
+            dash: self.dash.iter().copied().map(scale).collect(),
+            dash_phase: scale(self.dash_phase),
+            ..self.clone()
+        }
+    }
+}
+
+/// How glyphs are painted under a PDF text rendering mode other than plain filling. A
+/// glyph with neither fill nor stroke is invisible but still carries its text.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+pub struct GlyphPaint {
+    pub fill: bool,
+    pub stroke: Option<StrokeStyle>,
+}
+
+impl GlyphPaint {
+    /// The stroke in the glyph-space units of `font`. A font matrix that is not a
+    /// uniform scale distorts the pen slightly, as the stroke has one width.
+    pub fn stroke_in(&self, font: &crate::FontInstance) -> Option<StrokeStyle> {
+        let [a, b, c, d] = font.matrix;
+        let scale = (a * d - b * c).abs().sqrt();
+        self.stroke.as_ref().map(|stroke| stroke.scaled(SP_PER_BP / scale.max(1e-12)))
+    }
 }
 
 impl PartialEq for StrokeStyle {
@@ -287,6 +326,22 @@ impl Page {
         ClipIndex(self.clips.len() as u16)
     }
 
+    /// How a glyph with this index is painted; `None` fills it.
+    pub fn glyph_paint(&self, index: GlyphPaintIndex) -> Option<&GlyphPaint> {
+        index.0.checked_sub(1).and_then(|i| self.glyph_paints.get(i as usize))
+    }
+
+    pub fn intern_glyph_paint(&mut self, paint: GlyphPaint) -> GlyphPaintIndex {
+        if let Some(i) = self.glyph_paints.iter().position(|p| *p == paint) {
+            return GlyphPaintIndex(i as u16 + 1);
+        }
+        if self.glyph_paints.len() >= u16::MAX as usize - 1 {
+            return GlyphPaintIndex::FILL;
+        }
+        self.glyph_paints.push(paint);
+        GlyphPaintIndex(self.glyph_paints.len() as u16)
+    }
+
     pub fn push_shape(&mut self, shape: Shape) -> ShapeIndex {
         self.shapes.push(shape);
         ShapeIndex(self.shapes.len() as u32 - 1)
@@ -313,6 +368,10 @@ impl Page {
         out.color = self.intern_color(from.color(item.color));
         out.transform = self.intern_transform(from.transform(item.transform));
         out.clip = self.import_clip(from, item.clip, map);
+        out.paint = match from.glyph_paint(item.paint) {
+            Some(paint) => self.intern_glyph_paint(paint.clone()),
+            None => GlyphPaintIndex::FILL,
+        };
         out.kind = match item.kind {
             ItemKind::Path { shape, x, y } => ItemKind::Path { shape: self.import_shape(from, shape, map), x, y },
             ItemKind::Image { image, x, y, width, height } => {
@@ -377,6 +436,8 @@ pub enum DrawnKind<'p> {
     Glyph {
         font: crate::FontId,
         glyph: crate::GlyphId,
+        /// `None` fills the glyph.
+        paint: Option<&'p GlyphPaint>,
     },
     /// A filled `width` × `height` rectangle at the local origin.
     Rule {
@@ -452,7 +513,9 @@ impl Page {
                 .then(&Affine::linear(self.transform(item.transform)));
             let color = self.color(item.color);
             let kind = match item.kind {
-                ItemKind::Glyph { font, glyph, .. } => DrawnKind::Glyph { font, glyph },
+                ItemKind::Glyph { font, glyph, .. } => {
+                    DrawnKind::Glyph { font, glyph, paint: self.glyph_paint(item.paint) }
+                }
                 ItemKind::Rule { width, height, .. } => DrawnKind::Rule { width, height },
                 ItemKind::Placeholder { width, height, .. } => DrawnKind::Placeholder { width, height },
                 ItemKind::Path { shape, .. } => {
@@ -489,7 +552,9 @@ pub fn hash_item<H: Hasher>(page: &Page, item: &Item, origin: (Sp, Sp), state: &
     page.transform(item.transform).hash(state);
     hash_clip(page, item.clip, origin, state);
     match item.kind {
-        ItemKind::Glyph { font, glyph, x, y } => (0u8, font, glyph, x - ox, y - oy).hash(state),
+        ItemKind::Glyph { font, glyph, x, y } => {
+            (0u8, font, glyph, x - ox, y - oy, page.glyph_paint(item.paint)).hash(state)
+        }
         ItemKind::Rule { x, y, width, height } => (1u8, x - ox, y - oy, width, height).hash(state),
         ItemKind::Placeholder { x, y, width, height } => (2u8, x - ox, y - oy, width, height).hash(state),
         ItemKind::Path { shape, x, y } => {
@@ -569,6 +634,8 @@ struct GState {
     miter_limit: f32,
     dash: Vec<f32>,
     dash_phase: f32,
+    /// The operand of `Tr`, from 0 to 7.
+    text_mode: u8,
     clip: ClipIndex,
 }
 
@@ -622,6 +689,7 @@ impl Canvas {
                 miter_limit: 10.0,
                 dash: Vec::new(),
                 dash_phase: 0.0,
+                text_mode: 0,
                 clip: ClipIndex::NONE,
             },
             stack: Vec::new(),
@@ -698,22 +766,40 @@ impl Canvas {
         v as f64 / SP_PER_BP
     }
 
-    fn push(&self, page: &mut Page, kind: ItemKind, color: Color) -> Item {
+    fn push(&self, page: &mut Page, kind: ItemKind, color: Color) {
         let item = Item {
             kind,
             color: page.intern_color(color),
             span: None,
             transform: page.intern_transform(self.page_linear()),
             clip: self.state.clip,
+            paint: GlyphPaintIndex::FILL,
         };
         page.items.push(item);
-        item
+    }
+
+    fn stroke_style(&self) -> StrokeStyle {
+        StrokeStyle {
+            width: self.state.line_width,
+            cap: self.state.cap,
+            join: self.state.join,
+            miter_limit: self.state.miter_limit,
+            dash: self.state.dash.clone(),
+            dash_phase: self.state.dash_phase,
+            color: self.state.stroke,
+        }
     }
 
     /// A glyph whose origin is at `(x, y)` sp in user space (y up).
     pub fn glyph(&mut self, page: &mut Page, font: crate::FontId, glyph: crate::GlyphId, x: Sp, y: Sp) {
         let (px, py) = self.page_point(Self::sp_to_user(x), Self::sp_to_user(y));
         self.push(page, ItemKind::Glyph { font, glyph, x: px, y: py }, self.state.fill);
+        let mode = self.state.text_mode & 3;
+        if mode != 0 {
+            let stroke = matches!(mode, 1 | 2).then(|| self.stroke_style());
+            let paint = page.intern_glyph_paint(GlyphPaint { fill: mode == 2, stroke });
+            page.items.last_mut().expect("the glyph just pushed").paint = paint;
+        }
     }
 
     /// Items placed relative to a glyph origin at `(x, y)` sp in user space, such as
@@ -836,6 +922,12 @@ impl Canvas {
                 }
             }
             b"ri" | b"i" => {}
+            b"Tr" => {
+                self.state.text_mode = num(0).clamp(0.0, 7.0) as u8;
+                if self.state.text_mode >= 4 {
+                    self.note("text as a clipping path (Tr 4 to 7)");
+                }
+            }
             b"gs" => self.note("graphics state parameters (gs)"),
             b"m" => self.move_to(num(0) as f32, num(1) as f32),
             b"l" => {
@@ -992,8 +1084,8 @@ impl Canvas {
                 self.state.ctm = saved;
                 self.note("text shown by a literal (BT ... ET)");
             }
-            b"q" | b"Q" | b"cm" | b"w" | b"g" | b"G" | b"rg" | b"RG" | b"k" | b"K" | b"cs" | b"CS" | b"sc" | b"SC"
-            | b"scn" | b"SCN" | b"gs" => {
+            b"q" | b"Q" | b"cm" | b"w" | b"J" | b"j" | b"M" | b"d" | b"Tr" | b"g" | b"G" | b"rg" | b"RG" | b"k"
+            | b"K" | b"cs" | b"CS" | b"sc" | b"SC" | b"scn" | b"SCN" | b"gs" => {
                 self.in_text = false;
                 self.operator(page, op, operands);
                 self.in_text = true;
@@ -1037,15 +1129,7 @@ impl Canvas {
         let (x, y) = self.page_point(0.0, 0.0);
         let transform = page.intern_transform(self.page_linear());
         if fill.is_some() || stroke {
-            let stroke = stroke.then(|| StrokeStyle {
-                width: self.state.line_width,
-                cap: self.state.cap,
-                join: self.state.join,
-                miter_limit: self.state.miter_limit,
-                dash: self.state.dash.clone(),
-                dash_phase: self.state.dash_phase,
-                color: self.state.stroke,
-            });
+            let stroke = stroke.then(|| self.stroke_style());
             let shape = page.push_shape(Shape { commands: commands.clone(), fill, stroke, gradient: None });
             let color = page.intern_color(self.state.fill);
             page.items.push(Item {
@@ -1054,6 +1138,7 @@ impl Canvas {
                 span: None,
                 transform,
                 clip: self.state.clip,
+                paint: GlyphPaintIndex::FILL,
             });
         }
         if let Some(rule) = clip {
@@ -1318,6 +1403,59 @@ mod tests {
         c.glyph(&mut page, crate::FontId(0), crate::GlyphId(1), 3_333_333, 2_222_222);
         let ItemKind::Glyph { x, y, .. } = page.items[0].kind else { panic!() };
         assert_eq!((x, y), (3_333_333, page.height - 2_222_222));
+    }
+
+    #[test]
+    fn the_text_rendering_mode_paints_glyphs_until_the_state_is_restored() {
+        let (mut c, mut page) = canvas();
+        let glyph = |c: &mut Canvas, page: &mut Page| c.glyph(page, crate::FontId(0), crate::GlyphId(1), 0, 0);
+        c.run(&mut page, b"1 0 0 RG q 1 j 1 J 1 Tr 0.4 w");
+        glyph(&mut c, &mut page);
+        c.run(&mut page, b"BT 2 Tr ET");
+        glyph(&mut c, &mut page);
+        c.run(&mut page, b"3 Tr");
+        glyph(&mut c, &mut page);
+        c.run(&mut page, b"Q");
+        glyph(&mut c, &mut page);
+        let paints: Vec<_> = page.items.iter().map(|item| page.glyph_paint(item.paint)).collect();
+        let outline = paints[0].unwrap();
+        let stroke = outline.stroke.as_ref().unwrap();
+        assert!(!outline.fill);
+        assert_eq!((stroke.width, stroke.cap, stroke.join, stroke.color), (0.4, 1, 1, Color::Rgb(1.0, 0.0, 0.0)));
+        assert_eq!(paints[1], Some(&GlyphPaint { fill: true, stroke: Some(stroke.clone()) }));
+        assert_eq!(paints[2], Some(&GlyphPaint { fill: false, stroke: None }));
+        assert_eq!(paints[3], None);
+    }
+
+    #[test]
+    fn the_text_rendering_mode_is_part_of_an_item_s_hash() {
+        let hash = |content: &[u8]| {
+            let (mut c, mut page) = canvas();
+            c.run(&mut page, content);
+            c.glyph(&mut page, crate::FontId(0), crate::GlyphId(1), 0, 0);
+            let mut state = std::hash::DefaultHasher::new();
+            hash_item(&page, &page.items[0], (0, 0), &mut state);
+            (state.finish(), page.content_hash())
+        };
+        let hashes = [hash(b""), hash(b"1 Tr"), hash(b"2 Tr"), hash(b"3 Tr"), hash(b"1 Tr 2 w")];
+        for (i, a) in hashes.iter().enumerate() {
+            for b in &hashes[i + 1..] {
+                assert!(a.0 != b.0 && a.1 != b.1);
+            }
+        }
+    }
+
+    #[test]
+    fn glyph_paints_are_imported_with_a_group() {
+        let (mut c, mut form) = canvas();
+        c.run(&mut form, b"1 Tr");
+        c.glyph(&mut form, crate::FontId(0), crate::GlyphId(1), 0, 0);
+        let mut page = Page::new(10, 10);
+        page.intern_glyph_paint(GlyphPaint { fill: true, stroke: None });
+        let group = page.import_group(&form);
+        Canvas::new(page.height, user_to_device()).group(&mut page, group, 0, 0);
+        let DrawnKind::Glyph { paint, .. } = page.drawn()[0].kind else { panic!("expected a glyph") };
+        assert!(paint.unwrap().stroke.is_some());
     }
 
     #[test]

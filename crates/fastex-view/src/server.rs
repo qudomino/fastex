@@ -32,10 +32,14 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path as UrlPath, Query, State};
 use axum::response::{Html, IntoResponse, Json};
 use axum::routing::get;
-use fastex_display::graphics::{Affine, Drawn, DrawnKind, FillRule, ImageFormat, ImageRef, TransformIndex};
+use fastex_display::graphics::{
+    Affine, Drawn, DrawnKind, FillRule, ImageFormat, ImageRef, StrokeStyle, TransformIndex,
+};
 use fastex_display::runs::{Run, runs};
 use fastex_display::shading::GradientKind;
-use fastex_display::{ClipIndex, Color, FaceId, FontId, FontInstance, GlyphId, GlyphSource, Item, ItemKind, Page};
+use fastex_display::{
+    ClipIndex, Color, FaceId, FontId, FontInstance, GlyphId, GlyphPaintIndex, GlyphSource, Item, ItemKind, Page,
+};
 use fastex_dvi::Converter;
 use fastex_font::FontStore;
 use serde_json::json;
@@ -130,12 +134,18 @@ fn image_id(image: &ImageRef) -> String {
 fn is_plain(item: &Item) -> bool {
     item.transform == TransformIndex::IDENTITY
         && item.clip == ClipIndex::NONE
+        && item.paint == GlyphPaintIndex::FILL
         && matches!(item.kind, ItemKind::Glyph { .. } | ItemKind::Rule { .. } | ItemKind::Placeholder { .. })
+}
+
+fn stroke_value(s: &StrokeStyle) -> serde_json::Value {
+    json!({"c": css(s.color), "w": s.width, "cap": s.cap, "join": s.join,
+           "ml": s.miter_limit, "dash": s.dash, "off": s.dash_phase})
 }
 
 /// A drawn item for the client: `m` maps its local coordinates (sp, or big points
 /// y up for paths) to sp from the run's origin.
-fn vector(drawn: &Drawn, origin: (i32, i32)) -> serde_json::Value {
+fn vector(drawn: &Drawn, origin: (i32, i32), glyphs: &dyn GlyphSource) -> serde_json::Value {
     let shift = Affine::translate(-origin.0 as f64, -origin.1 as f64);
     let matrix = |m: &Affine| shift.then(m).0.map(|v| (v * 1e4).round() / 1e4);
     let clips: Vec<serde_json::Value> = drawn
@@ -146,8 +156,12 @@ fn vector(drawn: &Drawn, origin: (i32, i32)) -> serde_json::Value {
     let mut v = json!({"m": matrix(&drawn.matrix), "f": css(drawn.color), "clips": clips});
     let o = v.as_object_mut().unwrap();
     match drawn.kind {
-        DrawnKind::Glyph { font, glyph } => {
+        DrawnKind::Glyph { font, glyph, paint } => {
             o.insert("glyph".into(), json!([font.0, glyph.0]));
+            o.insert("fill".into(), json!(paint.is_none_or(|p| p.fill).then_some(false)));
+            if let Some(stroke) = paint.and_then(|p| p.stroke_in(&glyphs.font(font)?)) {
+                o.insert("stroke".into(), stroke_value(&stroke));
+            }
         }
         DrawnKind::Rule { width, height } => {
             o.insert("rect".into(), json!([width, height]));
@@ -161,12 +175,8 @@ fn vector(drawn: &Drawn, origin: (i32, i32)) -> serde_json::Value {
         DrawnKind::Shape(shape) => {
             o.insert("d".into(), json!(shape.to_svg_path()));
             o.insert("fill".into(), json!(shape.fill.map(|r| r == FillRule::EvenOdd)));
-            if let Some(st) = &shape.stroke {
-                o.insert(
-                    "stroke".into(),
-                    json!({"c": css(st.color), "w": st.width, "cap": st.cap, "join": st.join,
-                           "ml": st.miter_limit, "dash": st.dash, "off": st.dash_phase}),
-                );
+            if let Some(stroke) = &shape.stroke {
+                o.insert("stroke".into(), stroke_value(stroke));
             }
             if let Some(g) = &shape.gradient {
                 let stops: Vec<serde_json::Value> = g.focal_stops().iter().map(|(t, c)| json!([t, css(*c)])).collect();
@@ -182,7 +192,7 @@ fn vector(drawn: &Drawn, origin: (i32, i32)) -> serde_json::Value {
     v
 }
 
-fn run_body(page: &Page, run: &Run) -> String {
+fn run_body(page: &Page, run: &Run, glyphs: &dyn GlyphSource) -> String {
     let (ox, oy) = run.origin;
     let mut palette: Vec<Color> = Vec::new();
     let mut colour = |color: Color| match palette.iter().position(|&c| c == color) {
@@ -201,7 +211,9 @@ fn run_body(page: &Page, run: &Run) -> String {
         let c = colour(page.color(item.color));
         if !is_plain(item) {
             let _ = write!(items, "3,{},0,0,0,{c}", vectors.len());
-            vectors.push(serde_json::Value::Array(page.drawn_item(item).iter().map(|d| vector(d, (ox, oy))).collect()));
+            vectors.push(serde_json::Value::Array(
+                page.drawn_item(item).iter().map(|d| vector(d, (ox, oy), glyphs)).collect(),
+            ));
             continue;
         }
         let _ = match item.kind {
@@ -363,7 +375,7 @@ impl Pages {
                     let mut images = HashMap::new();
                     for drawn in page.drawn() {
                         match drawn.kind {
-                            DrawnKind::Glyph { font, glyph } => {
+                            DrawnKind::Glyph { font, glyph, .. } => {
                                 fonts.insert(font);
                                 if let Some(instance) = self.store.font(font) {
                                     glyphs.insert((instance.face, glyph));
@@ -377,7 +389,7 @@ impl Pages {
                     }
                     let page_runs = runs(page, &self.store);
                     for run in &page_runs {
-                        self.run_cache.entry(run.hash).or_insert_with(|| run_body(page, run).into());
+                        self.run_cache.entry(run.hash).or_insert_with(|| run_body(page, run, &self.store).into());
                     }
                     Arc::new(PageEntry {
                         hash,
@@ -713,8 +725,10 @@ mod tests {
         canvas.rule(&mut page, 0, 0, 200_000, 100_000, false);
         canvas.run(&mut page, b"q 0 0 20 20 re W n 1 0 0 RG 2 w 0 0 m 30 30 l S Q 0 0 1 rg 5 5 10 10 re f");
         let store = FontStore::new();
-        let bodies: Vec<serde_json::Value> =
-            runs(&page, &store).iter().map(|run| serde_json::from_str(&run_body(&page, run)).unwrap()).collect();
+        let bodies: Vec<serde_json::Value> = runs(&page, &store)
+            .iter()
+            .map(|run| serde_json::from_str(&run_body(&page, run, &store)).unwrap())
+            .collect();
         let vectors: Vec<&serde_json::Value> = bodies.iter().flat_map(|r| r["vectors"].as_array().unwrap()).collect();
         assert_eq!(vectors.len(), 2);
         let stroke = &vectors[0][0];

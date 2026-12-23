@@ -53,6 +53,17 @@ window.canvasInk = function canvasInk(model, cssPerSp) {
     return gradient;
   }
 
+  function stroke(ctx, p, st) {
+    ctx.strokeStyle = st.c;
+    ctx.lineWidth = st.w;
+    ctx.lineCap = ["butt", "round", "square"][st.cap] || "butt";
+    ctx.lineJoin = ["miter", "round", "bevel"][st.join] || "miter";
+    ctx.miterLimit = Math.max(1, st.ml);
+    ctx.setLineDash(st.dash);
+    ctx.lineDashOffset = st.off;
+    ctx.stroke(p);
+  }
+
   function drawVectors(ctx, slot, s, ox, oy, list) {
     for (const v of list) {
       const place = m => ctx.setTransform(s * m[0], s * m[1], s * m[2], s * m[3], s * (ox + m[4]), s * (oy + m[5]));
@@ -68,8 +79,11 @@ window.canvasInk = function canvasInk(model, cssPerSp) {
         if (p) {
           const m = font.m;
           ctx.transform(m[0], m[1], m[2], m[3], 0, 0);
-          ctx.fillStyle = v.f;
-          ctx.fill(p);
+          if (v.fill !== null) {
+            ctx.fillStyle = v.f;
+            ctx.fill(p);
+          }
+          if (v.stroke) stroke(ctx, p, v.stroke);
         }
       } else if (v.rect) {
         ctx.fillStyle = v.f;
@@ -87,17 +101,7 @@ window.canvasInk = function canvasInk(model, cssPerSp) {
           ctx.fillStyle = paint(ctx, v);
           ctx.fill(p, v.fill ? "evenodd" : "nonzero");
         }
-        if (v.stroke) {
-          const st = v.stroke;
-          ctx.strokeStyle = st.c;
-          ctx.lineWidth = st.w;
-          ctx.lineCap = ["butt", "round", "square"][st.cap] || "butt";
-          ctx.lineJoin = ["miter", "round", "bevel"][st.join] || "miter";
-          ctx.miterLimit = Math.max(1, st.ml);
-          ctx.setLineDash(st.dash);
-          ctx.lineDashOffset = st.off;
-          ctx.stroke(p);
-        }
+        if (v.stroke) stroke(ctx, p, v.stroke);
       }
       ctx.restore();
     }

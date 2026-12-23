@@ -16,7 +16,7 @@ pub mod runs;
 pub mod shading;
 pub mod spans;
 
-pub use graphics::{ClipIndex, GroupIndex, ImageIndex, ShapeIndex, TransformIndex};
+pub use graphics::{ClipIndex, GlyphPaintIndex, GroupIndex, ImageIndex, ShapeIndex, TransformIndex};
 
 pub type Sp = i32;
 
@@ -147,11 +147,20 @@ pub struct Item {
     /// How the item's local offsets map to the page about `(x, y)`.
     pub transform: TransformIndex,
     pub clip: ClipIndex,
+    /// How a glyph is painted; other kinds of item leave it at the default.
+    pub paint: GlyphPaintIndex,
 }
 
 impl Item {
     pub fn new(kind: ItemKind, color: ColorIndex) -> Item {
-        Item { kind, color, span: None, transform: TransformIndex::IDENTITY, clip: ClipIndex::NONE }
+        Item {
+            kind,
+            color,
+            span: None,
+            transform: TransformIndex::IDENTITY,
+            clip: ClipIndex::NONE,
+            paint: GlyphPaintIndex::FILL,
+        }
     }
 }
 
@@ -161,6 +170,9 @@ impl Hash for Item {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.kind.hash(state);
         self.color.hash(state);
+        self.transform.hash(state);
+        self.clip.hash(state);
+        self.paint.hash(state);
     }
 }
 
@@ -176,6 +188,7 @@ pub struct Page {
     pub transforms: Vec<graphics::Linear>,
     pub shapes: Vec<graphics::Shape>,
     pub clips: Vec<graphics::Clip>,
+    pub glyph_paints: Vec<graphics::GlyphPaint>,
     pub images: Vec<graphics::ImageRef>,
     pub groups: Vec<graphics::Group>,
 }
@@ -191,6 +204,7 @@ impl Page {
             transforms: Vec::new(),
             shapes: Vec::new(),
             clips: Vec::new(),
+            glyph_paints: Vec::new(),
             images: Vec::new(),
             groups: Vec::new(),
         }
@@ -323,6 +337,22 @@ mod tests {
         assert_eq!(a.content_hash(), b.content_hash());
         b.items[0] = glyph(6);
         assert_ne!(a.content_hash(), b.content_hash());
+    }
+
+    #[test]
+    fn hash_changes_with_how_an_item_is_placed_and_painted() {
+        let mut a = Page::new(100, 100);
+        a.items.push(glyph(5));
+        let changes: [fn(&mut Item); 3] = [
+            |item| item.transform = TransformIndex(1),
+            |item| item.clip = ClipIndex(1),
+            |item| item.paint = GlyphPaintIndex(1),
+        ];
+        for change in changes {
+            let mut b = a.clone();
+            change(&mut b.items[0]);
+            assert_ne!(a.content_hash(), b.content_hash());
+        }
     }
 
     #[test]

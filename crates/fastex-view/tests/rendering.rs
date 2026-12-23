@@ -47,20 +47,14 @@ fn rows(output: &str) -> Vec<Row> {
         .collect()
 }
 
-/// The derived-font pages, drawn by fastex in PDF mode, must match pdftoppm's
-/// rendering of pdfTeX's PDF as closely as pages without derived fonts do: every
-/// glyph present, named as in the PDF, within 0.1bp of its origin there, and at
-/// most 0.5% of the ink outside the comparison's 1px tolerance.
-#[test]
-fn fonts_derived_by_expansion_and_letterspacing_render_like_pdftex() {
+/// Draws one-page `documents` with fastex in PDF mode and requires that they match
+/// pdftoppm's rendering of pdfTeX's PDF as closely as pages of plain text do: at most
+/// 0.5% of the ink outside the comparison's 1px tolerance and, with `check_layout`,
+/// every glyph present, named as in the PDF and within 0.1bp of its origin there.
+fn assert_renders_like_pdftex(documents: &[(&str, String)], check_layout: bool) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
-    let documents = [
-        ("microtype-ams.tex", with_microtype("latex-ams.tex", "\\usepackage{amsmath,amssymb,amsthm}")),
-        ("microtype-times.tex", with_microtype("times-vf.tex", "\\usepackage{mathptmx}")),
-        ("letterspaced.tex", LETTERSPACED.to_string()),
-    ];
-    for (name, text) in &documents {
+    for (name, text) in documents {
         std::fs::write(root.join(name), text).unwrap();
     }
     let output = Command::new(env!("CARGO_BIN_EXE_fastex"))
@@ -77,6 +71,10 @@ fn fonts_derived_by_expansion_and_letterspacing_render_like_pdftex() {
     let rows = rows(&stdout);
     assert_eq!(rows.len(), documents.len(), "one page per document:\n{stdout}");
     for row in &rows {
+        assert!(row.tolerant_pct <= 0.5, "{}: {}% of the ink differs", row.document, row.tolerant_pct);
+        if !check_layout {
+            continue;
+        }
         assert_ne!(row.layout, "n/a", "{}: the layout check needs mutool", row.document);
         let layout: Vec<&str> = row.layout.split(", ").collect();
         let (ours, theirs) = layout[0].split_once('/').unwrap();
@@ -84,6 +82,37 @@ fn fonts_derived_by_expansion_and_letterspacing_render_like_pdftex() {
         assert_eq!(layout[1], "0 names", "{}: glyph names agree with pdfTeX's PDF", row.document);
         let error: f64 = layout[2].parse().unwrap();
         assert!(error <= 0.1, "{}: glyph origins are {error}bp from pdfTeX's", row.document);
-        assert!(row.tolerant_pct <= 0.5, "{}: {}% of the ink differs", row.document, row.tolerant_pct);
     }
+}
+
+#[test]
+fn fonts_derived_by_expansion_and_letterspacing_render_like_pdftex() {
+    let documents = [
+        ("microtype-ams.tex", with_microtype("latex-ams.tex", "\\usepackage{amsmath,amssymb,amsthm}")),
+        ("microtype-times.tex", with_microtype("times-vf.tex", "\\usepackage{mathptmx}")),
+        ("letterspaced.tex", LETTERSPACED.to_string()),
+    ];
+    assert_renders_like_pdftex(&documents, true);
+}
+
+const OUTLINED: &str = r"\documentclass{article}
+\usepackage[outline]{contour}
+\usepackage{graphicx,xcolor}
+\begin{document}
+\contourlength{0.2pt}\scalebox{0.8}{\contour[32]{red}{$\uparrow$}} and \contour{blue}{thin outlines}.
+
+\contourlength{1.2pt}{\huge\contour{red}{Outlined text} \color{white}\contour{black}{Hollow text}}
+
+\bigskip
+{\Huge \pdfliteral{q 0 0 1 RG 0.6 w 1 Tr}\rlap{Stroked}\pdfliteral{Q}\phantom{Stroked}
+\pdfliteral{q 1 0 0 RG 0.5 g 0.8 w 2 Tr}\rlap{Both}\pdfliteral{Q}\phantom{Both}
+\pdfliteral{q 3 Tr}\rlap{Invisible}\pdfliteral{Q}\phantom{Invisible}} filled
+\end{document}
+";
+
+/// The layout is not compared because `mutool trace` lists a glyph that is both filled
+/// and stroked twice.
+#[test]
+fn text_rendering_modes_draw_outlines_like_pdftex() {
+    assert_renders_like_pdftex(&[("outlined.tex", OUTLINED.to_string())], false);
 }
