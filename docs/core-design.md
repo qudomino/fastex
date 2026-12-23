@@ -170,11 +170,34 @@ The re-run pauses at the same kind of paragraph ends. Each whose input hash (its
 
 Equal hashes imply an equal future (apart from the exceptions in "What the hash covers"), and conditions 3 and 4 and the suffix identities make that future read the same text, so the rest of the recorded run's output is the rest of this run's. The result is this run's terminal and log followed by the recorded run's after the mark; this run's pages, page errors and PDF link marks followed by the recorded ones; written files, where a stream open at the mark becomes this run's buffer followed by the rest of the recorded file; the read log and line-number count likewise. The recorded marks after the matched one are kept, their output lengths shifted (stream lengths too while the stream stays open), so the next edit can cut off against them. They hold no checkpoint; only the marks before the restored one and those this run took do.
 
-**Catching up.** An edit after the cut-off point would otherwise re-run from the cut-off, however far back that is. While no build is waiting, the preview lends the engine thread its font store and calls `Engine::catch_up`, which runs on from the cut-off one paragraph end at a time and gives each recorded mark it reaches its checkpoint, after checking that the state and the output lengths are the recorded ones. At the end it compares its own log, pages and written files with the spliced ones; any disagreement drops the record, so the next build starts from the beginning. A new build interrupts catching up at the next paragraph end. Pages reused at a later cut-off may then refer to span-table entries that a caught-up checkpoint already holds but that a new edit moves, so a cut-off re-adds every position the reused pages refer to.
+**Catching up.** An edit after the cut-off point would otherwise re-run from the cut-off, however far back that is. While no build is waiting, the preview lends the engine thread its font store and calls `Engine::catch_up`, which runs on from the cut-off one paragraph end at a time and gives each recorded mark it reaches its checkpoint, after checking that the state and the output lengths are the recorded ones. At the end it compares its own log, pages and written files with the spliced ones; any disagreement drops the record, so the next build starts from the beginning. A new build interrupts catching up at the next paragraph end. The macros made while catching up take the identities of the recorded ones (see "Segments").
 
 **DVI.** pdfTeX writes DVI through a buffer of two halves and cannot turn a movement already flushed with the first half into `w`, `x`, `y` or `z`, so its encoding of a page depends on the page's offset. Recorded runs set `DviWriter::relocatable`, which never flushes and so encodes each page from its content alone: valid DVI with the same meaning, possibly smaller than pdfTeX's. A splice moves the recorded pages' bytes and corrects their `bop` back pointers, the postamble's pointers and the trailer's padding. The size in `Output written on … bytes).` is the only part of the transcript that depends on absolute offsets: its place is recorded (`dvi_size_printed`) and the splice rewrites its digits, and refuses to cut off where the number of digits would change, which could move a line break. PDF mode writes no file here and prints no size.
 
-**Source spans.** The recorded run's span table is kept, and at a cut-off its entries after the restored checkpoint are re-added, moved through the edits made since it was recorded, with the reused pages' span ids renumbered (see "Source spans").
+**Source spans.** The span table is kept across the restore and its positions follow the edits, so reused pages keep their span ids (see "Source spans").
+
+**Shared macros.** Where segments are taken over (see "Segments"), a cut-off also needs the two runs to agree on which names have the very same macro, since a later re-run would otherwise mix the macros of both.
+
+### Segments
+
+An edit that moves a page break or changes a counter never brings the state back to a recorded one. Such a re-run takes over the parts of the recorded run that the edit does not affect (`segments.rs`, `reuse.rs`).
+
+**Cutting.** A recorded run is cut into segments at the tops of the command loop in outer vertical mode that follow a paragraph, at every mark, and where the page builder calls the output routine. The output routine is a segment of its own and always runs again.
+
+**What a segment records.** Its `Effect` holds:
+- the locations it read before writing them. Every accessor of the table of equivalents stamps the cell it reads, so only a location's first read in a segment is logged;
+- the values it left in the locations it changed;
+- a hash of its surroundings when it started, without positions and line numbers: the input, save and condition stacks, the nest and the scanner's state;
+- what it gave the page builder at each call, what it printed, its provenance entries, and the surroundings it left;
+- flags for the rest of what it used: the last item of the page, `\badness`, the column of the terminal and the log, line numbers. State that nothing records in detail (marks, page totals, files, fonts being loaded, the random generator, PDF objects, error messages) sets `Uses::OUTSIDE`, and such a segment always runs again.
+
+**Taking over.** The re-run keeps a map of the locations whose value differs from the recorded run's (`Differing`), which it updates from its own writes and from the recorded ones it passes. At the start of a segment it looks for the recorded segment that started at the same place in the text, followed through the edits. It takes that segment over if no edit touched the text it read, the surroundings, waiting nodes, fonts, patterns and open output files are the same, and it read no location that differs. This is sound because the segment would take the recorded steps up to the first read of a differing location, and that read would be in its record. Taking over writes the recorded values, output and surroundings, moves positions and line numbers through the edits, and gives the recorded material to the page builder call by call. If a call other than the last would ship a page or report an error, the page builder is put back as it was and the segment runs.
+
+**Line numbers.** After an edit that changes the number of lines, segments that read a line number, or stored one in a macro, run again. In LaTeX that is every segment with a `\begin`.
+
+**The same macro.** A document can tell whether two names have the very same macro: assigning one to the other is then no change, and the provenance record leaves it out. Each macro therefore has an identity, a number given when it is first stored. A macro made in a re-run takes the identity of the recorded one it stands for, if both were made since the restored mark, have the same text, and neither is already paired. Traces of assignments (`\tracingassigns`, `\tracingrestores`) also show the identity of token lists and glue, which is not followed, so a re-run that prints one after taking a segment over gives up, and the host builds from the start.
+
+**Cost.** On two generated documents of 109 and 133 pages, recording costs 7% (plain TeX) and 9% (LaTeX) of a pass, in instructions, and noting reads makes a pass that records nothing 5–6% slower. A page-shift edit or a new numbered item, both of which add lines, costs 0.45–0.62 of what it does without taking segments over. In LaTeX about 0.4 of the remaining commands then run again; when a page-shift edit adds no line, 0.15–0.23 do, and the edit costs 0.40–0.47.
 
 ### Line numbers
 
@@ -188,7 +211,7 @@ Marks adopted after a cut-off keep the recorded run's line-number hashes, which 
 
 ### What does not converge
 
-A new section, equation or anything else that changes a counter changes eqtb for the rest of the document, and an edit that moves a page break moves every later one, so the page builder never matches again; such re-runs run to the end, as do LaTeX line insertions followed by environments. Memoised paragraphs and tracked counters (M6) address them.
+A new section, equation or anything else that changes a counter changes eqtb for the rest of the document, and an edit that moves a page break moves every later one, so the page builder never matches again; such re-runs go on to the end, as do LaTeX line insertions followed by environments, but take over the segments that the change does not affect (see "Segments"). Memoised paragraphs and tracked counters (M6) address the rest.
 
 ## Source spans
 
@@ -213,7 +236,7 @@ Recording is on by default and costs one comparison per word and per shipped cha
 
 ### Checkpoints and incremental builds
 
-The table is append-only output like the display pages: a checkpoint holds its length, and restore truncates it, so a re-run from a checkpoint gives the same ids as a run from scratch. Spans are excluded from every state hash, so moving text without changing it does not block early cut-off. Pages reused from the abandoned run after cut-off refer to entries the restore dropped: a recorded run keeps its whole table (`Spans::detach_all`), and after convergence `Spans::reattach` appends the entries after the restored checkpoint again, moved through the edit (`spans::shift_through(&TextEdit, ..)` shifts the lines and columns of positions after the edit), and returns a `Rebase` that renumbers the reused items' span ids.
+The table is append-only output like the display pages: a checkpoint holds its length, and an ordinary restore truncates it. A re-run keeps the whole table across its restore (`Spans::take`, `Spans::put_back`), because pages and segments of the recorded run refer to it, and moves the positions through each edit once (`Spans::follow_edits`). Its span ids can therefore differ from those of a run from scratch, though the positions they stand for do not. The table grows with every re-run; when it is more than 16 times as long as the recorded run's, the re-run declines and the host builds from the start. Spans are excluded from every state hash, so moving text without changing it does not block early cut-off.
 
 ## Provenance
 
