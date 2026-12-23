@@ -13,6 +13,7 @@ use crate::pdfobj::{Ident as ObjKey, ObjType, PdfObjects};
 use crate::pdfwhatsit::*;
 use crate::state::FontExpansionField;
 use crate::token::TokList;
+use fastex_display::annotation::{self, Border};
 use fastex_display::graphics::{Canvas, ImageRef, Matrix, user_to_device};
 use fastex_display::{FontId, GlyphId, Page};
 use std::collections::HashMap;
@@ -139,6 +140,8 @@ pub struct Mark {
     pub top: i32,
     pub right: i32,
     pub bottom: i32,
+    /// The border a viewer draws around a link.
+    pub border: Option<Border>,
 }
 
 #[derive(Clone, Debug)]
@@ -781,8 +784,8 @@ impl Engine {
             ship = self.new_ship(0, p.height, height, false);
             ship.form_height = height;
         }
+        let scaled = |v: i32| if mag == 1000 { v } else { Arith::default().round_xn_over_d(v, mag, 1000) };
         if self.display.is_some() {
-            let scaled = |v: i32| if mag == 1000 { v } else { Arith::default().round_xn_over_d(v, mag, 1000) };
             let page = Page::new(scaled(width), scaled(height));
             let mut base = user_to_device();
             if mag != 1000 && shipping_page {
@@ -868,6 +871,12 @@ impl Engine {
             }
             self.resolve_groups(&mut page);
             if shipping_page {
+                for mark in &ship.marks.annotations {
+                    if let Some(border) = &mark.border {
+                        let [left, top, right, bottom] = [mark.left, mark.top, mark.right, mark.bottom].map(scaled);
+                        annotation::draw_border(&mut page, border, left, top, right, bottom);
+                    }
+                }
                 if let Some(d) = self.display.as_deref_mut() {
                     d.pages.push(std::sync::Arc::new(page));
                 }
@@ -1881,7 +1890,9 @@ impl Engine {
                 s.annot_list.push(k);
                 self.pdf.objs.schedule(k);
                 let text = self.string_of(toks);
+                let border = annotation::is_link(text.as_bytes()).then(|| annotation::link_border(text.as_bytes()));
                 s.marks.annotations.push(Mark {
+                    border: border.flatten(),
                     kind: MarkKind::Annot(text),
                     objnum: k,
                     left: r.0,
@@ -1952,6 +1963,7 @@ impl Engine {
                     Ident::Num(n) => format!("num {n}"),
                 };
                 s.marks.annotations.push(Mark {
+                    border: None,
                     kind: MarkKind::Dest(name),
                     objnum: k,
                     left: r.0,
@@ -2025,13 +2037,20 @@ impl Engine {
         action: &Rc<Action>,
     ) -> usize {
         let attr = attr.as_ref().map(|a| self.string_of(a));
+        let mut entries = attr.clone().unwrap_or_default();
         let action = match (&action.kind, &action.user, &action.id) {
-            (ActionKind::User, Some(u), _) => self.string_of(u),
+            (ActionKind::User, Some(u), _) => {
+                let user = self.string_of(u);
+                entries.push(' ');
+                entries.push_str(&user);
+                user
+            }
             (_, _, Some(Ident::Name(t))) => format!("goto name {}", self.string_of(t)),
             (_, _, Some(Ident::Num(n))) => format!("goto num {n}"),
             _ => String::new(),
         };
         s.marks.annotations.push(Mark {
+            border: annotation::link_border(entries.as_bytes()),
             kind: MarkKind::Link { attr, action },
             objnum: k,
             left: r.0,
@@ -2094,6 +2113,7 @@ impl Engine {
         self.pdf.mem_ptr += crate::pdfobj::PDFMEM_BEAD_SIZE;
         s.bead_count += 1;
         s.marks.annotations.push(Mark {
+            border: None,
             kind: MarkKind::Thread,
             objnum: 0,
             left: r.0,

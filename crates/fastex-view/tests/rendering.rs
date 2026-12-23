@@ -116,3 +116,34 @@ const OUTLINED: &str = r"\documentclass{article}
 fn text_rendering_modes_draw_outlines_like_pdftex() {
     assert_renders_like_pdftex(&[("outlined.tex", OUTLINED.to_string())], false);
 }
+
+const LINKS: &str = r"\documentclass{article}
+\usepackage[colorlinks=false]{hyperref}
+\begin{document}
+\section{Links}\label{one}
+Section~\ref{one}, page~\pageref{one}, \url{https://example.org/a/path}, and a
+reference to \cite{key} in the text.
+\href{https://example.org}{A link whose text is so long that it cannot fit on what is left of
+its line, and which therefore continues over the next line and then ends on the one after that}.
+
+{\hypersetup{pdfborder={0 0 0}}\url{https://example.org/borderless}}
+{\hypersetup{pdfborderstyle={/S/U/W 2}}\url{https://example.org/underlined}}
+{\hypersetup{pdfborder={0 0 1.5 [4 2]}}\url{https://example.org/dashed}}
+\begin{thebibliography}{9}
+\bibitem{key} An entry with \url{https://example.org/entry}.
+\end{thebibliography}
+\end{document}
+";
+
+const HIDDEN_LINKS: &str = r"\documentclass{article}
+\usepackage[hidelinks]{hyperref}
+\begin{document}
+\section{No boxes}\label{one}
+Section~\ref{one} and \url{https://example.org}.
+\end{document}
+";
+
+#[test]
+fn link_borders_are_drawn_like_pdftoppm_draws_them() {
+    assert_renders_like_pdftex(&[("links.tex", LINKS.to_string()), ("hidden.tex", HIDDEN_LINKS.to_string())], true);
+}

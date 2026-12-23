@@ -9,6 +9,7 @@ use std::num::NonZeroU32;
 
 use serde::Serialize;
 
+pub mod annotation;
 mod compose;
 pub mod graphics;
 mod object;
