@@ -11,15 +11,13 @@ because the run decides it; the output lists, per question, whether each
 server gave it.
 """
 
-import json
-import os
 import shutil
-import subprocess
 import sys
 import tempfile
-import threading
 import time
 from pathlib import Path
+
+from lsp_client import Server
 
 CASES = r"""\documentclass{article}
 \usepackage{amsmath}
@@ -57,97 +55,6 @@ def find(text, needle, offset=0, nth=0):
     line = text.count("\n", 0, at)
     column = at - (text.rfind("\n", 0, at) + 1)
     return line, column + offset
-
-
-class Server:
-    def __init__(self, name, command, root):
-        self.name = name
-        self.process = subprocess.Popen(
-            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=root
-        )
-        self.next_id = 1
-        self.replies = {}
-        self.logs = []
-        self.diagnostics = {}
-        self.lock = threading.Condition()
-        threading.Thread(target=self.read, daemon=True).start()
-        self.request(
-            "initialize",
-            {
-                "processId": os.getpid(),
-                "rootUri": Path(root).as_uri(),
-                "capabilities": {
-                    "general": {"positionEncodings": ["utf-16"]},
-                    "textDocument": {
-                        "completion": {"completionItem": {"snippetSupport": True}},
-                        "hover": {"contentFormat": ["markdown", "plaintext"]},
-                        "publishDiagnostics": {},
-                    },
-                },
-                "initializationOptions": {"debounceMs": 10},
-            },
-        )
-        self.notify("initialized", {})
-
-    def read(self):
-        out = self.process.stdout
-        while True:
-            length = None
-            while True:
-                line = out.readline()
-                if not line:
-                    return
-                line = line.decode().strip()
-                if not line:
-                    break
-                if line.lower().startswith("content-length:"):
-                    length = int(line.split(":")[1])
-            message = json.loads(out.read(length))
-            with self.lock:
-                if "id" in message and "method" not in message:
-                    self.replies[message["id"]] = message
-                elif message.get("method") == "window/logMessage":
-                    self.logs.append(message["params"]["message"])
-                elif message.get("method") == "textDocument/publishDiagnostics":
-                    self.diagnostics[message["params"]["uri"]] = message["params"]["diagnostics"]
-                elif "id" in message:
-                    self.send({"jsonrpc": "2.0", "id": message["id"], "result": None})
-                self.lock.notify_all()
-
-    def send(self, message):
-        body = json.dumps(message).encode()
-        self.process.stdin.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
-        self.process.stdin.flush()
-
-    def notify(self, method, params):
-        self.send({"jsonrpc": "2.0", "method": method, "params": params})
-
-    def request(self, method, params, timeout=60):
-        i = self.next_id
-        self.next_id += 1
-        started = time.monotonic()
-        self.send({"jsonrpc": "2.0", "id": i, "method": method, "params": params})
-        with self.lock:
-            while i not in self.replies:
-                if not self.lock.wait(timeout):
-                    raise TimeoutError(f"{self.name}: no reply to {method}")
-            reply = self.replies.pop(i)
-        return reply.get("result"), (time.monotonic() - started) * 1000
-
-    def wait_for_log(self, prefix, count, timeout=120):
-        deadline = time.monotonic() + timeout
-        with self.lock:
-            while sum(1 for l in self.logs if l.startswith(prefix)) < count:
-                if not self.lock.wait(max(0.1, deadline - time.monotonic())) and time.monotonic() > deadline:
-                    return
-
-    def stop(self):
-        try:
-            self.request("shutdown", None, timeout=10)
-            self.notify("exit", None)
-        except Exception:
-            pass
-        self.process.kill()
 
 
 def position(path, at):
@@ -221,7 +128,7 @@ def diagnostic_lines(server, path):
 
 def run(fastex, texlab, root, main):
     text = main.read_text()
-    servers = [Server("fastex", [fastex, "lsp", "--stdio"], root), Server("texlab", [texlab], root)]
+    servers = [Server("fastex", [fastex, "lsp", "--stdio"], root, {"debounceMs": 10}), Server("texlab", [texlab], root)]
     for s in servers:
         s.notify("textDocument/didOpen", {"textDocument": {"uri": main.as_uri(), "languageId": "latex", "version": 1, "text": text}})
     fastex_server = servers[0]
@@ -269,7 +176,7 @@ def main():
         for doc in documents or sorted((Path(__file__).parent.parent / "tests" / "corpus").glob("*.tex")):
             target = root / doc.name
             shutil.copy(doc, target)
-            fx = Server("fastex", [fastex, "lsp", "--stdio"], root)
+            fx = Server("fastex", [fastex, "lsp", "--stdio"], root, {"debounceMs": 10})
             tl = Server("texlab", [texlab], root)
             text = target.read_text()
             for s in (fx, tl):
