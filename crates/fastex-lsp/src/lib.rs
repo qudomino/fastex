@@ -10,6 +10,7 @@ mod bibliography;
 pub mod documents;
 pub mod features;
 pub mod format;
+pub mod formatting;
 mod pdf;
 pub mod root;
 mod server;

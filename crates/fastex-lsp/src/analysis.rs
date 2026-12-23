@@ -195,7 +195,7 @@ impl Analysis {
         self.meanings[i as usize].as_deref().expect("a meaning that an entry refers to is kept")
     }
 
-    fn catcodes(&self, i: u32) -> &[u8; 256] {
+    pub fn catcodes(&self, i: u32) -> &[u8; 256] {
         self.catcodes[i as usize].as_deref().expect("a catcode table that an entry refers to is kept")
     }
 
@@ -759,6 +759,13 @@ impl Index {
         }
     }
 
+    /// The meanings `name` had during the run.
+    pub fn meanings_of(&self, name: NameId) -> impl Iterator<Item = &MeaningInfo> {
+        let initial = self.initial.contains_key(&name).then_some(Origin::Initial);
+        let assigned = self.timelines[name as usize].iter().map(|&(_, origin)| origin);
+        initial.into_iter().chain(assigned).filter_map(move |origin| self.meaning_of(name, origin))
+    }
+
     /// The names that start with `prefix`.
     pub fn names_with_prefix<'a>(&'a self, prefix: &'a str) -> impl Iterator<Item = (&'a str, NameId)> + 'a {
         let start = self.sorted_names.partition_point(|(n, _)| &**n < prefix);
@@ -820,6 +827,11 @@ impl Index {
     /// Whether the engine read `line` of `file`.
     pub fn was_read(&self, file: u32, line: u32) -> bool {
         self.readings.line(file, line).is_some()
+    }
+
+    /// Whether the run copied `line` of `file` to a file and read it back from there.
+    pub fn was_copied(&self, file: u32, line: u32) -> bool {
+        self.readings.copies.contains_key(&(file, line))
     }
 
     pub fn site_of(&self, origin: Origin) -> Option<Pos> {
