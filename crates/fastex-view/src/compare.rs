@@ -257,20 +257,25 @@ fn fastex_pages(engine: &FastexEngine, source: &Path, store: &mut FontStore) -> 
     let dir = source.parent().context("the source has no directory")?.to_path_buf();
     let main = source.file_name().context("the source has no file name")?.to_string_lossy().into_owned();
     let settings = Settings::of_project(&source)?;
-    let job = Job {
-        dir,
-        main,
-        buffers: Vec::new(),
-        format: settings.format.map_or_else(|| detect_format(&source), Ok)?,
-        output_directory: settings.output_directory,
-        store: std::mem::take(store),
+    let format = settings.format.map_or_else(|| detect_format(&source), Ok)?;
+    let mut build = || {
+        let job = Job {
+            dir: dir.clone(),
+            main: main.clone(),
+            buffers: Vec::new(),
+            format,
+            output_directory: settings.output_directory.clone(),
+            store: std::mem::take(store),
+        };
+        let mut done = engine.build(job, &|| false)?;
+        *store = std::mem::take(&mut done.store);
+        match done.outcome {
+            Outcome::Finished { success: true } => Ok(done.pages),
+            outcome => bail!("fastex did not build {}: {outcome:?} {:?}", source.display(), done.errors),
+        }
     };
-    let done = engine.build(job, &|| false)?;
-    *store = done.store;
-    match done.outcome {
-        Outcome::Finished { success: true } => Ok(done.pages),
-        outcome => bail!("fastex did not build {}: {outcome:?} {:?}", source.display(), done.errors),
-    }
+    build()?;
+    build()
 }
 
 /// Compares each page of each source, drawn either from TeX Live's DVI or, with
