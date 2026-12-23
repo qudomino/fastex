@@ -1,10 +1,15 @@
 use fastex_core::engine::{Engine, Interaction};
 use fastex_core::input::FileSystem;
+use fastex_kpse::{Format, Kpse};
 use std::path::{Path, PathBuf};
 
 fn corpus_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/core")
 }
+
+/// Files the cases read. Each case gets copies beside it, because TeX prints the path of
+/// every file it opens and breaks lines by its length.
+const LIBRARY: [&str; 2] = ["plain.tex", "hyphen.tex"];
 
 fn from_file_line(text: &[u8], name: &str) -> String {
     let text = String::from_utf8_lossy(text);
@@ -18,6 +23,11 @@ fn run_ini(name: &str) -> (String, String) {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("pdftex-parity").join(name);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::copy(corpus_dir().join(format!("{name}.tex")), dir.join(format!("{name}.tex"))).unwrap();
+    let kpse = Kpse::new("pdftex");
+    for file in LIBRARY {
+        let found = kpse.find(file, Format::Tex).unwrap_or_else(|| panic!("TeX Live has no {file}"));
+        std::fs::copy(found, dir.join(file)).unwrap();
+    }
     let mut engine = Engine::new(FileSystem::new(&dir));
     engine.interaction = Interaction::Nonstop;
     let _ = engine.run(&format!("{name}.tex"));

@@ -12,6 +12,7 @@ use fastex_core::incremental::{CatchUp, Recorded, RerunReport, RunOutputs, first
 use fastex_core::input::FileSystem;
 use fastex_display::spans::SpanTable;
 use fastex_font::FontStore;
+use fastex_kpse::Kpse;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -71,13 +72,13 @@ fn generated(name: &'static str, g: Generated, section: &'static str, format: Op
     }
 }
 
-const STORY: &str = include_str!("/usr/local/texlive/2025/texmf-dist/tex/plain/knuth-lib/story.tex");
-
 fn story() -> Case {
+    let path = Kpse::new("pdftex").find("story.tex", fastex_kpse::Format::Tex).expect("TeX Live has story.tex");
+    let story = std::fs::read_to_string(path).unwrap();
     let mut text = String::from("\\input plain\n");
     let body = text.len();
     for k in 0..8 {
-        text.push_str(&STORY.replace("A SHORT STORY", &format!("A SHORT STORY, PART {}", k + 1)));
+        text.push_str(&story.replace("A SHORT STORY", &format!("A SHORT STORY, PART {}", k + 1)));
         text.push('\n');
     }
     text.push_str("\\bye\n");
