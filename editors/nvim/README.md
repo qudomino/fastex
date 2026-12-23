@@ -1,0 +1,107 @@
+# fastex for Neovim
+
+A live preview of the LaTeX or plain TeX document being edited, for Neovim 0.12
+or later. The preview is a page served by `fastex lsp` and shown in a browser
+window of its own. It is built from Neovim's buffers, so it shows unsaved text.
+
+The plugin runs beside texlab. By default fastex's own language features are
+off, and texlab answers every language request as before.
+
+## Installing
+
+`fastex` must be on the `PATH`; `cargo install --path crates/fastex-view`
+installs it. With lazy.nvim and a local checkout:
+
+```lua
+{ dir = "~/git/fastex/editors/nvim", name = "fastex", main = "fastex", lazy = false, opts = {} }
+```
+
+Loading the plugin at startup defines only the command, the keys and the
+options. The server starts when a preview is first opened.
+
+## Use
+
+The keys are defined in `tex` and `plaintex` buffers.
+
+| key | command | action |
+|---|---|---|
+| `<localleader>p` | `:Fastex preview` | Open the preview, or open its window again after it was closed. |
+| `<localleader>f` | `:Fastex follow` | Turn following on or off. |
+| | `:Fastex log` | Show the log of the last build in a read-only buffer. Run it again to refresh it. |
+| | `:Fastex restart` | Restart the server, for example after installing a new version of fastex. |
+
+While following is on, which is the default, the preview scrolls to the text at
+the cursor. A click in the preview moves the cursor to the source of what was
+clicked and, in Ghostty on macOS, brings the terminal that runs Neovim to the
+front.
+
+The preview opens in a Google Chrome window without tabs or an address bar,
+with a browser profile kept in `stdpath("cache")/fastex-preview-chrome`. If
+Chrome is not installed, Chromium is used, and otherwise the default browser.
+The key shows the document of the buffer it is pressed in; after that, the
+preview shows the document of the project that was edited last. Pressing
+`<localleader>p` while the window is open opens a second one, because
+Neovim cannot tell whether the window is still there.
+
+`:Fastex restart` starts the new server on the address of the old one, so an
+open window connects to it again. If the address changes, a new window opens.
+
+One server runs for each project whose preview has been opened. The project's
+directory is the nearest one above the file that contains `fastex.toml`; if
+there is none, the same search is made for `latexmkrc`, `.latexmkrc` and `.git`
+in turn. Files for which none is found share one server. The server receives the
+text of all TeX and BibTeX buffers of its project.
+
+### Statusline
+
+`require("fastex").status()` returns a statusline item that shows whether the
+preview follows the cursor, and that toggles following when clicked. It is empty
+in a buffer that is not TeX or has no preview. For example:
+
+```lua
+vim.o.statusline = "%f %=%{%v:lua.require'fastex'.status()%} %l:%c"
+```
+
+## Options
+
+These are the arguments of `require("fastex").setup()`. An unknown name is an
+error.
+
+| option | default | meaning |
+|---|---|---|
+| `cmd` | `{ "fastex", "lsp" }` | The server's command. A restart adds `--port` and a number at its end, unless it already contains `--port`. |
+| `main` | unset | The root document, relative to the project's directory. If unset, it is taken from a `% !TEX root = …` line or from the open files. |
+| `format` | unset | `"latex"` or `"plain"`. If unset, it is detected from the document. |
+| `output_directory` | unset | Where other runs of TeX write their files, such as latexmk's `$out_dir`, relative to the root document's directory. |
+| `debounce_ms` | unset | How long the text must stay unchanged before a build starts, in milliseconds. If unset, the server's own default, 80, applies. |
+| `language_features` | `false` | Whether fastex answers language requests too. The server then starts with the first TeX or BibTeX buffer. Disable texlab if you turn this on, or every answer appears twice. |
+| `keys` | `{ preview = "<localleader>p", follow = "<localleader>f" }` | The keys. `false` in place of a key leaves it undefined. |
+| `open` | unset | `function(url)` that shows the preview, in place of the Chrome window. |
+| `focus` | unset | `function()` called after a click in the preview, in place of bringing Ghostty to the front. |
+
+`main`, `format` and `output_directory` apply to every project. For a single
+project, set them in its `fastex.toml`, which takes precedence over these
+options.
+
+The server is an ordinary Neovim language client named `fastex`, so
+`vim.lsp.config("fastex", …)` can change the rest of its configuration.
+
+## Tests
+
+From the root of the repository:
+
+```sh
+nvim --headless --clean -l editors/nvim/test/run.lua            # all
+nvim --headless --clean -l editors/nvim/test/run.lua 'click'    # those whose names contain the word
+```
+
+They use a language server written in Lua and open no window. The test against
+the real server runs only when `FASTEX_BIN` is the path of a `fastex`
+executable:
+
+```sh
+FASTEX_BIN=$PWD/target/release/fastex nvim --headless --clean -l editors/nvim/test/run.lua 'real server'
+```
+
+The tests of the browser window replace the browser with a script and run only
+on Linux. The build log is read with `curl`, which the tests also need.
