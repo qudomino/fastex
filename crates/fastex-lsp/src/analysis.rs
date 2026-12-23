@@ -109,6 +109,19 @@ pub trait Typeset: Send + Sync {
     fn svg_of(&self, file: &Path, from: (u32, u32), to: (u32, u32)) -> Option<String>;
 }
 
+/// Something BibTeX or biber said about the document's bibliography.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BibliographyMessage {
+    /// An error rather than a warning.
+    pub error: bool,
+    pub text: String,
+    /// The database, style or `.aux` file it is about, and the line reached there.
+    pub file: Option<PathBuf>,
+    pub line: Option<u32>,
+    /// The citation key it is about.
+    pub key: Option<String>,
+}
+
 /// A build's record, in terms the language server can use on any thread.
 #[derive(Default)]
 pub struct Analysis {
@@ -131,6 +144,8 @@ pub struct Analysis {
     pub initial_sites: HashMap<NameId, (PathBuf, u32, u32)>,
     pub initial_catcodes: Option<Arc<[u8; 256]>>,
     pub typeset: Option<Arc<dyn Typeset>>,
+    /// What the last runs of BibTeX and biber said.
+    pub bibliography: Vec<BibliographyMessage>,
 }
 
 impl Analysis {

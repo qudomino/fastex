@@ -56,18 +56,23 @@ impl Server {
 
     pub fn start_with(root: &Path, initialization_options: Value, args: &[&str]) -> (Server, String) {
         let verify = std::env::var("FASTEX_VERIFY_INCREMENTAL").unwrap_or_else(|_| "1".into());
-        Server::start_in(root, initialization_options, args, &verify, false)
+        Server::start_in(root, initialization_options, args, &verify, false, None)
+    }
+
+    /// Starts the server with `path` as its `PATH`.
+    pub fn start_with_path(root: &Path, initialization_options: Value, path: &str) -> (Server, String) {
+        Server::start_in(root, initialization_options, &[], "1", false, Some(path))
     }
 
     /// Starts the server for an editor that takes `window/showDocument` requests.
     pub fn start_showing_documents(root: &Path, initialization_options: Value, args: &[&str]) -> (Server, String) {
-        Server::start_in(root, initialization_options, args, "1", true)
+        Server::start_in(root, initialization_options, args, "1", true, None)
     }
 
     /// Starts the server without checking incremental builds against builds from
     /// scratch, for measuring how long builds take.
     pub fn start_unverified(root: &Path, initialization_options: Value) -> (Server, String) {
-        Server::start_in(root, initialization_options, &[], "0", false)
+        Server::start_in(root, initialization_options, &[], "0", false, None)
     }
 
     fn start_in(
@@ -76,8 +81,13 @@ impl Server {
         args: &[&str],
         verify: &str,
         shows_documents: bool,
+        path: Option<&str>,
     ) -> (Server, String) {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_fastex"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_fastex"));
+        if let Some(path) = path {
+            command.env("PATH", path);
+        }
+        let mut child = command
             .arg("lsp")
             .arg("--stdio")
             .args(args)

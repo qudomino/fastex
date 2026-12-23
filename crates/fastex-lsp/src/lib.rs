@@ -70,17 +70,53 @@ pub enum BuildOutcome {
     Failed(String),
 }
 
+/// Lets a [`Builder`] reach the server from threads of its own.
+#[derive(Clone)]
+pub struct Host {
+    wake: Arc<dyn Fn() + Send + Sync>,
+    log: Arc<dyn Fn(bool, String) + Send + Sync>,
+}
+
+impl Host {
+    /// Makes the server ask [`Builder::wants_another_build`].
+    pub fn wake(&self) {
+        (self.wake)();
+    }
+
+    /// Writes to the editor's log.
+    pub fn log(&self, message: String) {
+        (self.log)(false, message);
+    }
+
+    /// Writes a warning to the editor's log.
+    pub fn warn(&self, message: String) {
+        (self.log)(true, message);
+    }
+}
+
 pub trait Builder: Send + 'static {
+    /// Called once, before the first build.
+    fn connect(&mut self, host: Host) {
+        let _ = host;
+    }
+
     /// Builds `project` and publishes its pages. Long builds poll `cancelled` and stop
     /// early once it returns true.
     fn build(&mut self, project: &Project, cancelled: &dyn Fn() -> bool) -> BuildOutcome;
+
+    /// Whether the project built last should be built again although its sources are
+    /// the same, because something else the build reads has changed. It is asked after
+    /// each build and whenever the builder calls [`Host::wake`].
+    fn wants_another_build(&mut self) -> bool {
+        false
+    }
 
     /// Asks the builder to record its builds for the language features.
     fn record_for_language_features(&mut self) {}
 
     /// The analysis of the build that just finished, when the builder recorded
     /// one. It is asked for after the build's pages are published, and gives
-    /// up, returning `None`, once `cancelled` returns true.
+    /// up, returning `None`, once `cancelled` returns true; it may then be asked for again.
     fn analysis(&mut self, cancelled: &dyn Fn() -> bool) -> Option<analysis::Analysis> {
         let _ = cancelled;
         None

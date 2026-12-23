@@ -1,9 +1,11 @@
 //! Runs TeX Live's pdfTeX as a separate process: for `fastex render` and
 //! `fastex compare`, and for the preview when it is asked for with `--engine texlive`.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
@@ -11,6 +13,7 @@ use fastex_lsp::Settings;
 use fastex_lsp::format::Format;
 use fastex_lsp::root::read_from_disk;
 
+use crate::bibliography::{Maker, Traces, build_until_settled};
 use crate::sourcemap::{SourceMap, normalize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +67,53 @@ impl Engine {
     pub fn run(&self, output: Output) -> Result<RunResult> {
         let run = self.run_cancellable(output, &|| false)?;
         Ok(run.expect("a run that is never cancelled completes"))
+    }
+
+    /// Runs TeX, and BibTeX or biber as the document asks, until the files TeX writes
+    /// stay the same.
+    pub fn run_until_settled(&self, output: Output, maker: &mut Maker) -> Result<RunResult> {
+        let directory = self.out_dir.to_string_lossy();
+        build_until_settled(maker, &self.source, Some(&directory), |bibliographies| {
+            for (name, bytes) in bibliographies {
+                std::fs::write(self.out_dir.join(&name), bytes).with_context(|| format!("cannot write {name}"))?;
+            }
+            let before = self.auxiliary_files();
+            let run = self.run(output)?;
+            let after = self.auxiliary_files();
+            let bibliography = |name: &str| {
+                let name = format!("{}.bbl", name.strip_suffix(".aux").or_else(|| name.strip_suffix(".bcf"))?);
+                let dirs = [Some(&self.out_dir), self.project_output.as_ref(), Some(&self.working_dir)];
+                let bytes = dirs.into_iter().flatten().find_map(|dir| std::fs::read(dir.join(&name)).ok())?;
+                Some((name, bytes.into()))
+            };
+            let traces = Traces {
+                read: after.keys().filter_map(|name| bibliography(name)).collect(),
+                settled: after == before,
+                written: after.into_iter().filter(|(name, _)| Traces::concerns(name)).collect(),
+            };
+            Ok((run, Some(traces)))
+        })
+    }
+
+    /// What TeX wrote for its next run, by name.
+    fn auxiliary_files(&self) -> BTreeMap<String, Arc<[u8]>> {
+        let mut files = BTreeMap::new();
+        let mut directories = vec![self.out_dir.clone()];
+        while let Some(directory) = directories.pop() {
+            for entry in std::fs::read_dir(&directory).into_iter().flatten().flatten() {
+                let path = entry.path();
+                let extension = path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+                if path.is_dir() {
+                    directories.push(path);
+                } else if !["log", "pdf", "dvi", "synctex", "bbl"].contains(&extension.as_str())
+                    && let Ok(name) = path.strip_prefix(&self.out_dir)
+                    && let Ok(bytes) = std::fs::read(&path)
+                {
+                    files.insert(name.to_string_lossy().into_owned(), bytes.into());
+                }
+            }
+        }
+        files
     }
 
     /// Runs TeX, polling `cancelled` while it works and killing it once that returns

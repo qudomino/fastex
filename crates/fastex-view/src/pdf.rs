@@ -1,16 +1,18 @@
 //! A PDF when one is asked for. Until fastex writes PDFs itself, TeX Live's pdfTeX makes
-//! it, starting from the auxiliary files fastex's engine wrote in its last build, so that
-//! one run is normally enough.
+//! it, starting from the auxiliary files fastex's engine wrote in its last build and the
+//! bibliographies made for it, so that one run is normally enough.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
+use fastex_lsp::analysis::BibliographyMessage;
 use fastex_lsp::format::Format;
 use fastex_lsp::root::{normalise, read_from_disk, root_of};
 use fastex_lsp::{Pdf, PdfMaker, Settings};
 
+use crate::bibliography::{Bibliographies, Built, MadeFrom, Maker, NamedFile, Shared, Traces};
 use crate::fastex::WrittenFiles;
 use crate::texlive::{texinputs_with_first, wait_for};
 
@@ -24,12 +26,14 @@ const EMERGENCY_STOP: &str = "Emergency stop.";
 pub struct TexLivePdf {
     /// Gives the files fastex's engine wrote, when it builds the preview.
     pub written: Option<WrittenFiles>,
+    pub bibliographies: Shared,
 }
 
 impl PdfMaker for TexLivePdf {
     fn make(&self, main: &Path, settings: &Settings, cancelled: &dyn Fn() -> bool) -> Result<Pdf> {
         let written = self.written.as_ref().map(|files| files.of(main, cancelled)).unwrap_or_default();
-        make(main, settings, &written, cancelled)
+        let bibliographies = self.bibliographies.lock().unwrap_or_else(|e| e.into_inner()).get(main).cloned();
+        make(main, settings, &written, bibliographies.unwrap_or_default(), cancelled)
     }
 }
 
@@ -43,12 +47,20 @@ pub fn make_from_command_line(file: &Path, explicit: Settings) -> Result<Pdf> {
         Some(main) => normalise(&main),
         None => root_of(&file, &text, None, &read_from_disk).unwrap_or(file),
     };
-    make(&main, &settings_for(&main)?, &[], &|| false)
+    make(&main, &settings_for(&main)?, &[], Vec::new(), &|| false)
 }
 
 /// Runs pdfTeX on the saved root document `main` until the files it writes stay the same,
-/// starting from `written`, and puts the PDF and its SyncTeX file into the project.
-fn make(main: &Path, settings: &Settings, written: &[(String, Vec<u8>)], cancelled: &dyn Fn() -> bool) -> Result<Pdf> {
+/// starting from `written` and `made`, and puts the PDF and its SyncTeX file into the
+/// project. The bibliographies are made again if the saved files differ from what `made`
+/// was made from.
+fn make(
+    main: &Path,
+    settings: &Settings,
+    written: &[(String, Vec<u8>)],
+    made: Vec<MadeFrom>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Pdf> {
     let text = read_from_disk(main).with_context(|| format!("cannot read {}", main.display()))?;
     let dir = main.parent().unwrap_or(Path::new("/"));
     let project_output = settings.output_directory.as_ref().map(|directory| normalise(&dir.join(directory)));
@@ -58,12 +70,15 @@ fn make(main: &Path, settings: &Settings, written: &[(String, Vec<u8>)], cancell
         dir,
         format: settings.format.unwrap_or_else(|| Format::detect(main, &text, &read_from_disk)),
         jobname: main.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
-        out: scratch.path(),
+        out: &scratch.path().join("out"),
         destination: project_output.as_deref().unwrap_or(dir),
         project_output: project_output.as_ref(),
     };
+    std::fs::create_dir(job.out).with_context(|| format!("cannot create {}", job.out.display()))?;
     job.start_from(written)?;
-    job.add_bibliography()?;
+    let mut maker = Maker::new(scratch.path().join("bibliography"));
+    let mut bibliographies = Bibliographies::default();
+    job.add_bibliography(made, &mut maker)?;
     let mut before = job.auxiliary_files()?;
     let mut runs = 0;
     loop {
@@ -79,6 +94,9 @@ fn make(main: &Path, settings: &Settings, written: &[(String, Vec<u8>)], cancell
             let found = if errors.is_empty() { crate::server::tail(&run.log, 15) } else { errors.join("\n") };
             bail!("TeX made no PDF of {}:\n{found}", main.display());
         }
+        job.make_bibliographies(settings, &mut maker, &mut bibliographies, cancelled)?;
+        errors.extend(bibliographies.messages().iter().filter(|m| m.error).map(as_error));
+        errors.truncate(MAX_ERRORS);
         let after = job.auxiliary_files()?;
         let changed = changed_names(&before, &after);
         if changed.is_empty() || runs == MAX_RUNS {
@@ -139,9 +157,13 @@ impl Job<'_> {
         below.then(|| self.out.join(name))
     }
 
-    /// Gives the run the bibliography: the one fastex wrote, or else the one in the
-    /// project's output directory.
-    fn add_bibliography(&self) -> Result<()> {
+    /// Gives the first run the bibliography: the one made for the preview, or else the
+    /// one in the project's output directory.
+    fn add_bibliography(&self, made: Vec<MadeFrom>, maker: &mut Maker) -> Result<()> {
+        for (inputs, bbl) in made {
+            self.start_from(&[(format!("{}.bbl", inputs.name), bbl.to_vec())])?;
+            maker.remember(inputs);
+        }
         let bibliography = self.output("bbl");
         let made_elsewhere = self.destination.join(format!("{}.bbl", self.jobname));
         if !bibliography.exists() && made_elsewhere.is_file() {
@@ -149,6 +171,38 @@ impl Job<'_> {
                 .with_context(|| format!("cannot copy {}", made_elsewhere.display()))?;
         }
         Ok(())
+    }
+
+    /// Makes the bibliographies the last run asks for from the files on disk, for the
+    /// next run.
+    fn make_bibliographies(
+        &self,
+        settings: &Settings,
+        maker: &mut Maker,
+        bibliographies: &mut Bibliographies,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        let files = |concerned: &dyn Fn(&str) -> bool| -> Result<Vec<NamedFile>> {
+            let named = self.auxiliary_files()?.into_iter().map(|(name, data)| (name.display().to_string(), data));
+            Ok(named.filter(|(name, _)| concerned(name)).map(|(name, data)| (name, data.into())).collect())
+        };
+        let written = files(&Traces::concerns)?;
+        let read = files(&|name| name.ends_with(".bbl"))?;
+        bibliographies.built(0, Some(&Traces { written: Vec::new(), read, settled: true }));
+        let built = Built {
+            main: self.main.to_path_buf(),
+            output_directory: settings.output_directory.clone(),
+            buffers: BTreeMap::new(),
+            written,
+        };
+        for finished in maker.make(&built, cancelled) {
+            bibliographies.finish(finished);
+        }
+        if cancelled() {
+            bail!("making the PDF was stopped");
+        }
+        let made = bibliographies.files().into_iter().map(|(name, bbl)| (name, bbl.to_vec()));
+        self.start_from(&made.collect::<Vec<_>>())
     }
 
     /// Every file in the output directory that a later run may read.
@@ -233,6 +287,14 @@ impl Job<'_> {
         }
         replaced.with_context(|| format!("cannot write {}", target.display()))?;
         Ok(target)
+    }
+}
+
+/// An error of BibTeX's or biber's as TeX's are given.
+fn as_error(message: &BibliographyMessage) -> String {
+    match (&message.file, message.line) {
+        (Some(file), Some(line)) => format!("{}:{line}: {}", file.display(), message.text),
+        _ => message.text.clone(),
     }
 }
 

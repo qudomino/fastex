@@ -318,6 +318,8 @@ pub struct Report {
     pub errors: Vec<String>,
     pub warnings: Vec<String>,
     pub log: String,
+    /// The logs of BibTeX and biber, shown after the engine's.
+    pub bibliography_log: String,
     pub success: bool,
     pub source_map: Option<SourceMap>,
 }
@@ -385,7 +387,7 @@ impl Pages {
             tex_ms: millis(report.elapsed),
             ok: report.success && report.errors.is_empty(),
             log_tail: tail(&report.log, 15),
-            log: report.log.into(),
+            log: (report.log + &report.bibliography_log).into(),
             errors: report.errors,
             warnings: report.warnings,
             ..Snapshot::default()
