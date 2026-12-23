@@ -4,6 +4,7 @@ use crate::cs::{CsName, Frozen};
 use crate::engine::{Engine, R, RELAX_CHR, ScannerStatus};
 use crate::input::{FileName, InputLevel, LineState, Source, TokLevel, TokenType};
 use crate::scan::SPACE_TOKEN;
+use crate::segments::Uses;
 use crate::state::{Loc, Meaning, TRACING_STACK_LEVELS_CODE};
 use crate::token::{CsId, Token};
 use std::collections::VecDeque;
@@ -62,6 +63,7 @@ impl Engine {
             }
             match self.cur_cmd {
                 Cmd::TOP_BOT_MARK => {
+                    self.segments.uses(Uses::OUTSIDE);
                     let t = self.cur_chr % codes::MARKS_CODE;
                     if self.cur_chr >= codes::MARKS_CODE {
                         self.scan_register_num()?;
@@ -724,6 +726,7 @@ impl Engine {
                     self.scanner_status = s;
                 }
                 codes::IF_EOF_CODE => {
+                    self.segments.uses(Uses::OUTSIDE);
                     self.scan_int()?;
                     if self.cur_val < 0 || (self.cur_val > 15 && self.cur_val != 18) {
                         self.print_err("Bad number");
@@ -961,6 +964,7 @@ impl Engine {
     }
 
     pub fn start_input(&mut self) -> R<()> {
+        self.segments.uses(Uses::OUTSIDE);
         let name = self.scan_file_name()?;
         let found = self.fs.find(&name).and_then(|f| self.fs.read(&f).map(|data| (f, data)));
         let Some((full, data)) = found else {

@@ -5,6 +5,7 @@ use crate::engine::{Engine, R};
 use crate::font::{FONT_MAX, FONT_MEM_SIZE, Font, Letterspace};
 use crate::hash::h3;
 use crate::node::{DiscNode, Node};
+use crate::segments::Uses;
 use crate::state::{FontCharCodeKind, FontDefaults, FontExpansionField, LEVEL_ONE, Loc, Meaning};
 use crate::tfm::{CharTag, STOP_FLAG};
 use std::rc::Rc;
@@ -255,6 +256,7 @@ impl Engine {
             return Err(self.overflow("number of words of font memory (font_mem_size)", FONT_MEM_SIZE));
         }
         let content = h3(key, f as u64, e as u32 as u64);
+        self.segments.uses(Uses::OUTSIDE);
         let k = self.st.load_font(defaults, content);
         debug_assert_eq!(k, self.fonts.len());
         self.fonts.push(font);
@@ -766,6 +768,7 @@ impl Engine {
     pub fn hpack_expanding(&mut self, list: Vec<Node>, w: i32) -> R<crate::node::BoxNode> {
         use crate::node::*;
         self.last_badness = 0;
+        self.segments.packaged();
         let collecting = self.lists.adjust.is_some() || self.lists.pre_adjust.is_some();
         let mut kept: Vec<Node> = Vec::with_capacity(list.len());
         let (mut font_stretch, mut font_shrink) = (0i32, 0i32);

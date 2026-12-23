@@ -48,6 +48,7 @@ pub mod print;
 pub mod provenance;
 pub mod reads;
 pub mod scan;
+pub mod segments;
 pub mod shipout;
 pub mod spans;
 pub mod state;

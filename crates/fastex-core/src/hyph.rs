@@ -1,6 +1,7 @@
 use crate::cmd::Cmd;
 use crate::codes;
 use crate::engine::{Engine, R};
+use crate::segments::Uses;
 use crate::trie::{MAX_WORD, Overflow};
 
 impl Engine {
@@ -35,6 +36,7 @@ impl Engine {
     }
 
     pub fn new_patterns(&mut self) -> R<()> {
+        self.segments.uses(Uses::OUTSIDE);
         if !self.hyphenation.trie_not_ready() {
             self.print_err("Too late for ");
             self.print_esc("patterns");
@@ -108,6 +110,7 @@ impl Engine {
     }
 
     pub fn new_hyph_exceptions(&mut self) -> R<()> {
+        self.segments.uses(Uses::OUTSIDE);
         self.scan_left_brace()?;
         let lang = self.cur_lang();
         let hyph_index = self.hyphenation.hyph_index(lang);

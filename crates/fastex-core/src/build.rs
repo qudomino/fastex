@@ -6,6 +6,7 @@ use crate::hmode::AfterMainLoop;
 use crate::input::{InputLevel, TokLevel, TokenType};
 use crate::lists::ADDITIONAL;
 use crate::node::*;
+use crate::segments::Uses;
 use crate::state::Glue;
 use crate::token::{TokList, Token};
 use std::rc::Rc;
@@ -381,6 +382,7 @@ impl Engine {
 
     fn unpackage_items(&mut self) -> R<()> {
         if self.cur_chr > codes::COPY_CODE {
+            self.segments.uses(Uses::OUTSIDE);
             let d = if self.cur_chr == codes::LAST_BOX_CODE {
                 std::mem::take(&mut self.lists.page_discards)
             } else {
@@ -438,6 +440,9 @@ impl Engine {
             .effective_tail()
             .is_some_and(|t| !self.cur_list[t].is_char_node() && self.cur_list[t].node_type() == self.cur_chr as i32);
         if matches {
+            if self.lists.nest.is_empty() {
+                self.segments.removes_from_list(self.cur_list.len());
+            }
             self.detach_effective_tail();
         }
         Ok(())

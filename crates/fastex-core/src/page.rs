@@ -206,7 +206,14 @@ impl Engine {
         if self.contrib_mut().is_empty() || self.output_active {
             return Ok(());
         }
-        let mut contrib = std::mem::take(self.contrib_mut());
+        let contributions = std::mem::take(self.contrib_mut());
+        let call = self.note_page_builder_call(&contributions);
+        let result = self.contribute_to_page(contributions);
+        self.page_builder_returned(call);
+        result
+    }
+
+    fn contribute_to_page(&mut self, mut contrib: Vec<Node>) -> R<()> {
         let mut i = 0;
         while i < contrib.len() {
             let p = &contrib[i];

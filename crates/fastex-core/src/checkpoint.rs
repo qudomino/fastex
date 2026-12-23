@@ -415,6 +415,7 @@ impl Engine {
             max_paragraph_pause_spacing: _,
             paragraph_ends_seen,
             in_paragraph,
+            segments: _,
             paused: _,
             lineage,
             spans,

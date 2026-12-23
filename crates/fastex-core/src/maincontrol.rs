@@ -4,6 +4,7 @@ use crate::cs::{CsName, Frozen};
 use crate::engine::{Engine, History, Interaction, R, RELAX_CHR, Stop};
 use crate::print::{REGISTER_FLAG, Selector};
 use crate::scan::{SPACE_TOKEN, other_token};
+use crate::segments::Uses;
 use crate::state::{Glue, Loc, Meaning, ParShape};
 use crate::token::{Macro, MacroFlags, TokList, Token};
 
@@ -27,6 +28,22 @@ const SHOW_IFS: u32 = 6;
 
 pub const WRITE_STREAM_LOG_AND_TERM: i32 = 17;
 
+/// Whether an extension command of pdfTeX's changes nothing but the current list. The rest
+/// allocate objects or set the back end's state.
+fn makes_only_a_node(code: u32) -> bool {
+    matches!(
+        code,
+        codes::PDF_LITERAL_NODE
+            | codes::PDF_COLORSTACK_NODE
+            | codes::PDF_SETMATRIX_NODE
+            | codes::PDF_SAVE_NODE
+            | codes::PDF_RESTORE_NODE
+            | codes::PDF_END_LINK_NODE
+            | codes::PDF_END_THREAD_NODE
+            | codes::PDF_SAVE_POS_NODE
+    )
+}
+
 impl Engine {
     pub fn main_control(&mut self) -> R<()> {
         let every_job = self.st.eqtb.toks_par(codes::EVERY_JOB_LOC).clone();
@@ -37,11 +54,17 @@ impl Engine {
     }
 
     pub fn command_loop(&mut self) -> R<()> {
+        if self.segments.recording && !self.segments.in_progress() {
+            self.begin_segment();
+        }
         loop {
             self.check_interrupt()?;
             if self.steps == self.pause_at_step || (self.pause_at_paragraph_ends && self.paragraph_ended()) {
                 self.paused = true;
                 return Ok(());
+            }
+            if self.segments.recording {
+                self.segment_may_end();
             }
             self.steps += 1;
             if !std::mem::take(&mut self.lists.reswitch) {
@@ -429,6 +452,7 @@ impl Engine {
                 self.define(Loc::Meaning(p), m, global(a));
             }
             Cmd::READ_TO_CS => {
+                self.segments.uses(Uses::OUTSIDE);
                 let j = self.cur_chr;
                 self.scan_int()?;
                 let n = self.cur_val;
@@ -581,6 +605,7 @@ impl Engine {
                 let c = self.cur_chr as usize;
                 self.scan_optional_equals()?;
                 self.scan_normal_dimen()?;
+                self.segments.uses(Uses::OUTSIDE);
                 self.page_so_far[c] = self.cur_val;
             }
             Cmd::SET_PAGE_INT => {
@@ -603,6 +628,7 @@ impl Engine {
                 } else {
                     self.scan_optional_equals()?;
                     self.scan_int()?;
+                    self.segments.uses(Uses::OUTSIDE);
                     if c == 0 {
                         self.dead_cycles = self.cur_val;
                     } else {
@@ -858,6 +884,7 @@ impl Engine {
     }
 
     pub fn new_interaction(&mut self) {
+        self.segments.uses(Uses::OUTSIDE);
         self.print_ln();
         self.interaction = match self.cur_chr {
             0 => Interaction::Batch,
@@ -873,6 +900,7 @@ impl Engine {
     }
 
     fn open_or_close_in(&mut self) -> R<()> {
+        self.segments.uses(Uses::OUTSIDE);
         let c = self.cur_chr;
         self.scan_four_bit_int()?;
         let n = self.cur_val as usize;
@@ -962,6 +990,7 @@ impl Engine {
     }
 
     fn show_whatever(&mut self) -> R<()> {
+        self.segments.uses(Uses::OUTSIDE);
         let mut long = false;
         match self.cur_chr {
             SHOW_LISTS_CODE => {
@@ -1111,6 +1140,7 @@ impl Engine {
     }
 
     fn immediate_extension(&mut self) -> R<()> {
+        self.segments.uses(Uses::OUTSIDE);
         match self.cur_chr {
             codes::OPEN_NODE => {
                 self.scan_four_bit_int()?;
@@ -1228,6 +1258,9 @@ impl Engine {
     }
 
     fn pdf_extension(&mut self) -> R<()> {
+        if !makes_only_a_node(self.cur_chr) {
+            self.segments.uses(Uses::OUTSIDE);
+        }
         match self.cur_chr {
             codes::PDF_GLYPH_TO_UNICODE_CODE => return self.glyph_to_unicode(),
             codes::SET_RANDOM_SEED_CODE => {

@@ -4,6 +4,7 @@ use crate::codes;
 use crate::cs::{CsName, Frozen};
 use crate::engine::{Engine, R};
 use crate::hash::{H128, h2};
+use crate::segments::Uses;
 use crate::state::{FontDefaults, FontExpansionField, Glue, LEVEL_ONE, Loc, Meaning};
 use crate::tfm::{self, Fault, Metrics, Request};
 use crate::token::CsId;
@@ -252,6 +253,7 @@ impl Engine {
     }
 
     pub fn new_font(&mut self, global: bool) -> R<()> {
+        self.segments.uses(Uses::OUTSIDE);
         if self.job_name.is_none() {
             self.open_log_file();
         }
@@ -446,6 +448,7 @@ impl Engine {
             skew_char: self.int_par(codes::DEFAULT_SKEW_CHAR_CODE),
             id_text: "".into(),
         };
+        self.segments.uses(Uses::OUTSIDE);
         let f = self.st.load_font(defaults, content);
         self.fonts.push(Font::from_metrics(name.to_string(), area.to_string(), m, fmem_ptr, f));
         debug_assert_eq!(f + 1, self.fonts.len());

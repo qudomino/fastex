@@ -4,6 +4,7 @@ use crate::codes::{self, DIMEN_VAL, GLUE_VAL, IDENT_VAL, INT_VAL, MU_VAL, TOK_VA
 use crate::cs::Frozen;
 use crate::engine::{Engine, R, ScannerStatus};
 use crate::print::{REGISTER_FLAG, Selector};
+use crate::segments::Uses;
 use crate::state::{Glue, Meaning};
 use crate::token::{TokList, Token};
 
@@ -779,6 +780,7 @@ impl Engine {
                     self.cur_val_level = INT_VAL;
                 }
                 Cmd::SET_PAGE_INT => {
+                    self.segments.uses(Uses::OUTSIDE);
                     self.cur_val = match m {
                         0 => self.dead_cycles,
                         2 => self.interaction as i32,
@@ -787,6 +789,7 @@ impl Engine {
                     self.cur_val_level = INT_VAL;
                 }
                 Cmd::SET_PAGE_DIMEN => {
+                    self.segments.uses(Uses::OUTSIDE);
                     self.cur_val = if self.page_contents_empty() && !self.output_active {
                         if m == 0 { MAX_DIMEN } else { 0 }
                     } else {
@@ -992,10 +995,19 @@ impl Engine {
                 self.input_line_numbers_scanned += 1;
                 self.line
             }
-            codes::BADNESS_CODE => self.last_badness,
+            codes::BADNESS_CODE => {
+                self.segments.badness_read();
+                self.last_badness
+            }
             codes::PDFTEX_VERSION_CODE => 140,
-            codes::ELAPSED_TIME_CODE => self.elapsed_time(),
-            codes::RANDOM_SEED_CODE => self.random_seed,
+            codes::ELAPSED_TIME_CODE => {
+                self.segments.uses(Uses::OUTSIDE);
+                self.elapsed_time()
+            }
+            codes::RANDOM_SEED_CODE => {
+                self.segments.uses(Uses::OUTSIDE);
+                self.random_seed
+            }
             codes::PDF_SHELL_ESCAPE_CODE => 2,
             codes::ETEX_VERSION_CODE => 2,
             codes::CURRENT_GROUP_LEVEL_CODE => self.cur_level as i32 - 1,
@@ -1024,7 +1036,10 @@ impl Engine {
                 let g = self.cur_glue;
                 if m == codes::GLUE_STRETCH_ORDER_CODE { g.stretch_order as i32 } else { g.shrink_order as i32 }
             }
-            _ => self.pdf_last_item(m).unwrap_or(0),
+            _ => {
+                self.segments.uses(Uses::OUTSIDE);
+                self.pdf_last_item(m).unwrap_or(0)
+            }
         };
         Ok(())
     }
@@ -1045,6 +1060,7 @@ impl Engine {
         if self.mode != 0 && !self.cur_list_is_empty() {
             self.fetch_from_tail(m);
         } else if self.mode == codes::VMODE as i32 && self.cur_list_is_empty() {
+            self.segments.uses(Uses::LAST_ITEM);
             match m {
                 INT_VAL => self.cur_val = self.last_penalty,
                 DIMEN_VAL => self.cur_val = self.last_kern,
@@ -1555,7 +1571,21 @@ impl Engine {
 
     pub fn conv_toks(&mut self) -> R<()> {
         let c = self.cur_chr;
+        if matches!(
+            c,
+            codes::UNIFORM_DEVIATE_CODE
+                | codes::NORMAL_DEVIATE_CODE
+                | codes::PDF_MATCH_CODE
+                | codes::PDF_LAST_MATCH_CODE
+                | codes::PDF_MDFIVE_SUM_CODE
+                | codes::PDF_FILE_SIZE_CODE
+                | codes::PDF_FILE_MOD_DATE_CODE
+                | codes::PDF_FILE_DUMP_CODE
+        ) {
+            self.segments.uses(Uses::OUTSIDE);
+        }
         if let Some(text) = self.pdf_convert(c)? {
+            self.segments.uses(Uses::OUTSIDE);
             return self.ins_list(Self::str_toks(&text));
         }
         match c {

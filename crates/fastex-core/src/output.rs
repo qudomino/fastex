@@ -65,6 +65,7 @@ impl Engine {
     }
 
     pub fn fire_up(&mut self) -> R<()> {
+        self.page_is_shipped();
         self.set_output_penalty();
         self.fire_up_marks_init();
         let page_len = self.page.list.len();

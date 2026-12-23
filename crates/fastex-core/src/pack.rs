@@ -72,6 +72,7 @@ impl Engine {
 
     pub fn hpack(&mut self, list: Vec<Node>, w: i32, m: i32) -> BoxNode {
         self.last_badness = 0;
+        self.segments.packaged();
         let (mut h, mut d, mut x) = (0, 0, 0);
         let mut totals = GlueTotals::default();
         let collecting = self.lists.adjust.is_some() || self.lists.pre_adjust.is_some();
@@ -307,6 +308,7 @@ impl Engine {
 
     pub fn vpackage(&mut self, list: Vec<Node>, h: i32, m: i32, l: i32) -> R<BoxNode> {
         self.last_badness = 0;
+        self.segments.packaged();
         let (mut w, mut d, mut x) = (0, 0, 0);
         let mut totals = GlueTotals::default();
         for p in &list {

@@ -276,6 +276,13 @@ impl Engine {
     }
 
     pub fn mark(&mut self) -> Mark {
+        if self.segments.recording {
+            self.end_segment(false);
+            if let Some(s) = self.segments.done.last_mut() {
+                s.marked = true;
+            }
+            self.begin_segment();
+        }
         let checkpoint = self.checkpoint();
         let hashes = self.state_hashes();
         Mark {
@@ -381,6 +388,7 @@ impl Engine {
     /// checkpoint, which hashes all of eqtb, is left out of the cost.
     pub fn run_recorded(&mut self, first_line: &str) -> Option<Recorded> {
         self.pause_at_paragraph_ends = true;
+        self.segments.recording = true;
         self.dvi.relocatable = true;
         let started = Instant::now();
         let mut marking = Duration::ZERO;

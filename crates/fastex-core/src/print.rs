@@ -2,6 +2,7 @@ use crate::cmd::Cmd;
 use crate::codes;
 use crate::cs::CsName;
 use crate::engine::{Engine, History, Interaction, R, Stop};
+use crate::segments::Uses;
 use crate::state::{Glue, Meaning};
 use crate::token::{CsId, Token};
 
@@ -219,6 +220,7 @@ impl Engine {
     }
 
     pub fn print_nl(&mut self, s: &str) {
+        self.segments.uses(Uses::PRINTER);
         let sel = self.out.selector;
         if sel < Selector::NO_PRINT
             || (self.out.term_offset > 0 && sel.odd())
@@ -635,6 +637,7 @@ impl Engine {
     }
 
     pub fn error(&mut self) -> R<()> {
+        self.segments.uses(Uses::OUTSIDE);
         if self.history < History::ErrorMessageIssued {
             self.history = History::ErrorMessageIssued;
         }
@@ -730,6 +733,7 @@ impl Engine {
             let (site, end) = (self.prov_site(), self.read_position());
             self.note_message(crate::provenance::MessageKind::Unsupported, what.clone(), site, end);
         }
+        self.segments.uses(Uses::OUTSIDE);
         self.unsupported.push(crate::engine::Unsupported { what, line: self.line });
     }
 
