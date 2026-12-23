@@ -26,7 +26,7 @@ use lsp_types::{
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::analysis::Index;
+use crate::analysis::{Index, NameId, Origin};
 use crate::documents::{Encoding, apply_change};
 use crate::features::{self, BibFile, Client, DocCache, TOKEN_TYPES};
 use crate::format::Format;
@@ -760,30 +760,69 @@ impl Scheduler {
     }
 }
 
+/// How long the first answers from a build may wait for trials of its commands.
+const TRIALS_BEFORE_ANSWERS: Duration = Duration::from_millis(20);
+
+/// Trials of the commands a document gives arguments.
+struct Trying<'a> {
+    index: &'a Index,
+    commands: Vec<(NameId, Origin)>,
+    tried: usize,
+    took: Duration,
+}
+
+impl Trying<'_> {
+    fn of(index: &Index) -> Trying<'_> {
+        Trying { index, commands: index.commands_with_arguments(), tried: 0, took: Duration::ZERO }
+    }
+
+    /// Tries the commands left until `stop` returns true.
+    fn go_on(&mut self, stop: &dyn Fn() -> bool) {
+        let started = Instant::now();
+        while let Some(&(name, origin)) = self.commands.get(self.tried)
+            && !stop()
+        {
+            self.index.learnt(name, origin, stop);
+            if stop() {
+                break;
+            }
+            self.tried += 1;
+        }
+        self.took += started.elapsed();
+    }
+
+    fn summary(&self) -> String {
+        let (tried, all, ms) = (self.tried, self.commands.len(), self.took.as_secs_f64() * 1000.0);
+        format!("fastex: tried {tried} of {all} commands out in {ms:.1} ms")
+    }
+}
+
 fn build_loop(mut builder: impl Builder, shared: &Arc<Shared>, sender: &Sender<Message>, indexes: &Sender<Arc<Index>>) {
     let (analyses, to_index) = crossbeam_channel::unbounded::<(crate::analysis::Analysis, Duration)>();
     let indexer = {
-        let (sender, indexes) = (sender.clone(), indexes.clone());
+        let (shared, sender, indexes) = (shared.clone(), sender.clone(), indexes.clone());
         std::thread::Builder::new()
             .name("fastex-index".to_string())
             .spawn(move || {
-                for (analysis, exported) in to_index {
+                for (analysis, exported) in &to_index {
                     let indexing = Instant::now();
                     let events = analysis.events.len();
                     let index = Arc::new(Index::new(analysis));
                     let indexed = indexing.elapsed();
                     let ms = |d: Duration| d.as_secs_f64() * 1000.0;
-                    log(
-                        &sender,
-                        MessageType::LOG,
-                        format!(
-                            "fastex: language index of {events} entries, exported in {:.1} ms, indexed in {:.1} ms",
-                            ms(exported),
-                            ms(indexed)
-                        ),
+                    let summary = format!(
+                        "fastex: language index of {events} entries, exported in {:.1} ms, indexed in {:.1} ms",
+                        ms(exported),
+                        ms(indexed)
                     );
+                    let superseded = || !to_index.is_empty() || shared.lock().stopping;
+                    let mut trials = Trying::of(&index);
+                    trials.go_on(&|| superseded() || indexing.elapsed() > indexed + TRIALS_BEFORE_ANSWERS);
                     let _ = indexes.send(index.clone());
-                    index.structure();
+                    log(&sender, MessageType::LOG, summary);
+                    trials.go_on(&superseded);
+                    index.settle_outline();
+                    log(&sender, MessageType::LOG, trials.summary());
                 }
             })
             .expect("cannot start the indexing thread")

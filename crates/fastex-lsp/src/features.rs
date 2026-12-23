@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use lsp_types::{
     CompletionItem, CompletionItemKind, CompletionTextEdit, Diagnostic, DiagnosticRelatedInformation,
@@ -17,12 +18,13 @@ use lsp_types::{
 };
 
 use crate::analysis::{
-    Event, Index, MeaningInfo, MeaningKind, MessageKind, NameId, OpenKind, Origin, Pos, is_tex, names_file,
+    Event, Index, MeaningInfo, MeaningKind, MessageKind, NameId, OpenKind, OpenedFile, Origin, Pos, is_tex, names_file,
 };
 use crate::documents::Encoding;
 use crate::source::{Doc, Text};
 use crate::structure::{OutlineEntry, Step};
 use crate::syntax::{self, Group, LineTok, Tok, TokKind};
+use crate::trials::{IMAGE_EXTENSIONS, Learnt};
 
 /// Where the text of an argument is written.
 #[derive(Default)]
@@ -50,6 +52,9 @@ const CONTEXT_LINES: u32 = 30;
 
 /// The parts of the document around a command that are searched for what it ran.
 const PARTS_SEARCHED: usize = 3;
+
+/// How long a completion waits for the trial of a command it asks about.
+const TRIAL_WAIT: Duration = Duration::from_millis(if cfg!(debug_assertions) { 4000 } else { 40 });
 
 /// How many of the names built from an argument a hover shows.
 const HOVERED_NAMES: usize = 2;
@@ -116,9 +121,6 @@ fn display_name(name: &str) -> String {
         None => format!("\\{name}"),
     }
 }
-
-/// The image formats pdfTeX includes, and the one converted for it.
-const IMAGE_EXTENSIONS: [&str; 5] = ["pdf", "png", "jpg", "jpeg", "eps"];
 
 /// How deep below the document's directory files are looked for.
 const DIRECTORY_DEPTH: usize = 3;
@@ -404,7 +406,8 @@ impl<'a> Context<'a> {
             && !text.is_empty()
             && let Some(command) = token_name(&command.tok).and_then(|c| index.name_id(&c))
             && let Some(time) = doc.time(index, group.open.0, group.open.1)
-            && let Some((prefix, suffix)) = self.name_pattern(command, time)
+            && let Some((prefix, suffix)) =
+                self.name_pattern(command, time, self.learnt(command, time, doc, group).as_deref())
             && let Some(name) = index.name_id(&format!("{prefix}{text}{suffix}"))
             && index.is_defined_for(name, time)
         {
@@ -878,23 +881,46 @@ impl<'a> Context<'a> {
         patterns
     }
 
-    /// The pattern by which `command` builds the name of something defined: the
-    /// one its calls built for most of their arguments, or, when most of its
-    /// calls built none, the nearest one in its definition.
-    fn name_pattern(&self, command: NameId, time: u32) -> Option<(String, String)> {
-        let index = self.index?;
-        let calls = index.sites_of(command).len();
-        let unknown = index.sites_of(command).iter().all(|&site| index.lacks_argument(site));
+    /// The pattern by which `command` builds the name of something defined: the one
+    /// its calls built for most of their arguments or, when most of its calls built
+    /// none, one that a trial of it built or else the nearest one in its definition.
+    fn name_pattern(&self, command: NameId, time: u32, learnt: Option<&Learnt>) -> Option<(String, String)> {
+        self.pattern_of_calls(command).or_else(|| match learnt.filter(|l| l.conclusive || l.knows_argument()) {
+            Some(learnt) => self.pattern_of_trial(learnt, time),
+            None => self.pattern_of_definition(command, time),
+        })
+    }
+
+    /// The pattern `command`'s calls built for most of their arguments.
+    fn pattern_of_calls(&self, command: NameId) -> Option<(String, String)> {
+        let calls = self.index?.sites_of(command).len();
         let patterns = self.patterns_of(command);
         let built = patterns
             .iter()
             .filter(|&(&(c, _, _), u)| c == command && u.defined * 2 >= u.seen && u.defined > 0)
             .max_by_key(|&(&(_, p, s), u)| (u.arguments.len(), usize::MAX - p.len() - s.len()));
-        if let Some((&(_, p, s), u)) = built
-            && u.seen * 2 >= calls
-        {
-            return Some((p.to_string(), s.to_string()));
-        }
+        built.filter(|(_, u)| u.seen * 2 >= calls).map(|(&(_, p, s), _)| (p.to_string(), s.to_string()))
+    }
+
+    /// The first pattern the trial of a command built by which the document defined
+    /// names or, except for citations, by which anything did.
+    fn pattern_of_trial(&self, learnt: &Learnt, time: u32) -> Option<(String, String)> {
+        let index = self.index?;
+        let patterns: Vec<(String, String)> =
+            learnt.patterns.iter().map(|(p, s)| (p.to_string(), s.to_string())).collect();
+        let exists = |(prefix, suffix): &(String, String)| {
+            let long_enough = |n: &str| n.len() > prefix.len() + suffix.len() && n.ends_with(suffix.as_str());
+            index.names_with_prefix(prefix).any(|(n, id)| long_enough(n) && index.is_defined_for(id, time))
+        };
+        let by_document = patterns.iter().position(|p| self.document_assigned(p, time));
+        let chosen = by_document.or_else(|| patterns.iter().position(|p| !learnt.cites && exists(p)))?;
+        patterns.into_iter().nth(chosen)
+    }
+
+    fn pattern_of_definition(&self, command: NameId, time: u32) -> Option<(String, String)> {
+        let index = self.index?;
+        let unknown = index.sites_of(command).iter().all(|&site| index.lacks_argument(site));
+        let patterns = self.patterns_of(command);
         let seen = |(p, s): &(String, String)| patterns.contains_key(&(command, p.as_str(), s.as_str()));
         let mut possible = self.patterns_in_definition(command, time);
         possible.retain(|pattern| unknown || seen(pattern));
@@ -924,8 +950,11 @@ impl<'a> Context<'a> {
         let Some(typed) = TypedItem::at(doc, group, line, column) else { return Vec::new() };
         let arguments: Vec<&str> = index.arguments_seen(command);
         let mut out: Vec<CompletionItem> = Vec::new();
+        let learnt = self.learnt(command, time, doc, group);
+        let opens = |l: &Arc<Learnt>| !l.files.is_empty() || l.names_databases;
         if !index.opened_files.contains_key(&command)
-            && let Some(pattern) = self.name_pattern(command, time)
+            && !learnt.as_ref().is_some_and(opens)
+            && let Some(pattern) = self.name_pattern(command, time, learnt.as_deref())
         {
             let mut found = self.names_like(command, &pattern, &arguments, time);
             found.extend(self.names_not_built(&pattern));
@@ -959,6 +988,7 @@ impl<'a> Context<'a> {
             |arguments: &[&str]| arguments.iter().any(|a| a.split(',').any(|k| keys.contains(k.trim())));
         let kin = || self.called_commands_like(command, time);
         if names_entries(&arguments)
+            || learnt.as_ref().is_some_and(|l| l.cites)
             || !keys.is_empty()
                 && arguments.is_empty()
                 && kin().iter().any(|&c| names_entries(&index.arguments_seen(c)))
@@ -982,8 +1012,29 @@ impl<'a> Context<'a> {
                 }
             }
         }
-        out.extend(self.complete_files(command, doc, &typed));
+        out.extend(self.complete_files(command, doc, &typed, learnt.as_deref()));
         out
+    }
+
+    /// What a trial shows of `command`, when `group` is its first argument and its
+    /// calls do not say what kind of argument that is.
+    fn learnt(&self, command: NameId, time: u32, doc: &Doc, group: &Group) -> Option<Arc<Learnt>> {
+        let index = self.index?;
+        if index.opened_files.contains_key(&command) || self.pattern_of_calls(command).is_some() {
+            return None;
+        }
+        let token = self.command_token_before(doc, group)?;
+        let between = doc.tokens_between(self.index, token.line, group.open.0);
+        let earlier = between.iter().any(|t| {
+            t.tok.is_char(syntax::BEGIN_GROUP)
+                && (token.line, token.tok.end) <= (t.line, t.tok.start)
+                && (t.line, t.tok.end) < group.open
+        });
+        if earlier {
+            return None;
+        }
+        let asked = Instant::now();
+        index.learnt(command, index.origin_at(command, time), &|| asked.elapsed() > TRIAL_WAIT)
     }
 
     /// The names defined at `time` that `pattern` makes, without its affixes:
@@ -1135,14 +1186,23 @@ impl<'a> Context<'a> {
 
     /// Files like the ones `command`'s calls opened by name: those of the
     /// document's directory and, where the calls opened files of TeX's library,
-    /// those there with the same extension.
-    fn complete_files(&self, command: NameId, doc: &Doc, typed: &TypedItem) -> Vec<CompletionItem> {
+    /// those there with the same extension. When only a trial shows what files the
+    /// command opens, those of the library are left out for the root document's own
+    /// extension.
+    fn complete_files(
+        &self,
+        command: NameId,
+        doc: &Doc,
+        typed: &TypedItem,
+        learnt: Option<&Learnt>,
+    ) -> Vec<CompletionItem> {
         let Some(index) = self.index else { return Vec::new() };
         let mut names: BTreeSet<String> = BTreeSet::new();
-        if self.names_databases(command) {
+        if self.names_databases(command) || learnt.is_some_and(|l| l.names_databases) {
             names.extend(self.bibs.iter().filter_map(|b| relative_name(&b.path, &index.analysis.dir, false)));
         }
-        if let Some(opened) = index.opened_files.get(&command) {
+        let looked_for = learnt.map(|l| &l.files).filter(|files| !files.is_empty());
+        if let Some(opened) = index.opened_files.get(&command).or(looked_for) {
             for path in files_below(&index.analysis.dir) {
                 let extension = path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
                 let alike = opened.iter().find(|f| {
@@ -1153,7 +1213,11 @@ impl<'a> Context<'a> {
                 }
             }
             if let Some(library) = &index.analysis.library {
-                for file in opened.iter().filter(|f| f.library) {
+                let source = index.analysis.main.extension().map(|e| e.to_string_lossy());
+                let from_library = |f: &&OpenedFile| {
+                    f.library && (looked_for.is_none() || Some(f.extension.as_str()) != source.as_deref())
+                };
+                for file in opened.iter().filter(from_library) {
                     let suffix = if file.extension_given { format!(".{}", file.extension) } else { String::new() };
                     let of_library = library.names(&file.extension);
                     let wanted = of_library.iter().filter(|n| n.starts_with(typed.prefix.as_str()));
@@ -1768,7 +1832,8 @@ impl<'a> Context<'a> {
         let Some(file) = doc.file else { return Vec::new() };
         let mut symbols: Vec<DocumentSymbol> = Vec::new();
         let Some(index) = self.index else { return Vec::new() };
-        let entries: Vec<&OutlineEntry> = index.structure().outline.iter().filter(|e| e.site.file == file).collect();
+        let outline = index.outline();
+        let entries: Vec<&OutlineEntry> = outline.iter().filter(|e| e.site.file == file).collect();
         for (i, entry) in entries.iter().enumerate() {
             let Some(from) = doc.current(entry.site) else { continue };
             let next = entries[i + 1..].iter().find(|n| n.depth <= entry.depth).and_then(|n| doc.current(n.site));

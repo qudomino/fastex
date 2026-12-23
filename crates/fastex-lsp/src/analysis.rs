@@ -10,6 +10,7 @@ use std::sync::{Arc, OnceLock};
 use crate::source::Text;
 use crate::structure::Structure;
 use crate::syntax::{brace_texts, list_items};
+use crate::trials::{Findings, Trials};
 
 pub type NameId = u32;
 pub type MeaningId = u32;
@@ -206,6 +207,7 @@ pub struct Analysis {
     /// The bibliographies the build asked for.
     pub bibliographies: Vec<Bibliography>,
     pub library: Option<Arc<dyn Library>>,
+    pub trials: Option<Arc<dyn Trials>>,
 }
 
 impl Analysis {
@@ -237,7 +239,7 @@ pub fn is_tex(path: &Path) -> bool {
 }
 
 /// Which assignment gave a control sequence its meaning.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Origin {
     /// The meaning it had when the run began.
     Initial,
@@ -305,7 +307,7 @@ type SaveState = ((Origin, u16), Vec<(Origin, u16)>);
 pub struct Index {
     pub analysis: Arc<Analysis>,
     pub name_ids: HashMap<Arc<str>, NameId>,
-    initial: HashMap<NameId, MeaningId>,
+    pub(crate) initial: HashMap<NameId, MeaningId>,
     /// For each control sequence, the run times from which each assignment was
     /// in force, in order.
     timelines: HashMap<NameId, Vec<(u32, Origin)>>,
@@ -354,6 +356,7 @@ pub struct Index {
     /// The names the format or a file outside the document's directory assigned.
     pub assigned_in_library: HashSet<NameId>,
     structure: OnceLock<Structure>,
+    pub(crate) findings: Findings,
 }
 
 impl Index {
@@ -497,6 +500,7 @@ impl Index {
             assigned_by_writes,
             assigned_in_library,
             structure: OnceLock::new(),
+            findings: Findings::default(),
         }
     }
 
@@ -937,22 +941,22 @@ impl CallArguments {
 }
 
 /// The lines after a call's first in which its arguments are looked for.
-const CALL_LINES: u32 = 3;
+pub(crate) const CALL_LINES: u32 = 3;
 
 /// What the calls in the document did with their arguments. Every entry is
 /// attributed to the last macro read from a document file before it, whose
 /// arguments lie between that macro's site and the read position.
 #[derive(Default)]
-struct Arguments {
+pub(crate) struct Arguments {
     /// The names each call built from its arguments, each once, and those defined
     /// by reading a line that a call wrote.
-    uses: Vec<ArgumentUse>,
-    opened_files: HashMap<NameId, HashSet<OpenedFile>>,
+    pub(crate) uses: Vec<ArgumentUse>,
+    pub(crate) opened_files: HashMap<NameId, HashSet<OpenedFile>>,
     files_of_call: BTreeMap<Pos, Vec<PathBuf>>,
 }
 
 impl Arguments {
-    fn of(
+    pub(crate) fn of(
         analysis: &Analysis,
         texts: &HashMap<u32, Text>,
         writes: &HashMap<(u32, u64), Pos>,

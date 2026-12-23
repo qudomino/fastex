@@ -68,7 +68,7 @@ pub fn format_sites(engine: &mut Tex, dir: &Path) -> FormatSites {
     sites
 }
 
-fn name_of(engine: &Tex, cs: CsId) -> Option<Arc<str>> {
+pub(crate) fn name_of(engine: &Tex, cs: CsId) -> Option<Arc<str>> {
     match engine.cs.name(cs) {
         CsName::Active(c) => Some(format!("\0{}", char::from_u32(*c)?).into()),
         CsName::Single(_) | CsName::Multi(_) => Some(engine.cs_text(cs).into()),
@@ -76,7 +76,7 @@ fn name_of(engine: &Tex, cs: CsId) -> Option<Arc<str>> {
     }
 }
 
-fn resolve(dir: &Path, name: &str) -> PathBuf {
+pub(crate) fn resolve(dir: &Path, name: &str) -> PathBuf {
     let path = Path::new(name);
     if path.is_absolute() { path.to_path_buf() } else { dir.join(name.strip_prefix("./").unwrap_or(name)) }
 }
@@ -212,6 +212,14 @@ impl Exporter {
                 id
             }
         }
+    }
+
+    /// Whether `cs` has the meaning now that an analysis gave as `wanted`.
+    pub(crate) fn has_meaning(&mut self, engine: &mut Tex, cs: CsId, wanted: &Arc<MeaningInfo>) -> bool {
+        let meaning = engine.meaning(cs).clone();
+        let id = self.meaning(engine, &RecordedMeaning { meaning, text: None });
+        let now = &self.meanings[id as usize];
+        Arc::ptr_eq(now, wanted) || now.kind == wanted.kind && now.text == wanted.text && now.refs == wanted.refs
     }
 
     fn push(&mut self, engine: &mut Tex, m: &RecordedMeaning) -> MeaningId {
@@ -419,6 +427,7 @@ impl Exporter {
             typeset: None,
             bibliographies: Vec::new(),
             library: self.library.clone(),
+            trials: None,
         })
     }
 }

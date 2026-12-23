@@ -15,6 +15,7 @@ pub struct Step {
     pub end: Pos,
 }
 
+#[derive(Clone, Debug)]
 pub struct OutlineEntry {
     pub site: Pos,
     pub end: Pos,
@@ -193,7 +194,7 @@ fn numbered_outline(index: &Index, steps: &[Step]) -> Vec<OutlineEntry> {
 }
 
 /// The length of the longest chain of registers above `register`.
-fn depth(register: u16, parents: &HashMap<u16, HashSet<u16>>, below: &mut Vec<u16>) -> usize {
+pub(crate) fn depth(register: u16, parents: &HashMap<u16, HashSet<u16>>, below: &mut Vec<u16>) -> usize {
     if below.contains(&register) {
         return 0;
     }

@@ -24,14 +24,16 @@ use fastex_core::incremental::{CatchUp, Recorded, RerunReport, RunOutputs, first
 use fastex_core::input::{FileSystem, Lookup};
 use fastex_display::spans::SpanTable;
 use fastex_font::FontStore;
-use fastex_lsp::analysis::Analysis;
+use fastex_lsp::analysis::{Analysis, MeaningInfo};
 use fastex_lsp::format::Format;
 use fastex_lsp::root::normalise;
+use fastex_lsp::trials::Reply;
 
 use crate::bibliography::Traces;
 use crate::carried::{CarriedFiles, Run, bare, same};
 use crate::fastex::{Done, Job, Outcome, describe_unsupported, errors_in, panic_message};
 use crate::language::{Exporter, FormatSites, TypesetCache};
+use crate::trials::{self, KnownTrials, Ran};
 
 type Texts = BTreeMap<String, Rc<[u8]>>;
 
@@ -197,6 +199,7 @@ struct Session {
     document: Option<Document>,
     /// Present when the session records its runs for the language server.
     exporter: Option<Exporter>,
+    known_trials: KnownTrials,
 }
 
 impl Session {
@@ -210,7 +213,7 @@ impl Session {
         });
         let (date, seed) = (engine.date, engine.random_seed);
         let start = engine.checkpoint();
-        Session { engine, start, date, seed, document: None, exporter }
+        Session { engine, start, date, seed, document: None, exporter, known_trials: KnownTrials::default() }
     }
 
     fn swap_store(&mut self, store: &mut FontStore) {
@@ -306,6 +309,23 @@ impl Sessions {
             analysis.typeset = Some(Arc::new(typeset));
         }
         Some(analysis)
+    }
+
+    /// Tries `command`, which has the meaning `meaning`, in the last document built;
+    /// `stop` ends the trial.
+    pub fn try_out(&mut self, command: &str, meaning: &Arc<MeaningInfo>, stop: &Arc<AtomicBool>) -> Reply {
+        let verify = self.verify;
+        let Some(session) = self.last.and_then(|format| self.sessions.get_mut(&format)) else { return Reply::Nowhere };
+        let Session { engine, document, exporter, known_trials, .. } = session;
+        let (Some(document_run), Some(exporter)) = (document.as_ref(), exporter) else { return Reply::Nowhere };
+        let ran = Ran { dir: &document_run.dir, recorded: &document_run.recorded };
+        let tried = trials::guarded(engine, verify, |engine| {
+            trials::try_out(engine, exporter, known_trials, &ran, (command, meaning), stop)
+        });
+        tried.unwrap_or_else(|| {
+            *document = None;
+            Reply::Nowhere
+        })
     }
 
     pub fn build(

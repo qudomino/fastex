@@ -18,10 +18,12 @@ use fastex_display::Page;
 use fastex_display::spans::SpanTable;
 use fastex_font::FontStore;
 use fastex_lsp::format::Format;
+use fastex_lsp::trials::Trials;
 
 use crate::bibliography::{NamedFile, Traces};
 use crate::incremental::Sessions;
 use crate::language::{FormatSites, format_sites};
+use crate::trials::{EngineTrials, Request, Waiting};
 use fastex_lsp::analysis::Analysis;
 
 /// The `-translate-file` TeX Live's fmtutil.cnf gives every pdfTeX format, which
@@ -89,11 +91,12 @@ pub struct Done {
     pub traces: Option<Traces>,
 }
 
-enum Message {
+pub enum Message {
     Job(Job),
     Idle(FontStore),
     Export(Sender<Option<Analysis>>),
     Written(PathBuf, Sender<Vec<(String, Vec<u8>)>>),
+    Try(Request),
 }
 
 /// Gives the files the engine wrote, which it keeps in memory.
@@ -124,6 +127,8 @@ pub struct FastexEngine {
     jobs: Sender<Message>,
     done: Receiver<Done>,
     interrupt: Arc<AtomicBool>,
+    /// Set while a build or an export waits for the engine thread, which ends a trial.
+    wanted: Arc<AtomicBool>,
 }
 
 impl FastexEngine {
@@ -134,6 +139,8 @@ impl FastexEngine {
         let (finished, done) = crossbeam_channel::unbounded();
         let interrupt = Arc::new(AtomicBool::new(false));
         let flag = interrupt.clone();
+        let wanted = Arc::new(AtomicBool::new(false));
+        let stop_trial = wanted.clone();
         std::thread::Builder::new()
             .name("fastex-engine".to_string())
             .stack_size(256 << 20)
@@ -142,12 +149,20 @@ impl FastexEngine {
                 let mut worker =
                     Worker { scratch, saved_formats: saved_formats_dir(), formats: HashMap::new(), sessions };
                 let mut idle_store = None;
+                let mut trials = Waiting::default();
                 loop {
                     let message = match &mut idle_store {
-                        Some(store) if worker.sessions.catching_up() => match incoming.try_recv() {
+                        Some(store) if !trials.is_empty() || worker.sessions.catching_up() => match incoming.try_recv()
+                        {
                             Ok(message) => message,
                             Err(TryRecvError::Empty) => {
-                                worker.sessions.catch_up(store);
+                                if trials.is_empty() {
+                                    worker.sessions.catch_up(store);
+                                } else {
+                                    trials.answer_next(|command, meaning| {
+                                        worker.sessions.try_out(command, meaning, &stop_trial)
+                                    });
+                                }
                                 continue;
                             }
                             Err(TryRecvError::Disconnected) => return,
@@ -159,10 +174,12 @@ impl FastexEngine {
                     };
                     match message {
                         Message::Idle(store) => idle_store = Some(store),
+                        Message::Try(request) => trials.push(request),
                         Message::Written(main, reply) => {
                             let _ = reply.send(worker.sessions.carried_by(&main));
                         }
                         Message::Export(reply) => {
+                            stop_trial.store(false, Ordering::Relaxed);
                             let store = idle_store.as_ref();
                             let analysis = catch_unwind(AssertUnwindSafe(|| worker.sessions.export(&flag, store)));
                             let _ = reply.send(analysis.unwrap_or_else(|payload| {
@@ -174,6 +191,7 @@ impl FastexEngine {
                             }));
                         }
                         Message::Job(mut job) => {
+                            stop_trial.store(false, Ordering::Relaxed);
                             if let Some(store) = idle_store.take() {
                                 job.store = store;
                             }
@@ -185,13 +203,14 @@ impl FastexEngine {
                 }
             })
             .context("cannot start the engine thread")?;
-        Ok(FastexEngine { jobs, done, interrupt })
+        Ok(FastexEngine { jobs, done, interrupt, wanted })
     }
 
     /// Runs `job`, interrupting it once `cancelled` returns true; the reply carries
     /// the font store back.
     pub fn build(&self, job: Job, cancelled: &dyn Fn() -> bool) -> Result<Done> {
         self.interrupt.store(false, Ordering::Relaxed);
+        self.wanted.store(true, Ordering::Relaxed);
         if self.jobs.send(Message::Job(job)).is_err() {
             bail!("the engine thread has stopped");
         }
@@ -225,11 +244,15 @@ impl FastexEngine {
     /// held up.
     pub fn export(&self, cancelled: &dyn Fn() -> bool) -> Option<Analysis> {
         self.interrupt.store(false, Ordering::Relaxed);
+        self.wanted.store(true, Ordering::Relaxed);
         let (reply, answer) = crossbeam_channel::bounded(1);
         self.jobs.send(Message::Export(reply)).ok()?;
         loop {
             match answer.recv_timeout(Duration::from_millis(2)) {
-                Ok(analysis) => return analysis,
+                Ok(analysis) => {
+                    let trials: Arc<dyn Trials> = Arc::new(EngineTrials { jobs: self.jobs.clone() });
+                    return analysis.map(|analysis| Analysis { trials: Some(trials), ..analysis });
+                }
                 Err(RecvTimeoutError::Timeout) => {
                     if cancelled() {
                         self.interrupt.store(true, Ordering::Relaxed);
