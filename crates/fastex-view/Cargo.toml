@@ -22,6 +22,8 @@ axum.workspace = true
 clap.workspace = true
 fastex-lsp.workspace = true
 fastex-core.workspace = true
+fastex-bib.workspace = true
+fastex-kpse.workspace = true
 crossbeam-channel.workspace = true
 tempfile.workspace = true
 

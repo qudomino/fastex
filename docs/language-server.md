@@ -59,11 +59,28 @@ The request `fastex/pdf` takes `{"textDocument": {"uri": …}}`, naming a file o
 How the PDF is made (`crates/fastex-view/src/pdf.rs`):
 
 - TeX reads the files on disk, not the editor's buffers, so an editor saves them first. The root document, the format and the output directory are chosen as for the preview.
-- TeX writes into a private temporary directory. It is first filled with the files fastex's engine wrote in its last build of the document, such as `.aux` and `.toc` files, and with the `.bbl` from the project's output directory unless fastex wrote one. On the command line there is no such build, so TeX usually runs two or three times.
+- TeX writes into a private temporary directory. It is first filled with the files fastex's engine wrote in its last build of the document, such as `.aux` and `.toc` files, and with the `.bbl` made for the preview or, without one, that in the project's output directory. On the command line there is no such build, so TeX usually runs two or three times.
+- After each run, the bibliography is made from the files on disk if they differ from those the `.bbl` was made from, as when a buffer was not saved. The first errors of BibTeX and biber are listed in `errors` too.
 - After each run, the files TeX wrote are compared with those it started from. If any differ, TeX runs again, at most five times in all. If they still differ then, the PDF is kept and `errors` says that the document does not settle.
 - pdfTeX does not create directories. When a run ends because a file such as `chapters/one.aux` has no directory to go to, the directory is made and the run repeated. Such an incomplete run is not counted.
 - The PDF and its SyncTeX file replace the old ones in the output directory, or beside the root document if none is set. If no PDF is made, the old one stays.
 - `-shell-escape` is never passed, so the commands a document may run are those TeX Live's configuration allows. One of them, the conversion of EPS figures, writes the converted figure beside the original.
+
+## Bibliographies
+
+fastex makes the bibliography itself while the user types (`crates/fastex-view/src/bibliography.rs`).
+
+- **What is wanted.** After a build, the files the engine wrote decide. `\bibdata`, `\bibstyle` and `\citation` lines in an `.aux` file, or in those it inputs, call for BibTeX; a `.bcf` file calls for biber. Each `.aux` file with `\bibdata` that no other one inputs gets a `.bbl` of its own. Package names play no part.
+- **When it is made.** The inputs are, for BibTeX, those lines in order, the `.bst` file and the `.bib` files; for biber, the `.bcf` file, the data files it names and the project's `biber.conf`. A run starts when they differ from the inputs of the last run. It has a thread of its own, so builds do not wait for it, and a newer build whose inputs differ stops it.
+- **Where files are found.** Styles and databases are looked up as `bibtex` does, with `BSTINPUTS` and `BIBINPUTS`; the editor's buffers come first.
+- **BibTeX** is fastex's own (`fastex-bib`), run in process. **biber** is the installed program, run in a private directory on copies of its inputs, one run at a time. As it takes a second or more, it starts only after its inputs have stayed the same for half a second.
+- **What happens then.** If the `.bbl` differs from the one the last build read, the document is built again with it, and again until the files it writes stay the same: at most eight builds without an edit, after which the editor's log says that the document does not settle.
+- **Where the `.bbl` is.** In memory only. It takes precedence over one in the output directory or beside the document, which is read until the first one is made. An open buffer of that `.bbl` is ignored as well.
+- **Errors.** After a run with errors the last good bibliography stays; where there is none, not even on disk, the result of the failed run is used. The logs of BibTeX and biber follow TeX's at `/log`, and `Analysis::bibliography` holds their messages with files, lines and keys, not yet published as diagnostics.
+
+`fastex render`, `fastex compare` and `fastex pdf` make bibliographies in the same way from the files on disk. The preview with `--engine texlive` does not: it reads a `.bbl` that is there.
+
+Limits: data files that a `.bcf` file names by a pattern (`glob=true`) are read by biber from disk, without unsaved buffers, and a change to them alone starts no run. A `.bib` or `.bst` file changed on disk by another program is noticed at the next build.
 
 ## Sharing the editor with texlab
 
@@ -73,5 +90,5 @@ The language features are on by default; the setting `fastex.languageFeatures` (
 
 - The features need fastex's engine. With `--engine texlive` the server synchronises documents for the preview only.
 - A document that fastex cannot run to the end has a record up to where it stopped.
-- `.bib` files are read by a small reader of their own (entries, keys and fields); BibTeX itself is not run.
+- `.bib` files are read by a small reader of their own (entries, keys and fields), not by BibTeX.
 - Formatting is out of scope.

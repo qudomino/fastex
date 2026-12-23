@@ -363,6 +363,7 @@ impl Exporter {
             initial_sites: self.initial_sites.clone(),
             initial_catcodes: self.initial_catcodes.clone(),
             typeset: None,
+            bibliography: Vec::new(),
         })
     }
 }

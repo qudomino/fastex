@@ -1,7 +1,7 @@
 //! `fastex lsp`: the language server, with a preview built from the editor's
 //! buffers by fastex's own engine or by TeX Live.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,9 +9,11 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow};
 use fastex_lsp::format::Format;
 use fastex_lsp::shadow::{Overlay, ShadowTree};
-use fastex_lsp::{BuildOutcome, Builder, Options, Project, Revealed, Settings};
+use fastex_lsp::{BuildOutcome, Builder, Host, Options, Project, Revealed, Settings};
 use tokio::sync::watch;
 
+use crate::bibliography::background::Background;
+use crate::bibliography::{Bibliographies, Built, Maker, Shared, never_settles};
 use crate::fastex::{Done, FastexEngine, Job, Outcome};
 use crate::pdf::TexLivePdf;
 use crate::server::{self, Cue, Pages, Preview, Report, Snapshot};
@@ -106,7 +108,6 @@ fn format_of(project: &Project, settings: &Settings) -> Format {
 
 /// Builds each project with the chosen engine and publishes its pages.
 pub struct PreviewBuilder {
-    _session: tempfile::TempDir,
     choice: EngineChoice,
     texlive: TexLive,
     fastex: Option<FastexEngine>,
@@ -116,6 +117,17 @@ pub struct PreviewBuilder {
     language: bool,
     /// The generation of the last build fastex recorded, until it is exported.
     recorded: Option<u64>,
+    /// The root document built last.
+    main: PathBuf,
+    bibliographies: HashMap<PathBuf, Bibliographies>,
+    background: Option<Background>,
+    /// The good bibliographies, for the PDFs.
+    good: Shared,
+    host: Option<Host>,
+    /// The reasons already given for not running BibTeX or biber.
+    reported: HashSet<String>,
+    /// Dropped last, once nothing writes into it any more.
+    session: tempfile::TempDir,
 }
 
 impl PreviewBuilder {
@@ -130,7 +142,7 @@ impl PreviewBuilder {
         };
         Ok(PreviewBuilder {
             texlive: TexLive { session: session.path().to_path_buf(), jobs: HashMap::new() },
-            _session: session,
+            session,
             choice,
             fastex,
             pages: Pages::default(),
@@ -138,6 +150,12 @@ impl PreviewBuilder {
             publish,
             language: false,
             recorded: None,
+            main: PathBuf::new(),
+            bibliographies: HashMap::new(),
+            background: None,
+            good: Shared::default(),
+            host: None,
+            reported: HashSet::new(),
         })
     }
 
@@ -159,6 +177,8 @@ impl PreviewBuilder {
         let Some(fastex) = &self.fastex else {
             return Attempt::Failed("fastex is not running".to_string());
         };
+        let bibliographies = self.bibliographies.entry(project.main.clone()).or_default();
+        self.main = project.main.clone();
         let dir = project.dir();
         let main = project
             .main
@@ -172,6 +192,7 @@ impl PreviewBuilder {
             buffers: project.buffers.iter().map(|(path, text)| (path.clone(), text.clone())).collect(),
             format,
             output_directory: settings.output_directory.clone(),
+            bibliographies: bibliographies.files(),
             store: std::mem::take(&mut self.pages.store),
             language: self.language,
         };
@@ -179,6 +200,14 @@ impl PreviewBuilder {
             Ok(done) => done,
             Err(error) => return Attempt::Failed(format!("fastex failed: {error:#}")),
         };
+        if !matches!(done.outcome, Outcome::Interrupted) {
+            bibliographies.built(project.generation, done.traces.as_ref());
+            if bibliographies.never_settles()
+                && let Some(host) = &self.host
+            {
+                host.warn(never_settles(&project.main));
+            }
+        }
         self.pages.store = done.store;
         let format_part = match done.format_load {
             Some(load) => format!("format made in {}", millis(load)),
@@ -199,6 +228,7 @@ impl PreviewBuilder {
             errors: done.errors,
             warnings: done.warnings,
             log: done.log,
+            bibliography_log: bibliographies.log(),
             success,
             source_map: done
                 .spans
@@ -211,6 +241,14 @@ impl PreviewBuilder {
             fastex.idle(std::mem::take(&mut self.pages.store));
         }
         self.recorded = self.language.then_some(project.generation);
+        if let (Some(traces), Some(background)) = (done.traces, &self.background) {
+            background.submit(Built {
+                main: project.main.clone(),
+                output_directory: settings.output_directory.clone(),
+                buffers: project.buffers.clone(),
+                written: traces.written,
+            });
+        }
         let incremental = done.incremental.map(|i| format!("; {i}")).unwrap_or_default();
         let lacking = lacking.map(|feature| format!("; fastex lacks a feature this document needs: {feature}"));
         Attempt::Published(format!(
@@ -243,15 +281,53 @@ impl PreviewBuilder {
     }
 }
 
+impl PreviewBuilder {
+    fn take_finished_bibliographies(&mut self) {
+        while let Some(finished) = self.background.as_ref().and_then(Background::finished) {
+            let (went_well, summary) = finished.summary();
+            let known = finished.result.is_err() && !self.reported.insert(summary.clone());
+            if let Some(host) = &self.host {
+                match went_well {
+                    true => host.log(summary),
+                    false if !known => host.warn(summary),
+                    false => {}
+                }
+            }
+            let main = finished.inputs.main.clone();
+            let bibliographies = self.bibliographies.entry(main.clone()).or_default();
+            bibliographies.finish(finished);
+            self.good.lock().unwrap_or_else(|e| e.into_inner()).insert(main, bibliographies.good());
+        }
+    }
+}
+
 impl Builder for PreviewBuilder {
+    fn connect(&mut self, host: Host) {
+        if self.fastex.is_some() {
+            let maker = Maker::new(self.session.path().join("bibliography"));
+            match Background::start(maker, host.clone()) {
+                Ok(background) => self.background = Some(background),
+                Err(error) => host.warn(format!("fastex: no bibliographies will be made: {error:#}")),
+            }
+        }
+        self.host = Some(host);
+    }
+
+    fn wants_another_build(&mut self) -> bool {
+        self.take_finished_bibliographies();
+        self.bibliographies.get(&self.main).is_some_and(Bibliographies::wants_another_build)
+    }
+
     fn record_for_language_features(&mut self) {
         self.language = true;
     }
 
     fn analysis(&mut self, cancelled: &dyn Fn() -> bool) -> Option<Analysis> {
-        let generation = self.recorded.take()?;
+        let generation = self.recorded?;
         let mut analysis = self.fastex.as_ref()?.export(cancelled)?;
+        self.recorded = None;
         analysis.generation = generation;
+        analysis.bibliography = self.bibliographies.get(&self.main).map(Bibliographies::messages).unwrap_or_default();
         Some(analysis)
     }
 
@@ -302,7 +378,8 @@ pub fn run(settings: Settings, engine: EngineChoice, port: u16, debounce: Durati
         }
     });
     let builder = PreviewBuilder::new(engine, publish)?;
-    let pdf = Arc::new(TexLivePdf { written: builder.fastex.as_ref().map(FastexEngine::written_files) });
+    let written = builder.fastex.as_ref().map(FastexEngine::written_files);
+    let pdf = Arc::new(TexLivePdf { written, bibliographies: builder.good.clone() });
     let options = Options { debounce, settings, preview_url, clicked, reveal: Box::new(reveal), pdf };
     fastex_lsp::serve_stdio(builder, options)?;
     runtime.shutdown_background();

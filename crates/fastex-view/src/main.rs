@@ -1,3 +1,4 @@
+mod bibliography;
 mod compare;
 mod fastex;
 mod incremental;
@@ -19,6 +20,7 @@ use fastex_lsp::Settings;
 use fastex_lsp::format::Format;
 use fastex_render::{GlyphPlacement, RasterOptions, Rasterizer};
 
+use crate::bibliography::Maker;
 use crate::lsp_preview::EngineChoice;
 use crate::texlive::{Engine, Output};
 
@@ -148,7 +150,8 @@ fn render(
         source.to_path_buf()
     } else {
         let engine = Engine::new(source, format, out_dir.unwrap_or_else(|| default_out_dir(source)))?;
-        let run = engine.run(Output::Dvi)?;
+        let scratch = tempfile::tempdir().context("cannot create a scratch directory")?;
+        let run = engine.run_until_settled(Output::Dvi, &mut Maker::new(scratch.path().to_path_buf()))?;
         for error in &run.errors {
             eprintln!("{error}");
         }

@@ -11,6 +11,7 @@ use fastex_font::FontStore;
 use fastex_lsp::Settings;
 use fastex_render::{RasterOptions, Rasterizer, to_gray};
 
+use crate::bibliography::{Maker, build_until_settled};
 use crate::fastex::{FastexEngine, Job, Outcome};
 use crate::texlive::{Engine, Output, detect_format};
 
@@ -242,9 +243,8 @@ pub fn image(png: &Path, pdf: &Path, page: usize, dpi: f64, diff: Option<&Path>)
     Ok(())
 }
 
-fn run_twice(engine: &Engine, output: Output) -> Result<PathBuf> {
-    engine.run(output)?;
-    let run = engine.run(output)?;
+fn run_until_settled(engine: &Engine, output: Output, maker: &mut Maker) -> Result<PathBuf> {
+    let run = engine.run_until_settled(output, maker)?;
     run.output.with_context(|| format!("{} produced no {output:?} output:\n{}", engine.source.display(), run.log_tail))
 }
 
@@ -252,31 +252,38 @@ fn percent(part: usize, whole: usize) -> f64 {
     if whole == 0 { 0.0 } else { 100.0 * part as f64 / whole as f64 }
 }
 
-fn fastex_pages(engine: &FastexEngine, source: &Path, store: &mut FontStore) -> Result<Vec<Arc<Page>>> {
+fn fastex_pages(
+    engine: &FastexEngine,
+    source: &Path,
+    store: &mut FontStore,
+    maker: &mut Maker,
+) -> Result<Vec<Arc<Page>>> {
     let source = source.canonicalize().with_context(|| format!("cannot find {}", source.display()))?;
     let dir = source.parent().context("the source has no directory")?.to_path_buf();
     let main = source.file_name().context("the source has no file name")?.to_string_lossy().into_owned();
     let settings = Settings::of_project(&source)?;
     let format = settings.format.map_or_else(|| detect_format(&source), Ok)?;
-    let mut build = || {
+    let output_directory = settings.output_directory.as_deref();
+    let done = build_until_settled(maker, &source, output_directory, |bibliographies| {
         let job = Job {
             dir: dir.clone(),
             main: main.clone(),
             buffers: Vec::new(),
             format,
             output_directory: settings.output_directory.clone(),
+            bibliographies,
             store: std::mem::take(store),
             language: false,
         };
         let mut done = engine.build(job, &|| false)?;
         *store = std::mem::take(&mut done.store);
-        match done.outcome {
-            Outcome::Finished { success: true } => Ok(done.pages),
-            outcome => bail!("fastex did not build {}: {outcome:?} {:?}", source.display(), done.errors),
-        }
-    };
-    build()?;
-    build()
+        let traces = done.traces.take();
+        Ok((done, traces))
+    })?;
+    match done.outcome {
+        Outcome::Finished { success: true } => Ok(done.pages),
+        outcome => bail!("fastex did not build {}: {outcome:?} {:?}", source.display(), done.errors),
+    }
 }
 
 /// Compares each page of each source, drawn either from TeX Live's DVI or, with
@@ -287,6 +294,7 @@ pub fn run(sources: &[PathBuf], dpi: f64, work_dir: &Path, options: RasterOption
     let mut store = FontStore::new();
     let mut converter = Converter::new();
     let mut rasterizer = Rasterizer::new();
+    let mut maker = Maker::new(work_dir.join("bibliography"));
     let fastex = match fastex {
         false => None,
         true => {
@@ -308,12 +316,12 @@ pub fn run(sources: &[PathBuf], dpi: f64, work_dir: &Path, options: RasterOption
     for source in sources {
         let stem = source.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let pdf_engine = Engine::new(source, None, work_dir.join(format!("{stem}-pdf")))?;
-        let pdf = run_twice(&pdf_engine, Output::Pdf)?;
+        let pdf = run_until_settled(&pdf_engine, Output::Pdf, &mut maker)?;
         let pages = match &fastex {
-            Some(engine) => fastex_pages(engine, source, &mut store)?,
+            Some(engine) => fastex_pages(engine, source, &mut store, &mut maker)?,
             None => {
                 let dvi_engine = Engine::new(source, Some(pdf_engine.format), work_dir.join(format!("{stem}-dvi")))?;
-                let dvi = run_twice(&dvi_engine, Output::Dvi)?;
+                let dvi = run_until_settled(&dvi_engine, Output::Dvi, &mut maker)?;
                 let conversion = crate::convert_file(&dvi, &mut converter, &mut store)?;
                 for warning in &conversion.warnings {
                     eprintln!("{stem}: warning: {warning}");

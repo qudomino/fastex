@@ -19,6 +19,7 @@ use fastex_display::spans::SpanTable;
 use fastex_font::FontStore;
 use fastex_lsp::format::Format;
 
+use crate::bibliography::{NamedFile, Traces};
 use crate::incremental::Sessions;
 use crate::language::{FormatSites, format_sites};
 use fastex_lsp::analysis::Analysis;
@@ -45,6 +46,9 @@ pub struct Job {
     /// The directory the job's files are written to and first looked for in, relative to
     /// `dir`; `dir` itself when unset.
     pub output_directory: Option<String>,
+    /// The `.bbl` files made for the document, by the names it reads them under. They
+    /// take precedence over the buffers and the files on disk.
+    pub bibliographies: Vec<NamedFile>,
     pub store: FontStore,
     /// Record the run for the language server.
     pub language: bool,
@@ -81,6 +85,8 @@ pub struct Done {
     pub spans: Option<SpanTable>,
     /// How much of the document the build re-ran, and where its time went.
     pub incremental: Option<String>,
+    /// What the build leaves for the bibliography, unless it ended early.
+    pub traces: Option<Traces>,
 }
 
 enum Message {
@@ -395,6 +401,7 @@ impl Worker {
             run: Duration::ZERO,
             spans: None,
             incremental: None,
+            traces: None,
         };
         let (format, sites) = match &self.formats[&job.format] {
             Loaded::Ready(format, sites) => (format, sites),

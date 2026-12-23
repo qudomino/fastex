@@ -21,12 +21,14 @@ use fastex_core::engine::{Engine as Tex, History, Interaction};
 use fastex_core::files::DateTime;
 use fastex_core::format::Format as Dumped;
 use fastex_core::incremental::{CatchUp, Recorded, RerunReport, RunOutputs, first_differing_page};
-use fastex_core::input::FileSystem;
+use fastex_core::input::{FileSystem, Lookup};
 use fastex_display::spans::SpanTable;
 use fastex_font::FontStore;
 use fastex_lsp::analysis::Analysis;
 use fastex_lsp::format::Format;
+use fastex_lsp::root::normalise;
 
+use crate::bibliography::Traces;
 use crate::fastex::{Done, Job, Outcome, describe_unsupported, errors_in, panic_message};
 use crate::language::{Exporter, FormatSites, TypesetCache};
 
@@ -42,6 +44,7 @@ fn file_system(job: &Job) -> FileSystem {
 
 struct Inputs {
     texts: Texts,
+    /// The names of each text whose changes are followed as edits.
     buffers: Vec<Vec<String>>,
 }
 
@@ -53,7 +56,13 @@ impl Inputs {
             texts.insert(fs.written_name(name), data.clone());
         }
         let mut buffers = Vec::new();
-        for (path, text) in &job.buffers {
+        for (name, data) in &job.bibliographies {
+            let name = fs.written_name(name);
+            texts.insert(name.clone(), Rc::from(&data[..]));
+            buffers.push(vec![name]);
+        }
+        let made: Vec<PathBuf> = buffers.iter().map(|names| normalise(&job.dir.join(&names[0]))).collect();
+        for (path, text) in job.buffers.iter().filter(|(path, _)| !made.contains(path)) {
             let data: Rc<[u8]> = Rc::from(text.as_bytes());
             let mut names = Vec::new();
             if let Ok(relative) = path.strip_prefix(&job.dir) {
@@ -75,6 +84,10 @@ impl Inputs {
         }
         fs
     }
+}
+
+fn bare(name: &str) -> &str {
+    name.strip_prefix("./").unwrap_or(name)
 }
 
 fn same(a: &Rc<[u8]>, b: &Rc<[u8]>) -> bool {
@@ -144,6 +157,34 @@ struct Document {
     installed: Texts,
     recorded: Recorded,
     disk: Disk,
+}
+
+impl Document {
+    /// Installs the contents the recorded run read from disk for every input that has
+    /// no text installed yet, so that the input's text counts as an edit of that file.
+    /// Returns false when the run did not read such a file, or found another one by its
+    /// name.
+    fn adopt_files_read_from_disk(&mut self, engine: &mut Tex, job: &Job, inputs: &Inputs) -> bool {
+        let added: Vec<&String> = inputs.texts.keys().filter(|name| !self.installed.contains_key(*name)).collect();
+        for name in &added {
+            let read = self.recorded.reads.iter().find(|r| r.name == **name && !r.written);
+            let Some(data) = read.and_then(|r| r.data.clone()) else { return false };
+            let names_another = |l: &Lookup| {
+                l.key.strip_prefix("tex:").is_some_and(|key| bare(key) == bare(name))
+                    && l.found.as_deref() != Some(name.as_str())
+            };
+            if engine.fs.lookups().iter().any(names_another) {
+                return false;
+            }
+            engine.fs.replace_base(name, data.clone());
+            self.installed.insert(name.to_string(), data.clone());
+            self.recorded_inputs.insert(name.to_string(), data);
+        }
+        if !added.is_empty() {
+            self.disk.update(job, &engine.fs, &self.recorded, &self.installed);
+        }
+        true
+    }
 }
 
 struct Session {
@@ -334,9 +375,29 @@ impl Sessions {
             }
         }
         if let Outcome::Finished { .. } = done.outcome {
-            let written = &session.document.as_ref().map_or(&[][..], |d| &d.recorded.out.written[..]);
-            self.writes.insert(main_path, written.iter().map(|w| (w.name.clone(), w.data.clone())).collect());
+            let written: WrittenFiles = session.document.as_ref().map_or(Vec::new(), |d| {
+                d.recorded.out.written.iter().map(|w| (w.name.clone(), w.data.clone())).collect()
+            });
+            let before = self.writes.insert(main_path, written.clone()).unwrap_or_default();
+            done.traces = session
+                .document
+                .as_ref()
+                .filter(|d| !d.recorded.out.fatal)
+                .map(|d| traces(&before, &written, &d.recorded));
         }
+    }
+}
+
+fn traces(before: &WrittenFiles, written: &WrittenFiles, recorded: &Recorded) -> Traces {
+    let shared = |name: &str, data: &Rc<[u8]>| (name.to_string(), Arc::from(&data[..]));
+    let read = recorded.reads.iter().filter(|r| r.name.ends_with(".bbl"));
+    Traces {
+        written: written.iter().filter(|(name, _)| Traces::concerns(name)).map(|(n, d)| shared(n, d)).collect(),
+        read: read.filter_map(|r| Some(shared(&r.name, r.data.as_ref()?))).collect(),
+        settled: written.iter().all(|(name, data)| {
+            let latest = written.iter().rfind(|(n, _)| n == name).map_or(data, |(_, data)| data);
+            before.iter().rfind(|(n, _)| n == name).is_some_and(|(_, d)| same(d, latest))
+        }),
     }
 }
 
@@ -365,9 +426,12 @@ fn build_in(session: &mut Session, job: &Job, inputs: &Inputs) -> Built {
 
 fn rebuild(session: &mut Session, job: &Job, inputs: &Inputs) -> Option<Built> {
     let doc = session.document.as_mut()?;
-    let same_files = doc.installed.keys().eq(inputs.texts.keys()) && doc.recorded_inputs.keys().eq(inputs.texts.keys());
     let same_job = doc.dir == job.dir && doc.main == job.main && doc.output_directory == job.output_directory;
-    if !same_job || !same_files || !doc.disk.unchanged() {
+    if !same_job || !doc.disk.unchanged() || !doc.adopt_files_read_from_disk(&mut session.engine, job, inputs) {
+        return None;
+    }
+    let same_files = doc.installed.keys().eq(inputs.texts.keys()) && doc.recorded_inputs.keys().eq(inputs.texts.keys());
+    if !same_files {
         return None;
     }
     let mut changed = changed_names(&doc.recorded_inputs, &inputs.texts);

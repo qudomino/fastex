@@ -32,7 +32,7 @@ use crate::format::Format;
 use crate::pdf::{PDF_REQUEST, PdfMaker, PdfRuns};
 use crate::root::{normalise, read_from_disk, root_of};
 use crate::source::{Text, byte_column, unit_column};
-use crate::{BuildOutcome, Builder, Project, Settings, SourceLocation};
+use crate::{BuildOutcome, Builder, Host, Project, Settings, SourceLocation};
 
 /// The request that answers with the preview's address, as `{"url": …}`.
 pub const PREVIEW_REQUEST: &str = "fastex/preview";
@@ -649,6 +649,8 @@ impl Session {
 struct Pending {
     project: Option<Arc<Project>>,
     last_change: Option<Instant>,
+    /// The builder may want to build the same project again.
+    woken: bool,
     stopping: bool,
 }
 
@@ -661,6 +663,11 @@ struct Shared {
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, Pending> {
         self.pending.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn wake(&self) {
+        self.lock().woken = true;
+        self.wake.notify_all();
     }
 
     fn settled(&self, pending: &Pending) -> bool {
@@ -707,7 +714,7 @@ impl Scheduler {
     }
 }
 
-fn build_loop(mut builder: impl Builder, shared: &Shared, sender: &Sender<Message>, indexes: &Sender<Arc<Index>>) {
+fn build_loop(mut builder: impl Builder, shared: &Arc<Shared>, sender: &Sender<Message>, indexes: &Sender<Arc<Index>>) {
     let (analyses, to_index) = crossbeam_channel::unbounded::<(crate::analysis::Analysis, Duration)>();
     let indexer = {
         let (sender, indexes) = (sender.clone(), indexes.clone());
@@ -733,9 +740,28 @@ fn build_loop(mut builder: impl Builder, shared: &Shared, sender: &Sender<Messag
             })
             .expect("cannot start the indexing thread")
     };
+    let host = {
+        let (shared, sender) = (shared.clone(), sender.clone());
+        let log = move |warning, message| {
+            log(&sender, if warning { MessageType::WARNING } else { MessageType::LOG }, message);
+        };
+        Host { wake: Arc::new(move || shared.wake()), log: Arc::new(log) }
+    };
+    builder.connect(host);
     build_loop_with(&mut builder, shared, sender, &analyses);
     drop(analyses);
     let _ = indexer.join();
+}
+
+fn export(
+    builder: &mut impl Builder,
+    superseded: &dyn Fn() -> bool,
+    analyses: &Sender<(crate::analysis::Analysis, Duration)>,
+) {
+    let exporting = Instant::now();
+    if let Some(analysis) = builder.analysis(superseded) {
+        let _ = analyses.send((analysis, exporting.elapsed()));
+    }
 }
 
 fn build_loop_with(
@@ -746,7 +772,7 @@ fn build_loop_with(
 ) {
     let mut built = 0;
     loop {
-        let project = {
+        let (project, again) = {
             let mut pending = shared.lock();
             loop {
                 if pending.stopping {
@@ -756,7 +782,7 @@ fn build_loop_with(
                     Some(project) if project.generation > built => {
                         let quiet_for = pending.last_change.map_or(Duration::MAX, |t| t.elapsed());
                         if quiet_for >= shared.debounce {
-                            break project.clone();
+                            break (project.clone(), false);
                         }
                         pending = shared
                             .wake
@@ -764,12 +790,27 @@ fn build_loop_with(
                             .unwrap_or_else(|e| e.into_inner())
                             .0;
                     }
+                    Some(project) if pending.woken => {
+                        let project = project.clone();
+                        pending.woken = false;
+                        break (project, true);
+                    }
                     _ => {
                         pending = shared.wake.wait(pending).unwrap_or_else(|e| e.into_inner());
                     }
                 }
             }
         };
+        let superseded = || {
+            let pending = shared.lock();
+            pending.stopping
+                || pending.woken
+                || pending.project.as_ref().is_some_and(|p| p.generation > project.generation)
+        };
+        if again && !builder.wants_another_build() {
+            export(builder, &superseded, analyses);
+            continue;
+        }
         let cancelled = || {
             let pending = shared.lock();
             pending.stopping
@@ -787,15 +828,11 @@ fn build_loop_with(
                     MessageType::LOG,
                     format!("fastex: built {} in {elapsed:.0} ms: {summary}", project.main.display()),
                 );
-                let newer = || {
-                    let pending = shared.lock();
-                    pending.stopping || pending.project.as_ref().is_some_and(|p| p.generation > project.generation)
-                };
-                let exporting = Instant::now();
-                if let Some(analysis) = builder.analysis(&newer) {
-                    let exported = exporting.elapsed();
-                    let _ = analyses.send((analysis, exported));
+                if builder.wants_another_build() {
+                    shared.wake();
+                    continue;
                 }
+                export(builder, &superseded, analyses);
             }
             BuildOutcome::Cancelled => {
                 log(sender, MessageType::LOG, format!("fastex: superseded a build after {elapsed:.0} ms"))
