@@ -577,6 +577,7 @@ impl Engine {
                 } else if *cmd == Cmd::TOP_BOT_MARK && *chr < codes::MARKS_CODE {
                     self.print_char(b':' as u32);
                     self.print_ln();
+                    self.segments.uses(Uses::OUTSIDE);
                     let mark = self.cur_mark[*chr as usize].clone();
                     if let Some(t) = mark {
                         self.token_show(&t.toks);
@@ -608,13 +609,18 @@ impl Engine {
         self.help_lines.extend_from_slice(lines);
     }
 
+    pub(crate) fn warning_issued(&mut self) {
+        self.segments.uses(Uses::WARNS);
+        if self.history == History::Spotless {
+            self.history = History::WarningIssued;
+        }
+    }
+
     pub fn begin_diagnostic(&mut self) {
         self.diag_old_selector = self.out.selector;
         if self.st.eqtb.int(codes::TRACING_ONLINE_CODE) <= 0 && self.out.selector == Selector::TERM_AND_LOG {
             self.out.selector = self.out.selector.decr();
-            if self.history == History::Spotless {
-                self.history = History::WarningIssued;
-            }
+            self.warning_issued();
         }
     }
 

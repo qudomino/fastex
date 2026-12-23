@@ -180,6 +180,10 @@ impl ReadSet {
         matches!(loc, Loc::IntPar(code) if always_read(code as u32)) || self.indices.contains(&wanted)
     }
 
+    pub fn indices(&self) -> impl Iterator<Item = u32> + '_ {
+        self.indices.iter().copied()
+    }
+
     pub fn len(&self) -> usize {
         self.indices.len()
     }

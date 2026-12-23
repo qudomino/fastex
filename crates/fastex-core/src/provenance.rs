@@ -8,7 +8,7 @@
 
 use crate::engine::Engine;
 use crate::input::InputLevel;
-use crate::spans::{LineShift, SourcePos};
+use crate::spans::{LineShift, SourcePos, moved_through};
 use crate::state::{LEVEL_ONE, Level, Loc, Meaning};
 use crate::token::CsId;
 use rustc_hash::FxHashMap;
@@ -194,6 +194,18 @@ impl Provenance {
         self.message_start = None;
     }
 
+    /// Adds entries of another record of the same engine, their places passed through `moved`.
+    pub(crate) fn append(
+        &mut self,
+        other: &Record,
+        entries: std::ops::Range<usize>,
+        moved: &mut impl FnMut(SourcePos) -> SourcePos,
+    ) {
+        self.record.append(other, entries, moved);
+        self.current_catcodes = None;
+        self.name_site = None;
+    }
+
     /// The table of the last `Catcodes` entry.
     fn table_in_force(&self) -> Option<u32> {
         self.current_catcodes.or_else(|| {
@@ -355,6 +367,9 @@ impl Engine {
             if let Some(Event::Catcodes { table: last, .. }) = prov.record.last_mut() {
                 *last = table;
             }
+            self.prov.current_catcodes = Some(table);
+            self.note_last_entry_changed();
+            return;
         } else if prov.table_in_force() != Some(table) {
             prov.record.push(Event::Catcodes { at, table });
         }
@@ -437,44 +452,19 @@ impl Engine {
 
     /// The record of a run cut off against `old`: `old`'s entries up to `kept`,
     /// the mark this run restored and shares with `old`; this run's entries
-    /// after it; and `old`'s entries after `matched`, moved through `shifts`.
-    /// `old`'s file numbers are kept, with this run's mapped to them by name.
+    /// after it; and `old`'s entries after `matched`, moved through `moves`.
     pub(crate) fn splice_provenance(
         &self,
-        old: ProvenanceLog,
+        old: &ProvenanceLog,
         kept: &ProvenanceMark,
         matched: &ProvenanceMark,
-        shifts: &[LineShift],
+        moves: &[Vec<LineShift>],
     ) -> ProvenanceLog {
-        let ProvenanceLog { record: old, mut files } = old;
-        let mut record = old.clone();
+        let mut record = old.record.clone();
         record.truncate(kept.0);
-        let names = self.spans.file_names();
-        let mut by_name: FxHashMap<Rc<str>, u32> =
-            files.iter().enumerate().map(|(i, n)| (n.clone(), i as u32 + 1)).collect();
-        let mut renumbered: Vec<Option<u32>> = vec![None; names.len()];
-        let shifts_of: Vec<Vec<&LineShift>> =
-            files.iter().map(|name| shifts.iter().filter(|s| s.concerns(name)).collect()).collect();
-        let mut ours = |p: SourcePos| -> SourcePos {
-            if p.file == 0 {
-                return p;
-            }
-            let file = *renumbered[p.file as usize - 1].get_or_insert_with(|| {
-                let name = &names[p.file as usize - 1];
-                *by_name.entry(name.clone()).or_insert_with(|| {
-                    files.push(name.clone());
-                    files.len() as u32
-                })
-            });
-            SourcePos { file, ..p }
-        };
-        record.append(&self.prov.record, kept.0..self.prov.record.len(), &mut ours);
-        let mut moved = |p: SourcePos| -> SourcePos {
-            let shifts = (p.file as usize).checked_sub(1).map_or(&[][..], |i| &shifts_of[i]);
-            shifts.iter().fold(p, |q, s| s.moved(q))
-        };
-        record.append(&old, matched.0..old.len(), &mut moved);
-        ProvenanceLog { record, files }
+        record.append(&self.prov.record, kept.0..self.prov.record.len(), &mut |p| p);
+        record.append(&old.record, matched.0..old.record.len(), &mut |p| moved_through(moves, p));
+        ProvenanceLog { record, files: self.spans.file_names() }
     }
 }
 

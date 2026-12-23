@@ -416,6 +416,7 @@ impl Engine {
             paragraph_ends_seen,
             in_paragraph,
             segments: _,
+            takes_over_segments: _,
             paused: _,
             lineage,
             spans,
@@ -694,6 +695,9 @@ impl Engine {
         self.spans.truncate(&cp.spans);
         self.prov.truncate(&cp.prov);
         self.paused = false;
+        if self.segments.recording {
+            self.restart_segment();
+        }
         Ok(())
     }
 

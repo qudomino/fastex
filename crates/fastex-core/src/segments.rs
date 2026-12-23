@@ -2,17 +2,20 @@
 //! page builder, so that a later run can take its effect over instead of running it.
 //! The rules are in `docs/core-design.md` ("Segments").
 
-use crate::checkpoint::{Conditions, Diagnostics, Grouping, Input, Scanner, Sink};
+use crate::checkpoint::{Conditions, Grouping, Input, Scanner, Sink};
 use crate::cmd::Cmd;
 use crate::codes;
 use crate::engine::{Engine, ScannerStatus};
 use crate::hash::H128;
+use crate::input::{InputLevel, Source};
 use crate::nest::ListState;
 use crate::node::{InsNode, Node, list_hash};
 use crate::provenance::ProvenanceMark;
 use crate::reads::ReadSet;
+use crate::reuse::{EarlierRun, Trial};
 use crate::spans::SourcePos;
 use crate::state::{Glue, Loc, Written};
+use std::ops::RangeInclusive;
 use std::rc::Rc;
 
 /// How a segment depends on state that is neither a location of the table of equivalents
@@ -32,6 +35,11 @@ impl Uses {
     pub const SETS_BADNESS: Uses = Uses(16);
     /// It left open a group or a conditional that it began, whose line the engine keeps.
     pub const LEAVES_OPEN: Uses = Uses(32);
+    /// It issued a warning, or wrote diagnostics to the log alone, which the run's
+    /// history keeps.
+    pub const WARNS: Uses = Uses(64);
+    /// It read a line number, or left a meaning that holds one.
+    pub const LINE_NUMBERS: Uses = Uses(128);
 
     #[inline]
     pub fn add(&mut self, u: Uses) {
@@ -44,17 +52,17 @@ impl Uses {
     }
 }
 
-/// The state that a segment starts from and leaves apart from the table of equivalents,
-/// the page builder and what only shipping a page changes.
+/// The state that a segment leaves apart from the table of equivalents, the page builder
+/// and what only shipping a page changes. The save stack holds only the entries above
+/// those that stayed throughout the segment.
 pub(crate) struct Surroundings {
     pub grouping: Grouping,
     pub conditions: Conditions,
     pub input: Input,
     pub scanner: Scanner,
-    pub diagnostics: Diagnostics,
     pub level: ListState,
-    pub call_site: SourcePos,
     pub in_paragraph: bool,
+    pub reswitch: bool,
 }
 
 /// What a segment may read of the page builder and the printer, as it found them.
@@ -69,6 +77,16 @@ pub(crate) struct Before {
     pub file_offset: usize,
 }
 
+impl Before {
+    /// Whether a segment with these uses can tell the two apart.
+    pub fn looks_like(&self, o: &Before, uses: Uses) -> bool {
+        let item = |b: &Before| (b.last_penalty, b.last_kern, b.last_glue, b.last_node_type);
+        (!uses.has(Uses::LAST_ITEM) || item(self) == item(o))
+            && (!uses.has(Uses::BADNESS) || self.badness == o.badness)
+            && (!uses.has(Uses::PRINTER) || (self.term_offset, self.file_offset) == (o.term_offset, o.file_offset))
+    }
+}
+
 #[derive(Default, Clone)]
 pub(crate) struct Printed {
     pub term: Box<[u8]>,
@@ -77,10 +95,27 @@ pub(crate) struct Printed {
     pub file_offset: usize,
 }
 
-pub struct Segment {
+/// A read position in a version of a text.
+#[derive(Clone)]
+pub(crate) struct Place {
+    pub data: Rc<[u8]>,
+    pub pos: usize,
+}
+
+impl Place {
+    pub fn same(&self, o: &Place) -> bool {
+        self.pos == o.pos && Rc::ptr_eq(&self.data, &o.data)
+    }
+}
+
+/// What a segment did. It holds for every run that reaches a state the segment cannot
+/// tell from the one it started from, wherever the text it read has moved to.
+pub struct Effect {
     /// The segment is a page being shipped: the output routine from the point where the
     /// page builder called it.
     pub output: bool,
+    /// It ends inside the last of its calls of the page builder, which shipped a page.
+    pub(crate) ends_in_call: bool,
     pub uses: Uses,
     pub reads: ReadSet,
     pub writes: Box<[Written]>,
@@ -88,10 +123,14 @@ pub struct Segment {
     pub(crate) surroundings: H128,
     /// The nodes that waited for the page builder when it started.
     pub(crate) waiting: H128,
-    /// The hyphenation patterns and fonts loaded, which nothing records reading.
+    /// The hyphenation patterns, fonts and colour stacks there were, which nothing
+    /// records reading.
     pub(crate) loaded: H128,
     pub(crate) before: Before,
-    pub(crate) texts: Vec<(Rc<[u8]>, usize)>,
+    /// The line being read of each open text when it started.
+    pub(crate) lines: Box<[i32]>,
+    /// The fewest conditionals open during the segment.
+    pub(crate) conditionals_kept: usize,
     /// What each call of the page builder found added to the contributions.
     pub(crate) contributions: Box<[Box<[Node]>]>,
     /// What was added after the last call.
@@ -99,29 +138,46 @@ pub struct Segment {
     pub(crate) after: Surroundings,
     pub(crate) badness: i32,
     pub(crate) printed: Option<Printed>,
-    pub(crate) provenance: (ProvenanceMark, ProvenanceMark),
+    /// The epochs of the state in which it ran.
+    pub(crate) epochs: RangeInclusive<u32>,
     pub steps: u64,
     pub line_numbers_read: u64,
     pub(crate) paragraph_ends: u64,
-    /// A mark was taken where the segment ends.
-    pub(crate) marked: bool,
 }
 
+/// A segment of a run: what it did, and where the text it read was.
 #[derive(Clone)]
+pub struct Segment {
+    pub effect: Rc<Effect>,
+    /// The open texts when it started, innermost last, and when it ended.
+    pub(crate) start: Rc<[Place]>,
+    pub(crate) end: Rc<[Place]>,
+    /// The call sites when it started and when it ended.
+    pub(crate) call_sites: (SourcePos, SourcePos),
+    pub(crate) provenance: (ProvenanceMark, ProvenanceMark),
+    /// A mark was taken where the segment ends.
+    pub(crate) marked: bool,
+    /// A later segment changed the last entry this one made in the provenance record.
+    pub(crate) provenance_changed: bool,
+}
+
 struct Start {
     surroundings: H128,
     waiting: H128,
     loaded: H128,
     before: Before,
-    texts: Vec<(Rc<[u8]>, usize)>,
+    places: Rc<[Place]>,
+    lines: Box<[i32]>,
+    call_site: SourcePos,
     term: usize,
     log: usize,
     provenance: ProvenanceMark,
+    epoch: u32,
     steps: u64,
     line_numbers_read: u64,
+    line_numbers_scanned: u64,
     paragraph_ends: u64,
     group_level: crate::state::Level,
-    conditionals: usize,
 }
 
 /// The record of the run in progress.
@@ -129,7 +185,14 @@ struct Start {
 pub struct Segments {
     pub recording: bool,
     pub done: Vec<Segment>,
+    /// How many segments of the run came before those in `done`.
+    pub(crate) earlier_in_run: usize,
+    /// The run recorded before, whose segments this one may take over.
+    pub(crate) earlier: Option<Box<EarlierRun>>,
+    pub(crate) trial: Trial,
     start: Option<Start>,
+    /// The segment in progress has just begun, so the engine may take one over instead.
+    may_take_over: bool,
     uses: Uses,
     /// Horizontal mode was entered, or a page shipped, since the last segment ended.
     due: bool,
@@ -137,6 +200,15 @@ pub struct Segments {
     contributions: Vec<Box<[Node]>>,
     waiting: usize,
     loaded: Option<H128>,
+    conditionals_kept: usize,
+    page_builder_call: Option<PageBuilderCall>,
+    /// The run has taken segments over, after which it need not have the very same values
+    /// in two places where a run from the start would, only equal ones.
+    pub(crate) loses_identities: bool,
+    /// A trace of an assignment was printed that depends on such identities.
+    pub(crate) unlike_run_from_start: bool,
+    /// The last entry in the provenance record before `done` has been changed since.
+    pub(crate) changes_entry_before_run: bool,
 }
 
 const PAGE_PARAMETERS: [Loc; 4] = [
@@ -151,9 +223,52 @@ fn insertion_registers(ins: &InsNode) -> [Loc; 4] {
     [Loc::Count(n), Loc::Dimen(n), Loc::Skip(n), Loc::Box(n)]
 }
 
+fn open_texts<'a>(input_stack: &'a [InputLevel], cur: &'a InputLevel) -> impl Iterator<Item = (Place, i32)> + 'a {
+    input_stack.iter().chain(std::iter::once(cur)).filter_map(|level| match level {
+        InputLevel::File(f) => match &f.source {
+            Source::Text { data, pos } => Some((Place { data: data.clone(), pos: *pos }, f.line)),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
 impl Segments {
+    pub fn recording() -> Segments {
+        Segments { recording: true, ..Segments::default() }
+    }
+
     pub fn in_progress(&self) -> bool {
         self.start.is_some()
+    }
+
+    pub(crate) fn count(&self) -> usize {
+        self.earlier_in_run + self.done.len()
+    }
+
+    /// Notes that a trace is printed which says whether an assignment changed the value.
+    #[cold]
+    pub(crate) fn traces_assignment(&mut self) {
+        self.uses(Uses::OUTSIDE);
+        self.unlike_run_from_start |= self.loses_identities;
+    }
+
+    #[inline]
+    pub(crate) fn may_take_over(&self) -> bool {
+        self.may_take_over
+    }
+
+    pub(crate) fn nothing_to_take_over(&mut self) {
+        self.may_take_over = false;
+    }
+
+    pub(crate) fn surroundings_at_start(&self) -> Option<H128> {
+        self.start.as_ref().map(|s| s.surroundings)
+    }
+
+    #[inline]
+    pub fn conditional_ended(&mut self, left: usize) {
+        self.conditionals_kept = self.conditionals_kept.min(left);
     }
 
     #[inline]
@@ -204,6 +319,7 @@ impl Engine {
         self.lists.cancel_boundary = false;
         self.lists.main_loop_flags = Default::default();
         self.lists.auto_kern_tail = false;
+        self.out.tally = 0;
         if self.interaction != crate::engine::Interaction::ErrorStop || self.error_count == 0 {
             self.help_lines.clear();
         }
@@ -243,23 +359,35 @@ impl Engine {
         s.bool(self.deletions_allowed);
         s.bool(self.long_help_seen);
         s.bytes(&self.lists.lr_save);
+        s.bool(self.lists.reswitch);
+        if self.lists.reswitch {
+            s.u32(self.cur_cmd.0 as u32);
+            s.u32(self.cur_chr);
+            s.cs(self.cur_cs);
+            s.u32(self.cur_tok.0);
+        }
         s.finish()
+    }
+
+    /// Whether a level of the input is neither a text file nor above one.
+    fn reads_scanned_tokens(&self) -> bool {
+        let levels = self.input_stack.iter().chain(std::iter::once(&self.cur));
+        levels.into_iter().any(|l| matches!(l, InputLevel::File(f) if matches!(f.source, Source::Pseudo(_))))
     }
 
     fn surroundings(&self) -> Surroundings {
         Surroundings {
-            grouping: self.grouping_snapshot(),
+            grouping: Grouping { save: self.save.above_floor(), ..self.grouping_snapshot() },
             conditions: self.conditions_snapshot(),
             input: self.input_snapshot(),
             scanner: self.scanner_snapshot(),
-            diagnostics: self.diagnostics_snapshot(),
             level: self.main_list_state(),
-            call_site: self.spans.call_site,
             in_paragraph: self.in_paragraph,
+            reswitch: self.lists.reswitch,
         }
     }
 
-    fn loaded_hash(&mut self) -> H128 {
+    pub(crate) fn loaded_hash(&mut self) -> H128 {
         if let Some(h) = self.segments.loaded {
             return h;
         }
@@ -268,6 +396,7 @@ impl Engine {
         for f in self.st.font_contents() {
             s.h(*f);
         }
+        s.usize(self.pdf.colorstacks.len());
         let h = s.finish();
         self.segments.loaded = Some(h);
         h
@@ -277,24 +406,33 @@ impl Engine {
     /// command loop.
     pub(crate) fn begin_segment(&mut self) {
         self.settle_scratch_state();
+        let (places, lines): (Vec<Place>, Vec<i32>) = open_texts(&self.input_stack, &self.cur).unzip();
         let start = Start {
             surroundings: self.surroundings_hash(),
             waiting: list_hash(&self.cur_list),
             loaded: self.loaded_hash(),
             before: self.before(),
-            texts: self.open_texts(),
+            places: places.into(),
+            lines: lines.into(),
+            call_site: self.spans.call_site,
             term: self.out.term.len(),
             log: self.out.log.len(),
             provenance: self.prov.mark(),
+            epoch: self.st.epoch(),
             steps: self.steps,
             line_numbers_read: self.line_numbers_read,
+            line_numbers_scanned: self.input_line_numbers_scanned,
             paragraph_ends: self.paragraph_ends_seen,
             group_level: self.cur_level,
-            conditionals: self.cond_stack.len(),
         };
+        self.save.watch_floor();
+        let scanned_tokens = self.reads_scanned_tokens();
         let r = &mut self.segments;
         r.start = Some(start);
-        r.uses = Uses::default();
+        r.may_take_over = true;
+        r.uses = if scanned_tokens { Uses::OUTSIDE } else { Uses::default() };
+        r.conditionals_kept = self.cond_stack.len();
+        r.page_builder_call = None;
         r.due = false;
         r.output = false;
         r.contributions.clear();
@@ -311,8 +449,10 @@ impl Engine {
 
     /// Called at the top of the command loop, before the next command.
     #[inline]
-    pub(crate) fn segment_may_end(&mut self) {
-        if self.mode == codes::HMODE as i32 {
+    pub(crate) fn next_segment_may_begin(&mut self) {
+        if !self.segments.in_progress() {
+            self.begin_segment();
+        } else if self.mode == codes::HMODE as i32 {
             self.segments.due |= self.lists.nest.len() == 1;
         } else if self.segments.due
             && self.mode == codes::VMODE as i32
@@ -325,16 +465,31 @@ impl Engine {
         }
     }
 
-    /// Ends the segment in progress; `begin_segment` must follow. `calls_output` says that
-    /// it ends inside a call of the page builder that ships a page.
-    pub(crate) fn end_segment(&mut self, calls_output: bool) {
+    /// Ends the segment in progress; `begin_segment` must follow. `in_call` says that it
+    /// ends inside a call of the page builder that ships a page.
+    pub(crate) fn end_segment(&mut self, in_call: bool) {
         self.settle_scratch_state();
+        if let Some(mut earlier) = self.segments.earlier.take() {
+            earlier.note_changes(&self.st, &self.spans);
+            self.segments.earlier = Some(earlier);
+        }
         let opened = (self.cur_level as usize).saturating_sub(self.st.level_open_since_start() as usize);
+        let epoch = self.st.epoch();
         let record = self.st.take_record(self.save.saved_in(opened), self.cur_level);
         let start = self.segments.start.take().expect("a segment is in progress");
         let mut uses = self.segments.uses;
-        if opened > 0 || self.cur_level < start.group_level || self.cond_stack.len() > start.conditionals {
+        if opened > 0 || self.cur_level < start.group_level || self.cond_stack.len() > self.segments.conditionals_kept {
             uses.add(Uses::LEAVES_OPEN);
+        }
+        if self.line_numbers_read > start.line_numbers_read
+            || self.input_line_numbers_scanned > start.line_numbers_scanned
+            || record.writes.iter().any(|w| w.value.holds_line_number())
+        {
+            uses.add(Uses::LINE_NUMBERS);
+        }
+        let (places, _): (Vec<Place>, Vec<i32>) = open_texts(&self.input_stack, &self.cur).unzip();
+        if places.len() != start.places.len() || self.reads_scanned_tokens() || self.lists.pack_begin_line != 0 {
+            uses.add(Uses::OUTSIDE);
         }
         if uses.has(Uses::OUTSIDE) {
             self.segments.loaded = None;
@@ -349,8 +504,9 @@ impl Engine {
             uses.add(Uses::PRINTER);
         }
         let waiting = self.segments.waiting.min(self.cur_list.len());
-        let segment = Segment {
+        let effect = Effect {
             output: self.segments.output,
+            ends_in_call: in_call,
             uses,
             reads: record.reads,
             writes: record.writes,
@@ -358,26 +514,66 @@ impl Engine {
             waiting: start.waiting,
             loaded: start.loaded,
             before: start.before,
-            texts: start.texts,
+            lines: start.lines,
+            conditionals_kept: self.segments.conditionals_kept,
             contributions: std::mem::take(&mut self.segments.contributions).into(),
-            uncalled: if calls_output { Box::default() } else { self.cur_list[waiting..].into() },
+            uncalled: if in_call { Box::default() } else { self.cur_list[waiting..].into() },
             after: self.surroundings(),
             badness: self.last_badness,
             printed,
-            provenance: (start.provenance, self.prov.mark()),
+            epochs: start.epoch..=epoch,
             steps: self.steps - start.steps,
             line_numbers_read: self.line_numbers_read - start.line_numbers_read,
             paragraph_ends: self.paragraph_ends_seen - start.paragraph_ends,
-            marked: false,
         };
-        self.segments.done.push(segment);
+        self.segments.done.push(Segment {
+            effect: Rc::new(effect),
+            start: start.places,
+            end: places.into(),
+            call_sites: (start.call_site, self.spans.call_site),
+            provenance: (start.provenance, self.prov.mark()),
+            marked: false,
+            provenance_changed: false,
+        });
+    }
+
+    /// Ends the segment in progress at a mark, unless it has done nothing yet.
+    pub(crate) fn end_segment_at_mark(&mut self) {
+        let steps_before = self.segments.start.as_ref().map(|s| s.steps);
+        if steps_before.is_some_and(|steps| steps != self.steps) {
+            self.end_segment(false);
+        }
+        if steps_before != Some(self.steps) {
+            self.begin_segment();
+        }
+        if let Some(s) = self.segments.done.last_mut() {
+            s.marked = true;
+        }
+    }
+
+    /// Notes that the last entry of the provenance record is changed, after which the
+    /// segments that hold it are always run.
+    pub(crate) fn note_last_entry_changed(&mut self) {
+        let Some(start) = &self.segments.start else { return };
+        let last = self.prov.mark().0 - 1;
+        if start.provenance.0 <= last {
+            return;
+        }
+        self.segments.uses(Uses::OUTSIDE);
+        self.segments.changes_entry_before_run |= self.segments.done.first().is_none_or(|s| s.provenance.0.0 > last);
+        for s in self.segments.done.iter_mut().rev() {
+            if s.provenance.1.0 <= last {
+                break;
+            }
+            s.provenance_changed = true;
+        }
     }
 
     /// Records what is about to go through the page builder: `contributions` is the whole
     /// list, of which the part added since the last call counts.
-    pub(crate) fn note_page_builder_call(&mut self, contributions: &[Node]) -> PageBuilderCall {
-        if !self.segments.recording || self.segments.output {
-            return PageBuilderCall(None);
+    pub(crate) fn note_page_builder_call(&mut self, contributions: &[Node]) {
+        if !self.segments.recording || self.segments.output || !self.segments.in_progress() {
+            return;
         }
         let added: Box<[Node]> = contributions.get(self.segments.waiting..).unwrap_or_default().into();
         let changed = |e: &Engine, locs: &[Loc]| locs.iter().any(|&loc| e.st.written_in_segment(loc));
@@ -387,30 +583,33 @@ impl Engine {
             self.segments.uses(Uses::OUTSIDE);
         }
         self.segments.contributions.push(added);
-        PageBuilderCall(Some(CallStart {
-            segment: self.segments.done.len(),
+        self.segments.page_builder_call = Some(PageBuilderCall {
             reads: self.st.reads_so_far(),
             uses: self.segments.uses,
             printed: (self.out.term.len(), self.out.log.len()),
             provenance: self.prov.mark(),
-        }))
+        });
     }
 
     /// Leaves what the page builder read out of the segment's record, since a run that
     /// takes the segment over calls the page builder itself.
-    pub(crate) fn page_builder_returned(&mut self, call: PageBuilderCall) {
-        let Some(start) = call.0 else { return };
-        if self.segments.done.len() != start.segment || self.segments.output {
-            return;
-        }
-        let fired = self.output_active;
-        if fired || (self.out.term.len(), self.out.log.len()) != start.printed || self.prov.mark() != start.provenance {
+    pub(crate) fn page_builder_returned(&mut self) {
+        let Some(call) = self.segments.page_builder_call.take() else { return };
+        self.forget_page_builder_call(call);
+        if self.output_active {
             self.segments.uses(Uses::OUTSIDE);
-        } else {
-            self.segments.uses = start.uses;
-            self.st.forget_reads_since(start.reads);
         }
         self.segments.waiting = self.contrib_mut().len();
+    }
+
+    fn forget_page_builder_call(&mut self, call: PageBuilderCall) {
+        self.st.forget_reads_since(call.reads);
+        let printed = (self.out.term.len(), self.out.log.len()) != call.printed;
+        if printed || self.prov.mark() != call.provenance {
+            self.segments.uses(Uses::OUTSIDE);
+        } else {
+            self.segments.uses = call.uses;
+        }
     }
 
     /// Called when the page builder starts to ship a page. In the main vertical list, where
@@ -420,21 +619,30 @@ impl Engine {
         if !self.segments.recording || self.segments.output {
             return;
         }
-        if self.lists.nest.is_empty() && self.mode == codes::VMODE as i32 {
-            self.end_segment(true);
-            self.begin_segment();
-            self.segments.output = true;
-            self.segments.due = true;
-        } else {
+        if !self.lists.nest.is_empty() || self.mode != codes::VMODE as i32 {
             self.segments.uses(Uses::OUTSIDE);
+            return;
         }
+        if let Some(call) = self.segments.page_builder_call.take() {
+            self.forget_page_builder_call(call);
+        }
+        if self.segments.in_progress() {
+            self.end_segment(true);
+        }
+        self.begin_segment();
+        self.segments.may_take_over = false;
+        self.segments.output = true;
+        self.segments.due = true;
+    }
+
+    /// Leaves the engine without a segment in progress while it takes over others.
+    pub(crate) fn abandon_segment_just_begun(&mut self) {
+        self.segments.start = None;
+        self.segments.page_builder_call = None;
     }
 }
 
-pub(crate) struct PageBuilderCall(Option<CallStart>);
-
-struct CallStart {
-    segment: usize,
+struct PageBuilderCall {
     reads: usize,
     uses: Uses,
     printed: (usize, usize),

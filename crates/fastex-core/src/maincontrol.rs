@@ -54,9 +54,6 @@ impl Engine {
     }
 
     pub fn command_loop(&mut self) -> R<()> {
-        if self.segments.recording && !self.segments.in_progress() {
-            self.begin_segment();
-        }
         loop {
             self.check_interrupt()?;
             if self.steps == self.pause_at_step || (self.pause_at_paragraph_ends && self.paragraph_ended()) {
@@ -64,7 +61,13 @@ impl Engine {
                 return Ok(());
             }
             if self.segments.recording {
-                self.segment_may_end();
+                self.next_segment_may_begin();
+                if self.segments.may_take_over() && self.take_over_segments()? {
+                    if self.paused {
+                        return Ok(());
+                    }
+                    continue;
+                }
             }
             self.steps += 1;
             if !std::mem::take(&mut self.lists.reswitch) {

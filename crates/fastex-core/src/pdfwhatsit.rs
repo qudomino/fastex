@@ -242,9 +242,7 @@ impl Engine {
         if append_nl {
             self.print_ln();
         }
-        if self.history == crate::engine::History::Spotless {
-            self.history = crate::engine::History::WarningIssued;
-        }
+        self.warning_issued();
     }
 
     /// The warning format of pdfTeX's C code, `pdftex_warn`.

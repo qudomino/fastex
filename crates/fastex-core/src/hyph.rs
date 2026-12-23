@@ -20,6 +20,9 @@ impl Engine {
 
     /// Packs the hyphenation trie if it is still linked; the line breaker calls this before its hyphenation pass.
     pub fn init_trie(&mut self) -> R<()> {
+        if self.hyphenation.trie_not_ready() {
+            self.segments.uses(Uses::OUTSIDE);
+        }
         self.hyphenation.init_trie().map_err(|o| self.hyph_overflow(o))
     }
 

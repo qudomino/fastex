@@ -77,12 +77,26 @@ impl Glue {
 #[derive(Clone)]
 pub struct MacroRef {
     cmd: Cmd,
+    /// One more than the epoch in which it was first stored, or 0 before that.
+    born: u32,
     mac: Rc<Macro>,
 }
 
 impl MacroRef {
     pub fn rc(&self) -> &Rc<Macro> {
         &self.mac
+    }
+
+    /// The epoch in which it was first stored.
+    pub fn epoch(&self) -> Option<u32> {
+        self.born.checked_sub(1)
+    }
+
+    /// Whether the two have the same parameters and body, whichever assignments made them.
+    pub fn same_text(&self, o: &MacroRef) -> bool {
+        (self.flags, self.body_start, self.holds_line_number) == (o.flags, o.body_start, o.holds_line_number)
+            && self.hash == o.hash
+            && (!self.holds_line_number || self.toks == o.toks)
     }
 }
 
@@ -105,7 +119,7 @@ impl Meaning {
     pub const UNDEFINED: Meaning = Meaning::Simple(Cmd::UNDEFINED_CS, 0);
 
     pub fn new_macro(mac: Macro) -> Meaning {
-        Meaning::Macro(MacroRef { cmd: mac.cmd(), mac: Rc::new(mac) })
+        Meaning::Macro(MacroRef { cmd: mac.cmd(), born: 0, mac: Rc::new(mac) })
     }
 
     #[inline]
@@ -172,6 +186,9 @@ pub trait Val: Clone {
     fn may_be_assigned_already(&self) -> bool {
         true
     }
+    /// Notes the epoch in which the value is stored, if it is the first time.
+    #[inline(always)]
+    fn stored_in(&mut self, _epoch: u32) {}
     fn wrap(self) -> Value;
 }
 
@@ -214,6 +231,14 @@ impl Val for Meaning {
     }
     fn may_be_assigned_already(&self) -> bool {
         !matches!(self, Meaning::Macro(m) if Rc::strong_count(&m.mac) == 1)
+    }
+    #[inline(always)]
+    fn stored_in(&mut self, epoch: u32) {
+        if let Meaning::Macro(m) = self
+            && m.born == 0
+        {
+            m.born = epoch + 1;
+        }
     }
     fn wrap(self) -> Value {
         Value::Meaning(self)
@@ -307,6 +332,39 @@ pub enum Value {
 }
 
 impl Value {
+    /// Whether the two are the very same value, which for shared ones is the same object
+    /// in memory: TeX tells an assignment of the value already there from others so.
+    pub fn same(&self, o: &Value) -> bool {
+        match (self, o) {
+            (Value::Int(a), Value::Int(b)) => a.same(b),
+            (Value::Glue(a), Value::Glue(b)) => a == b && a.spec == b.spec,
+            (Value::Meaning(a), Value::Meaning(b)) => a.same(b),
+            (Value::Toks(a), Value::Toks(b)) => a.same(b),
+            (Value::Box(a), Value::Box(b)) => a.same(b),
+            (Value::Shape(a), Value::Shape(b)) => a.same(b),
+            (Value::Str(a), Value::Str(b)) => a.same(b),
+            _ => false,
+        }
+    }
+
+    /// Whether nothing but an assignment's trace can tell the two apart, if they are no
+    /// macros and no boxes.
+    pub fn equal(&self, o: &Value) -> bool {
+        match (self, o) {
+            (Value::Int(a), Value::Int(b)) => a == b,
+            (Value::Glue(a), Value::Glue(b)) => a == b && a.is_zero_glue() == b.is_zero_glue(),
+            (Value::Meaning(Meaning::Simple(a, x)), Value::Meaning(Meaning::Simple(b, y))) => (a, x) == (b, y),
+            (Value::Toks(a), Value::Toks(b)) => a.as_ref().map(|t| t.hash) == b.as_ref().map(|t| t.hash),
+            (Value::Shape(a), Value::Shape(b)) => a == b,
+            (Value::Str(a), Value::Str(b)) => a == b,
+            _ => self.same(o),
+        }
+    }
+
+    pub fn holds_line_number(&self) -> bool {
+        matches!(self, Value::Meaning(m) if m.holds_line_number())
+    }
+
     pub fn hash64(&self) -> u64 {
         match self {
             Value::Int(v) => v.hash64(),
@@ -1410,12 +1468,13 @@ impl State {
     }
 
     #[inline]
-    pub fn write<T: Val>(&mut self, loc: Loc, v: T, level: Level)
+    pub fn write<T: Val>(&mut self, loc: Loc, mut v: T, level: Level)
     where
         Slots: Slot<T>,
     {
         bump(Counter::Assignment);
         let (epoch, stamp) = (self.epoch, self.eqtb.reads.stamp());
+        v.stored_in(epoch);
         let journaling = !cfg!(feature = "no-journal") && self.journaling;
         if v.holds_line_number()
             && let Loc::Meaning(cs) = loc
@@ -1532,6 +1591,28 @@ impl State {
         written == Some(self.epoch) && self.epoch != NEVER_WRITTEN
     }
 
+    /// The locations written since the segment began and not put back, with what they held
+    /// then.
+    pub fn changed_in_segment(&self) -> impl Iterator<Item = (Loc, &Value, Level)> {
+        let start = self.segment.map_or(self.journal.len(), |s| s.journal_start);
+        self.journal[start..].iter().filter(|e| !e.undone).map(|e| (e.loc, &e.old, e.level))
+    }
+
+    /// Whether `loc` holds this very value at this level, asked without reading it.
+    pub fn holds(&self, loc: Loc, value: &Value, level: Level) -> bool {
+        self.held(loc).is_some_and(|(now, level_now)| level_now == level && now.same(value))
+    }
+
+    /// What `loc` holds, asked without reading it, or `None` for a font not loaded.
+    pub fn held(&self, loc: Loc) -> Option<(Value, Level)> {
+        loc.font().is_none_or(|f| f < self.eqtb.fonts.len()).then(|| self.eqtb.value(loc))
+    }
+
+    /// The number of the current epoch. It never goes back.
+    pub fn epoch(&self) -> u32 {
+        self.epoch
+    }
+
     pub fn reads_so_far(&self) -> usize {
         self.eqtb.reads.logged()
     }
@@ -1562,6 +1643,7 @@ impl State {
     pub fn discard_record(&mut self, level: Level) {
         self.eqtb.take_reads();
         self.open_since_start = level;
+        self.start_segment();
     }
 
     pub fn checkpoint(&mut self) -> Checkpoint {
@@ -1901,7 +1983,7 @@ mod saved {
     impl Load for MacroRef {
         fn load(r: &mut Reader) -> Loaded<MacroRef> {
             let mac: Rc<Macro> = r.shared(|r| Ok(Rc::new(r.load::<Macro>()?)))?;
-            Ok(MacroRef { cmd: mac.cmd(), mac })
+            Ok(MacroRef { cmd: mac.cmd(), born: 1, mac })
         }
     }
 

@@ -1,6 +1,6 @@
 use crate::cmd::Cmd;
 use crate::codes;
-use crate::engine::{Engine, History, R};
+use crate::engine::{Engine, R};
 use crate::hash::{H128, h3};
 use crate::input::{InputLevel, TokLevel, TokenType};
 use crate::print::REGISTER_FLAG;
@@ -47,7 +47,28 @@ fn is_sparse(loc: Loc) -> bool {
     matches!(loc, Loc::Count(n) | Loc::Dimen(n) | Loc::Skip(n) | Loc::MuSkip(n) | Loc::Toks(n) | Loc::Box(n) if n > 255)
 }
 
+impl SparseSave {
+    fn from_another_run(&self) -> SparseSave {
+        SparseSave { base: SavedBase::NONE, ..self.clone() }
+    }
+}
+
 impl SaveEntry {
+    fn from_another_run(&self, lines: i32, value: &mut impl FnMut(&Value) -> Value) -> SaveEntry {
+        match self {
+            SaveEntry::Boundary { group, boundary, line } => {
+                SaveEntry::Boundary { group: *group, boundary: *boundary, line: line + lines }
+            }
+            SaveEntry::Restore { loc, old, level, .. } => {
+                SaveEntry::Restore { loc: *loc, old: value(old), level: *level, base: SavedBase::NONE }
+            }
+            SaveEntry::RestoreSa { chain, level } => {
+                SaveEntry::RestoreSa { chain: chain.iter().map(SparseSave::from_another_run).collect(), level: *level }
+            }
+            e => e.clone(),
+        }
+    }
+
     fn hash(&self, depth: usize) -> H128 {
         let (a, b) = match self {
             SaveEntry::Boundary { group, boundary, line } => {
@@ -74,6 +95,8 @@ pub struct SaveStack {
     entries: Vec<SaveEntry>,
     sa_chain: Vec<SparseSave>,
     sa_level: Level,
+    /// The fewest entries there have been since [`SaveStack::watch_floor`].
+    floor: usize,
 }
 
 impl SaveStack {
@@ -83,7 +106,32 @@ impl SaveStack {
     }
 
     pub fn pop(&mut self) -> Option<SaveEntry> {
-        self.entries.pop()
+        let popped = self.entries.pop();
+        self.floor = self.floor.min(self.entries.len());
+        popped
+    }
+
+    pub fn watch_floor(&mut self) {
+        self.floor = self.entries.len();
+    }
+
+    /// The entries above those that have stayed since [`SaveStack::watch_floor`].
+    pub fn above_floor(&self) -> SaveStack {
+        SaveStack {
+            entries: self.entries[self.floor..].to_vec(),
+            sa_chain: self.sa_chain.clone(),
+            sa_level: self.sa_level,
+            floor: self.floor,
+        }
+    }
+
+    /// Replaces the entries above `recorded`'s floor with its own, the lines of their
+    /// groups moved by `lines`.
+    pub fn continue_with(&mut self, recorded: &SaveStack, lines: i32, value: &mut impl FnMut(&Value) -> Value) {
+        self.entries.truncate(recorded.floor);
+        self.entries.extend(recorded.entries.iter().map(|e| e.from_another_run(lines, value)));
+        self.sa_chain = recorded.sa_chain.iter().map(SparseSave::from_another_run).collect();
+        self.sa_level = recorded.sa_level;
     }
 
     pub fn len(&self) -> usize {
@@ -313,9 +361,7 @@ impl Engine {
         if self.int_par(codes::TRACING_NESTING_CODE) > 1 {
             self.show_context();
         }
-        if self.history == History::Spotless {
-            self.history = History::WarningIssued;
-        }
+        self.warning_issued();
     }
 
     fn input_file_reported(&self, base: &mut usize, i: usize) -> bool {
@@ -340,6 +386,7 @@ impl Engine {
 
     fn assign_trace(&mut self, loc: Loc, what: &str) {
         if self.int_par(codes::TRACING_ASSIGNS_CODE) > 0 {
+            self.segments.traces_assignment();
             self.restore_trace(loc, what);
         }
     }
@@ -461,6 +508,7 @@ impl Engine {
             "restoring"
         };
         if self.int_par(codes::TRACING_RESTORES_CODE) > 0 {
+            self.segments.traces_assignment();
             self.restore_trace(loc, what);
         }
         if self.prov.enabled {

@@ -557,6 +557,7 @@ impl Engine {
             self.if_warning();
         }
         if let Some(e) = self.cond_stack.pop() {
+            self.segments.conditional_ended(self.cond_stack.len());
             self.if_line = e.if_line;
             self.cur_if = e.cur_if;
             self.if_limit = e.if_limit;

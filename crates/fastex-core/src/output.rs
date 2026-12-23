@@ -7,6 +7,7 @@ use crate::lists::{ADDITIONAL, EXACTLY};
 use crate::node::*;
 use crate::pack::INF_BAD;
 use crate::page::{BOT_MARK, FIRST_MARK, SPLIT_BOT_MARK, TOP_MARK};
+use crate::segments::Uses;
 use crate::state::Loc;
 use std::rc::Rc;
 
@@ -296,6 +297,7 @@ impl Engine {
         if !self.privileged()? {
             return Ok(false);
         }
+        self.segments.uses(Uses::OUTSIDE);
         if self.page.list.is_empty() && self.cur_list.is_empty() && self.dead_cycles == 0 {
             return Ok(true);
         }

@@ -5,6 +5,7 @@ use crate::engine::{Engine, R};
 use crate::lists::{ADDITIONAL, EXACTLY};
 use crate::node::*;
 use crate::pack::{INF_BAD, badness};
+use crate::segments::Uses;
 use crate::state::Glue;
 use crate::token::TokList;
 use std::collections::BTreeMap;
@@ -180,6 +181,9 @@ impl Engine {
         if let Some(b) = self.st.eqtb.box_register(n)
             && b.kind == BoxKind::H
         {
+            if self.segments.trial.would_stop() {
+                return Ok(());
+            }
             self.print_err("Insertions can only be added to a vbox");
             self.help(&[
                 "Tut tut: You're trying to \\insert into a",
@@ -192,6 +196,9 @@ impl Engine {
     }
 
     fn infinite_shrink_on_page(&mut self) -> R<()> {
+        if self.segments.trial.would_stop() {
+            return Ok(());
+        }
         self.print_err("Infinite glue shrinkage found on current page");
         self.help(&[
             "The page about to be output contains some infinitely",
@@ -207,13 +214,13 @@ impl Engine {
             return Ok(());
         }
         let contributions = std::mem::take(self.contrib_mut());
-        let call = self.note_page_builder_call(&contributions);
+        self.note_page_builder_call(&contributions);
         let result = self.contribute_to_page(contributions);
-        self.page_builder_returned(call);
+        self.page_builder_returned();
         result
     }
 
-    fn contribute_to_page(&mut self, mut contrib: Vec<Node>) -> R<()> {
+    pub(crate) fn contribute_to_page(&mut self, mut contrib: Vec<Node>) -> R<()> {
         let mut i = 0;
         while i < contrib.len() {
             let p = &contrib[i];
@@ -336,6 +343,9 @@ impl Engine {
                             }
                         }
                         if c == AWFUL_BAD || pi <= EJECT_PENALTY {
+                            if self.segments.trial.would_stop() {
+                                return Ok(());
+                            }
                             contrib.drain(..i);
                             i = 0;
                             *self.contrib_mut() = contrib;
@@ -465,6 +475,9 @@ impl Engine {
             self.page_so_far[2 + q.stretch_order as usize] += q.stretch;
             self.page_so_far[6] += q.shrink;
             if q.shrink_order != NORMAL && q.shrink != 0 {
+                if self.segments.trial.would_stop() {
+                    return Ok(());
+                }
                 self.print_err("Infinite glue shrinkage inserted from ");
                 self.print_esc("skip");
                 self.print_int(ni as i32);
@@ -663,6 +676,9 @@ impl Engine {
     }
 
     fn infinite_shrink_in_split(&mut self) -> R<()> {
+        if self.segments.trial.would_stop() {
+            return Ok(());
+        }
         if self.int_par(codes::IGNORE_PRIMITIVE_ERROR_CODE) % 2 != 0 {
             self.print_nl("");
             self.print_raw("ignored error: ");
@@ -706,6 +722,7 @@ impl Engine {
     }
 
     pub fn vsplit(&mut self, n: usize, h: i32) -> R<BoxRef> {
+        self.segments.uses(Uses::OUTSIDE);
         let v = self.st.eqtb.box_register(n).clone();
         self.lists.split_discards.clear();
         self.page.class_marks.retain(|_, m| {

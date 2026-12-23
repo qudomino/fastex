@@ -92,6 +92,43 @@ impl GlueNode {
     }
 }
 
+/// Whether lists that hash the same also come from the same places in the source, as
+/// `same_place` compares spans, and so typeset to the same display items.
+pub fn from_same_places(a: &[Node], b: &[Node], same_place: &impl Fn(Span, Span) -> bool) -> bool {
+    let boxes = |a: &BoxNode, b: &BoxNode| from_same_places(&a.list, &b.list, same_place);
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(a, b)| match (a, b) {
+            (Node::Char { span: a, .. }, Node::Char { span: b, .. })
+            | (Node::Rule { span: a, .. }, Node::Rule { span: b, .. }) => same_place(*a, *b),
+            (Node::Ligature(a), Node::Ligature(b)) => Rc::ptr_eq(a, b) || same_place(a.span, b.span),
+            (Node::Box(a), Node::Box(b)) => Rc::ptr_eq(a, b) || boxes(a, b),
+            (Node::Glue(a), Node::Glue(b)) => {
+                a.is_zero_glue == b.is_zero_glue
+                    && match (&a.leader, &b.leader) {
+                        (None, None) => true,
+                        (Some(a), Some(b)) => {
+                            from_same_places(std::slice::from_ref(&**a), std::slice::from_ref(&**b), same_place)
+                        }
+                        _ => false,
+                    }
+            }
+            (Node::Math { .. }, Node::Math { .. })
+            | (Node::Kern { .. }, Node::Kern { .. })
+            | (Node::MarginKern { .. }, Node::MarginKern { .. })
+            | (Node::Penalty(_), Node::Penalty(_))
+            | (Node::Mark(_), Node::Mark(_)) => true,
+            (Node::Whatsit(a), Node::Whatsit(b)) => {
+                Rc::ptr_eq(a, b)
+                    || match (&**a, &**b) {
+                        (Whatsit::Write { span: a, .. }, Whatsit::Write { span: b, .. }) => same_place(*a, *b),
+                        (Whatsit::Pdf(_), _) => false,
+                        _ => true,
+                    }
+            }
+            _ => false,
+        })
+}
+
 pub fn is_zero_glue_value(g: &Glue) -> bool {
     g.width == 0 && g.stretch == 0 && g.shrink == 0
 }

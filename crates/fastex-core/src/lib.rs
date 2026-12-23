@@ -47,6 +47,7 @@ pub mod primitives;
 pub mod print;
 pub mod provenance;
 pub mod reads;
+pub mod reuse;
 pub mod scan;
 pub mod segments;
 pub mod shipout;

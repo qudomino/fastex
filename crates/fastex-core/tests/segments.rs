@@ -18,9 +18,8 @@ fn run(setup: &str, body: &str) -> (Engine, Vec<Segment>) {
     fs.add_overlay("read-by-a-segment.tex".into(), Rc::from(&b"text"[..]));
     let mut e = Engine::new(fs);
     e.interaction = Interaction::Batch;
-    e.run_recorded("record").expect("not interrupted");
-    let first = e.segments.done.iter().position(|s| s.steps > 0).expect("the first paragraph ends a segment");
-    let later = e.segments.done.split_off(first + 1);
+    let mut rec = e.run_recorded("record").expect("not interrupted");
+    let later = rec.segments.split_off(1);
     (e, later)
 }
 
@@ -29,7 +28,7 @@ fn on_a_deep_stack(f: impl FnOnce() + Send + 'static) {
 }
 
 fn reads(segments: &[Segment], loc: Loc) -> bool {
-    segments.iter().any(|s| !s.output && s.reads.reads(loc))
+    segments.iter().any(|s| !s.effect.output && s.effect.reads.reads(loc))
 }
 
 type Locate = fn(&mut Engine) -> Loc;
@@ -151,7 +150,7 @@ fn a_group_that_puts_a_value_back_leaves_no_write() {
             ("\\count200=5 {\\count200=6 }", Some(5)),
         ] {
             let (_, segments) = run("", &format!("A {body} paragraph.\\par"));
-            let written = segments.iter().flat_map(|s| s.writes.iter()).find(|w| w.loc == Loc::Count(200));
+            let written = segments.iter().flat_map(|s| s.effect.writes.iter()).find(|w| w.loc == Loc::Count(200));
             let left = written.map(|w| match w.value {
                 fastex_core::state::Value::Int(v) => v,
                 _ => panic!("a \\count holds an integer"),
@@ -191,7 +190,9 @@ fn a_segment_that_depends_on_state_outside_the_locations_is_marked() {
             "\\input read-by-a-segment ",
         ];
         let (_, plain) = run("", "A paragraph.\\par");
-        let count = |segments: &[Segment], u: Uses| segments.iter().filter(|s| !s.output && s.uses.has(u)).count();
+        let count = |segments: &[Segment], u: Uses| {
+            segments.iter().filter(|s| !s.effect.output && s.effect.uses.has(u)).count()
+        };
         let baseline = count(&plain, Uses::OUTSIDE);
         for body in always_run {
             let (_, segments) = run("", &format!("A {body} paragraph.\\par"));

@@ -174,6 +174,8 @@ pub struct Engine {
     pub paragraph_ends_seen: u64,
     pub in_paragraph: bool,
     pub segments: Box<crate::segments::Segments>,
+    /// Whether a re-run takes over the segments that a change does not affect.
+    pub takes_over_segments: bool,
     pub paused: bool,
     pub lineage: crate::checkpoint::Lineage,
     pub pdf: Box<crate::pdfmode::PdfState>,
@@ -341,6 +343,7 @@ impl Engine {
             paragraph_ends_seen: 0,
             in_paragraph: false,
             segments: Box::default(),
+            takes_over_segments: true,
             paused: false,
             lineage: crate::checkpoint::Lineage::default(),
             pdf: Box::default(),
