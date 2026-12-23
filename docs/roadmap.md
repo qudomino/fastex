@@ -42,7 +42,7 @@ Correctness is not negotiable. The cached path must produce exactly what a from-
 | Preview on fastex's own engine | done: the only engine by default, with TeX Live's pdfTeX as an explicit choice for comparison; engine source spans for sync |
 | Project settings | done: `fastex.toml` (`main`, `format`, `output-directory`), read by the server and the command line, so that no editor needs logic of its own; the output directory is searched as pdfTeX searches `-output-directory`, never detected from latexmk |
 | M5: checkpoints and early cut-off | incremental builds in the preview: paragraph-end checkpoints, triage by read log and read position, cut-off with the line-number read rule, splicing of pages, log, written files, DVI and spans, verified against builds from scratch (`core-design.md`, "Incremental runs"); not yet: marks that follow later edits, line numbers stored in token lists, liveness, re-tokenising triage, viewport-first scheduling |
-| Benchmark suite | in progress |
+| Benchmark suite | built |
 | M9: single-pass speed | profiled; the first round of hot-path changes and PGO measured on prototypes |
 | M10: language server | done: diagnostics, definitions, hover, completion, signature help, semantic tokens, references, rename, symbols, folding, links and inlay hints from the engine's record of the preview's build (`language-server.md`) |
 | Trying commands out | planned: what a command does is learnt from what the engine does when it runs it, never from a list of command names. For a command whose effect the document's run has not shown, the engine runs it on a dummy argument in a copy of its state that is then discarded, and records what happens: which names it builds, which files it opens, what it writes, which numbers it steps. What is learnt holds for the command, so for every call of it: `\cite` completes keys at its first use, and `\section*` is a heading because `\section` makes headings |
@@ -245,7 +245,7 @@ Output is a text-extractable PDF identical to pdfTeX's apart from byte order. It
 - `qpdf --check` passes.
 - Writing is faster than pdfTeX's.
 
-The PDF backend comes last: the preview needs only the display list, and PDF output is kept until everything else is done.
+The PDF backend comes last: the preview needs only the display list, and TeX Live's `pdflatex` makes the PDFs until then. A partial PDF writer exists on a branch.
 
 ### Later, not scheduled
 - **Unicode and OpenType** (XeTeX-like). The core's types are already Unicode-wide.
