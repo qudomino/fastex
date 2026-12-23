@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 const FILE_MARKER: &str = "%%% file: ";
 const TIMEOUT: Duration = Duration::from_secs(20);
+const KPATHSEA_MISSING_FONTS_LOG: &str = "missfont.log";
+const KILLED_BY_SIGNAL: &str = "signal";
 const SOURCE_DATE_EPOCH: &str = "1700000000";
 const DIFF_LINES_SHOWN: usize = 60;
 
@@ -42,6 +44,8 @@ enum Verdict {
     Fail(String),
     XFail(String),
     XPass(String),
+    /// pdfTeX itself crashed, so there is nothing to compare with.
+    Skip,
 }
 
 fn split_case(text: &[u8]) -> (Vec<u8>, Vec<(String, Vec<u8>)>) {
@@ -201,7 +205,7 @@ impl Case {
         };
         let term = reader.join().unwrap();
         let exit = match status {
-            Some(s) => s.code().map_or("signal".to_string(), |c| c.to_string()),
+            Some(s) => s.code().map_or(KILLED_BY_SIGNAL.to_string(), |c| c.to_string()),
             None => "timeout".to_string(),
         };
         let inputs = self.input_names();
@@ -215,7 +219,7 @@ impl Case {
                     continue;
                 }
                 let rel = p.strip_prefix(dir).unwrap().to_string_lossy().into_owned();
-                if inputs.contains(&rel) {
+                if inputs.contains(&rel) || rel == KPATHSEA_MISSING_FONTS_LOG {
                     continue;
                 }
                 let data = std::fs::read(&p).unwrap();
@@ -485,6 +489,7 @@ fn main() -> ExitCode {
                     let actual = case.run(&fastex, &work_root.join("fastex").join(case.id()));
                     let cmp = compare(&work_root.join("diffs").join(case.id()), &expected, &actual);
                     let verdict = match (cmp, &case.xfail) {
+                        _ if expected.exit == KILLED_BY_SIGNAL && actual.exit != KILLED_BY_SIGNAL => Verdict::Skip,
                         (None, None) => Verdict::Pass,
                         (None, Some(r)) => Verdict::XPass(r.clone()),
                         (Some(d), None) => Verdict::Fail(d),
@@ -498,7 +503,7 @@ fn main() -> ExitCode {
     let mut results = results.into_inner().unwrap();
     results.sort_by_key(|(i, _)| *i);
 
-    let mut table: BTreeMap<String, [usize; 4]> = BTreeMap::new();
+    let mut table: BTreeMap<String, [usize; 5]> = BTreeMap::new();
     let mut out = std::io::stdout().lock();
     let mut unexpected = 0;
     for (i, v) in &results {
@@ -523,26 +528,46 @@ fn main() -> ExitCode {
                 row[3] += 1;
                 writeln!(out, "XPASS {} (marked expected-to-fail: {r})", case.id()).ok();
             }
+            Verdict::Skip => {
+                row[4] += 1;
+                writeln!(out, "SKIP  {} (pdftex crashed)", case.id()).ok();
+            }
         }
     }
-    writeln!(out, "\n{:<20} {:>6} {:>6} {:>6} {:>6} {:>6}", "category", "total", "pass", "fail", "xfail", "xpass").ok();
-    let mut tot = [0usize; 4];
+    writeln!(
+        out,
+        "\n{:<20} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6}",
+        "category", "total", "pass", "fail", "xfail", "xpass", "skip"
+    )
+    .ok();
+    let mut tot = [0usize; 5];
     for (cat, r) in &table {
-        writeln!(out, "{:<20} {:>6} {:>6} {:>6} {:>6} {:>6}", cat, r.iter().sum::<usize>(), r[0], r[1], r[2], r[3])
-            .ok();
-        for k in 0..4 {
+        writeln!(
+            out,
+            "{:<20} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6}",
+            cat,
+            r.iter().sum::<usize>(),
+            r[0],
+            r[1],
+            r[2],
+            r[3],
+            r[4]
+        )
+        .ok();
+        for k in 0..5 {
             tot[k] += r[k];
         }
     }
     writeln!(
         out,
-        "{:<20} {:>6} {:>6} {:>6} {:>6} {:>6}",
+        "{:<20} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6}",
         "TOTAL",
         tot.iter().sum::<usize>(),
         tot[0],
         tot[1],
         tot[2],
-        tot[3]
+        tot[3],
+        tot[4]
     )
     .ok();
     if unexpected > 0 { ExitCode::FAILURE } else { ExitCode::SUCCESS }
