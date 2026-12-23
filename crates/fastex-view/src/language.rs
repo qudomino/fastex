@@ -363,7 +363,7 @@ impl Exporter {
                     Event::Open { path: strings.len() as u32 - 1, kind, site: pos(site), end: pos(end) }
                 }
                 prov::Event::Write { file, hash, site } => {
-                    let path = resolve(dir, log.text(file));
+                    let path = resolve(dir, &engine.fs.written_name(log.text(file)));
                     strings.push(path.to_string_lossy().into());
                     Event::Write { file: strings.len() as u32 - 1, hash, site: pos(site) }
                 }
