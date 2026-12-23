@@ -165,14 +165,8 @@ fn same_file(a: &str, b: &str) -> bool {
     a.strip_prefix("./").unwrap_or(a) == b.strip_prefix("./").unwrap_or(b)
 }
 
-/// Moves a position read from `edit`'s old text to where the same text sits in
-/// its new text. Positions before the edit, and those inside it, stay put.
-pub fn shift_through(edit: &TextEdit, file: &str, pos: SourcePos) -> SourcePos {
-    LineShift::new(edit).apply(file, pos)
-}
-
-/// [`shift_through`] for one edit, with the edit's lines found once, for moving
-/// many positions.
+/// Moves positions read from an edit's old text to where the same text sits in its new
+/// text. Positions before the edit, and those inside it, stay put.
 #[derive(Clone)]
 pub struct LineShift {
     file: String,

@@ -430,11 +430,11 @@ impl Engine {
     /// restores the latest checkpoint that read none of `changed` (apart from text
     /// still ahead of an open file's read position), runs from there, and stops at
     /// the first paragraph end whose state equals one of `rec`'s, splicing on what
-    /// `rec`'s run produced after that point. Leaves `rec` unchanged and reports no
-    /// restored mark when no checkpoint qualifies or the document needs a run from the start. After an interruption `rec` keeps
-    /// its outputs and the checkpoints the interrupted run took, for the next re-run
-    /// to restore. Segments of the recorded run that the change does not affect are taken
-    /// over on the way.
+    /// `rec`'s run produced after that point. Segments of the recorded run that the
+    /// change does not affect are taken over on the way. Reports no restored mark when no
+    /// checkpoint qualifies or the document needs a run from the start. After an
+    /// interruption `rec` keeps its outputs and the checkpoints the interrupted run took,
+    /// for the next re-run to restore.
     pub fn rerun_recorded(&mut self, rec: &mut Recorded, changed: &[String]) -> RerunReport {
         let changed = ChangedNames(changed);
         rec.catch_up = None;
