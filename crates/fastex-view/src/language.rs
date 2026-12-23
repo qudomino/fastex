@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use fastex_core::cmd::Cmd;
 use fastex_core::cs::CsName;
@@ -16,12 +16,13 @@ use fastex_core::spans::SourcePos;
 use fastex_core::state::Meaning;
 use fastex_core::token::{CsId, Macro};
 use fastex_display::runs::GlyphText;
-use fastex_display::spans::SpanTable;
+use fastex_display::spans::{FileIndex, SpanTable};
 use fastex_display::{FaceId, FontId, FontInstance, GlyphId, GlyphSource, ItemKind, Outline, Page, SP_PER_BP};
 use fastex_font::FontStore;
+use fastex_kpse::{self as kpse, Kpse};
 use fastex_lsp::analysis::{
-    Analysis, Event, MeaningId, MeaningInfo, MeaningKind, MessageKind, NameId, NamePattern, OpenKind, Params, Pos,
-    Typeset,
+    Analysis, Event, Library, MeaningId, MeaningInfo, MeaningKind, MessageKind, NameId, NamePattern, OpenKind, Params,
+    Pos, Typeset,
 };
 
 /// How much of a macro's text a meaning keeps.
@@ -104,25 +105,51 @@ fn params_of(mac: &Macro, text: &str) -> Params {
     Params { text: params, undelimited }
 }
 
+/// The files on TeX's search path, by extension, listed when first asked for.
+struct TexLibrary {
+    kpse: Kpse,
+    listed: Mutex<HashMap<String, Arc<[String]>>>,
+}
+
+impl Library for TexLibrary {
+    fn names(&self, extension: &str) -> Arc<[String]> {
+        let mut listed = self.listed.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(names) = listed.get(extension) {
+            return names.clone();
+        }
+        let names: Arc<[String]> = self.kpse.names_with_suffix(&format!(".{extension}"), kpse::Format::Tex).into();
+        listed.insert(extension.to_string(), names.clone());
+        names
+    }
+}
+
 /// The names and meanings seen so far, kept across builds so that a build only
 /// renders the meanings that are new.
 #[derive(Default)]
 pub struct Exporter {
     names: Vec<Arc<str>>,
     by_cs: Vec<u32>,
-    meanings: Vec<MeaningInfo>,
+    meanings: Vec<Arc<MeaningInfo>>,
+    /// How many meanings were left after the last [`Exporter::forget_dead_meanings`].
+    kept: usize,
     macros: HashMap<usize, (Rc<Macro>, MeaningId)>,
     simple: HashMap<(u8, u32), MeaningId>,
     texts: HashMap<Rc<str>, MeaningId>,
     initial: Vec<(NameId, MeaningId)>,
     initial_catcodes: Option<Arc<[u8; 256]>>,
     initial_sites: HashMap<NameId, (PathBuf, u32, u32)>,
+    library: Option<Arc<dyn Library>>,
 }
 
 impl Exporter {
     /// Records the meanings `engine` has before its first job: the format's.
     pub fn start(engine: &mut Tex, sites: &FormatSites) -> Exporter {
-        let mut x = Exporter::default();
+        let library = engine
+            .fs
+            .kpse
+            .clone()
+            .map(|kpse| -> Arc<dyn Library> { Arc::new(TexLibrary { kpse, listed: Mutex::default() }) });
+        let mut x = Exporter { library, ..Exporter::default() };
         for id in 0..engine.cs.len() as u32 {
             let cs = CsId(id);
             let meaning = engine.meaning(cs).clone();
@@ -210,7 +237,9 @@ impl Exporter {
             _ => (Vec::new(), Vec::new()),
         };
         let math_only = !matches!(m.meaning, Meaning::Macro(_)) && MATH_ONLY.contains(&cmd);
-        self.meanings.push(MeaningInfo { text: text.into(), kind, math_only, params, register, refs, csname_patterns });
+        let text = text.into();
+        let info = MeaningInfo { text, kind, math_only, params, register, refs, csname_patterns };
+        self.meanings.push(Arc::new(info));
         (self.meanings.len() - 1) as MeaningId
     }
 
@@ -259,6 +288,27 @@ impl Exporter {
         (refs, patterns)
     }
 
+    /// Drops the meanings of macros that neither the engine nor its record holds
+    /// any more, once they may be half of all: every build makes new macros.
+    fn forget_dead_meanings(&mut self) {
+        if self.meanings.len() < 2 * self.kept + 1000 {
+            return;
+        }
+        self.macros.retain(|_, (mac, _)| Rc::strong_count(mac) > 1);
+        let mut kept: Vec<Arc<MeaningInfo>> = Vec::new();
+        let mut moved: HashMap<MeaningId, MeaningId> = HashMap::new();
+        let ids = self.macros.values_mut().map(|(_, id)| id);
+        let ids = ids.chain(self.simple.values_mut()).chain(self.texts.values_mut());
+        for id in ids.chain(self.initial.iter_mut().map(|(_, id)| id)) {
+            *id = *moved.entry(*id).or_insert_with(|| {
+                kept.push(self.meanings[*id as usize].clone());
+                (kept.len() - 1) as MeaningId
+            });
+        }
+        self.kept = kept.len();
+        self.meanings = kept;
+    }
+
     /// The analysis of a build whose record is `log`, for the document `main`
     /// in `dir`, which read the files in `reads`; `None` once `interrupt` is set.
     pub fn export(
@@ -270,6 +320,7 @@ impl Exporter {
         reads: &[FileRead],
         interrupt: &AtomicBool,
     ) -> Option<Analysis> {
+        self.forget_dead_meanings();
         let files: Vec<PathBuf> = log.files.iter().map(|f| resolve(dir, f)).collect();
         let mut strings: Vec<Arc<str>> = Vec::with_capacity(log.texts.len());
         for t in &log.texts {
@@ -351,6 +402,7 @@ impl Exporter {
         }
         Some(Analysis {
             generation: 0,
+            complete: true,
             main: main.to_path_buf(),
             dir: dir.to_path_buf(),
             files,
@@ -366,6 +418,7 @@ impl Exporter {
             initial_catcodes: self.initial_catcodes.clone(),
             typeset: None,
             bibliographies: Vec::new(),
+            library: self.library.clone(),
         })
     }
 }
@@ -382,6 +435,15 @@ pub struct PagesTypeset {
     pub spans: SpanTable,
     pub fonts: HashMap<FontId, FontInstance>,
     pub outlines: Arc<HashMap<(FaceId, GlyphId), Arc<Outline>>>,
+    extents: OnceLock<Vec<Vec<Extent>>>,
+}
+
+/// The first and last position in `file` that items of a page come from, each a
+/// line and a byte column.
+struct Extent {
+    file: FileIndex,
+    first: (u32, u32),
+    last: (u32, u32),
 }
 
 impl GlyphSource for PagesTypeset {
@@ -402,12 +464,35 @@ impl PagesTypeset {
         from: (u32, u32),
         to: (u32, u32),
     ) -> impl Iterator<Item = (usize, usize)> + 'a {
-        self.pages.iter().enumerate().flat_map(move |(p, (page, _))| {
-            page.items.iter().enumerate().filter_map(move |(i, item)| {
+        let files: Vec<bool> = self.spans.files().iter().map(|f| self.dir.join(f) == file).collect();
+        let reaches = |e: &Extent| files[e.file.0 as usize] && e.first <= to && from <= e.last;
+        let pages: Vec<usize> =
+            self.extents().iter().enumerate().filter(|(_, e)| e.iter().any(reaches)).map(|(p, _)| p).collect();
+        pages.into_iter().flat_map(move |p| {
+            let files = files.clone();
+            self.pages[p].0.items.iter().enumerate().filter_map(move |(i, item)| {
                 let span = self.spans.get(item.span?)?;
                 let at = (span.line, span.column.unwrap_or(0));
-                (from <= at && at <= to && self.dir.join(self.spans.path(span.file)?) == file).then_some((p, i))
+                (from <= at && at <= to && files[span.file.0 as usize]).then_some((p, i))
             })
+        })
+    }
+
+    /// For each page, what its items' source covers in each file.
+    fn extents(&self) -> &[Vec<Extent>] {
+        self.extents.get_or_init(|| {
+            let of_page = |page: &Page| {
+                let mut extents: Vec<Extent> = Vec::new();
+                for span in page.items.iter().filter_map(|item| self.spans.get(item.span?)) {
+                    let at = (span.line, span.column.unwrap_or(0));
+                    match extents.iter_mut().find(|e| e.file == span.file) {
+                        Some(e) => (e.first, e.last) = (e.first.min(at), e.last.max(at)),
+                        None => extents.push(Extent { file: span.file, first: at, last: at }),
+                    }
+                }
+                extents
+            };
+            self.pages.iter().map(|(page, _)| of_page(page)).collect()
         })
     }
 }
@@ -541,6 +626,45 @@ impl TypesetCache {
             seen.insert(hash, (texts, page_fonts));
         }
         self.pages = seen;
-        Some(PagesTypeset { dir, pages: entries, spans, fonts, outlines: self.outlines.clone() })
+        let outlines = self.outlines.clone();
+        Some(PagesTypeset { dir, pages: entries, spans, fonts, outlines, extents: OnceLock::new() })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fastex_core::token::MacroFlags;
+
+    use super::*;
+
+    #[test]
+    fn meanings_of_macros_no_longer_defined_are_forgotten() {
+        let mut exporter = Exporter::default();
+        let mut defined = Vec::new();
+        for n in 0..5000u32 {
+            let mac = Rc::new(Macro::new(Vec::new(), 0, MacroFlags(0)));
+            let info = MeaningInfo {
+                text: n.to_string().into(),
+                kind: MeaningKind::Macro,
+                math_only: false,
+                params: None,
+                register: None,
+                refs: Vec::new(),
+                csname_patterns: Vec::new(),
+            };
+            exporter.meanings.push(Arc::new(info));
+            exporter.macros.insert(Rc::as_ptr(&mac) as usize, (mac.clone(), n));
+            if n % 100 == 0 {
+                defined.push((n, mac));
+            }
+        }
+        exporter.initial = vec![(0, 7)];
+        exporter.forget_dead_meanings();
+        assert_eq!(exporter.meanings.len(), defined.len() + 1);
+        for (n, mac) in &defined {
+            let (_, id) = exporter.macros[&(Rc::as_ptr(mac) as usize)];
+            assert_eq!(&*exporter.meanings[id as usize].text, n.to_string());
+        }
+        assert_eq!(&*exporter.meanings[exporter.initial[0].1 as usize].text, "7");
     }
 }

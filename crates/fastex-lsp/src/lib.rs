@@ -16,6 +16,7 @@ mod server;
 pub mod settings;
 pub mod shadow;
 pub mod source;
+pub mod structure;
 pub mod syntax;
 
 use std::collections::BTreeMap;

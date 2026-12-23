@@ -122,7 +122,8 @@ impl Server {
                 "processId": null,
                 "rootUri": root_uri,
                 "capabilities": {
-                    "general": {"positionEncodings": ["utf-16"]},
+                    "general": {"positionEncodings": ["utf-16"], "markdown": {"parser": "marked"}},
+                    "textDocument": {"completion": {"completionItem": {"snippetSupport": true}}},
                     "window": {"showDocument": {"support": shows_documents}},
                 },
                 "initializationOptions": initialization_options,

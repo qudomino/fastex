@@ -60,25 +60,58 @@ struct Fixture {
     server: Server,
 }
 
-/// Opens `DOC` and builds it three times, so that the last build reads an `.aux`
-/// written by a build that had read one.
 fn fixture() -> Fixture {
+    fixture_of(DOC, &[])
+}
+
+/// Opens `text` as `main.tex`, beside `files` and `refs.bib`, and builds it three
+/// times, so that the last build reads an `.aux` written by a build that had read one.
+fn fixture_of(text: &str, files: &[(&str, &str)]) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let main = root.join("main.tex");
     let bib = root.join("refs.bib");
-    std::fs::write(&main, DOC).unwrap();
+    std::fs::write(&main, text).unwrap();
     std::fs::write(&bib, BIB).unwrap();
+    for (name, contents) in files {
+        std::fs::write(root.join(name), contents).unwrap();
+    }
     let (mut server, _) = Server::start(&root, json!({"debounceMs": 10}));
-    server.open(&main, DOC);
+    server.open(&main, text);
     server.wait_for_index();
-    let (line, _) = find(DOC, "Text in a note.", 0, 0);
+    let (line, _) = find(text, "\\end{document}", 0, 0);
     server.change(&main, 2, insert(line, 0, " "));
     server.wait_for_index();
     let removal = json!([{"range": {"start": {"line": line, "character": 0}, "end": {"line": line, "character": 1}}, "text": ""}]);
     server.change(&main, 3, removal);
     server.wait_for_index();
     Fixture { _dir: dir, main, bib, server }
+}
+
+/// Types `text` at the start of the line `needle` is on, and completes at its
+/// end, or where `|` stands in it, before the next build.
+fn complete_typed(fixture: &mut Fixture, document: &str, needle: &str, text: &str) -> Vec<Value> {
+    let (line, _) = find(document, needle, 0, 0);
+    let cursor = text.find('|').unwrap_or(text.len()) as u32;
+    let Fixture { main, server, .. } = fixture;
+    server.change(main, 4, insert(line, 0, &format!("{}\n", text.replace('|', ""))));
+    let items = server.request("textDocument/completion", at(main, (line, cursor)));
+    let removal = json!([{"range": {"start": {"line": line, "character": 0}, "end": {"line": line + 1, "character": 0}}, "text": ""}]);
+    server.change(main, 5, removal);
+    items.as_array().unwrap().clone()
+}
+
+fn item<'a>(items: &'a [Value], label: &str) -> &'a Value {
+    items.iter().find(|i| i["label"] == label).unwrap_or_else(|| {
+        panic!("{label} is not among {:?}", items.iter().map(|i| i["label"].as_str().unwrap()).collect::<Vec<_>>())
+    })
+}
+
+/// The columns an item's edit replaces, and what it puts there.
+fn edit_of(item: &Value) -> (u64, u64, &str) {
+    let edit = &item["textEdit"];
+    let column = |end: &str| edit["range"][end]["character"].as_u64().unwrap();
+    (column("start"), column("end"), edit["newText"].as_str().unwrap())
 }
 
 fn definitions(server: &mut Server, main: &Path, position: (u32, u32)) -> Vec<(String, u32, u32)> {
@@ -230,7 +263,9 @@ fn structure_symbols_folding_links_and_hints() {
     let names = names_of(&symbols);
     assert!(names.contains(&"1 Intro".to_string()), "{names:?}");
     let intro = symbols.as_array().unwrap().iter().find(|s| s["name"] == "1 Intro").unwrap();
-    assert_eq!(intro["children"][0]["name"], "1.1 Details", "{intro}");
+    let within = names_of(&intro["children"]);
+    assert!(within.contains(&"1.1 Details".to_string()), "{intro}");
+    assert!(within.contains(&"\\begin{note}".to_string()), "{intro}");
     assert!(names.contains(&"\\vect".to_string()) && names.contains(&"\\bang".to_string()), "{names:?}");
     assert!(!names.contains(&"\\label".to_string()), "{names:?}");
 
@@ -262,10 +297,10 @@ fn references_and_rename_cover_written_and_built_names() {
     let refs = references(&mut server, &main, vect);
     assert_eq!(refs.as_array().unwrap().len(), 3, "the definition, the \\let and the use: {refs}");
 
-    let edit = rename(&mut server, &main, vect, "vector");
+    let edit = rename(&mut server, &main, vect, "tensor");
     let edits = edit["changes"][uri(&main)].as_array().unwrap();
     assert_eq!(edits.len(), 3, "{edit}");
-    assert!(edits.iter().all(|e| e["newText"] == "vector"));
+    assert!(edits.iter().all(|e| e["newText"] == "tensor"));
 
     let refused = server.request_reply("textDocument/prepareRename", at(&main, find(DOC, "\\built.", 0, 2)));
     assert!(refused["error"]["message"].as_str().unwrap().contains("\\csname"), "{refused}");
@@ -291,4 +326,526 @@ fn turning_the_language_features_off_leaves_document_sync_alone() {
     let root = dir.path().canonicalize().unwrap();
     let (server, _) = Server::start(&root, json!({"debounceMs": 10, "languageFeatures": false}));
     server.shutdown();
+}
+
+const TYPED: &str = r"\documentclass{article}
+\usepackage{local}
+\begin{document}
+\section{One}\label{sec:one}
+See \ref{sec:one}, $\alpha$ and \cite{knuth84, lamport86}.
+\begin{itemize}
+\item \localcommand{x}
+\end{itemize}
+\end{document}
+";
+
+#[test]
+fn completion_knows_what_the_line_above_read() {
+    let mut fixture = fixture_of(TYPED, &[("local.sty", "\\newcommand{\\localcommand}[1]{#1}\n\\relax\n")]);
+    let items = complete_typed(&mut fixture, TYPED, "\\begin{document}", "\\loc");
+    assert_eq!(item(&items, "\\localcommand")["textEdit"]["newText"], "\\localcommand{$1}");
+    fixture.server.shutdown();
+}
+
+#[test]
+fn completion_replaces_only_what_is_being_typed() {
+    let mut fixture = fixture_of(TYPED, &[("local.sty", "\\newcommand{\\localcommand}[1]{#1}\n")]);
+    let items = complete_typed(&mut fixture, TYPED, "\\begin{itemize}", "\\cite{knuth84, lam");
+    assert_eq!(edit_of(item(&items, "lamport86")), (15, 18, "lamport86"), "one item of the list");
+    let items = complete_typed(&mut fixture, TYPED, "\\begin{itemize}", "\\cite{knu|x, lamport86}");
+    assert_eq!(edit_of(item(&items, "knuth84")), (6, 10, "knuth84"));
+    let items = complete_typed(&mut fixture, TYPED, "\\begin{itemize}", "\\emph{See \\ref{| for more}");
+    assert_eq!(edit_of(item(&items, "sec:one")), (15, 15, "sec:one"), "the text after an unclosed brace stays");
+    let items = complete_typed(&mut fixture, TYPED, "\\begin{itemize}", "\\| {x}");
+    assert_eq!(edit_of(item(&items, "\\alpha")).1, 1, "the space after a lone backslash stays");
+    fixture.server.shutdown();
+}
+
+#[test]
+fn completion_offers_math_commands_in_a_formula_not_built_yet() {
+    let mut fixture = fixture_of(TYPED, &[("local.sty", "\\newcommand{\\localcommand}[1]{#1}\n")]);
+    let items = complete_typed(&mut fixture, TYPED, "\\begin{itemize}", "$\\alp");
+    item(&items, "\\alpha");
+    let items = complete_typed(&mut fixture, TYPED, "\\begin{itemize}", "\\");
+    let sort = |label: &str| item(&items, label)["sortText"].as_str().unwrap().to_string();
+    assert!(sort("\\section") < sort("\\alpha"), "outside a formula they come last");
+    fixture.server.shutdown();
+}
+
+#[test]
+fn completing_an_environment_adds_its_end_unless_it_has_one() {
+    let mut fixture = fixture_of(TYPED, &[("local.sty", "\\newcommand{\\localcommand}[1]{#1}\n")]);
+    let items = complete_typed(&mut fixture, TYPED, "See", "\\begin{enu|}");
+    assert_eq!(edit_of(item(&items, "enumerate")), (7, 11, "enumerate}\n\t$0\n\\\\end{enumerate}"));
+    let Fixture { main, server, .. } = &mut fixture;
+    let within = find(TYPED, "itemize}", 0, 2);
+    let items = server.request("textDocument/completion", at(main, within));
+    assert_eq!(edit_of(item(items.as_array().unwrap(), "enumerate")), (7, 14, "enumerate"));
+    fixture.server.shutdown();
+}
+
+#[test]
+fn completion_offers_packages_classes_and_files() {
+    let local = [("local.sty", "\\newcommand{\\localcommand}[1]{#1}\n"), ("other.sty", "\\relax\n")];
+    let mut fixture = fixture_of(TYPED, &local);
+    let items = complete_typed(&mut fixture, TYPED, "\\begin{document}", "\\usepackage{local,o");
+    assert_eq!(edit_of(item(&items, "other")), (18, 19, "other"));
+    let items = complete_typed(&mut fixture, TYPED, "\\begin{document}", "\\documentclass{boo");
+    item(&items, "book");
+    fixture.server.shutdown();
+}
+
+#[test]
+fn a_label_typed_since_the_build_is_offered_and_a_citation_shows_its_entry() {
+    let mut fixture = fixture_of(TYPED, &[("local.sty", "\\newcommand{\\localcommand}[1]{#1}\n")]);
+    let items = complete_typed(&mut fixture, TYPED, "\\begin{itemize}", "\\label{sec:new} \\ref{");
+    item(&items, "sec:one");
+    item(&items, "sec:new");
+    let items = complete_typed(&mut fixture, TYPED, "\\begin{itemize}", "\\cite{");
+    let knuth = item(&items, "knuth84");
+    assert_eq!(knuth["detail"], "Donald E. Knuth. The \\TeXbook. (1984)");
+    assert!(knuth["filterText"].as_str().unwrap().starts_with("knuth84 Donald"), "{knuth}");
+    fixture.server.shutdown();
+}
+
+#[test]
+fn an_argument_has_one_definition() {
+    let Fixture { _dir, main, mut server, .. } = fixture();
+    let environment = definitions(&mut server, &main, find(DOC, "\\begin{note}", 0, 8));
+    assert_eq!(environment, [("main.tex".to_string(), find(DOC, "\\newenvironment{note}", 0, 0).0, 0)]);
+    let document = definitions(&mut server, &main, find(DOC, "\\begin{document}", 0, 10));
+    assert_eq!(document.len(), 1, "{document:?}");
+    let package = definitions(&mut server, &main, find(DOC, "\\usepackage{amsmath}", 0, 14));
+    assert_eq!(package, [("amsmath.sty".to_string(), 0, 0)]);
+    let label = definitions(&mut server, &main, find(DOC, "\\label{sec:intro}", 0, 8));
+    assert_eq!(label.iter().map(|l| l.1).collect::<Vec<_>>(), [find(DOC, "\\label{sec:intro}", 0, 0).0]);
+    server.shutdown();
+}
+
+#[test]
+fn rename_is_refused_where_it_would_break_the_document() {
+    let Fixture { _dir, main, mut server, .. } = fixture();
+    let mut refusal = |position, new_name: &str| {
+        let mut params = at(&main, position);
+        params["newName"] = json!(new_name);
+        let reply = server.request_reply("textDocument/rename", params);
+        reply["error"]["message"].as_str().unwrap_or_else(|| panic!("renamed: {reply}")).to_string()
+    };
+    for command in ["\\usepackage", "\\documentclass", "\\section", "\\begin"] {
+        let why = refusal(find(DOC, command, 0, 2), "other");
+        assert!(why.contains("the document itself defines") || why.contains("\\csname"), "{command}: {why}");
+    }
+    let vect = find(DOC, "\\vect{x}", 0, 2);
+    assert!(refusal(vect, "section").contains("already defined"));
+    assert!(refusal(vect, "two words").contains("letters"));
+    let deep = refusal(find(DOC, "\\ref{mem:deep}", 0, 8), "mem:other");
+    assert!(deep.contains("from other text"), "\\remember{{deep}} makes the label: {deep}");
+    let taken = refusal(find(DOC, "\\ref{sec:intro}", 0, 7), "mem:deep");
+    assert!(taken.contains("already defined"), "{taken}");
+    server.shutdown();
+}
+
+#[test]
+fn renaming_a_label_leaves_the_files_tex_wrote_alone() {
+    let aux = "\\relax\n\\newlabel{sec:one}{{1}{1}}\n";
+    let local = [("local.sty", "\\newcommand{\\localcommand}[1]{#1}\n"), ("main.aux", aux)];
+    let mut fixture = fixture_of(TYPED, &local);
+    let Fixture { main, server, .. } = &mut fixture;
+    let edit = rename(server, main, find(TYPED, "\\label{sec:one}", 0, 8), "sec:first");
+    let changes = edit["changes"].as_object().unwrap();
+    assert_eq!(changes.keys().collect::<Vec<_>>(), [uri(main).as_str()], "{edit}");
+    assert_eq!(changes[uri(main).as_str()].as_array().unwrap().len(), 2, "the \\label and the \\ref: {edit}");
+    fixture.server.shutdown();
+}
+
+#[test]
+fn a_symbol_holds_its_name() {
+    let Fixture { _dir, main, mut server, .. } = fixture_of(
+        "\\documentclass{article}\n\\begin{document}\n\\section{One}\n\\section{Two}\nText.\n\\end{document}",
+        &[],
+    );
+    let symbols = server.request("textDocument/documentSymbol", document(&main));
+    let place = |p: &Value| (p["line"].as_u64().unwrap(), p["character"].as_u64().unwrap());
+    let mut stack = symbols.as_array().unwrap().clone();
+    assert!(!stack.is_empty());
+    while let Some(s) = stack.pop() {
+        let (range, name) = (&s["range"], &s["selectionRange"]);
+        assert!(place(&range["start"]) <= place(&name["start"]) && place(&name["end"]) <= place(&range["end"]), "{s}");
+        stack.extend(s["children"].as_array().cloned().unwrap_or_default());
+    }
+    server.shutdown();
+}
+
+#[test]
+fn an_argument_within_thousands_of_names_is_answered_quickly() {
+    let text = r"\documentclass{article}
+\newcount\n
+\newcommand{\many}[1]{\n=0 \loop\ifnum\n<20000 \expandafter\def\csname #1\number\n\endcsname{}\advance\n by 1 \repeat}
+\begin{document}
+\many{frame}
+\end{document}
+";
+    let Fixture { _dir, main, mut server, .. } = fixture_of(text, &[]);
+    let argument = find(text, "\\many{frame}", 0, 8);
+    let started = std::time::Instant::now();
+    assert!(hover(&mut server, &main, argument).contains("\\frame0"));
+    assert_eq!(definitions(&mut server, &main, argument).len(), 1);
+    assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+    server.shutdown();
+}
+
+#[test]
+fn a_document_without_faults_has_no_diagnostics() {
+    let text = r"\documentclass{article}
+\usepackage{amsmath}
+\typeout{Reading the first chapter}
+\message{(done)}
+\begin{document}
+\section{One}\label{sec:one}
+See \ref{sec:one}.
+\end{document}
+";
+    let Fixture { _dir, main, mut server, .. } = fixture_of(text, &[]);
+    server.request("fastex/preview", json!(null));
+    assert_eq!(server.diagnostics.get(&uri(&main)).cloned().unwrap_or(json!([])), json!([]));
+
+    let line = find(text, "See", 0, 0).0;
+    server.change(&main, 4, insert(line, 0, "\\ref{sec:two}"));
+    let published = server.wait_for_diagnostics(&main);
+    let diagnostics = published.as_array().unwrap();
+    let undefined = diagnostics
+        .iter()
+        .find(|d| d["range"]["start"]["line"] == line)
+        .unwrap_or_else(|| panic!("no warning at the \\ref in {diagnostics:?}"));
+    assert_eq!(undefined["severity"], 2, "{undefined}");
+    assert!(undefined["message"].as_str().unwrap().contains("sec:two"), "{undefined}");
+    server.shutdown();
+}
+
+/// A figure whose source is written to a file and read back at the end, as
+/// packages that collect figures do it.
+const COLLECTED: &str = r"\documentclass{article}
+\newwrite\figures
+\newcommand{\collect}[1]{\immediate\write\figures{\detokenize{#1}}}
+\begin{document}
+\immediate\openout\figures=\jobname.fig
+See \ref{fig:one}.
+\collect{\refstepcounter{figure}\label{fig:one}}
+\immediate\closeout\figures
+\input{\jobname.fig}
+\end{document}
+";
+
+#[test]
+fn a_label_read_back_from_a_file_is_renamed_in_the_source() {
+    let Fixture { _dir, main, mut server, .. } = fixture_of(COLLECTED, &[]);
+    let reference = find(COLLECTED, "\\ref{fig:one}", 0, 7);
+    let label = find(COLLECTED, "\\label{fig:one}", 0, 0);
+    assert_eq!(definitions(&mut server, &main, reference), [("main.tex".to_string(), label.0, label.1)]);
+    let edit = rename(&mut server, &main, reference, "fig:first");
+    let changes = edit["changes"].as_object().unwrap();
+    assert_eq!(changes.keys().collect::<Vec<_>>(), [uri(&main).as_str()], "{edit}");
+    assert_eq!(changes[uri(&main).as_str()].as_array().unwrap().len(), 2, "{edit}");
+    server.shutdown();
+}
+
+#[test]
+fn internal_names_of_the_class_are_not_offered_as_environments_or_labels() {
+    let class =
+        "\\LoadClass{article}\n\\newcommand{\\headline}{\\global\\expandafter\\def\\csname r@head\\endcsname{x}}\n";
+    let text = TYPED.replace("{article}", "{own}").replace("\\section{One}", "\\headline\\section{One}");
+    let mut fixture = fixture_of(&text, &[("local.sty", "\\newcommand{\\localcommand}[1]{#1}\n"), ("own.cls", class)]);
+    let items = complete_typed(&mut fixture, &text, "\\begin{itemize}", "\\ref{");
+    assert_eq!(items.iter().map(|i| &i["label"]).collect::<Vec<_>>(), ["sec:one"]);
+    let items = complete_typed(&mut fixture, &text, "\\begin{itemize}", "\\begin{");
+    item(&items, "itemize");
+    assert!(!items.iter().any(|i| i["label"].as_str().unwrap().contains('@')), "{items:?}");
+    fixture.server.shutdown();
+}
+
+/// A command that writes what follows it to a file line by line and then reads it
+/// back, as environments that allow verbatim text inside do.
+const COPYING: &str = r"\documentclass{article}
+\newwrite\body
+\makeatletter
+\newcommand{\nextline}{}
+\begingroup\catcode`\^^M=13 \gdef\copylines{\catcode`\^^M=13 \let\do\@makeother\dospecials\nextline}%
+\gdef\nextline#1^^M{\def\typed{#1}\ifx\typed\ending\endgroup\expandafter\readback\else\immediate\write\body{#1}\expandafter\nextline\fi}%
+\endgroup
+{\catcode`\|=0 \catcode`\\=12 |gdef|ending{\endlater}}
+\newcommand{\later}{\immediate\openout\body=\jobname.body \begingroup\copylines}
+\newcommand{\readback}{\immediate\closeout\body\input{\jobname.body}}
+\makeatother
+\begin{document}
+\later
+First line
+\newcommand{\inner}{x}
+\begin{itemize}
+\item one
+\end{itemize}
+\endlater
+\end{document}
+";
+
+#[test]
+fn a_body_that_is_written_and_read_back_is_completed_as_what_it_was_read_back_as() {
+    let mut fixture = fixture_of(COPYING, &[]);
+    let (line, _) = find(COPYING, "\\item one", 0, 0);
+    let Fixture { main, server, .. } = &mut fixture;
+    let shown = server.request(
+        "textDocument/completion",
+        json!({"textDocument": {"uri": uri(main)}, "position": {"line": line, "character": 3}}),
+    );
+    item(shown.as_array().unwrap(), "\\item");
+    let items = complete_typed(&mut fixture, COPYING, "\\item one", "\\inn");
+    item(&items, "\\inner");
+    fixture.server.shutdown();
+}
+
+#[test]
+fn a_run_that_stops_early_gives_its_error_and_leaves_the_answers_as_they_were() {
+    let text = r"\documentclass{article}
+\begin{document}
+\section{One}\label{sec:one}
+Some words.
+
+\section{Two}\label{sec:two}
+\begin{quote}
+See \ref{sec:one}.
+\end{quote}
+\end{document}
+";
+    let mut fixture = fixture_of(text, &[]);
+    let (line, _) = find(text, "Some words", 0, 0);
+    fixture.server.change(&fixture.main, 4, insert(line, 0, "\\textbf{"));
+    let diagnostics = fixture.server.wait_for_diagnostics(&fixture.main);
+    let error = &diagnostics[0];
+    assert_eq!(error["severity"], 1, "{diagnostics}");
+    assert_eq!(error["range"]["start"]["line"], line, "{diagnostics}");
+    assert!(error["message"].as_str().unwrap().contains("File ended while scanning"), "{diagnostics}");
+
+    let broken = text.replace("Some words", "\\textbf{Some words");
+    let items = complete_typed(&mut fixture, &broken, "See ", "\\ref{");
+    assert_eq!(items.iter().map(|i| &i["label"]).collect::<Vec<_>>(), ["sec:one", "sec:two"]);
+    let items = complete_typed(&mut fixture, &broken, "See ", "\\begin{");
+    item(&items, "quote");
+    assert!(!items.iter().any(|i| i["label"] == "ref"), "{} environments", items.len());
+
+    fixture.server.change(&fixture.main, 40, json!([{"text": text}]));
+    loop {
+        let diagnostics = fixture.server.wait_for_diagnostics(&fixture.main);
+        if diagnostics == json!([]) {
+            break;
+        }
+        let text = diagnostics[0]["message"].as_str().unwrap();
+        assert!(text.contains("File ended while scanning"), "no warning about labels: {diagnostics}");
+    }
+    fixture.server.shutdown();
+}
+
+#[test]
+fn sections_read_back_into_the_pdf_outline_are_symbols_of_their_source() {
+    let text = r"\documentclass{article}
+\usepackage{amsmath}
+\usepackage{hyperref}
+\begin{document}
+\section{Zebra crossings: \(x\)}
+\begin{align}
+a &= b
+\end{align}
+\subsection{Größe}
+Text.
+\section{Two}
+\end{document}
+";
+    let Fixture { _dir, main, mut server, .. } = fixture_of(text, &[]);
+    let symbols = server.request("textDocument/documentSymbol", document(&main));
+    let sections: Vec<(&str, u64)> = symbols
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["kind"] == 2)
+        .map(|s| (s["name"].as_str().unwrap(), s["range"]["start"]["line"].as_u64().unwrap()))
+        .collect();
+    assert_eq!(sections, [("Zebra crossings: x", 4), ("Two", 10)], "{symbols}");
+    let within: Vec<&str> =
+        symbols[0]["children"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
+    assert_eq!(within, ["\\begin{align}", "Größe"], "{symbols}");
+    server.shutdown();
+}
+
+#[test]
+fn numbered_sections_are_symbols_beside_displays_that_restore_counters() {
+    let text = r"\documentclass{article}
+\usepackage{amsmath}
+\begin{document}
+\section{One}
+\section{Two}
+\begin{align}
+a &= b \\
+c &= d
+\end{align}
+\section{Three}
+\end{document}
+";
+    let Fixture { _dir, main, mut server, .. } = fixture_of(text, &[]);
+    let symbols = server.request("textDocument/documentSymbol", document(&main));
+    let names = names_of(&symbols);
+    for section in ["1 One", "2 Two", "3 Three"] {
+        assert!(names.contains(&section.to_string()), "{names:?}");
+    }
+    server.shutdown();
+}
+
+#[test]
+fn a_citation_is_defined_by_its_entry_however_often_it_is_cited() {
+    let text = r"\documentclass{article}
+\begin{document}
+Text \cite{knuth84}.
+And again \cite{knuth84}.
+\bibliographystyle{plain}
+\bibliography{refs}
+\end{document}
+";
+    let Fixture { _dir, main, mut server, .. } = fixture_of(text, &[]);
+    for occurrence in [0, 1] {
+        let (line, column) = find(text, "\\cite{knuth84}", occurrence, 7);
+        let found = definitions(&mut server, &main, (line, column));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0, "refs.bib", "{found:?}");
+    }
+    server.shutdown();
+}
+
+#[test]
+fn a_label_inside_a_display_collected_before_it_is_typeset_is_defined_and_renamed_there() {
+    let text = r"\documentclass{article}
+\usepackage{amsmath}
+\begin{document}
+\begin{align}
+a &= b \label{eq:a} \\
+c &= d \label{eq:c}
+\end{align}
+See \ref{eq:c}.
+\end{document}
+";
+    let Fixture { _dir, main, mut server, .. } = fixture_of(text, &[]);
+    let reference = find(text, "\\ref{eq:c}", 0, 6);
+    let label = find(text, "\\label{eq:c}", 0, 0);
+    assert_eq!(definitions(&mut server, &main, reference), [("main.tex".to_string(), label.0, label.1)]);
+    let edit = rename(&mut server, &main, reference, "eq:last");
+    assert_eq!(edit["changes"][uri(&main).as_str()].as_array().unwrap().len(), 2, "{edit}");
+    server.shutdown();
+}
+
+#[test]
+fn a_reference_in_the_preamble_finds_the_label_and_a_half_typed_one_keeps_its_candidates() {
+    let text = r"\documentclass{article}
+\newcommand{\foot}{Page of \pageref{last}}
+\begin{document}
+Text.
+
+Words.
+
+\label{last}
+\end{document}
+";
+    let mut fixture = fixture_of(text, &[]);
+    let Fixture { main, server, .. } = &mut fixture;
+    let label = find(text, "\\label{last}", 0, 0);
+    let reference = find(text, "\\pageref{last}", 0, 10);
+    assert_eq!(definitions(server, main, reference), [("main.tex".to_string(), label.0, label.1)]);
+
+    let (line, _) = find(text, "Words", 0, 0);
+    server.change(main, 4, insert(line, 0, "\\ref{\n\n"));
+    server.wait_for_diagnostics(main);
+    let items = server.request("textDocument/completion", at(main, (line, 5)));
+    assert_eq!(items.as_array().unwrap().iter().map(|i| &i["label"]).collect::<Vec<_>>(), ["last"]);
+    fixture.server.shutdown();
+}
+
+#[test]
+fn a_frame_that_is_written_and_read_back_belongs_to_the_source() {
+    let text = r"\documentclass{beamer}
+\begin{document}
+\begin{frame}{Plain}
+\label{plain}
+\end{frame}
+\begin{frame}[fragile]{Listing}
+\verb|x_y| and \undefinedhere{} \cite{knuth84}
+\begin{itemize}
+\item one
+\end{itemize}
+\end{frame}
+\bibliography{refs}
+\end{document}
+";
+    let mut fixture = fixture_of(text, &[]);
+    let error = find(text, "\\undefinedhere", 0, 0);
+    let diagnostics = fixture.server.diagnostics[&uri(&fixture.main)].as_array().unwrap().clone();
+    let undefined = diagnostics.iter().find(|d| d["severity"] == 1).unwrap_or_else(|| panic!("{diagnostics:?}"));
+    assert_eq!(undefined["range"]["start"]["line"], error.0, "{undefined}");
+    let items = complete_typed(&mut fixture, text, "\\item one", "\\cite{");
+    item(&items, "lamport86");
+    fixture.server.shutdown();
+}
+
+#[test]
+fn a_citation_command_not_used_yet_offers_the_keys_its_variants_take() {
+    let text = r"\documentclass{article}
+\makeatletter
+\newcommand{\cited}[1]{\@ifundefined{b@#1}{?}{\csname b@#1\endcsname}}
+\newcommand{\citeround}{\begingroup\leavevmode\@ifstar{\finish(}{\finish(}}
+\newcommand{\citesquare}{\begingroup\leavevmode\@ifstar{\finish[}{\finish[}}
+\newcommand{\finish}[2]{#1\cited{#2}\endgroup}
+\makeatother
+\begin{document}
+Text \citeround{knuth84}.
+
+Words.
+\nocite{knuth84}
+\bibliographystyle{plain}
+\bibliography{refs}
+\end{document}
+";
+    let mut fixture = fixture_of(text, &[]);
+    let items = complete_typed(&mut fixture, text, "Words", "\\citesquare{");
+    item(&items, "lamport86");
+    let items = complete_typed(&mut fixture, text, "Words", "\\textbf{");
+    assert!(!items.iter().any(|i| i["label"] == "lamport86"), "{items:?}");
+    fixture.server.shutdown();
+}
+
+#[test]
+fn hovering_a_closing_brace_on_a_line_of_its_own_marks_the_whole_argument() {
+    let text = "\\documentclass{article}\n\\begin{document}\n\\textbf{Bold words\n  }\n\\end{document}\n";
+    let mut fixture = fixture_of(text, &[]);
+    let main = fixture.main.clone();
+    let mut marked = |needle| {
+        let answer = fixture.server.request("textDocument/hover", at(&main, find(text, needle, 0, 0)));
+        let range = &answer["range"];
+        (range["start"]["line"].as_u64().unwrap(), range["end"]["line"].as_u64().unwrap())
+    };
+    assert_eq!(marked("words"), (2, 2));
+    assert_eq!(marked("}\n\\end"), (2, 3));
+    fixture.server.shutdown();
+}
+
+#[test]
+fn a_switch_is_not_renamed_without_the_commands_that_set_it() {
+    let text = "\\documentclass{article}\n\\newif\\ifdraft\n\\newif\\ifunused\n\\newcommand{\\own}[1][x]{(#1)}\n\\drafttrue\n\\begin{document}\n\\ifdraft Draft \\own.\\fi\n\\end{document}\n";
+    let mut fixture = fixture_of(text, &[]);
+    let main = fixture.main.clone();
+    let mut reply = |needle| {
+        let mut params = at(&main, find(text, needle, 0, 2));
+        params["newName"] = json!("other");
+        fixture.server.request_reply("textDocument/rename", params)
+    };
+    let refused = reply("\\ifdraft Draft");
+    assert!(refused["error"]["message"].as_str().is_some_and(|m| m.contains("\\drafttrue")), "{refused}");
+    for renamed in ["\\ifunused", "\\own."] {
+        let answer = reply(renamed);
+        assert!(answer["result"]["changes"].is_object(), "{renamed}: {answer}");
+    }
+    fixture.server.shutdown();
 }

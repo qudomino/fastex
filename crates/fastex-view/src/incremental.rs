@@ -298,6 +298,7 @@ impl Sessions {
         let log = &recorded.out.provenance;
         let mut analysis =
             exporter.export(&mut session.engine, log, &document.dir, &main, &recorded.reads, interrupt)?;
+        analysis.complete = !recorded.out.fatal;
         if let Some(store) = store
             && session.engine.spans.enabled
         {
@@ -378,12 +379,12 @@ impl Sessions {
             let written: WrittenFiles = session.document.as_ref().map_or(Vec::new(), |d| {
                 d.recorded.out.written.iter().map(|w| (w.name.clone(), w.data.clone())).collect()
             });
+            let recorded = session.document.as_ref().map(|d| &d.recorded);
+            if recorded.is_some_and(|r| r.out.fatal) && self.writes.contains_key(&main_path) {
+                return;
+            }
             let before = self.writes.insert(main_path, written.clone()).unwrap_or_default();
-            done.traces = session
-                .document
-                .as_ref()
-                .filter(|d| !d.recorded.out.fatal)
-                .map(|d| traces(&before, &written, &d.recorded));
+            done.traces = recorded.filter(|r| !r.out.fatal).map(|r| traces(&before, &written, r));
         }
     }
 }

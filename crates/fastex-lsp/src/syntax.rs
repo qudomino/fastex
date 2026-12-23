@@ -1,6 +1,8 @@
 //! TeX's tokeniser (The TeXbook, chapter 8), run over source lines under the
 //! catcode tables the engine had when it read them.
 
+use crate::source::Text;
+
 pub const ESCAPE: u8 = 0;
 pub const BEGIN_GROUP: u8 = 1;
 pub const END_GROUP: u8 = 2;
@@ -183,8 +185,8 @@ pub struct Group {
 }
 
 /// The balanced brace groups among `toks` (in document order), with the text
-/// between their braces taken from `lines` (line 1 is `lines[0]`).
-pub fn groups(toks: &[LineTok], lines: &[&str]) -> Vec<Group> {
+/// between their braces taken from `text`.
+pub fn groups(toks: &[LineTok], text: &Text) -> Vec<Group> {
     let mut out = Vec::new();
     let mut stack: Vec<(u32, u32)> = Vec::new();
     for t in toks {
@@ -194,7 +196,7 @@ pub fn groups(toks: &[LineTok], lines: &[&str]) -> Vec<Group> {
             && let Some(open) = stack.pop()
         {
             let close = (t.line, t.tok.start);
-            out.push(Group { open, close, text: text_between(lines, open, close) });
+            out.push(Group { open, close, text: text.between(open, close) });
         }
     }
     out
@@ -246,9 +248,34 @@ pub fn brace_texts(text: &str) -> Vec<String> {
     out
 }
 
+/// The items of a comma-separated list, trimmed; commas inside braces separate nothing.
+pub fn list_items(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let (mut depth, mut start) = (0, 0);
+    for (i, c) in text.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push(text[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(text[start..].trim());
+    out.retain(|item| !item.is_empty());
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_items_are_what_lies_between_commas_outside_braces() {
+        assert_eq!(list_items(" a, b{c,d} ,, e"), ["a", "b{c,d}", "e"]);
+    }
 
     fn names(toks: &[Tok]) -> Vec<String> {
         toks.iter().filter_map(|t| t.cs().map(str::to_string)).collect()

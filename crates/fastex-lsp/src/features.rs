@@ -2,26 +2,44 @@
 //! build ([`Index`]) and the documents as they are now. How each is derived is
 //! in `docs/language-server.md`.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use lsp_types::{
-    CompletionItem, CompletionItemKind, Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity,
-    DocumentHighlight, DocumentLink, DocumentSymbol, FoldingRange, FoldingRangeKind, Hover, HoverContents, InlayHint,
-    InlayHintKind, InlayHintLabel, InsertTextFormat, Location, MarkupContent, MarkupKind, ParameterInformation,
-    ParameterLabel, Position, Range, SemanticToken, SignatureHelp, SignatureInformation, SymbolInformation, SymbolKind,
-    TextEdit, Url, WorkspaceEdit,
+    CompletionItem, CompletionItemKind, CompletionTextEdit, Diagnostic, DiagnosticRelatedInformation,
+    DiagnosticSeverity, DocumentHighlight, DocumentLink, DocumentSymbol, Documentation, FoldingRange, FoldingRangeKind,
+    Hover, HoverContents, InlayHint, InlayHintKind, InlayHintLabel, InsertTextFormat, Location, MarkupContent,
+    MarkupKind, ParameterInformation, ParameterLabel, Position, Range, SemanticToken, SignatureHelp,
+    SignatureInformation, SymbolInformation, SymbolKind, TextEdit, Url, WorkspaceEdit,
 };
 
-use crate::analysis::{Event, Index, MeaningInfo, MeaningKind, MessageKind, NameId, Origin, Pos};
+use crate::analysis::{
+    Event, Index, MeaningInfo, MeaningKind, MessageKind, NameId, OpenKind, Origin, Pos, is_tex, names_file,
+};
 use crate::documents::Encoding;
 use crate::source::{Doc, Text};
+use crate::structure::{OutlineEntry, Step};
 use crate::syntax::{self, Group, LineTok, Tok, TokKind};
+
+/// Where the text of an argument is written.
+#[derive(Default)]
+struct Occurrences {
+    written: Vec<Location>,
+    /// The first call that builds the same name from other text.
+    elsewhere: Option<Pos>,
+}
 
 /// How often a pattern `prefix + argument + suffix` was built, how often the
 /// name was defined then, and from which arguments.
-type PatternUse<'a> = (usize, usize, HashSet<&'a str>);
+#[derive(Default)]
+struct PatternUse<'a> {
+    seen: usize,
+    defined: usize,
+    arguments: HashSet<&'a str>,
+}
 
 /// The semantic token types this server reports, in the order of the legend.
 pub const TOKEN_TYPES: &[&str] =
@@ -30,6 +48,15 @@ pub const TOKEN_TYPES: &[&str] =
 /// How many lines around the cursor are tokenised to find the group it is in.
 const CONTEXT_LINES: u32 = 30;
 
+/// The parts of the document around a command that are searched for what it ran.
+const PARTS_SEARCHED: usize = 3;
+
+/// How many of the names built from an argument a hover shows.
+const HOVERED_NAMES: usize = 2;
+
+/// How many lines after a command its arguments may end.
+const ARGUMENT_LINES: u32 = 20;
+
 /// A `.bib` file of the workspace and its entries.
 pub struct BibFile {
     pub path: PathBuf,
@@ -37,12 +64,33 @@ pub struct BibFile {
     pub entries: Vec<fastex_bib::Entry>,
 }
 
+/// What the client can show.
+#[derive(Clone, Copy, Debug)]
+pub struct Client {
+    pub encoding: Encoding,
+    /// Completions may be snippets.
+    pub snippets: bool,
+    /// Hovers may hold images.
+    pub images: bool,
+}
+
+/// The documents read for requests since the last edit or build.
+#[derive(Default)]
+pub struct DocCache(RefCell<HashMap<PathBuf, Rc<Doc>>>);
+
+impl DocCache {
+    pub fn clear(&self) {
+        self.0.borrow_mut().clear();
+    }
+}
+
 /// Everything a request can look at.
 pub struct Context<'a> {
     pub index: Option<&'a Index>,
     pub open: &'a HashMap<PathBuf, Arc<str>>,
-    pub encoding: Encoding,
+    pub client: Client,
     pub bibs: &'a [BibFile],
+    pub docs: &'a DocCache,
 }
 
 pub(crate) fn url(path: &Path) -> Option<Url> {
@@ -69,6 +117,133 @@ fn display_name(name: &str) -> String {
     }
 }
 
+/// The image formats pdfTeX includes, and the one converted for it.
+const IMAGE_EXTENSIONS: [&str; 5] = ["pdf", "png", "jpg", "jpeg", "eps"];
+
+/// How deep below the document's directory files are looked for.
+const DIRECTORY_DEPTH: usize = 3;
+
+/// The files in `dir` and its directories, without hidden ones.
+pub(crate) fn files_below(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut stack = vec![(dir.to_path_buf(), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                files.push(path);
+            } else if depth < DIRECTORY_DEPTH && !entry.file_name().to_string_lossy().starts_with('.') {
+                stack.push((path, depth + 1));
+            }
+        }
+    }
+    files
+}
+
+/// How a document in `dir` names `path`, or `None` when it lies elsewhere.
+fn relative_name(path: &Path, dir: &Path, with_extension: bool) -> Option<String> {
+    let relative = path.strip_prefix(dir).ok()?;
+    let name = if with_extension { relative.to_path_buf() } else { relative.with_extension("") };
+    Some(name.to_string_lossy().into_owned())
+}
+
+/// The argument being typed: from its start, or the last comma before the
+/// cursor, on.
+struct TypedItem {
+    line: u32,
+    start: u32,
+    cursor: u32,
+    prefix: String,
+    /// The line from the cursor to the next comma or to the end of the argument.
+    rest: String,
+    /// The argument ends there with a brace.
+    closed: bool,
+}
+
+impl TypedItem {
+    /// `None` when what was typed so far cannot be the start of a name.
+    fn at(doc: &Doc, group: &Group, line: u32, column: u32) -> Option<TypedItem> {
+        let text = doc.text.line(line);
+        let from = if group.open.0 == line { group.open.1 } else { 0 };
+        let before = text.get(from as usize..column as usize)?;
+        let item = before.rfind(',').map_or(0, |comma| comma + 1);
+        let start = item + before[item..].len() - before[item..].trim_start().len();
+        let prefix = &before[start..];
+        if prefix.contains(['\\', '{', '}', '%']) {
+            return None;
+        }
+        let after = &text[column as usize..];
+        let end = after.find([',', '\\', '{', '}', '%']).unwrap_or(after.len());
+        Some(TypedItem {
+            line,
+            start: from + start as u32,
+            cursor: column,
+            prefix: prefix.to_string(),
+            rest: after[..end].to_string(),
+            closed: after[end..].starts_with('}'),
+        })
+    }
+
+    /// Where the text that `name` replaces ends: at the end of the item when it
+    /// is `name` already, and otherwise at that of the word the cursor is in.
+    fn end_for(&self, name: &str) -> u32 {
+        let whole = self.rest.trim_end();
+        let is_name = name.strip_prefix(self.prefix.as_str()) == Some(whole);
+        let word = self.rest.find(char::is_whitespace).unwrap_or(self.rest.len());
+        self.cursor + if is_name { whole.len() } else { word } as u32
+    }
+
+    /// Whether a brace that ends the argument follows the text `name` replaces.
+    fn closed_after(&self, name: &str) -> bool {
+        self.closed && self.end_for(name) == self.cursor + self.rest.len() as u32
+    }
+
+    fn edit(&self, doc: &Doc, name: &str) -> CompletionTextEdit {
+        let range = doc.range((self.line, self.start), (self.line, self.end_for(name)));
+        CompletionTextEdit::Edit(TextEdit::new(range, name.to_string()))
+    }
+}
+
+/// `group` without the blanks around its text.
+fn trimmed(doc: &Doc, group: &Group) -> Group {
+    let start = doc.text.offset(group.open.0, group.open.1);
+    let end = doc.text.offset(group.close.0, group.close.1).max(start);
+    trimmed_span(doc, start, end)
+}
+
+fn trimmed_span(doc: &Doc, start: usize, end: usize) -> Group {
+    let text = &doc.text.text[start..end];
+    let from = start + text.len() - text.trim_start().len();
+    let to = (start + text.trim_end().len()).max(from);
+    Group { open: doc.text.at(from), close: doc.text.at(to), text: doc.text.text[from..to].to_string() }
+}
+
+/// The items of `group` as a comma-separated list, without the blanks around each.
+fn items_of(doc: &Doc, group: &Group) -> Vec<Group> {
+    let start = doc.text.offset(group.open.0, group.open.1);
+    let end = doc.text.offset(group.close.0, group.close.1).max(start);
+    let mut from = start;
+    let mut out = Vec::new();
+    for (comma, _) in doc.text.text[start..end].match_indices(',').chain([(end - start, "")]) {
+        out.push(trimmed_span(doc, from, start + comma));
+        from = (start + comma + 1).min(end);
+    }
+    out
+}
+
+/// The item of `group` as a comma-separated list that the cursor is in.
+fn item_at(doc: &Doc, group: &Group, line: u32, column: u32) -> Group {
+    let mut items = items_of(doc, group);
+    let i = items.iter().position(|item| (line, column) <= item.close).unwrap_or(items.len() - 1);
+    items.swap_remove(i)
+}
+
+/// `text` as it stands in a snippet for itself.
+fn snippet_text(text: &str) -> String {
+    text.replace('\\', "\\\\").replace('$', "\\$").replace('}', "\\}")
+}
+
 /// What the cursor is on.
 enum Target {
     Token { tok: Tok, name: String },
@@ -87,11 +262,21 @@ impl<'a> Context<'a> {
         std::fs::read(path).ok().map(|b| Arc::from(String::from_utf8_lossy(&b).as_ref()))
     }
 
-    pub fn doc(&self, path: &Path) -> Option<Doc> {
+    pub fn doc(&self, path: &Path) -> Option<Rc<Doc>> {
+        if let Some(known) = self.docs.0.borrow().get(path) {
+            return Some(known.clone());
+        }
         let current = self.text_of(path)?;
-        let built = self.index.and_then(|i| i.analysis.sources.get(path).cloned());
         let file = self.index.and_then(|i| i.file_id(path));
-        Some(Doc::new(path, current, built, file, self.encoding))
+        let built = self.index.zip(file).and_then(|(i, f)| i.text(f));
+        let doc = Rc::new(Doc::new(path, current, built, file, self.client.encoding));
+        self.docs.0.borrow_mut().insert(path.to_path_buf(), doc.clone());
+        Some(doc)
+    }
+
+    /// Whether `path` is written by the user: not by the build, nor by another run of TeX.
+    fn is_source(&self, path: &Path) -> bool {
+        is_tex(path) && !self.index.is_some_and(|i| i.written_files.contains(path))
     }
 
     fn location(&self, pos: Pos, to: Option<Pos>) -> Option<Location> {
@@ -108,8 +293,7 @@ impl<'a> Context<'a> {
         let from = line.saturating_sub(CONTEXT_LINES).max(1);
         let to = line + CONTEXT_LINES;
         let toks = doc.tokens_between(self.index, from, to);
-        let lines = doc.text.all_lines();
-        let groups = syntax::groups(&toks, &lines);
+        let groups = syntax::groups(&toks, &doc.text);
         (toks, groups)
     }
 
@@ -147,17 +331,16 @@ impl<'a> Context<'a> {
         match origin {
             Origin::Assigned(i) => {
                 let site = index.site_of(origin)?;
-                let call = self.call_before(i as usize).filter(|c| c.file == site.file);
-                match self.through_writes(site) {
+                let call = index.call_before(i as usize).filter(|c| c.file == site.file);
+                match index.written_from(site) {
                     Some(origin) => self.name_location(origin, None, index.analysis.name(name)),
                     None => self.name_location(site, call, index.analysis.name(name)),
                 }
             }
             Origin::Initial => {
                 let (path, line, column) = index.analysis.initial_sites.get(&name)?;
-                let text = Text::new(self.text_of(path)?);
-                let doc = Doc::new(path, text.text.clone(), None, None, self.encoding);
-                let (from, to) = name_span(text.line(*line), *column, index.analysis.name(name));
+                let doc = self.doc(path)?;
+                let (from, to) = name_span(doc.text.line(*line), *column, index.analysis.name(name));
                 Some(Location::new(url(path)?, doc.range((*line, from), (*line, to))))
             }
             Origin::Undefined => None,
@@ -198,53 +381,52 @@ impl<'a> Context<'a> {
         named(candidate).then(|| candidate.clone())
     }
 
-    /// The site of the last macro read from a file before entry `i`.
-    fn call_before(&self, i: usize) -> Option<Pos> {
-        let index = self.index?;
-        index.analysis.events[..i].iter().rev().find_map(|e| match *e {
-            Event::Call { site, .. } => Some(site),
-            _ => None,
-        })
-    }
-
-    /// When `site` lies in a file this build wrote, the site of the `\write`
-    /// that wrote that line.
-    pub(crate) fn through_writes(&self, site: Pos) -> Option<Pos> {
-        let index = self.index?;
-        let analysis = &index.analysis;
-        let path = analysis.file(site.file)?;
-        let line = Text::new(analysis.sources.get(path)?.clone()).line(site.line).to_string();
-        let hash = xxhash(line.as_bytes());
-        analysis.events.iter().find_map(|e| match *e {
-            Event::Write { file, hash: h, site: s } if h == hash && Path::new(analysis.string(file)) == path => Some(s),
-            _ => None,
-        })
-    }
-
-    /// The names that the call whose argument `group` is built from its text,
-    /// with the lookup that built each.
+    /// The names that calls around `group` built from its text, or wrote lines
+    /// that defined them, each with the entry that says so, the ones closest to
+    /// the text first. A call the build did not see is taken to build the name
+    /// that calls of its command build.
     fn argument_lookups(&self, doc: &Doc, group: &Group) -> Vec<(NameId, u32)> {
-        let (Some(index), Some(file)) = (self.index, doc.file) else { return Vec::new() };
+        let Some(index) = self.index else { return Vec::new() };
         let Some(command) = self.command_token_before(doc, group) else { return Vec::new() };
-        let Some(line) = doc.map.to_built(command.line) else { return Vec::new() };
-        let call = (line, command.tok.end);
         let text = group.text.trim();
-        let mut out: Vec<(NameId, u32)> = index
-            .argument_uses
-            .iter()
-            .filter(|u| u.site.file == file && (u.site.line, u.site.column) == call && &*u.argument == text)
-            .map(|u| (u.name, u.event))
+        let call = doc.file.zip(doc.map.to_built(command.line)).map(|(file, line)| Pos {
+            file,
+            line,
+            column: command.tok.end,
+        });
+        let mut found: Vec<(usize, NameId, u32)> = call
+            .into_iter()
+            .flat_map(|call| index.uses_at(call))
+            .filter(|u| &*u.argument == text)
+            .map(|u| (u.prefix.len() + u.suffix.len(), u.name, u.event))
             .collect();
-        out.dedup_by_key(|(n, _)| *n);
-        out
+        if found.is_empty()
+            && !text.is_empty()
+            && let Some(command) = token_name(&command.tok).and_then(|c| index.name_id(&c))
+            && let Some(time) = doc.time(index, group.open.0, group.open.1)
+            && let Some((prefix, suffix)) = self.name_pattern(command, time)
+            && let Some(name) = index.name_id(&format!("{prefix}{text}{suffix}"))
+            && index.is_defined_for(name, time)
+        {
+            found.push((0, name, time));
+        }
+        found.sort_unstable();
+        let mut seen = HashSet::new();
+        found.retain(|&(_, name, _)| seen.insert(name));
+        found.into_iter().map(|(_, name, event)| (name, event)).collect()
     }
 
-    /// Names built from `group`'s text by the call it is an argument of.
-    fn argument_names(&self, doc: &Doc, group: &Group) -> Vec<NameId> {
-        let mut names: Vec<NameId> = self.argument_lookups(doc, group).into_iter().map(|(n, _)| n).collect();
-        names.sort_unstable();
-        names.dedup();
-        names
+    /// The part of the brace group at the cursor that names something: all of
+    /// it, or the item of a comma-separated list the cursor is on when the call
+    /// built nothing from the whole.
+    fn argument_at(&self, doc: &Doc, group: Group, line: u32, column: u32) -> (Group, Vec<(NameId, u32)>) {
+        let whole = self.argument_lookups(doc, &group);
+        if whole.is_empty() && group.text.contains(',') {
+            let item = item_at(doc, &group, line, column);
+            let names = self.argument_lookups(doc, &item);
+            return (item, names);
+        }
+        (trimmed(doc, &group), whole)
     }
 
     fn bib_entry(&self, key: &str) -> Option<(&BibFile, &fastex_bib::Entry)> {
@@ -254,7 +436,7 @@ impl<'a> Context<'a> {
     fn bib_location(&self, file: &BibFile, entry: &fastex_bib::Entry) -> Option<Location> {
         let from = file.text.at(entry.key_span.start);
         let to = file.text.at(entry.key_span.end);
-        let doc = Doc::new(&file.path, file.text.text.clone(), None, None, self.encoding);
+        let doc = Doc::new(&file.path, file.text.text.clone(), None, None, self.client.encoding);
         Some(Location::new(url(&file.path)?, doc.range(from, to)))
     }
 
@@ -270,62 +452,141 @@ impl<'a> Context<'a> {
                 self.definition_site(origin, id).into_iter().collect()
             }
             Target::Argument { group } => {
-                let mut out = Vec::new();
-                for name in self.argument_names(&doc, &group) {
-                    let time = index.analysis.events.len() as u32;
-                    let origin = self.lookup_origin(&doc, &group, name).unwrap_or(index.origin_at(name, time));
-                    if let Some(meaning) = index.meaning_of(name, origin)
-                        && meaning.kind != MeaningKind::Relax
-                        && meaning.kind != MeaningKind::Undefined
-                        && let Some(loc) = self.definition_site(origin, name)
-                    {
-                        out.push(loc);
-                    }
+                let (group, names) = self.argument_at(&doc, group, line, column);
+                let origins = names.iter().map(|&(name, event)| (name, self.lookup_origin(name, event)));
+                let origins: Vec<(NameId, Origin)> = origins
+                    .filter(|&(name, origin)| {
+                        let kind = index.meaning_of(name, origin).map(|m| m.kind);
+                        kind.is_some_and(|k| !matches!(k, MeaningKind::Relax | MeaningKind::Undefined))
+                    })
+                    .collect();
+                let elsewhere = |l: &Location| {
+                    l.range.start.line + 1 != group.open.0 || l.uri.to_file_path().is_ok_and(|p| p != doc.path)
+                };
+                let by_writes = |&(_, origin): &(NameId, Origin)| {
+                    index.site_of(origin).is_some_and(|site| index.written_from(site).is_some())
+                };
+                let (written, direct): (Vec<_>, Vec<_>) = origins.iter().partition(|o| by_writes(o));
+                let located = |(name, origin): (NameId, Origin)| self.definition_with(origin, name, &group.text);
+                let entry = self.bib_entry(group.text.trim()).and_then(|(file, entry)| self.bib_location(file, entry));
+                let written: Vec<Location> = written.into_iter().filter_map(located).collect();
+                let direct: Vec<Location> = direct.into_iter().filter_map(located).collect();
+                let mut preferred =
+                    written.iter().filter(|l| elsewhere(l)).chain(&entry).chain(direct.iter().filter(|l| elsewhere(l)));
+                if let Some(found) = preferred.next() {
+                    return vec![found.clone()];
                 }
-                if out.is_empty()
-                    && let Some((file, entry)) = self.bib_entry(group.text.trim())
-                    && let Some(loc) = self.bib_location(file, entry)
-                {
-                    out.push(loc);
-                }
-                if out.is_empty() {
-                    out.extend(self.opened_by(&doc, &group).into_iter().filter_map(|p| {
-                        Some(Location::new(url(&p)?, Range::new(Position::new(0, 0), Position::new(0, 0))))
-                    }));
-                }
-                out
+                let opened = self.opened_by(&doc, &group).into_iter();
+                let databases = self.bibs.iter().map(|b| b.path.clone()).filter(|p| names_file(&group.text, p));
+                let opened = opened.chain(databases).filter_map(|p| {
+                    Some(Location::new(url(&p)?, Range::new(Position::new(0, 0), Position::new(0, 0))))
+                });
+                let on_disk = |l: &Location| l.uri.to_file_path().is_ok_and(|p| p.exists());
+                let assigned = origins.iter().filter_map(|&(name, origin)| self.definition_site(origin, name));
+                opened.chain(written).chain(direct).chain(assigned).find(on_disk).into_iter().collect()
             }
             Target::Nothing => Vec::new(),
         }
     }
 
-    /// The assignment in force for `name` when the call around `group` looked it up.
-    fn lookup_origin(&self, doc: &Doc, group: &Group, name: NameId) -> Option<Origin> {
+    /// Where the document's own source assigned `name`, built from the argument
+    /// `text`: the token that names it, or the command given `text` by the call
+    /// that assigned it or wrote the line that did.
+    fn definition_with(&self, origin: Origin, name: NameId, text: &str) -> Option<Location> {
         let index = self.index?;
-        let (_, event) = self.argument_lookups(doc, group).into_iter().find(|&(n, _)| n == name)?;
-        Some(index.origin_at(name, event))
+        let Origin::Assigned(i) = origin else { return None };
+        let site = index.site_of(origin)?;
+        let call = match index.written_from(site) {
+            Some(writer) => writer,
+            None => {
+                if let Some((line, token)) = self.document_names(i as usize, site, name) {
+                    let path = index.analysis.file(site.file)?;
+                    return Some(Location::new(
+                        url(path)?,
+                        self.doc(path)?.range((line, token.start), (line, token.end)),
+                    ));
+                }
+                index.call_before(i as usize)?
+            }
+        };
+        let path =
+            index.analysis.file(call.file).filter(|p| p.starts_with(&index.analysis.dir) && self.is_source(p))?;
+        let doc = self.doc(path)?;
+        let group = self.argument_of_writer(&doc, doc.current(call)?, text)?;
+        let command = self.command_token_before(&doc, &group)?;
+        let start = (command.line, command.tok.start);
+        Some(Location::new(url(path)?, doc.range(start, (command.line, command.tok.end))))
     }
 
-    /// The files the calls around `group` opened.
+    /// As [`Context::argument_with`] for a call that wrote a line. One without
+    /// arguments read the text it wrote from the source, so the line is searched.
+    /// One that began or ended a part of the document may have collected the part and
+    /// run the commands inside it at once, so the parts around it are searched next,
+    /// for an argument of a command that did not look the name up.
+    fn argument_of_writer(&self, doc: &Doc, from: (u32, u32), text: &str) -> Option<Group> {
+        let line = ((from.0, 0), (from.0, u32::MAX));
+        let own = if self.arguments_end(doc, from.0, from.1) == from {
+            self.argument_with(doc, line.0, Some(line.1), text)
+        } else {
+            self.argument_with(doc, from, None, text)
+        };
+        if own.is_some() {
+            return own;
+        }
+        let index = self.index?;
+        let uses = index.uses_of_argument.get(text).into_iter().flatten();
+        let readers: HashSet<&str> =
+            uses.map(|&i| index.analysis.name(index.argument_uses[i as usize].command)).collect();
+        let mut parts: Vec<((u32, u32), (u32, u32))> = self
+            .groups_of(doc)
+            .iter()
+            .filter_map(|&(site, a, at)| Some((doc.current(site).or(doc.current(a))?, doc.current(at)?)))
+            .filter(|&(start, end)| start <= from && from <= end)
+            .collect();
+        let site = doc.file.zip(doc.map.to_built(from.0)).map(|(file, line)| Pos { file, line, column: from.1 });
+        let reached = site.and_then(|site| doc.current(*index.structure().reach.get(&site)?));
+        parts.extend(reached.map(|end| (from, end)));
+        parts.sort_by_key(|&(start, end)| (end.0 - start.0, start));
+        parts.dedup();
+        parts.truncate(PARTS_SEARCHED);
+        parts.insert(0, line);
+        parts.into_iter().find_map(|(start, end)| {
+            let toks = doc.tokens_between(self.index, start.0, end.0);
+            let holds = |g: &Group| g.open >= start && g.close <= end && g.text.trim() == text;
+            let written = |g: &Group| self.command_before(doc, g).is_some_and(|c| !readers.contains(c.as_str()));
+            syntax::groups(&toks, &doc.text).iter().find(|g| holds(g) && written(g)).map(|g| trimmed(doc, g))
+        })
+    }
+
+    /// The first brace group, or item of one, that is `text` among the arguments
+    /// of the call at `from`, which end at `to` or after its last brace group.
+    fn argument_with(&self, doc: &Doc, from: (u32, u32), to: Option<(u32, u32)>, text: &str) -> Option<Group> {
+        let to = to.unwrap_or_else(|| self.arguments_end(doc, from.0, from.1));
+        let toks = doc.tokens_between(self.index, from.0, to.0);
+        let within = |g: &&Group| g.open >= (from.0, from.1.saturating_sub(1)) && g.close <= to;
+        syntax::groups(&toks, &doc.text).iter().filter(within).find_map(|g| {
+            let whole = trimmed(doc, g);
+            if whole.text == text { Some(whole) } else { items_of(doc, g).into_iter().find(|i| i.text == text) }
+        })
+    }
+
+    /// The assignment in force for `name` when entry `event` looked it up or
+    /// assigned it, or, where that came first, at the end of the run.
+    fn lookup_origin(&self, name: NameId, event: u32) -> Origin {
+        let Some(index) = self.index else { return Origin::Undefined };
+        match index.origin_at(name, event + 1) {
+            Origin::Undefined => index.origin_at(name, index.analysis.events.len() as u32),
+            origin => origin,
+        }
+    }
+
+    /// The files named by `group` that the call it is an argument of opened.
     fn opened_by(&self, doc: &Doc, group: &Group) -> Vec<PathBuf> {
         let (Some(index), Some(file)) = (self.index, doc.file) else { return Vec::new() };
-        let Some(open) = doc.map.to_built(group.open.0) else { return Vec::new() };
-        let Some(close) = doc.map.to_built(group.close.0) else { return Vec::new() };
-        index
-            .analysis
-            .events
-            .iter()
-            .filter_map(|e| match *e {
-                Event::Open { path, site, end, .. }
-                    if site.file == file
-                        && (site.line, site.column) <= (open, group.open.1)
-                        && (close, group.close.1) <= (end.line, end.column + 1) =>
-                {
-                    Some(PathBuf::from(index.analysis.string(path)))
-                }
-                _ => None,
-            })
-            .collect()
+        let Some(command) = self.command_token_before(doc, group) else { return Vec::new() };
+        let Some(line) = doc.map.to_built(command.line) else { return Vec::new() };
+        let opened = index.files_of_call.get(&Pos { file, line, column: command.tok.end });
+        opened.into_iter().flatten().filter(|p| names_file(&group.text, p)).cloned().collect()
     }
 
     pub fn hover(&self, path: &Path, position: Position) -> Option<Hover> {
@@ -357,10 +618,17 @@ impl<'a> Context<'a> {
                 }
             }
             Target::Argument { group } => {
-                range = Some(doc.range(group.open, group.close));
-                for name in self.argument_names(&doc, &group) {
-                    let Some(origin) = self.lookup_origin(&doc, &group, name) else { continue };
-                    if let Some(meaning) = index.meaning_of(name, origin) {
+                let braces = (group.open, group.close);
+                let (group, names) = self.argument_at(&doc, group, line, column);
+                let named = (group.open, group.close);
+                let (from, to) = if (named.0..=named.1).contains(&(line, column)) { named } else { braces };
+                range = Some(doc.range(from, to));
+                for &(name, event) in &names {
+                    if parts.len() == HOVERED_NAMES {
+                        break;
+                    }
+                    let meaning = index.meaning_of(name, self.lookup_origin(name, event));
+                    if let Some(meaning) = meaning.filter(|m| m.kind != MeaningKind::Relax) {
                         parts.push(format!(
                             "```tex\n{}={}\n```",
                             display_name(index.analysis.name(name)),
@@ -380,7 +648,8 @@ impl<'a> Context<'a> {
             }
             Target::Nothing => {}
         }
-        if let Some((from, to)) = self.formula_at(&doc, line, column)
+        if self.client.images
+            && let Some((from, to)) = self.formula_at(&doc, line, column)
             && let Some(svg) = self.svg(&doc, from, to)
         {
             parts.push(format!("![formula](data:image/svg+xml;base64,{})", base64(svg.as_bytes())));
@@ -406,21 +675,22 @@ impl<'a> Context<'a> {
 
     /// Where the brace groups and bracketed runs right after `column` of `line` end.
     fn arguments_end(&self, doc: &Doc, line: u32, column: u32) -> (u32, u32) {
-        let toks = doc.tokens_between(self.index, line, line + 3);
-        let mut depth = 0;
+        let toks = doc.tokens_between(self.index, line, line + ARGUMENT_LINES);
+        let (mut depth, mut brackets) = (0, 0);
         let mut end = (line, column);
         for t in toks.iter().filter(|t| (t.line, t.tok.start) >= (line, column)) {
             match &t.tok.kind {
                 TokKind::Char { cat: syntax::BEGIN_GROUP, .. } => depth += 1,
-                TokKind::Char { cat: syntax::END_GROUP, .. } if depth > 0 => {
-                    depth -= 1;
-                    if depth == 0 {
-                        end = (t.line, t.tok.end);
-                    }
-                }
-                TokKind::Char { cat: syntax::SPACE, .. } => {}
-                _ if depth > 0 => {}
+                TokKind::Char { cat: syntax::END_GROUP, .. } if depth > 0 => depth -= 1,
+                _ if depth > 0 => continue,
+                TokKind::Char { cat: syntax::OTHER, ch: b'[' } => brackets += 1,
+                TokKind::Char { cat: syntax::OTHER, ch: b']' } if brackets > 0 => brackets -= 1,
+                TokKind::Char { cat: syntax::SPACE, .. } | TokKind::Comment => continue,
+                _ if brackets > 0 => continue,
                 _ => break,
+            }
+            if depth == 0 && brackets == 0 {
+                end = (t.line, t.tok.end);
             }
         }
         end
@@ -535,7 +805,9 @@ impl<'a> Context<'a> {
                 }
                 _ => String::new(),
             };
-            let replace = doc.range((line, tok.start), (line, tok.end.max(column)));
+            let is_word = matches!(&tok.kind, TokKind::Cs(name) if name.chars().all(char::is_alphanumeric));
+            let end = if is_word { tok.end } else { column };
+            let replace = doc.range((line, tok.start), (line, end));
             return self.complete_names(&doc, line, tok.start, &prefix, replace);
         }
         match self.target(&doc, line, column) {
@@ -548,7 +820,7 @@ impl<'a> Context<'a> {
         let Some(index) = self.index else { return Vec::new() };
         let Some(time) = doc.time(index, line, column) else { return Vec::new() };
         let table = index.catcodes_at(time).copied().unwrap_or_else(syntax::plain_catcodes);
-        let math = in_math(index, time);
+        let math = index.in_math(time);
         let calls = &index.call_modes;
         let mut items = Vec::new();
         for (name, origin) in index.defined_at(time) {
@@ -562,12 +834,11 @@ impl<'a> Context<'a> {
             }
             let Some(meaning) = index.meaning_of(name, origin) else { continue };
             let only_math = meaning.math_only || calls.get(&name).is_some_and(|&(m, n)| m > 0 && n == 0);
-            if only_math && !math {
-                continue;
-            }
             let label = format!("\\{text}");
-            let snippet =
-                meaning.params.as_ref().filter(|p| !p.undelimited.is_empty() && p.undelimited.iter().all(|&u| u));
+            let snippet = meaning
+                .params
+                .as_ref()
+                .filter(|p| self.client.snippets && !p.undelimited.is_empty() && p.undelimited.iter().all(|&u| u));
             let (insert, format) = match snippet {
                 Some(p) => {
                     let args: String = (1..=p.undelimited.len()).map(|n| format!("{{${n}}}")).collect();
@@ -579,14 +850,70 @@ impl<'a> Context<'a> {
                 label: label.clone(),
                 kind: Some(completion_kind(meaning)),
                 detail: Some(meaning.text.chars().take(120).collect()),
+                sort_text: Some(format!("{}{text}", u8::from(only_math != math && only_math))),
                 filter_text: Some(label),
                 insert_text_format: Some(format),
-                text_edit: Some(lsp_types::CompletionTextEdit::Edit(TextEdit::new(replace, insert))),
+                text_edit: Some(CompletionTextEdit::Edit(TextEdit::new(replace, insert))),
                 ..CompletionItem::default()
             });
         }
-        items.sort_by(|a, b| a.label.cmp(&b.label));
+        items.sort_by(|a, b| a.sort_text.cmp(&b.sort_text));
         items
+    }
+
+    /// How the calls of `command` built names from their arguments, and every
+    /// other call from the same arguments.
+    fn patterns_of(&self, command: NameId) -> BTreeMap<(NameId, &str, &str), PatternUse<'_>> {
+        let mut patterns: BTreeMap<(NameId, &str, &str), PatternUse> = BTreeMap::new();
+        let Some(index) = self.index else { return patterns };
+        for a in index.arguments_of.get(&command).into_iter().flatten() {
+            for &i in index.uses_of_argument.get(a).map_or(&[][..], |v| &v[..]) {
+                let u = &index.argument_uses[i as usize];
+                let entry = patterns.entry((u.command, &u.prefix, &u.suffix)).or_default();
+                entry.seen += 1;
+                entry.defined += usize::from(u.defined);
+                entry.arguments.insert(&u.argument);
+            }
+        }
+        patterns
+    }
+
+    /// The pattern by which `command` builds the name of something defined: the
+    /// one its calls built for most of their arguments, or, when most of its
+    /// calls built none, the nearest one in its definition.
+    fn name_pattern(&self, command: NameId, time: u32) -> Option<(String, String)> {
+        let index = self.index?;
+        let calls = index.sites_of(command).len();
+        let unknown = index.sites_of(command).iter().all(|&site| index.lacks_argument(site));
+        let patterns = self.patterns_of(command);
+        let built = patterns
+            .iter()
+            .filter(|&(&(c, _, _), u)| c == command && u.defined * 2 >= u.seen && u.defined > 0)
+            .max_by_key(|&(&(_, p, s), u)| (u.arguments.len(), usize::MAX - p.len() - s.len()));
+        if let Some((&(_, p, s), u)) = built
+            && u.seen * 2 >= calls
+        {
+            return Some((p.to_string(), s.to_string()));
+        }
+        let seen = |(p, s): &(String, String)| patterns.contains_key(&(command, p.as_str(), s.as_str()));
+        let mut possible = self.patterns_in_definition(command, time);
+        possible.retain(|pattern| unknown || seen(pattern));
+        let used = possible.iter().position(|pattern| self.document_assigned(pattern, time)).unwrap_or(0);
+        (used < possible.len()).then(|| possible.swap_remove(used))
+    }
+
+    /// Whether the document defined names of this pattern.
+    fn document_assigned(&self, (prefix, suffix): &(String, String), time: u32) -> bool {
+        self.index.is_some_and(|index| {
+            index
+                .names_with_prefix(prefix)
+                .filter(|(n, id)| {
+                    n.len() > prefix.len() + suffix.len()
+                        && n.ends_with(suffix.as_str())
+                        && !index.assigned_in_library.contains(id)
+                })
+                .any(|(_, id)| index.is_defined_for(id, time))
+        })
     }
 
     fn complete_argument(&self, doc: &Doc, group: &Group, line: u32, column: u32) -> Vec<CompletionItem> {
@@ -594,97 +921,189 @@ impl<'a> Context<'a> {
         let Some(command) = self.command_before(doc, group) else { return Vec::new() };
         let Some(command) = index.name_id(&command) else { return Vec::new() };
         let Some(time) = doc.time(index, line, column) else { return Vec::new() };
-        let uses = &index.argument_uses;
-        let arguments: Vec<&str> =
-            index.arguments_of.get(&command).map_or(Vec::new(), |a| a.iter().map(|s| &**s).collect());
-        let mut patterns: BTreeMap<(NameId, &str, &str), PatternUse> = BTreeMap::new();
-        for a in &arguments {
-            for &i in index.uses_of_argument.get(*a).map_or(&[][..], |v| &v[..]) {
-                let u = &uses[i as usize];
-                let entry = patterns.entry((u.command, &u.prefix, &u.suffix)).or_default();
-                entry.0 += 1;
-                entry.1 += usize::from(u.defined);
-                entry.2.insert(&u.argument);
-            }
-        }
-        let generator = patterns
-            .iter()
-            .filter(|&(&(c, _, _), &(seen, defined, _))| c == command && defined * 2 >= seen && defined > 0)
-            .max_by_key(|&(&(_, p, s), (_, _, args))| (args.len(), usize::MAX - p.len() - s.len()))
-            .map(|(&(_, p, s), _)| (p.to_string(), s.to_string()));
-        let mut filters: Vec<(String, String)> = patterns
-            .iter()
-            .filter(|(_, (seen, defined, _))| defined == seen)
-            .map(|(&(_, p, s), _)| (p.to_string(), s.to_string()))
-            .collect();
-        filters.sort_by(|a, b| (a.0.len() + a.1.len(), a).cmp(&(b.0.len() + b.1.len(), b)));
-        filters.dedup();
-        let generator = generator.or_else(|| self.patterns_in_definition(command, time).into_iter().next());
-        let qualifying: Vec<(String, String)> = generator.into_iter().chain(filters).collect();
-        let replace = doc.range(group.open, group.close);
+        let Some(typed) = TypedItem::at(doc, group, line, column) else { return Vec::new() };
+        let arguments: Vec<&str> = index.arguments_seen(command);
         let mut out: Vec<CompletionItem> = Vec::new();
-        if !qualifying.is_empty() {
-            let defined = |name: &str| index.name_id(name).is_some_and(|id| index.is_defined(id, time));
-            let document_site =
-                |name: &str| index.name_id(name).is_some_and(|id| !index.assigned_in_library.contains(&id));
-            let observed: Vec<String> = arguments
-                .iter()
-                .flat_map(|a| qualifying.iter().take(1).map(move |(p, s)| format!("{p}{a}{s}")))
-                .filter(|n| defined(n))
-                .collect();
-            let (generator_prefix, generator_suffix) = (&qualifying[0].0, &qualifying[0].1);
-            let document_only = if observed.is_empty() {
-                index.names_with_prefix(generator_prefix).any(|(n, id)| {
-                    n.ends_with(generator_suffix.as_str()) && index.is_defined(id, time) && document_site(n)
-                })
-            } else {
-                observed.iter().all(|n| document_site(n))
-            };
-            let (first_prefix, first_suffix) = (&qualifying[0].0, &qualifying[0].1);
-            let mut found: Vec<String> = index
-                .names_with_prefix(first_prefix)
-                .filter(|&(_, id)| index.is_defined(id, time))
-                .filter_map(|(n, _)| n.strip_prefix(first_prefix.as_str())?.strip_suffix(first_suffix.as_str()))
-                .filter(|x| !x.is_empty())
-                .filter(|x| !document_only || document_site(&format!("{first_prefix}{x}{first_suffix}")))
-                .map(str::to_string)
-                .collect();
-            for (p, s) in &qualifying[1..] {
-                let kept: Vec<String> = found.iter().filter(|x| defined(&format!("{p}{x}{s}"))).cloned().collect();
-                if kept.iter().any(|x| !arguments.contains(&x.as_str())) {
-                    found = kept;
-                }
-            }
+        if !index.opened_files.contains_key(&command)
+            && let Some(pattern) = self.name_pattern(command, time)
+        {
+            let mut found = self.names_like(command, &pattern, &arguments, time);
+            found.extend(self.names_not_built(&pattern));
             found.sort();
             found.dedup();
+            let end = index
+                .closing_commands
+                .get(&command)
+                .map(|&end| index.analysis.name(end))
+                .filter(|end| self.client.snippets && !self.is_closed(doc, command, end));
             for x in found {
-                out.push(CompletionItem {
+                let mut item = CompletionItem {
                     label: x.clone(),
                     kind: Some(CompletionItemKind::REFERENCE),
-                    text_edit: Some(lsp_types::CompletionTextEdit::Edit(TextEdit::new(replace, x))),
+                    text_edit: Some(typed.edit(doc, &x)),
                     ..CompletionItem::default()
-                });
+                };
+                if let Some(end) = &end {
+                    let mut range = doc.range((line, typed.start), (line, typed.end_for(&x)));
+                    range.end.character += u32::from(typed.closed_after(&x));
+                    let text = format!("{0}}}\n\t$0\n\\\\{end}{{{0}}}", snippet_text(&x));
+                    item.filter_text = Some(x);
+                    item.insert_text_format = Some(InsertTextFormat::SNIPPET);
+                    item.text_edit = Some(CompletionTextEdit::Edit(TextEdit::new(range, text)));
+                }
+                out.push(item);
             }
         }
         let keys: HashSet<&str> = self.bibs.iter().flat_map(|b| b.entries.iter().map(|e| e.key.as_str())).collect();
-        if arguments.iter().any(|a| a.split(',').any(|k| keys.contains(k.trim()))) {
-            for file in self.bibs {
-                for e in &file.entries {
-                    if out.iter().any(|i| i.label == e.key) {
-                        continue;
-                    }
+        let names_entries =
+            |arguments: &[&str]| arguments.iter().any(|a| a.split(',').any(|k| keys.contains(k.trim())));
+        let kin = || self.called_commands_like(command, time);
+        if names_entries(&arguments)
+            || !keys.is_empty()
+                && arguments.is_empty()
+                && kin().iter().any(|&c| names_entries(&index.arguments_seen(c)))
+        {
+            out.retain(|i| !keys.contains(i.label.as_str()));
+            let mut offered = HashSet::new();
+            for e in self.bibs.iter().flat_map(|b| &b.entries) {
+                if offered.insert(&e.key) {
                     out.push(CompletionItem {
                         label: e.key.clone(),
                         kind: Some(CompletionItemKind::REFERENCE),
-                        detail: e.field("title").map(str::to_string),
-                        text_edit: Some(lsp_types::CompletionTextEdit::Edit(TextEdit::new(replace, e.key.clone()))),
+                        detail: Some(bib_summary(e)),
+                        documentation: Some(Documentation::MarkupContent(MarkupContent {
+                            kind: MarkupKind::Markdown,
+                            value: bib_markdown(e),
+                        })),
+                        filter_text: Some(format!("{} {}", e.key, bib_summary(e))),
+                        text_edit: Some(typed.edit(doc, &e.key)),
                         ..CompletionItem::default()
                     });
                 }
             }
         }
-        out.extend(self.complete_files(command, replace));
+        out.extend(self.complete_files(command, doc, &typed));
         out
+    }
+
+    /// The names defined at `time` that `pattern` makes, without its affixes:
+    /// those the document assigned if all those seen in calls of `command` were,
+    /// and those that every other call given one of its arguments could build.
+    fn names_like(
+        &self,
+        command: NameId,
+        (prefix, suffix): &(String, String),
+        arguments: &[&str],
+        time: u32,
+    ) -> Vec<String> {
+        let Some(index) = self.index else { return Vec::new() };
+        let name_of = |x: &str| index.name_id(&format!("{prefix}{x}{suffix}"));
+        let defined = |id: &NameId| index.is_defined_for(*id, time);
+        let by_document = |id: &NameId| !index.assigned_in_library.contains(id);
+        let by_writes = |id: &NameId| index.assigned_by_writes.contains(id);
+        let at_letter = index.catcodes_at(time).is_some_and(|t| t[b'@' as usize] == syntax::LETTER);
+        let internal = |x: &str, id: &NameId| x.contains('@') && !at_letter && !by_document(id);
+        let candidates: Vec<(&str, NameId)> = index
+            .names_with_prefix(prefix)
+            .filter_map(|(n, id)| Some((n.strip_prefix(prefix.as_str())?.strip_suffix(suffix.as_str())?, id)))
+            .filter(|(x, id)| !x.trim().is_empty() && !x.contains(char::is_control) && defined(id) && !internal(x, id))
+            .collect();
+        let observed: Vec<NameId> = arguments.iter().filter_map(|a| name_of(a)).filter(defined).collect();
+        let all = |holds: &dyn Fn(&NameId) -> bool| {
+            if observed.is_empty() { candidates.iter().any(|(_, id)| holds(id)) } else { observed.iter().all(holds) }
+        };
+        let (writes_only, document_only) = (all(&by_writes), all(&by_document));
+        let mut found: Vec<&str> = candidates
+            .iter()
+            .filter(|(_, id)| (!writes_only || by_writes(id)) && (!document_only || by_document(id)))
+            .map(|&(x, _)| x)
+            .collect();
+        let built: Vec<&str> =
+            arguments.iter().filter(|a| name_of(a).is_some_and(|id| defined(&id))).copied().collect();
+        let closing = index.closing_commands.get(&command);
+        let mut filters: Vec<(&str, &str)> = self
+            .patterns_of(command)
+            .iter()
+            .filter(|&(&(c, _, _), u)| {
+                let covered = built.iter().filter(|a| u.arguments.contains(*a)).count();
+                if closing == Some(&c) {
+                    2 * covered >= built.len() && 10 * u.defined >= 9 * u.seen
+                } else {
+                    covered.max(3) == built.len() && u.defined == u.seen
+                }
+            })
+            .map(|(&(_, p, s), _)| (p, s))
+            .filter(|&(p, s)| (p, s) != (prefix, suffix))
+            .collect();
+        filters.sort_by_key(|&(p, s)| (p.len() + s.len(), p, s));
+        filters.dedup();
+        for (p, s) in filters {
+            let fitting: HashSet<&str> = index
+                .names_with_prefix(p)
+                .filter_map(|(n, id)| Some((n.strip_prefix(p)?.strip_suffix(s)?, id)))
+                .filter(|&(_, id)| index.is_defined_for(id, time))
+                .map(|(x, _)| x)
+                .collect();
+            let kept: Vec<&str> = found.iter().filter(|x| fitting.contains(*x) || built.contains(x)).copied().collect();
+            if kept.iter().any(|x| !arguments.contains(x)) {
+                found = kept;
+            }
+        }
+        found.into_iter().map(str::to_string).collect()
+    }
+
+    /// What calls typed since the build are about to define under `pattern`:
+    /// the arguments of commands whose calls wrote the lines that defined names
+    /// of that pattern.
+    fn names_not_built(&self, (prefix, suffix): &(String, String)) -> Vec<String> {
+        let Some(index) = self.index else { return Vec::new() };
+        let writers: HashSet<&str> = index
+            .argument_uses
+            .iter()
+            .filter(|u| u.written && *u.prefix == **prefix && *u.suffix == **suffix)
+            .map(|u| index.analysis.name(u.command))
+            .collect();
+        if writers.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for path in self.document_files() {
+            let Some(doc) = self.doc(&path) else { continue };
+            for line in (1..=doc.text.lines()).filter(|&n| doc.map.to_built(n).is_none()) {
+                let toks = doc.tokens(self.index, line);
+                for (i, _) in toks.iter().enumerate().filter(|(_, t)| t.cs().is_some_and(|c| writers.contains(c))) {
+                    let Some(open) = toks.get(i + 1).filter(|t| t.is_char(syntax::BEGIN_GROUP)) else { continue };
+                    let Some(close) = toks[i + 2..].iter().find(|t| t.is_char(syntax::END_GROUP)) else { continue };
+                    let name = doc.text.line(line)[open.end as usize..close.start as usize].trim();
+                    if !name.is_empty() {
+                        out.push(name.to_string());
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether everything calls of `command` in `doc` begin has an end already:
+    /// it holds as many calls of `end`.
+    fn is_closed(&self, doc: &Doc, command: NameId, end: &str) -> bool {
+        let Some(index) = self.index else { return true };
+        let begin = index.analysis.name(command);
+        let mut open = 0i64;
+        for line in 1..=doc.text.lines() {
+            let text = doc.text.line(line);
+            if !text.contains(begin) && !text.contains(end) {
+                continue;
+            }
+            for tok in doc.tokens(self.index, line).iter() {
+                match tok.cs() {
+                    Some(name) if name == begin => open += 1,
+                    Some(name) if name == end => open -= 1,
+                    _ => {}
+                }
+            }
+        }
+        open <= 0
     }
 
     /// The names `command`'s definition, or the definitions of the macros it
@@ -694,10 +1113,10 @@ impl<'a> Context<'a> {
         let mut out = Vec::new();
         let mut seen = HashSet::new();
         let mut level = vec![command];
-        for _ in 0..3 {
+        for _ in 0..6 {
             let mut next = Vec::new();
             for name in level {
-                if !seen.insert(name) || seen.len() > 60 {
+                if !seen.insert(name) || seen.len() > 200 {
                     continue;
                 }
                 let Some((_, meaning)) = self.meaning_at(name, time) else { continue };
@@ -714,39 +1133,65 @@ impl<'a> Context<'a> {
         out
     }
 
-    /// Files like the ones `command`'s calls opened: in the document's
-    /// directory with the same extension, named as the calls named theirs.
-    fn complete_files(&self, command: NameId, replace: Range) -> Vec<CompletionItem> {
+    /// Files like the ones `command`'s calls opened by name: those of the
+    /// document's directory and, where the calls opened files of TeX's library,
+    /// those there with the same extension.
+    fn complete_files(&self, command: NameId, doc: &Doc, typed: &TypedItem) -> Vec<CompletionItem> {
         let Some(index) = self.index else { return Vec::new() };
-        let analysis = &index.analysis;
-        let Some(extensions) = index.opened_extensions.get(&command) else { return Vec::new() };
-        let mut out = Vec::new();
-        if extensions.is_empty() {
-            return out;
+        let mut names: BTreeSet<String> = BTreeSet::new();
+        if self.names_databases(command) {
+            names.extend(self.bibs.iter().filter_map(|b| relative_name(&b.path, &index.analysis.dir, false)));
         }
-        let mut stack = vec![(analysis.dir.clone(), 0)];
-        while let Some((dir, depth)) = stack.pop() {
-            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() && depth < 3 && !path.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))
-                {
-                    stack.push((path, depth + 1));
-                } else if path.extension().is_some_and(|e| extensions.contains(&*e.to_string_lossy()))
-                    && let Ok(relative) = path.strip_prefix(&analysis.dir)
-                {
-                    let name = relative.with_extension("").to_string_lossy().into_owned();
-                    out.push(CompletionItem {
-                        label: name.clone(),
-                        kind: Some(CompletionItemKind::FILE),
-                        text_edit: Some(lsp_types::CompletionTextEdit::Edit(TextEdit::new(replace, name))),
-                        ..CompletionItem::default()
-                    });
+        if let Some(opened) = index.opened_files.get(&command) {
+            for path in files_below(&index.analysis.dir) {
+                let extension = path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+                let alike = opened.iter().find(|f| {
+                    f.extension == extension || f.kind == OpenKind::Image && IMAGE_EXTENSIONS.contains(&&*extension)
+                });
+                if let Some(file) = alike.filter(|_| self.is_source(&path)) {
+                    names.extend(relative_name(&path, &index.analysis.dir, file.extension_given));
+                }
+            }
+            if let Some(library) = &index.analysis.library {
+                for file in opened.iter().filter(|f| f.library) {
+                    let suffix = if file.extension_given { format!(".{}", file.extension) } else { String::new() };
+                    let of_library = library.names(&file.extension);
+                    let wanted = of_library.iter().filter(|n| n.starts_with(typed.prefix.as_str()));
+                    names.extend(wanted.map(|n| format!("{n}{suffix}")));
                 }
             }
         }
-        out.sort_by(|a, b| a.label.cmp(&b.label));
-        out
+        names
+            .into_iter()
+            .map(|name| CompletionItem {
+                kind: Some(CompletionItemKind::FILE),
+                text_edit: Some(typed.edit(doc, &name)),
+                label: name,
+                ..CompletionItem::default()
+            })
+            .collect()
+    }
+
+    /// The commands the document calls whose definitions name mostly the same
+    /// control sequences as that of `command`: variants defined in one way.
+    fn called_commands_like(&self, command: NameId, time: u32) -> Vec<NameId> {
+        let Some(index) = self.index else { return Vec::new() };
+        let named = |c: NameId| -> HashSet<NameId> {
+            self.meaning_at(c, time).map_or(HashSet::new(), |(_, m)| m.refs.iter().copied().collect())
+        };
+        let own = named(command);
+        let alike = |c: NameId| {
+            let other = named(c);
+            let shared = own.intersection(&other).count();
+            shared > 1 && 2 * shared >= own.union(&other).count()
+        };
+        index.arguments_of.keys().copied().filter(|&c| c != command && alike(c)).collect()
+    }
+
+    /// Whether `command` was given the name of a `.bib` file.
+    fn names_databases(&self, command: NameId) -> bool {
+        let Some(index) = self.index else { return false };
+        index.arguments_given(command).any(|a| self.bibs.iter().any(|b| names_file(&a, &b.path)))
     }
 
     /// The control sequence whose argument `group` is: the nearest one before
@@ -808,11 +1253,9 @@ impl<'a> Context<'a> {
                 dedup_locations(out)
             }
             Target::Argument { group } => {
-                let Some(index) = self.index else { return Vec::new() };
-                let names: Vec<String> =
-                    self.argument_names(&doc, &group).iter().map(|&n| index.analysis.name(n).to_string()).collect();
-                let mut out = self.argument_occurrences(&names, group.text.trim());
-                if include_declaration {
+                let (group, names) = self.argument_at(&doc, group, line, column);
+                let mut out = self.argument_occurrences(&self.closest_names(&names), &group.text).written;
+                if include_declaration && out.is_empty() {
                     out.extend(self.definition(path, position));
                 }
                 dedup_locations(out)
@@ -823,9 +1266,9 @@ impl<'a> Context<'a> {
 
     /// The document files: those the build read in its directory, and open ones.
     fn document_files(&self) -> Vec<PathBuf> {
-        let mut files: Vec<PathBuf> = self.open.keys().filter(|p| is_tex(p)).cloned().collect();
+        let mut files: Vec<PathBuf> = self.open.keys().filter(|p| self.is_source(p)).cloned().collect();
         if let Some(index) = self.index {
-            files.extend(index.analysis.sources.keys().filter(|p| is_tex(p)).cloned());
+            files.extend(index.analysis.sources.keys().filter(|p| self.is_source(p)).cloned());
         }
         files.sort();
         files.dedup();
@@ -841,8 +1284,8 @@ impl<'a> Context<'a> {
                 if !doc.text.line(line).contains(name.trim_start_matches('\0')) {
                     continue;
                 }
-                for tok in doc.tokens(self.index, line) {
-                    if token_name(&tok).as_deref() == Some(name) {
+                for tok in doc.tokens(self.index, line).iter() {
+                    if token_name(tok).as_deref() == Some(name) {
                         out.push(Location::new(u.clone(), doc.range((line, tok.start), (line, tok.end))));
                     }
                 }
@@ -870,43 +1313,53 @@ impl<'a> Context<'a> {
             .collect()
     }
 
-    /// The brace groups holding `text` in the calls that built one of `names`,
-    /// and in the calls whose `\write` defined them.
-    fn argument_occurrences(&self, names: &[String], text: &str) -> Vec<Location> {
+    /// Of the names built from one argument, those with the shortest affixes
+    /// that stand for something: what the argument names.
+    fn closest_names(&self, names: &[(NameId, u32)]) -> Vec<NameId> {
         let Some(index) = self.index else { return Vec::new() };
-        let ids: HashSet<NameId> = names.iter().filter_map(|n| index.name_id(n)).collect();
-        let mut calls: Vec<(Pos, Pos)> = Vec::new();
-        for (i, e) in index.analysis.events.iter().enumerate() {
-            match *e {
-                Event::Lookup { name, site, end, .. } if ids.contains(&name) => calls.push((site, end)),
-                Event::Define { name, site, implicit: false, .. } if ids.contains(&name) => {
-                    let _ = i;
-                    if let Some(origin) = self.through_writes(site) {
-                        calls.push((origin, origin));
+        let end = index.analysis.events.len() as u32;
+        let defined = names.iter().find(|&&(name, _)| index.is_defined(name, end));
+        defined.or(names.first()).map(|&(name, _)| name).into_iter().collect()
+    }
+
+    /// Where `text` is written, as a brace group or an item of one, in the calls
+    /// that built one of `names` or wrote the lines that defined it.
+    fn argument_occurrences(&self, names: &[NameId], text: &str) -> Occurrences {
+        let mut out = Occurrences::default();
+        let Some(index) = self.index else { return out };
+        let mut calls: BTreeMap<Pos, Option<Pos>> = BTreeMap::new();
+        for e in &index.analysis.events {
+            let (site, end) = match *e {
+                Event::Lookup { name, site, end, .. } if names.contains(&name) => (site, Some(end)),
+                Event::Define { name, site, implicit: false, .. } if names.contains(&name) => {
+                    match index.written_from(site) {
+                        Some(writer) => (writer, None),
+                        None => continue,
                     }
                 }
-                _ => {}
+                _ => continue,
+            };
+            if index.analysis.is_document(site.file) {
+                let known = calls.entry(site).or_insert(end);
+                *known = end.max(*known);
             }
         }
-        let mut out = Vec::new();
         for (site, end) in calls {
-            if !index.analysis.is_document(site.file) {
+            let Some(path) = index.analysis.file(site.file) else { continue };
+            if !self.is_source(path) {
+                out.elsewhere = out.elsewhere.or(end.is_none().then_some(site));
                 continue;
             }
-            let Some(path) = index.analysis.file(site.file) else { continue };
             let Some(doc) = self.doc(path) else { continue };
             let Some(from) = doc.current(site) else { continue };
-            let to = doc.current(end).filter(|&t| t > from).unwrap_or((from.0 + 3, u32::MAX));
-            let toks = doc.tokens_between(self.index, from.0, to.0.min(from.0 + 5));
-            let lines = doc.text.all_lines();
-            for g in syntax::groups(&toks, &lines) {
-                if g.open >= (from.0, from.1.saturating_sub(1))
-                    && g.text.trim() == text
-                    && let Some(u) = url(path)
-                {
-                    out.push(Location::new(u, doc.range(g.open, g.close)));
-                    break;
-                }
+            let to = end.and_then(|end| doc.current(end)).filter(|&to| to > from);
+            let holding = match end {
+                Some(_) => self.argument_with(&doc, from, to, text),
+                None => self.argument_of_writer(&doc, from, text),
+            };
+            match holding.zip(url(path)) {
+                Some((g, u)) => out.written.push(Location::new(u, doc.range(g.open, g.close))),
+                None => out.elsewhere = out.elsewhere.or(Some(site)),
             }
         }
         out
@@ -933,60 +1386,114 @@ impl<'a> Context<'a> {
                 Ok(doc.range((line, tok.start + 1), (line, tok.end)))
             }
             Target::Argument { group } => {
-                if self.argument_names(&doc, &group).is_empty() {
-                    return Err("no command built a name from this argument".to_string());
-                }
-                let lead = group.text.len() - group.text.trim_start().len();
-                let start = (group.open.0, group.open.1 + lead as u32);
-                Ok(doc.range(start, (start.0, start.1 + group.text.trim().len() as u32)))
+                let (group, names) = self.argument_at(&doc, group, line, column);
+                self.renamable_argument(&names, &group.text)?;
+                Ok(doc.range(group.open, group.close))
             }
             Target::Nothing => Err("nothing to rename here".to_string()),
         }
     }
 
+    /// The places a rename of the argument `text` changes, or why it cannot be renamed.
+    fn renamable_argument(&self, names: &[(NameId, u32)], text: &str) -> Result<Vec<Location>, String> {
+        let index = self.index.ok_or("no build has finished yet")?;
+        let closest = self.closest_names(names);
+        if closest.is_empty() || text.is_empty() {
+            return Err("no command built a name from this argument".to_string());
+        }
+        if closest.iter().any(|n| index.assigned_in_library.contains(n)) {
+            return Err("only names the document itself defines can be renamed".to_string());
+        }
+        let occurrences = self.argument_occurrences(&closest, text);
+        if let Some(site) = occurrences.elsewhere {
+            let path = index.analysis.file(site.file).map(|p| p.display().to_string()).unwrap_or_default();
+            return Err(format!(
+                "the call at {path}:{} builds this name from other text, so renaming it cannot be done safely",
+                site.line
+            ));
+        }
+        Ok(occurrences.written)
+    }
+
     fn renamable(&self, name: NameId) -> Result<(), String> {
         let index = self.index.ok_or("no build has finished yet")?;
-        let mut assigned_in_document = false;
         let written = format!("\\{}", index.analysis.name(name));
-        for e in &index.analysis.events {
+        let mut first = None;
+        for (i, e) in index.analysis.events.iter().enumerate() {
             match *e {
                 Event::Lookup { name: n, site, end, .. } if n == name && !self.source_holds(site, end, &written) => {
                     return Err("this name is built with \\csname, so renaming it cannot be done safely".to_string());
                 }
-                Event::Define { name: n, site, implicit: false, .. } if n == name => {
-                    assigned_in_document |= index.analysis.is_document(site.file);
+                Event::Define { name: n, site, implicit: false, .. } if n == name && first.is_none() => {
+                    first = Some((i, site));
                 }
                 _ => {}
             }
         }
-        if assigned_in_document {
-            Ok(())
-        } else {
-            Err("only control sequences the document itself defines can be renamed".to_string())
+        let (i, site) = first
+            .filter(|&(i, site)| {
+                !index.assigned_in_library.contains(&name) && self.document_names(i, site, name).is_some()
+            })
+            .ok_or("only control sequences the document itself defines can be renamed")?;
+        match self.name_built_beside(name, i, site) {
+            Some(other) => {
+                Err(format!("the call that defines this name builds \\{other} too, which would keep its name"))
+            }
+            None => Ok(()),
         }
+    }
+
+    /// Another name the document uses that the call which defined `name` at `site`, in
+    /// entry `i`, built with `\csname` and defined: `\footrue`, for the `\iffoo` of `\newif`.
+    fn name_built_beside(&self, name: NameId, i: usize, site: Pos) -> Option<&str> {
+        let index = self.index?;
+        let events = &index.analysis.events;
+        let is_call = |e: &Event| matches!(e, Event::Call { .. });
+        let from = events[..i].iter().rposition(is_call).unwrap_or(0);
+        let to = events[i..].iter().position(is_call).map_or(events.len(), |k| i + k);
+        let same_call = &events[from..to];
+        same_call.iter().find_map(|e| {
+            let Event::Lookup { name: other, site: at, end, .. } = *e else { return None };
+            let defined =
+                || same_call.iter().any(|e| matches!(e, Event::Define { name, implicit: false, .. } if *name == other));
+            let text = index.analysis.name(other);
+            (other != name
+                && at == site
+                && defined()
+                && !self.source_holds(at, end, &format!("\\{text}"))
+                && !self.token_occurrences(text).is_empty())
+            .then_some(text)
+        })
+    }
+
+    /// The token in the document that names what entry `i`, at `site`, assigned to `name`.
+    fn document_names(&self, i: usize, site: Pos, name: NameId) -> Option<(u32, Tok)> {
+        let index = self.index?;
+        let path = index.analysis.file(site.file).filter(|_| index.analysis.is_document(site.file))?;
+        let doc = self.doc(path)?;
+        let at = doc.current(site)?;
+        let call = index.call_before(i).filter(|c| c.file == site.file).and_then(|c| doc.current(c));
+        Some((at.0, self.defined_token(&doc, at, call, index.analysis.name(name))?))
     }
 
     /// Whether the source of a call, from the start of `site`'s line to `end`,
     /// contains `text`.
     fn source_holds(&self, site: Pos, end: Pos, text: &str) -> bool {
         let Some(index) = self.index else { return false };
-        let analysis = &index.analysis;
-        let Some(source) = analysis.file(site.file).and_then(|p| analysis.sources.get(p)) else { return false };
-        let source = Text::new(source.clone());
-        let lines = source.all_lines();
+        let Some(source) = index.text(site.file) else { return false };
         let to = if end.file == site.file && end >= site { (end.line, end.column) } else { (site.line, u32::MAX) };
-        syntax::text_between(&lines, (site.line, 0), to).contains(text)
+        source.between((site.line, 0), to).contains(text)
     }
 
     pub fn rename(&self, path: &Path, position: Position, new_name: &str) -> Result<WorkspaceEdit, String> {
         self.prepare_rename(path, position)?;
         let doc = self.doc(path).ok_or("the document is not open")?;
         let (line, column) = doc.at(position);
-        let index = self.index.ok_or("no build has finished yet")?;
         let new_name = new_name.trim_start_matches('\\');
         let mut changes: HashMap<Url, Vec<TextEdit>> = HashMap::new();
         match self.target(&doc, line, column) {
             Target::Token { name, .. } => {
+                self.check_new_name(&name, new_name)?;
                 for loc in self.token_occurrences(&name) {
                     let mut range = loc.range;
                     range.start.character += 1;
@@ -994,10 +1501,9 @@ impl<'a> Context<'a> {
                 }
             }
             Target::Argument { group } => {
-                let old = group.text.trim().to_string();
-                let names: Vec<String> =
-                    self.argument_names(&doc, &group).iter().map(|&n| index.analysis.name(n).to_string()).collect();
-                let mut locations = self.argument_occurrences(&names, &old);
+                let (group, names) = self.argument_at(&doc, group, line, column);
+                let mut locations = self.renamable_argument(&names, &group.text)?;
+                self.check_new_argument(&names, &group.text, new_name)?;
                 locations.push(Location::new(url(path).ok_or("not a file")?, doc.range(group.open, group.close)));
                 for loc in dedup_locations(locations) {
                     changes.entry(loc.uri).or_default().push(TextEdit::new(loc.range, new_name.to_string()));
@@ -1008,13 +1514,41 @@ impl<'a> Context<'a> {
         Ok(WorkspaceEdit { changes: Some(changes), ..WorkspaceEdit::default() })
     }
 
+    /// Whether calls of `\\old` still work when they are written `\\new`, or why not.
+    fn check_new_name(&self, old: &str, new: &str) -> Result<(), String> {
+        let letter = |c: char| c.is_ascii_alphabetic() || c == '@' && old.contains('@');
+        let letters = |name: &str| !name.is_empty() && name.chars().all(letter);
+        if !letters(new) || !letters(old) {
+            return Err(format!("\\{old} cannot be renamed to {new:?}: both names must consist of letters"));
+        }
+        self.is_unused(new).then_some(()).ok_or_else(|| format!("\\{new} is already defined"))
+    }
+
+    fn check_new_argument(&self, names: &[(NameId, u32)], old: &str, new: &str) -> Result<(), String> {
+        let index = self.index.ok_or("no build has finished yet")?;
+        if new.trim() != new || new.is_empty() || new.contains([',', '{', '}', '\\', '%', '#']) {
+            return Err(format!("{new:?} cannot be written as an item of a list in braces"));
+        }
+        let taken = |n: &NameId| !self.is_unused(&index.analysis.name(*n).replacen(old, new, 1));
+        if self.closest_names(names).iter().any(taken) { Err(format!("{new} is already defined")) } else { Ok(()) }
+    }
+
+    /// Whether `name` means nothing at the end of the run.
+    fn is_unused(&self, name: &str) -> bool {
+        let Some(index) = self.index else { return true };
+        !index.name_id(name).is_some_and(|id| index.is_defined(id, index.analysis.events.len() as u32))
+    }
+
     pub fn diagnostics(&self) -> HashMap<PathBuf, Vec<Diagnostic>> {
         let mut out: HashMap<PathBuf, Vec<Diagnostic>> = HashMap::new();
         let Some(index) = self.index else { return out };
         let analysis = &index.analysis;
         let bibliographies = self.bibliography_diagnostics(index);
-        for e in &analysis.events {
+        for (i, e) in analysis.events.iter().enumerate() {
             let Event::Message { kind, text, site, end, stack } = *e else { continue };
+            if kind == MessageKind::Terminal && !analysis.string(text).to_lowercase().contains("warning") {
+                continue;
+            }
             let severity = match kind {
                 MessageKind::Error | MessageKind::Unsupported => DiagnosticSeverity::ERROR,
                 MessageKind::Overfull | MessageKind::Terminal => DiagnosticSeverity::WARNING,
@@ -1026,10 +1560,14 @@ impl<'a> Context<'a> {
             } else {
                 match stack.iter().rev().find(|p| analysis.is_document(p.file)) {
                     Some(&p) => (p, p),
+                    None if kind == MessageKind::Error => match index.document_call_before(i) {
+                        Some(call) => (call, call),
+                        None => continue,
+                    },
                     None => continue,
                 }
             };
-            let from = self.through_writes(from).unwrap_or(from);
+            let from = index.written_from(from).unwrap_or(from);
             let to = if to.file == from.file && to >= from { to } else { from };
             let Some(path) = analysis.file(from.file) else { continue };
             let Some(doc) = self.doc(path) else { continue };
@@ -1078,13 +1616,13 @@ impl<'a> Context<'a> {
             }
             let time = self.index.and_then(|i| doc.time(i, line, 0));
             let text = doc.text.line(line);
-            for tok in toks {
+            for tok in toks.iter() {
                 let typ = match &tok.kind {
                     TokKind::Comment => Some(5),
                     TokKind::Char { cat: syntax::MATH_SHIFT, .. } => Some(6),
                     TokKind::Char { cat: syntax::PARAMETER, .. } => Some(7),
                     TokKind::Cs(_) | TokKind::Active(_) => {
-                        let name = token_name(&tok).unwrap_or_default();
+                        let name = token_name(tok).unwrap_or_default();
                         let kind = match (self.index, time) {
                             (Some(index), Some(t)) => {
                                 index.name_id(&name).and_then(|id| self.meaning_at(id, t)).map(|(_, m)| m.kind)
@@ -1103,8 +1641,8 @@ impl<'a> Context<'a> {
                     _ => None,
                 };
                 let Some(typ) = typ else { continue };
-                let start = crate::source::unit_column(text, tok.start, self.encoding);
-                let end = crate::source::unit_column(text, tok.end, self.encoding);
+                let start = crate::source::unit_column(text, tok.start, self.client.encoding);
+                let end = crate::source::unit_column(text, tok.end, self.client.encoding);
                 let l = line - 1;
                 let delta_line = l - last_line;
                 let delta_start = if delta_line == 0 { start - last_start } else { start };
@@ -1123,24 +1661,10 @@ impl<'a> Context<'a> {
     }
 
     /// Groups opened and closed in `doc`, matched by level, as built ranges.
-    fn groups_of(&self, doc: &Doc) -> Vec<(Pos, Pos, Pos)> {
-        let (Some(index), Some(file)) = (self.index, doc.file) else { return Vec::new() };
-        let mut open: HashMap<u16, (Pos, Pos)> = HashMap::new();
-        let mut out = Vec::new();
-        for e in &index.analysis.events {
-            if let Event::Group { open: opening, level, site, at } = *e {
-                if opening {
-                    open.insert(level, (site, at));
-                } else if let Some((s, a)) = open.remove(&level)
-                    && s.file == file
-                    && at.file == file
-                    && a.line < at.line
-                {
-                    out.push((s, a, at));
-                }
-            }
-        }
-        out
+    /// The groups opened and closed over several lines of `doc`: the site of the
+    /// command that opened each, and the read positions then and at its end.
+    fn groups_of(&self, doc: &Doc) -> &[(Pos, Pos, Pos)] {
+        self.index.zip(doc.file).and_then(|(index, file)| index.structure().groups.get(&file)).map_or(&[], |g| &g[..])
     }
 
     pub fn folding_ranges(&self, path: &Path) -> Vec<FoldingRange> {
@@ -1158,7 +1682,7 @@ impl<'a> Context<'a> {
             return out;
         }
         let mut seen = HashSet::new();
-        for (_, a, at) in self.groups_of(&doc) {
+        for &(_, a, at) in self.groups_of(&doc) {
             let (Some(from), Some(to)) = (doc.current(a), doc.current(at)) else { continue };
             if to.0 > from.0 && seen.insert((from.0, to.0)) {
                 out.push(fold(from.0, to.0, None));
@@ -1196,131 +1720,22 @@ impl<'a> Context<'a> {
     pub fn document_links(&self, path: &Path) -> Vec<DocumentLink> {
         let (Some(index), Some(doc)) = (self.index, self.doc(path)) else { return Vec::new() };
         let Some(file) = doc.file else { return Vec::new() };
+        let start = Pos { file, line: 0, column: 0 };
         let mut out = Vec::new();
-        for e in &index.analysis.events {
-            let Event::Open { path: opened, site, end, .. } = *e else { continue };
-            if site.file != file {
-                continue;
+        for (&site, files) in index.files_of_call.range(start..).take_while(|(site, _)| site.file == file) {
+            let Some(from) = doc.current(site) else { continue };
+            let to = self.arguments_end(&doc, from.0, from.1);
+            let groups = syntax::groups(&doc.tokens_between(self.index, from.0, to.0), &doc.text);
+            let within = |g: &&Group| g.open >= from && g.close <= to;
+            let items: Vec<Group> = groups.iter().filter(within).flat_map(|g| items_of(&doc, g)).collect();
+            for target in files {
+                if let Some(item) = items.iter().find(|item| names_file(&item.text, target)) {
+                    let range = doc.range(item.open, item.close);
+                    out.push(DocumentLink { range, target: url(target), tooltip: None, data: None });
+                }
             }
-            let target = PathBuf::from(index.analysis.string(opened));
-            let (Some(from), Some(to)) = (doc.current(site), doc.current(end)) else { continue };
-            let stem = target.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-            let lines = doc.text.all_lines();
-            let first = from.0.saturating_sub(3).max(1);
-            let call = syntax::text_between(&lines, (first, 0), to);
-            let Some(at) = call.rfind(&stem) else { continue };
-            let base = doc.text.offset(first, 0);
-            let name_end = call[at..].find(['}', ' ', ',', '\n']).map_or(call.len(), |k| at + k);
-            let range = doc.range(doc.text.at(base + at), doc.text.at(base + name_end));
-            out.push(DocumentLink { range, target: url(&target), tooltip: None, data: None });
         }
         out
-    }
-
-    /// The numbered structure: count steps at document sites at the shallowest
-    /// group level among registers that reset one another, numbered by the
-    /// values of the registers above them.
-    fn outline(&self) -> Vec<OutlineEntry> {
-        let Some(index) = self.index else { return Vec::new() };
-        let analysis = &index.analysis;
-        let mut outlines = Vec::new();
-        let mut open: Vec<usize> = Vec::new();
-        for e in &analysis.events {
-            let Event::Outline { count, title, site } = *e else { continue };
-            if !analysis.is_document(site.file) {
-                continue;
-            }
-            while open.last() == Some(&0) {
-                open.pop();
-            }
-            if let Some(left) = open.last_mut() {
-                *left -= 1;
-            }
-            outlines.push(OutlineEntry {
-                site,
-                end: site,
-                depth: open.len(),
-                number: String::new(),
-                title: analysis.string(title).to_string(),
-            });
-            open.push(count.unsigned_abs() as usize);
-        }
-        if !outlines.is_empty() {
-            return outlines;
-        }
-        let steps: Vec<(u16, i32, u16, Pos, Pos)> = analysis
-            .events
-            .iter()
-            .filter_map(|e| match *e {
-                Event::Count { register, value, level, site, end } if analysis.is_document(site.file) => {
-                    Some((register, value, level, site, end))
-                }
-                _ => None,
-            })
-            .collect();
-        let numbering = numbering_registers(&steps);
-        let steps: Vec<(u16, i32, u16, Pos, Pos)> = steps.into_iter().filter(|s| numbering.contains(&s.0)).collect();
-        let mut parents: HashMap<u16, HashSet<u16>> = HashMap::new();
-        let mut by_site: BTreeMap<Pos, Vec<(u16, i32)>> = BTreeMap::new();
-        for &(r, v, _, site, _) in &steps {
-            by_site.entry(site).or_default().push((r, v));
-        }
-        for regs in by_site.values() {
-            for &(a, va) in regs {
-                if va <= 0 {
-                    continue;
-                }
-                for &(b, vb) in regs {
-                    if b != a && vb == 0 {
-                        parents.entry(b).or_default().insert(a);
-                    }
-                }
-            }
-        }
-        let structural: HashSet<u16> =
-            parents.keys().copied().chain(parents.values().flat_map(|p| p.iter().copied())).collect();
-        let Some(shallowest) = steps.iter().filter(|s| structural.contains(&s.0) && s.1 > 0).map(|s| s.2).min() else {
-            return Vec::new();
-        };
-        fn depth(r: u16, parents: &HashMap<u16, HashSet<u16>>, seen: &mut Vec<u16>) -> usize {
-            if seen.contains(&r) {
-                return 0;
-            }
-            seen.push(r);
-            let d = parents.get(&r).map_or(0, |ps| ps.iter().map(|&p| 1 + depth(p, parents, seen)).max().unwrap_or(0));
-            seen.pop();
-            d
-        }
-        let mut values: HashMap<u16, i32> = HashMap::new();
-        let mut entries = Vec::new();
-        for &(r, v, level, site, end) in &steps {
-            values.insert(r, v);
-            if !structural.contains(&r) || v <= 0 || level != shallowest {
-                continue;
-            }
-            let mut chain = vec![r];
-            let mut current = r;
-            while let Some(p) =
-                parents.get(&current).and_then(|ps| ps.iter().max_by_key(|&&p| depth(p, &parents, &mut Vec::new())))
-            {
-                if chain.contains(p) {
-                    break;
-                }
-                chain.push(*p);
-                current = *p;
-            }
-            chain.reverse();
-            let number: Vec<String> = chain.iter().map(|c| values.get(c).copied().unwrap_or(0).to_string()).collect();
-            entries.push(OutlineEntry {
-                site,
-                end,
-                depth: depth(r, &parents, &mut Vec::new()),
-                number: number.join("."),
-                title: String::new(),
-            });
-        }
-        entries.dedup_by(|b, a| a.site == b.site && a.depth == b.depth);
-        entries
     }
 
     fn entry_title(&self, entry: &OutlineEntry) -> String {
@@ -1328,11 +1743,8 @@ impl<'a> Context<'a> {
             return entry.title.clone();
         }
         let Some(index) = self.index else { return String::new() };
-        let Some(path) = index.analysis.file(entry.site.file) else { return String::new() };
-        let Some(text) = index.analysis.sources.get(path) else { return String::new() };
-        let text = Text::new(text.clone());
-        let lines = text.all_lines();
-        let call = syntax::text_between(&lines, (entry.site.line, 0), (entry.end.line, entry.end.column));
+        let Some(text) = index.text(entry.site.file) else { return String::new() };
+        let call = text.between((entry.site.line, 0), (entry.end.line, entry.end.column));
         let groups = syntax::brace_texts(&call);
         let title = groups.last().cloned().unwrap_or_else(|| call.trim().to_string());
         let title: String = title.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -1354,64 +1766,61 @@ impl<'a> Context<'a> {
                 .collect();
         }
         let Some(file) = doc.file else { return Vec::new() };
-        let mut flat: Vec<(usize, DocumentSymbol)> = Vec::new();
-        let entries: Vec<OutlineEntry> = self.outline().into_iter().filter(|e| e.site.file == file).collect();
+        let mut symbols: Vec<DocumentSymbol> = Vec::new();
+        let Some(index) = self.index else { return Vec::new() };
+        let entries: Vec<&OutlineEntry> = index.structure().outline.iter().filter(|e| e.site.file == file).collect();
         for (i, entry) in entries.iter().enumerate() {
             let Some(from) = doc.current(entry.site) else { continue };
             let next = entries[i + 1..].iter().find(|n| n.depth <= entry.depth).and_then(|n| doc.current(n.site));
-            let to = next.map_or((doc.text.lines(), 0), |n| (n.0.saturating_sub(1).max(from.0), 0));
+            let last = next.map_or(doc.text.lines(), |n| n.0.saturating_sub(1).max(from.0));
+            let to = (last, doc.text.line(last).len() as u32);
             let range = doc.range((from.0, 0), to);
             let selection = doc.range((from.0, 0), from);
-            flat.push((
-                entry.depth,
-                symbol(self.entry_title(entry), None, SymbolKind::MODULE, range, selection, Vec::new()),
-            ));
+            symbols.push(symbol(self.entry_title(entry), None, SymbolKind::MODULE, range, selection, Vec::new()));
         }
-        let mut symbols = nest(flat);
-        for (site, a, at) in self.groups_of(&doc) {
-            let (Some(from), Some(to)) = (doc.current(site).or(doc.current(a)), doc.current(at)) else { continue };
+        for (from, to) in self.delimited(&doc) {
             let line = doc.text.line(from.0);
             let start = previous_token_start(&doc, self.index, from);
             let name: String = line.get(start as usize..).unwrap_or(line).trim().chars().take(60).collect();
-            let range = doc.range((from.0, start), to);
-            symbols.push(symbol(
-                name,
-                None,
-                SymbolKind::NAMESPACE,
-                range,
-                doc.range((from.0, start), from),
-                Vec::new(),
-            ));
+            let selection = doc.range((from.0, start), from);
+            let range = Range::new(selection.start, doc.range(to, to).end);
+            symbols.push(symbol(name, None, SymbolKind::NAMESPACE, range, selection, Vec::new()));
         }
         symbols.extend(self.definitions_in(&doc));
-        symbols
+        nest(symbols)
+    }
+
+    /// The parts of `doc` over more than one line that a command begins and
+    /// another ends with the same argument, by where the argument's command was
+    /// read; in a document without such commands, its groups.
+    fn delimited(&self, doc: &Doc) -> Vec<((u32, u32), (u32, u32))> {
+        let Some(index) = self.index else { return Vec::new() };
+        let mut parts: BTreeMap<(u32, u32), (u32, u32)> = BTreeMap::new();
+        for &(site, a, at) in self.groups_of(doc) {
+            if !index.beginnings.is_empty() && !index.beginnings.contains(&site) {
+                continue;
+            }
+            let (Some(from), Some(to)) = (doc.current(site).or(doc.current(a)), doc.current(at)) else { continue };
+            let end = parts.entry(from).or_insert(to);
+            *end = to.max(*end);
+        }
+        parts.into_iter().filter(|(from, to)| from < to).collect()
     }
 
     fn definitions_in(&self, doc: &Doc) -> Vec<DocumentSymbol> {
         let (Some(index), Some(file)) = (self.index, doc.file) else { return Vec::new() };
         let mut out = Vec::new();
         let mut seen = HashSet::new();
-        let called: HashSet<(NameId, Pos)> = index
-            .analysis
-            .events
-            .iter()
-            .filter_map(|e| match *e {
-                Event::Call { name, site, .. } => Some((name, site)),
-                _ => None,
-            })
-            .collect();
-        for (i, e) in index.analysis.events.iter().enumerate() {
-            let Event::Define { name, site, meaning, implicit: false, .. } = *e else { continue };
-            if site.file != file || called.contains(&(name, site)) {
+        for &i in index.structure().assignments.get(&file).into_iter().flatten() {
+            let Event::Define { name, site, meaning, .. } = index.analysis.events[i as usize] else { continue };
+            if seen.contains(&name) {
                 continue;
             }
             let Some(at) = doc.current(site) else { continue };
             let text = index.analysis.name(name);
-            let call = self.call_before(i).filter(|c| c.file == file).and_then(|c| doc.current(c));
+            let call = index.call_before(i as usize).filter(|c| c.file == file).and_then(|c| doc.current(c));
             let Some(tok) = self.defined_token(doc, at, call, text) else { continue };
-            if !seen.insert(name) {
-                continue;
-            }
+            seen.insert(name);
             let (from, to) = (tok.start, tok.end);
             let info = &index.analysis.meanings[meaning as usize];
             let kind = match info.kind {
@@ -1457,42 +1866,18 @@ impl<'a> Context<'a> {
         let (Some(index), Some(doc)) = (self.index, self.doc(path)) else { return Vec::new() };
         let Some(file) = doc.file else { return Vec::new() };
         let analysis = &index.analysis;
-        let mut register_names: HashMap<u32, String> = HashMap::new();
-        for &(name, meaning) in &analysis.initial {
-            if let Some(("count", n)) = analysis.meanings[meaning as usize].register.as_ref().map(|(k, n)| (&**k, *n)) {
-                register_names.entry(n).or_insert_with(|| display_name(analysis.name(name)));
-            }
-        }
-        for e in &analysis.events {
-            if let Event::Define { name, meaning, .. } = *e
-                && let Some((kind, n)) = &analysis.meanings[meaning as usize].register
-                && &**kind == "count"
-            {
-                register_names.insert(*n, display_name(analysis.name(name)));
-            }
-        }
         let mut out = Vec::new();
         let mut placed: HashMap<(u32, u32), Vec<String>> = HashMap::new();
-        let steps: Vec<(u16, i32, u16, Pos, Pos)> = analysis
-            .events
-            .iter()
-            .filter_map(|e| match *e {
-                Event::Count { register, value, level, site, end } if analysis.is_document(site.file) => {
-                    Some((register, value, level, site, end))
-                }
-                _ => None,
-            })
-            .collect();
-        let numbering = numbering_registers(&steps);
-        for &(register, value, _, site, end) in &steps {
-            if site.file != file || value <= 0 || !numbering.contains(&register) {
+        for &Step { register, value, site, end, .. } in &index.structure().steps {
+            if site.file != file || value <= 0 {
                 continue;
             }
             let Some(at) = doc.current(site) else { continue };
             if at.0 < range.start.line + 1 || at.0 > range.end.line + 1 {
                 continue;
             }
-            let name = register_names.get(&(register as u32)).cloned().unwrap_or_else(|| format!("\\count{register}"));
+            let name = index.structure().register_names.get(&u32::from(register));
+            let name = name.map_or_else(|| format!("\\count{register}"), |&n| display_name(analysis.name(n)));
             let mut label = format!("{name}={value}");
             if let Some(typeset) = &analysis.typeset
                 && let Some(page) = typeset.page_of(&doc.path, (site.line, 0), (end.line, end.column))
@@ -1518,41 +1903,6 @@ impl<'a> Context<'a> {
     }
 }
 
-/// The registers a document uses to number things: at each site they step by
-/// one at most once, and otherwise are only reset to zero or below.
-fn numbering_registers(steps: &[(u16, i32, u16, Pos, Pos)]) -> HashSet<u16> {
-    let mut previous: HashMap<u16, i32> = HashMap::new();
-    let mut increments: HashMap<(u16, Pos), usize> = HashMap::new();
-    let mut disqualified = HashSet::new();
-    let mut seen = HashSet::new();
-    for &(r, v, _, site, _) in steps {
-        seen.insert(r);
-        let before = previous.insert(r, v);
-        if v <= 0 {
-            continue;
-        }
-        let stepped = match before {
-            None => v == 1,
-            Some(b) => v == b + 1 || b <= 0 && v == 1,
-        };
-        let count = increments.entry((r, site)).or_default();
-        *count += 1;
-        if !stepped || *count > 1 {
-            disqualified.insert(r);
-        }
-    }
-    seen.retain(|r| !disqualified.contains(r));
-    seen
-}
-
-struct OutlineEntry {
-    site: Pos,
-    end: Pos,
-    depth: usize,
-    number: String,
-    title: String,
-}
-
 /// The brace group being typed at `column`: from the last `{` before it on the
 /// line that no `}` closes, to the end of the text after it that is not a
 /// space or a brace.
@@ -1572,29 +1922,27 @@ fn unclosed_group(text: &str, toks: &[Tok], line: u32, column: u32) -> Option<Gr
     Some(Group { open: (line, start), close: (line, end), text: content })
 }
 
-fn nest(flat: Vec<(usize, DocumentSymbol)>) -> Vec<DocumentSymbol> {
+/// Puts each symbol among the children of the smallest one whose range holds it.
+fn nest(mut symbols: Vec<DocumentSymbol>) -> Vec<DocumentSymbol> {
+    symbols.sort_by_key(|s| (s.range.start, std::cmp::Reverse(s.range.end)));
     let mut roots: Vec<DocumentSymbol> = Vec::new();
-    let mut stack: Vec<(usize, DocumentSymbol)> = Vec::new();
-    for (depth, s) in flat {
-        while let Some((d, _)) = stack.last() {
-            if *d >= depth {
-                let (_, done) = stack.pop().unwrap();
-                attach(&mut stack, &mut roots, done);
-            } else {
-                break;
-            }
+    let mut stack: Vec<DocumentSymbol> = Vec::new();
+    for s in symbols {
+        while stack.last().is_some_and(|outer| outer.range.end < s.range.end) {
+            attach(&mut stack, &mut roots);
         }
-        stack.push((depth, s));
+        stack.push(s);
     }
-    while let Some((_, done)) = stack.pop() {
-        attach(&mut stack, &mut roots, done);
+    while !stack.is_empty() {
+        attach(&mut stack, &mut roots);
     }
     roots
 }
 
-fn attach(stack: &mut [(usize, DocumentSymbol)], roots: &mut Vec<DocumentSymbol>, done: DocumentSymbol) {
+fn attach(stack: &mut Vec<DocumentSymbol>, roots: &mut Vec<DocumentSymbol>) {
+    let Some(done) = stack.pop() else { return };
     match stack.last_mut() {
-        Some((_, parent)) => parent.children.get_or_insert_with(Vec::new).push(done),
+        Some(parent) => parent.children.get_or_insert_with(Vec::new).push(done),
         None => roots.push(done),
     }
 }
@@ -1608,7 +1956,7 @@ fn symbol(
     selection: Range,
     children: Vec<DocumentSymbol>,
 ) -> DocumentSymbol {
-    let name = if name.is_empty() { "(unnamed)".to_string() } else { name };
+    let name = if name.trim().is_empty() { "(unnamed)".to_string() } else { name };
     DocumentSymbol {
         name,
         detail,
@@ -1630,12 +1978,6 @@ fn fold(from: u32, to: u32, kind: Option<FoldingRangeKind>) -> FoldingRange {
         kind,
         collapsed_text: None,
     }
-}
-
-pub(crate) fn is_tex(path: &Path) -> bool {
-    !path
-        .extension()
-        .is_some_and(|e| matches!(&*e.to_string_lossy(), "aux" | "bbl" | "toc" | "lof" | "lot" | "out" | "bib"))
 }
 
 fn dedup_locations(mut v: Vec<Location>) -> Vec<Location> {
@@ -1701,16 +2043,17 @@ fn previous_token_start(doc: &Doc, index: Option<&Index>, at: (u32, u32)) -> u32
     toks.iter().rev().find(|t| t.end <= at.1 && token_name(t).is_some()).map_or(0, |t| t.start)
 }
 
-/// Whether the run was in math mode at `time`.
-fn in_math(index: &Index, time: u32) -> bool {
-    index.analysis.events[..(time as usize).min(index.analysis.events.len())]
-        .iter()
-        .rev()
-        .find_map(|e| match e {
-            Event::Math { entering, .. } => Some(*entering),
-            _ => None,
-        })
-        .unwrap_or(false)
+/// An entry in a line: its authors or editors, its title and its year.
+fn bib_summary(e: &fastex_bib::Entry) -> String {
+    let field = |names: &[&str]| names.iter().find_map(|n| e.field(n)).map(plain_text).filter(|t| !t.is_empty());
+    let people = field(&["author", "editor"]).map(|p| p.replace(" and ", ", "));
+    let year = field(&["year", "date"]).map(|y| format!("({y})"));
+    [people, field(&["title"]), year].into_iter().flatten().collect::<Vec<_>>().join(". ")
+}
+
+/// A field's value without its braces and with its blanks made single spaces.
+fn plain_text(value: &str) -> String {
+    value.replace(['{', '}'], "").split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn bib_markdown(e: &fastex_bib::Entry) -> String {
@@ -1719,10 +2062,6 @@ fn bib_markdown(e: &fastex_bib::Entry) -> String {
         s.push_str(&format!("\n\n*{}*: {}", f.name, escape_markdown(&f.value)));
     }
     s
-}
-
-pub(crate) fn xxhash(bytes: &[u8]) -> u64 {
-    xxhash_rust::xxh3::xxh3_64(bytes)
 }
 
 fn base64(bytes: &[u8]) -> String {
