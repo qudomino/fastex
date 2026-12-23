@@ -6,7 +6,7 @@ use crate::input::{FileName, FileRead, InputLevel, Source};
 use crate::maincontrol::RunState;
 use crate::pdfmode::PageMarks;
 use crate::provenance::{ProvenanceLog, ProvenanceMark};
-use crate::reuse::{EarlierRun, Progress};
+use crate::reuse::{EarlierRun, Progress, share_identities};
 use crate::segments::{Segment, Segments};
 use crate::spans::moves_by_file;
 use fastex_display::Page;
@@ -181,6 +181,8 @@ pub struct Blocked {
     pub changed_file_read_later: usize,
     pub written_file_read_back: usize,
     pub dvi_size_digits: usize,
+    /// The states were equal, but not which names had the very same macro.
+    pub sharing_of_macros: usize,
 }
 
 struct ChangedNames<'a>(&'a [String]);
@@ -502,6 +504,12 @@ impl Engine {
             let comparing = Instant::now();
             report.marks_compared += 1;
             let matched = old.iter().copied().find(|&o| self.may_cut_off(&n, rec, o, &changed, &mut report.blocked));
+            let matched = matched.filter(|&o| {
+                let to = rec.marks[o].segments - segments_kept;
+                let agrees = self.segments.earlier.as_mut().is_none_or(|e| e.agrees_at(&self.st, &self.spans, to));
+                report.blocked.sharing_of_macros += usize::from(!agrees);
+                agrees
+            });
             report.compare += comparing.elapsed();
             if let Some(o) = matched {
                 report.rerun = rerun_started.elapsed() - report.marking - report.compare;
@@ -591,6 +599,7 @@ impl Engine {
         while rec.marks.get(next).is_some_and(|m| m.paragraph_end < n.paragraph_end) {
             next += 1;
         }
+        let first = rec.marks[at].segments;
         match rec.marks.get(next) {
             Some(m) if m.paragraph_end == n.paragraph_end => {
                 if m.position != n.position
@@ -605,7 +614,6 @@ impl Engine {
                 rec.marks[next] = n;
             }
             _ => {
-                let first = rec.marks[at].segments;
                 let Some(count) = segments_with_steps(&rec.segments[first..], &self.segments.done) else {
                     return CatchUp::Advanced;
                 };
@@ -613,6 +621,8 @@ impl Engine {
                 rec.marks.insert(next, n);
             }
         }
+        let repeated = &rec.segments[first..rec.marks[next].segments];
+        share_identities(repeated.iter().map(|s| &*s.effect), &self.st, &self.save);
         self.segments.done.clear();
         rec.catch_up = Some(next);
         CatchUp::Advanced

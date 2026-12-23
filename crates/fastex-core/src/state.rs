@@ -4,7 +4,7 @@ use crate::hash::{H128, h2, h3};
 use crate::node::BoxRef;
 use crate::reads::{self, NEVER_READ, ReadSet, ReadStamp, Reads};
 use crate::stats::{Counter, bump};
-use crate::token::{CsId, Macro, TokList};
+use crate::token::{CsId, IdentityNumbers, Macro, TokList};
 use rustc_hash::FxHasher;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -92,6 +92,11 @@ impl MacroRef {
         self.born.checked_sub(1)
     }
 
+    /// Whether the two are the very same macro, as far as a document can tell.
+    pub fn is(&self, o: &MacroRef) -> bool {
+        Rc::ptr_eq(&self.mac, &o.mac) || self.identity.number().is_some_and(|n| o.identity.number() == Some(n))
+    }
+
     /// Whether the two have the same parameters and body, whichever assignments made them.
     pub fn same_text(&self, o: &MacroRef) -> bool {
         (self.flags, self.body_start, self.holds_line_number) == (o.flags, o.body_start, o.holds_line_number)
@@ -141,7 +146,7 @@ impl Meaning {
     pub fn same(&self, o: &Meaning) -> bool {
         match (self, o) {
             (Meaning::Simple(a, b), Meaning::Simple(c, d)) => a == c && b == d,
-            (Meaning::Macro(a), Meaning::Macro(b)) => Rc::ptr_eq(&a.mac, &b.mac),
+            (Meaning::Macro(a), Meaning::Macro(b)) => a.is(b),
             _ => false,
         }
     }
@@ -188,7 +193,7 @@ pub trait Val: Clone {
     }
     /// Notes the epoch in which the value is stored, if it is the first time.
     #[inline(always)]
-    fn stored_in(&mut self, _epoch: u32) {}
+    fn stored_in(&mut self, _epoch: u32, _numbers: &mut IdentityNumbers) {}
     fn wrap(self) -> Value;
 }
 
@@ -233,11 +238,12 @@ impl Val for Meaning {
         !matches!(self, Meaning::Macro(m) if Rc::strong_count(&m.mac) == 1)
     }
     #[inline(always)]
-    fn stored_in(&mut self, epoch: u32) {
+    fn stored_in(&mut self, epoch: u32, numbers: &mut IdentityNumbers) {
         if let Meaning::Macro(m) = self
             && m.born == 0
         {
             m.born = epoch + 1;
+            m.identity.set(numbers.fresh());
         }
     }
     fn wrap(self) -> Value {
@@ -1284,6 +1290,7 @@ pub struct State {
     segment: Option<Segment>,
     font_contents: Vec<H128>,
     next_spec: u32,
+    identity_numbers: IdentityNumbers,
     pub journaling: bool,
     line_number_meanings: rustc_hash::FxHashSet<CsId>,
     /// The deepest group level that has been open ever since the segment began.
@@ -1415,6 +1422,7 @@ impl State {
             segment: None,
             font_contents: vec![H128::default()],
             next_spec: SpecId::FIRST_FRESH,
+            identity_numbers: IdentityNumbers::default(),
             journaling: true,
             line_number_meanings: rustc_hash::FxHashSet::default(),
             open_since_start: LEVEL_ONE,
@@ -1474,7 +1482,7 @@ impl State {
     {
         bump(Counter::Assignment);
         let (epoch, stamp) = (self.epoch, self.eqtb.reads.stamp());
-        v.stored_in(epoch);
+        v.stored_in(epoch, &mut self.identity_numbers);
         let journaling = !cfg!(feature = "no-journal") && self.journaling;
         if v.holds_line_number()
             && let Loc::Meaning(cs) = loc
@@ -2152,6 +2160,7 @@ mod saved {
                 segment: None,
                 font_contents: r.load()?,
                 next_spec: r.load()?,
+                identity_numbers: IdentityNumbers::default(),
                 journaling: r.load()?,
                 line_number_meanings: r.load::<Vec<CsId>>()?.into_iter().collect(),
                 open_since_start: LEVEL_ONE,

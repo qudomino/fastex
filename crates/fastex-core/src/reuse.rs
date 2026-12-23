@@ -3,6 +3,7 @@
 
 use crate::codes;
 use crate::engine::{Engine, R};
+use crate::group::SaveStack;
 use crate::hash::H128;
 use crate::input::{FileSystem, InputLevel, Source};
 use crate::nest::ListState;
@@ -28,22 +29,18 @@ pub struct Differing {
     counterparts: Counterparts,
 }
 
-/// Which macro of this run stands for which of the recorded one. A document can tell
-/// whether two names have the very same macro, not just an equal one: assigning it to the
-/// other is then no change, and the provenance record leaves it out. So where a macro of
-/// one run takes the place of one of the other it must do so everywhere.
+/// Which macros of the recorded run have one in this run that stands for them. A document
+/// can tell whether two names have the very same macro, not just an equal one: assigning
+/// it to the other is then no change, and the provenance record leaves it out. So where a
+/// macro of one run takes the place of one of the other it must do so everywhere, which
+/// giving it the same identity ensures.
 #[derive(Clone, Default)]
 struct Counterparts {
-    in_this_run: FxHashMap<usize, MacroRef>,
-    in_recorded: FxHashMap<usize, usize>,
+    taken: FxHashSet<u64>,
     /// The epochs of the recorded run's segments passed since the restored mark.
     epochs_passed: FxHashSet<u32>,
     /// The epoch in which this run began.
     began: u32,
-}
-
-fn address(m: &MacroRef) -> usize {
-    Rc::as_ptr(m.rc()) as usize
 }
 
 impl Counterparts {
@@ -51,45 +48,41 @@ impl Counterparts {
         old.epoch().is_some_and(|e| self.epochs_passed.contains(&e))
     }
 
-    /// Whether `new` may stand for `old`, which it then does for the rest of the run. Macros
-    /// from before the restored mark stand for themselves.
+    /// Whether `new` stands for `old`, which it does from now on if both were made since
+    /// the restored mark, have the same text, and are not taken.
     fn pair(&mut self, old: &MacroRef, new: &MacroRef) -> bool {
-        let (o, n) = (address(old), address(new));
-        let paired = (self.in_this_run.get(&o).map(address), self.in_recorded.get(&n).copied());
-        match paired {
-            (None, None) if o == n => {
-                if self.made_since_mark(old) {
-                    self.insert(old, new);
-                }
-                true
-            }
-            (None, None) => {
-                let both_new = self.made_since_mark(old) && new.epoch().is_some_and(|e| e >= self.began);
-                let equal = both_new && old.same_text(new);
-                if equal {
-                    self.insert(old, new);
-                }
-                equal
-            }
-            paired => paired == (Some(n), Some(o)),
+        if old.is(new) {
+            self.take(old);
+            return true;
         }
+        let taken = |m: &MacroRef| m.identity.number().is_none_or(|n| self.taken.contains(&n));
+        let both_new = self.made_since_mark(old) && new.epoch().is_some_and(|e| e >= self.began);
+        if !both_new || !old.same_text(new) || taken(old) || taken(new) {
+            return false;
+        }
+        give_identity(old, new);
+        self.take(old);
+        true
     }
 
-    fn insert(&mut self, old: &MacroRef, new: &MacroRef) {
-        self.in_this_run.insert(address(old), new.clone());
-        self.in_recorded.insert(address(new), address(old));
+    /// Notes that this run has `old` or its counterpart.
+    fn take(&mut self, old: &MacroRef) {
+        if let Some(n) = old.identity.number().filter(|_| self.made_since_mark(old)) {
+            self.taken.insert(n);
+        }
     }
+}
 
-    /// What this run has in place of a value of the recorded one.
-    fn of(&mut self, value: &Value) -> Value {
-        let Value::Meaning(Meaning::Macro(old)) = value else { return value.clone() };
-        if let Some(new) = self.in_this_run.get(&address(old)) {
-            return Value::Meaning(Meaning::Macro(new.clone()));
-        }
-        if self.made_since_mark(old) {
-            self.insert(old, old);
-        }
-        value.clone()
+fn give_identity(old: &MacroRef, new: &MacroRef) {
+    if let Some(n) = old.identity.number() {
+        new.identity.set(n);
+    }
+}
+
+fn macro_in(value: &Value) -> Option<&MacroRef> {
+    match value {
+        Value::Meaning(Meaning::Macro(m)) => Some(m),
+        _ => None,
     }
 }
 
@@ -294,13 +287,60 @@ impl EarlierRun {
 
     /// Moves on in the recorded run to its segment `to`.
     fn pass(&mut self, st: &State, spans: &Spans, to: usize) {
+        let mut last_writes = FxHashMap::default();
         for effect in &self.effects[self.next..to] {
             self.differing.counterparts.epochs_passed.extend(effect.epochs.clone());
-            for w in &effect.writes {
-                self.differing.recorded_holds(st, spans, w.loc, &w.value, w.level);
-            }
+            last_writes.extend(effect.writes.iter().enumerate().map(|(i, w)| (w.loc, (effect, i))));
+        }
+        let mut last_writes: Vec<_> = last_writes.into_values().map(|(e, i)| &e.writes[i]).collect();
+        last_writes.sort_unstable_by_key(|w| w.loc.key());
+        for w in last_writes {
+            self.differing.recorded_holds(st, spans, w.loc, &w.value, w.level);
         }
         self.next = to;
+    }
+
+    /// Whether this run may go on as the recorded one did from its segment `to`, given
+    /// that their states are equal there: no location may tell them apart but by a line
+    /// number.
+    pub fn agrees_at(&mut self, st: &State, spans: &Spans, to: usize) -> bool {
+        if to > self.next {
+            self.pass(st, spans, to);
+        }
+        self.differing.recorded.iter().all(|(&loc, (then, _))| {
+            let now = st.held(loc).map(|(now, _)| now);
+            match (macro_in(then), now.as_ref().and_then(macro_in)) {
+                (Some(then), Some(now)) => then.holds_line_number && !then.same_text(now),
+                _ => false,
+            }
+        })
+    }
+}
+
+/// Gives the macros of a run that repeats the recorded `effects` the identities of those
+/// that they stand for, where `st` and `save` are what the repetition has come to.
+pub(crate) fn share_identities<'a>(effects: impl Iterator<Item = &'a Effect>, st: &State, save: &SaveStack) {
+    let mut saved: Vec<Option<&MacroRef>> = Vec::new();
+    let mut last_writes = FxHashMap::default();
+    for effect in effects {
+        let (first, macros) = effect.after.grouping.save.saved_macros();
+        saved.resize(first, None);
+        saved.extend(macros);
+        last_writes.extend(effect.writes.iter().filter_map(|w| Some((w.loc, macro_in(&w.value)?))));
+    }
+    for (loc, old) in last_writes {
+        if let Some((now, _)) = st.held(loc)
+            && let Some(new) = macro_in(&now).filter(|new| old.same_text(new))
+        {
+            give_identity(old, new);
+        }
+    }
+    for (old, new) in saved.into_iter().zip(save.saved_macros().1) {
+        if let (Some(old), Some(new)) = (old, new)
+            && old.same_text(new)
+        {
+            give_identity(old, new);
+        }
     }
 }
 
@@ -519,13 +559,18 @@ impl Engine {
         let effect = &*segment.effect;
         run.differing.counterparts.epochs_passed.extend(effect.epochs.clone());
         for w in &effect.writes {
-            let value = run.differing.counterparts.of(&w.value);
-            if !self.st.holds(w.loc, &value, w.level) {
-                self.st.write_value(w.loc, value, w.level);
+            if let Some(m) = macro_in(&w.value) {
+                run.differing.counterparts.take(m);
+            }
+            if !self.st.holds(w.loc, &w.value, w.level) {
+                self.st.write_value(w.loc, w.value.clone(), w.level);
             }
             run.differing.forget(w.loc);
         }
-        self.put_surroundings(segment, &mut run.differing.counterparts);
+        for m in effect.after.grouping.save.saved_macros().1.flatten() {
+            run.differing.counterparts.take(m);
+        }
+        self.put_surroundings(segment);
         let waiting = if effect.ends_in_call {
             effect.contributions.last().expect("a segment that ends in a call made one")
         } else {
@@ -568,7 +613,7 @@ impl Engine {
         }
     }
 
-    fn put_surroundings(&mut self, segment: &Segment, counterparts: &mut Counterparts) {
+    fn put_surroundings(&mut self, segment: &Segment) {
         let effect = &*segment.effect;
         let after = &effect.after;
         let live: Vec<(i32, i32, SourcePos)> = text_levels(&mut self.input_stack, &mut self.cur)
@@ -577,7 +622,7 @@ impl Engine {
         let lines: Vec<i32> = live.iter().zip(&effect.lines).map(|(l, then)| l.0 - then).collect();
         let innermost = lines.last().copied().unwrap_or(0);
 
-        self.save.continue_with(&after.grouping.save, innermost, &mut |v| counterparts.of(v));
+        self.save.continue_with(&after.grouping.save, innermost);
         self.cur_level = after.grouping.cur_level;
         self.cur_group = after.grouping.cur_group;
         self.cur_boundary = after.grouping.cur_boundary;

@@ -4,7 +4,7 @@ use crate::engine::{Engine, R};
 use crate::hash::{H128, h3};
 use crate::input::{InputLevel, TokLevel, TokenType};
 use crate::print::REGISTER_FLAG;
-use crate::state::{LEVEL_ONE, Level, Loc, Meaning, SavedBase, Slot, Slots, Val, Value};
+use crate::state::{LEVEL_ONE, Level, Loc, MacroRef, Meaning, SavedBase, Slot, Slots, Val, Value};
 use crate::token::Token;
 
 pub const SAVE_SIZE: usize = 200_000;
@@ -48,22 +48,22 @@ fn is_sparse(loc: Loc) -> bool {
 }
 
 impl SparseSave {
-    fn from_another_run(&self) -> SparseSave {
+    fn for_another_run(&self) -> SparseSave {
         SparseSave { base: SavedBase::NONE, ..self.clone() }
     }
 }
 
 impl SaveEntry {
-    fn from_another_run(&self, lines: i32, value: &mut impl FnMut(&Value) -> Value) -> SaveEntry {
+    fn for_another_run(&self, lines: i32) -> SaveEntry {
         match self {
             SaveEntry::Boundary { group, boundary, line } => {
                 SaveEntry::Boundary { group: *group, boundary: *boundary, line: line + lines }
             }
             SaveEntry::Restore { loc, old, level, .. } => {
-                SaveEntry::Restore { loc: *loc, old: value(old), level: *level, base: SavedBase::NONE }
+                SaveEntry::Restore { loc: *loc, old: old.clone(), level: *level, base: SavedBase::NONE }
             }
             SaveEntry::RestoreSa { chain, level } => {
-                SaveEntry::RestoreSa { chain: chain.iter().map(SparseSave::from_another_run).collect(), level: *level }
+                SaveEntry::RestoreSa { chain: chain.iter().map(SparseSave::for_another_run).collect(), level: *level }
             }
             e => e.clone(),
         }
@@ -127,11 +127,21 @@ impl SaveStack {
 
     /// Replaces the entries above `recorded`'s floor with its own, the lines of their
     /// groups moved by `lines`.
-    pub fn continue_with(&mut self, recorded: &SaveStack, lines: i32, value: &mut impl FnMut(&Value) -> Value) {
+    pub fn continue_with(&mut self, recorded: &SaveStack, lines: i32) {
         self.entries.truncate(recorded.floor);
-        self.entries.extend(recorded.entries.iter().map(|e| e.from_another_run(lines, value)));
-        self.sa_chain = recorded.sa_chain.iter().map(SparseSave::from_another_run).collect();
+        self.entries.extend(recorded.entries.iter().map(|e| e.for_another_run(lines)));
+        self.sa_chain = recorded.sa_chain.iter().map(SparseSave::for_another_run).collect();
         self.sa_level = recorded.sa_level;
+    }
+
+    /// The macros saved in each of the entries, and the number of the first entry, which
+    /// is not 0 in what [`SaveStack::above_floor`] gives.
+    pub fn saved_macros(&self) -> (usize, impl Iterator<Item = Option<&MacroRef>>) {
+        let macros = self.entries.iter().map(|e| match e {
+            SaveEntry::Restore { old: Value::Meaning(Meaning::Macro(m)), .. } => Some(m),
+            _ => None,
+        });
+        (self.floor, macros)
     }
 
     pub fn len(&self) -> usize {
