@@ -10,6 +10,7 @@ The keys work in TeX buffers.
 |---|---|---|
 | `<localleader>p` | `:Fastex preview` | Opens the preview. |
 | `<localleader>f` | `:Fastex follow` | Turns following on or off. |
+| | `:Fastex format` | [Formats](../../docs/formatting.md) the file, or the lines selected. Needs `language_features = true`. |
 | | `:Fastex pdf` | Saves the project's TeX and BibTeX buffers, makes a PDF and shows it. |
 | | `:Fastex log` | Shows the log of the last build. |
 | | `:Fastex restart` | Restarts the server, for example after you install a new version. |
@@ -50,18 +51,6 @@ Pass these as `opts` in lazy.nvim, or to `require("fastex").setup()`.
 ```lua
 vim.o.statusline = "%f %=%{%v:lua.require'fastex'.status()%} %l:%c"
 ```
-
-## Formatting
-
-With `language_features = true`, fastex can also [format `.tex` files](../../docs/formatting.md). It does so only when you ask. For a key that formats the whole file:
-
-```lua
-vim.keymap.set("n", "<localleader>=", function()
-  vim.lsp.buf.format({ name = "fastex", timeout_ms = 10000 })
-end)
-```
-
-The timeout is long because fastex first waits until it has built the text as it is now. `gq` formats the paragraphs and environments in the lines it is given.
 
 ## Tests
 

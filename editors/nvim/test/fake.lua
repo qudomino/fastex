@@ -6,6 +6,8 @@ local function answer(server, method)
       capabilities = {
         positionEncoding = server.encoding,
         textDocumentSync = { openClose = true, change = 2 },
+        documentFormattingProvider = true,
+        documentRangeFormattingProvider = true,
       },
     }
   elseif method == "fastex/preview" then
@@ -13,6 +15,11 @@ local function answer(server, method)
   elseif method == "fastex/pdf" then
     local reply = table.remove(server.pdf, 1)
     return reply.error, reply.result
+  elseif method == "textDocument/formatting" then
+    local start = { line = 0, character = 0 }
+    return nil, { { range = { start = start, ["end"] = start }, newText = "% formatted\n" } }
+  elseif method == "textDocument/rangeFormatting" then
+    return nil, {}
   elseif method == "shutdown" then
     return nil, vim.NIL
   end
