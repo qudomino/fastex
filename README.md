@@ -8,9 +8,9 @@ fastex is a TeX engine with a live preview. It shows your document as you type, 
 - **Language features** such as completion, errors, go to definition, references and rename. fastex takes them from what TeX did with your document, not from a list of known commands, so they work for your own macros too.
 - **Bibliographies** that update while you type, also from an unsaved `.bib` file.
 
-fastex is young. Of the 396 public LaTeX documents we test with, 395 come out identical to pdfLaTeX's output. See [what is missing](#what-is-missing) before you rely on it.
+fastex is young. Of the 396 public LaTeX documents we test with, 395 come out identical to pdfLaTeX's output. See the [limitations](#limitations) before you rely on it.
 
-## Installing
+## Installation
 
 You need macOS or Linux, a recent stable [Rust](https://rustup.rs) toolchain, and [TeX Live](https://tug.org/texlive/) with its programs on the `PATH`. fastex uses TeX Live's packages and fonts, and its `biber` for documents with `biblatex`.
 
@@ -72,7 +72,7 @@ output-directory = "out"  # where the PDF goes, relative to the root document
 
 If you also use latexmk with an `$out_dir`, set `output-directory` to the same directory: fastex then reads the `.aux` and `.bbl` files there until it has made its own. The preview itself writes nothing into your project.
 
-## What is missing
+## Limitations
 
 - LuaLaTeX and XeLaTeX are not supported.
 - There is no formatter.
@@ -82,7 +82,7 @@ If you also use latexmk with an `$out_dir`, set `output-directory` to the same d
 
 The [roadmap](docs/roadmap.md) says what comes next.
 
-## Working on fastex
+## Development
 
 Start with the [engine design](docs/core-design.md) and the [language server](docs/language-server.md). The [research notes](docs/research.md) describe earlier systems and what fastex takes from them. A [build with profile-guided optimisation](docs/pgo.md) makes the engine about a sixth faster.
 

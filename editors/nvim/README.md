@@ -1,6 +1,6 @@
 # fastex for Neovim
 
-This plugin shows a live preview of the LaTeX or plain TeX document you are editing, in a browser window beside the terminal. It can also answer language requests, such as completion and go to definition, in place of texlab. [Installing fastex](../../README.md#installing) covers both the program and the plugin.
+This plugin shows a live preview of the LaTeX or plain TeX document you are editing, in a browser window beside the terminal. It can also answer language requests, such as completion and go to definition, in place of texlab. [Installing fastex](../../README.md#installation) covers both the program and the plugin.
 
 ## Commands
 

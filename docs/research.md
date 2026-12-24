@@ -1,4 +1,4 @@
-# Prior work and what fastex took from it
+# Related work
 
 After every edit, fastex has to show the pages that a run from the start of the document would produce, without doing such a run. This page describes earlier systems with a similar aim, what each of them showed, and what fastex does as a result. The design itself is in [`core-design.md`](core-design.md), and the plans are in [`roadmap.md`](roadmap.md).
 
@@ -12,7 +12,7 @@ Statements about how a system works come from its paper, code or design document
 | [rtex](https://github.com/HenryXiaoYang/realtime-tex) | `61c8414` | a live preview around an unmodified LuaLaTeX |
 | [texres](https://github.com/leoliu0/texres) | `8f310cd` | a TeX engine ported to Rust, without incremental runs |
 
-## Restarting near the edit and stopping early
+## Incremental runs from checkpoints
 
 [TeXpresso](https://github.com/let-def/texpresso) runs a modified XeTeX as a chain of forked processes and records how much of the input each of them has read. After an edit it continues from the latest process that has not yet read the changed text. Everything after that point runs again, so an edit takes longer the more text follows it.
 
@@ -35,7 +35,7 @@ PhiTeX met the same problem with the line on which a paragraph starts. Reading i
 
 fastex uses both ideas. It hashes line numbers apart from the rest of the state, marks macros that hold one, and ignores a difference in line numbers if the rest of the recorded run never read any.
 
-## Recording what was read
+## Dependency tracking
 
 An edit that moves a page break or changes a counter may never lead back to a recorded state, although most later paragraphs read nothing that changed. INCTEX's authors named the remedy, and [Selinger](https://tug.org/pipermail/pdftex/2022-January/009257.html) proposed tracking reads and writes for pdfTeX in 2022.
 
@@ -67,7 +67,7 @@ fastex shows no approximate pages. An exact re-run after a changed word usually 
 
 The idea of keeping TeX running is older. [Fine's Instant Preview](https://tug.org/TUGboat/tb22-4/tb72fine.pdf) (2001) did so because start-up took 0.240 s of a 0.245 s run on two short paragraphs. He also warned that a document can change the shared state, for example with `\global\let\def\undefined`. fastex restores a checkpoint before each build, which undoes such assignments.
 
-## Keeping results between runs
+## Caching between runs
 
 Between runs, fastex keeps only formats so far. The [roadmap](roadmap.md) plans a cache of results, for which other systems offer these ideas:
 
@@ -77,11 +77,11 @@ Between runs, fastex keeps only formats so far. The [roadmap](roadmap.md) plans 
 
 The LaTeX package [memoize](https://github.com/sasozivanovic/memoize) already keeps TikZ pictures between runs. Its users have to describe what a picture depends on, whereas an engine can record it.
 
-## Parallel runs
+## Parallel typesetting
 
 FlashTeX dropped the idea of typesetting later parts of a document in parallel from predicted states: "when state converges, the old pages are reused anyway; when it doesn't, the speculative work is wrong". PhiTeX does this, but its notes report 2.6 s for the 44 pages of `amsldoc` on one thread and 2.5–2.7 s on eight, with most of the work discarded. fastex typesets on one thread. Before building anything of this kind, we would measure how often the predictions are wrong.
 
-## Speed of a single pass
+## Speed of a full run
 
 We measured pdfTeX 1.40.27 from TeX Live 2025 on an Apple M1 before writing the engine, taking the best of 3–5 runs:
 
@@ -98,7 +98,7 @@ A process that keeps running pays the first two only once. The pictures are almo
 - **Replaying macros.** FlashTeX tried to record and replay macro calls in general, and dropped it because recording often cost more than the replays saved. This is one reason why a just-in-time compiler for macros is not planned.
 - **Native versions of macros.** FlashTeX replaced hyperref's `\pdfstringdef` with native code, which cut a call from 1.1 ms to 45 µs. The code runs only while the macros it replaces are unchanged. The [rules for doing this in fastex](core-design.md) use the same guard, which also resembles the [version tags of PyPy's compiler](https://pypy.org/posts/2011/03/controlling-tracing-of-interpreter-with_21-6524148550848694588.html).
 
-### What caching costs
+### Cost of caching
 
 The first version of fastex's engine updated the hash of its state at every assignment. In November 2026 we compared it with a build that had no journal and no hashes. In processor time, caching cost a geometric mean of 1.1% on six workloads from TeX Live, which load or use its hyphenation patterns, expl3 and TikZ. On 18 small macro programs it cost 6.5%, and on the one that defines long macros with `\edef` 21%. In the worst cases the cost came from hashing, not from the journal.
 
@@ -106,6 +106,6 @@ The engine therefore no longer hashes on assignment. It derives the hash from th
 
 `tools/bench-caching.sh` repeats the comparison. Its build without caching still notes reads, so it does not measure that part.
 
-## HTML
+## HTML output
 
 The preview draws every glyph where TeX put it, as Lode, TeXpresso and pdf2htmlEX do. Reflowing TeX's boxes as HTML, as RusTeX does, gives up TeX's line breaks. Converters such as LaTeXML, tex4ht and lwarp work on the level of macros and have to support packages one at a time. Neither can show the pages that pdfTeX would make, so fastex does not export HTML that reflows.

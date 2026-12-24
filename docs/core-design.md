@@ -4,7 +4,7 @@ This page describes how fastex's engine (`crates/fastex-core`) can go back to an
 
 The language that the engine implements is that of pdfTeX 1.40.27, as distributed with TeX Live 2025. Its sources are `pdftex.web` and the web2c change files of TeX Live's revision r74609. Newer sources differ, and where sources and program disagree, the installed program is right. Command codes and the names of primitives follow `pdftex.web`, so that the log and the output of `\meaning` and `\show` can be compared with pdfTeX's line by line.
 
-## State
+## State and the undo journal
 
 What a TeX program can assign to is held in numbered *locations*: the meanings of control sequences, registers, parameters, character code tables and font parameters. They lie in flat tables, as in pdfTeX. Every assignment goes through one routine in `state.rs`, which applies TeX's grouping rule and keeps a journal.
 
@@ -29,13 +29,13 @@ Not all state is in locations. Each field of `Engine` is treated in one of four 
 
 `Engine::checkpoint` takes the engine apart field by field, so a new field does not compile until it is dealt with there. If it can affect later output, it must also be put back in `restore` and added to `StateHashes`.
 
-### Read positions and edits
+### Read positions after an edit
 
 An edit replaces part of a file's text and gives a new version of it (`FileSystem::apply_edit`). Read positions in checkpoints are moved to the newest version when they are restored. This works as long as every edit starts at or after the read position, which is the end of the last line TeX has loaded. Otherwise the restore is refused and changes nothing.
 
 For comparisons, a read position is identified by the text that is left to read. A position after an edit is thus equal to the same position in the old text, although its line number and offset have changed.
 
-### What the hash leaves out
+### State excluded from the hash
 
 The hash must cover everything that can affect later output, but anything more would keep equal states apart. It leaves out:
 
@@ -47,7 +47,7 @@ The hash must cover everything that can affect later output, but anything more w
 
 Equal hashes do not guarantee the same future in two cases: `\pdfelapsedtime` reads the clock, and `\tracingassigns` shows whether two values are the same object in memory. For glue, this identity also decides a detail of protrusion and one of box displays.
 
-### Starting a new document
+### Reusing the engine between documents
 
 The host keeps one engine per format. Each new job restores a checkpoint from before the first job instead of loading the format again, which takes about 0.1 ms after a LaTeX document instead of 3 to 7 ms. The clock stays that of the first job on purpose. `\time` is part of the state, so with a fresh clock no state would equal one of the previous build once a minute had passed.
 
@@ -61,17 +61,17 @@ The first build of a document is recorded (`incremental.rs`). A recorded run con
 
 The third step is called a *cut-off*. The host, `incremental.rs` in `fastex-view`, starts from the beginning whenever a re-run is not possible. With `FASTEX_VERIFY_INCREMENTAL=1` it also builds each result from scratch and reports any difference.
 
-### Where marks are
+### Placement of marks
 
 Marks are taken after a paragraph in outer vertical mode, when the next token comes from a file. A mark costs 10 to 20 µs in plain TeX and up to 70 µs in LaTeX, about as much as typesetting a short paragraph. A run therefore marks only some paragraph ends, to keep the cost within 3% of its time.
 
 Which ones it marks depends only on how much text is left to read. A re-run thus chooses the same places as the recorded run once it is past the edit.
 
-### Where a re-run starts
+### Starting point of a re-run
 
 It starts from the latest mark before which no changed text was read. The list of files read decides this. If a changed file was open at the mark, the edit must lie at or after the read position. If it had been read to its end, the mark cannot be used. Files written by the previous build, such as the `.aux` file, count as changed like any other.
 
-### When it may stop
+### Conditions for stopping early
 
 A re-run may stop at a mark if all of the following hold:
 
@@ -79,7 +79,7 @@ A re-run may stop at a mark if all of the following hold:
 - The line numbers are equal, or the recorded run used none after this mark.
 - The recorded run opened no changed file after this mark.
 - If a file that is still being written is read back later, both runs have written the same to it so far.
-- The two runs agree on which names have the very same macro (see [Segments](#segments)).
+- The two runs agree on which names have the very same macro (see [Reuse of unaffected segments](#reuse-of-unaffected-segments)).
 - In DVI mode, the size of the file, which TeX prints in the log, keeps its number of digits.
 
 Equal states and equal input give equal output, so the rest of the recorded run is what this run would have produced. The recorded marks after this point are kept for the next edit, but their checkpoints are not, since they belong to a run that has been undone. While the preview has nothing else to do, `Engine::catch_up` runs on from the cut-off and gives these marks new checkpoints. If it finds that the state or the output differs from the record, the record is dropped.
@@ -92,7 +92,7 @@ An inserted line changes every later line number, although hardly any output dep
 
 LaTeX's `\begin` stores the line number in a macro, with `\edef`. Such a macro is marked, its text is hashed with the line numbers, and only using it counts as using one. A line number stored in any other way, as by `\count1=\inputlineno`, is an ordinary value. It keeps the states apart while it is stored.
 
-### Segments
+### Reuse of unaffected segments
 
 Some edits never lead back to a recorded state. If a page break moves, all later ones may move too, and a new section changes a counter for the rest of the document. For these edits, the re-run takes over those parts of the recorded run that the edit does not affect (`segments.rs`, `reuse.rs`).
 
@@ -127,7 +127,7 @@ Positions are tracked for each level of the input stack, not for each token, whi
 
 Spans are part of no hash, so an edit that only moves text does not keep states apart. A re-run keeps the whole table, since pages taken from the recorded run refer to it, and moves the positions through the edit. Its spans may be numbered differently from those of a run from scratch, but they stand for the same positions. When the table has grown to more than 16 times its first size, the host builds from the start.
 
-## Provenance
+## Provenance record
 
 The language server answers from a record that the engine keeps of the run (`provenance.rs`). [The language server's page](language-server.md) says how it is used. The record is off unless the host sets `Engine::prov.enabled`.
 
@@ -148,7 +148,7 @@ pdfTeX's output depends on its memory layout, or on memory it never initialised,
 - With font expansion, pdfTeX leaves the glue of a line uninitialised if the line's expansion ratio rounds to zero. fastex sets no glue.
 - `\pdfappendkern` and `\pdfprependkern` insert a kern before an empty discretionary at the end of the list. pdfTeX does so only if the discretionary follows the node it calls `prev_tail`. fastex has no such pointer and tests only for the discretionary.
 
-## Native accelerators
+## Rules for native accelerators
 
 A native accelerator would run a library macro, such as one of pgf's arithmetic operations, as Rust code instead of expanding it. There are none yet. These are the rules for adding one:
 

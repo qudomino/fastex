@@ -2,7 +2,7 @@
 
 `fastex lsp` answers an editor's questions from what TeX did when it built the preview. A TeX document has no fixed syntax that a parser could rely on: category codes change while it runs, `\csname` makes names that no text declares, and packages define environments and labels through macros. Servers such as texlab parse the source all the same and look commands up in a table. fastex runs the document anyway, so its engine keeps a record of the run, and the server derives its answers from that. It has no list of LaTeX or package commands. Those named below are examples.
 
-## From the run to an answer
+## Architecture
 
 An answer draws on three layers: the record, the index and the text layer.
 
@@ -18,13 +18,13 @@ flowchart TD
     text --> answer
 ```
 
-1. **The record** says what happened during the build: which meaning was assigned where, which macros were called, which names were built, which files were read and written, and so on. [The engine design](core-design.md#provenance) describes it. After an incremental build it equals the record of a build from scratch.
+1. **The record** says what happened during the build: which meaning was assigned where, which macros were called, which names were built, which files were read and written, and so on. [The engine design](core-design.md#provenance-record) describes it. After an incremental build it equals the record of a build from scratch.
 2. **The index** (`analysis.rs` in `fastex-lsp`) makes the record searchable. It is built on a thread of its own, after the pages have reached the preview.
 3. **The text layer** (`source.rs`, `syntax.rs`) matches the lines that have not changed since the build, wherever they have moved to, and places each changed line after the nearest unchanged one before it.
 
 Requests are answered from the last finished build, also while the next one runs. A build that stops at an error before the end of the document, for example at an unclosed brace, supplies only its diagnostics. The last build that reached the end goes on answering everything else.
 
-### What was in force at the cursor
+### Finding a macro's meaning at the cursor
 
 Every entry of the record has a number, its *run time*. The server translates a position in the source into the run time at which TeX had read the text up to there. Replaying TeX's grouping rules over the recorded assignments then gives the meaning each control sequence had at that point.
 
@@ -35,11 +35,11 @@ Two cases are easy to get wrong:
 
 The index drops every assignment that no source position can observe. Most of those made inside a macro's groups are of this kind.
 
-### Tokens
+### Tokenising edited lines
 
 The text layer tokenises each line as TeX would, with the category codes in force where the engine read it, including changes part-way through the line. Text that TeX has not read takes the category codes in force after the nearest line before it that TeX did read.
 
-## How each feature is derived
+## Language features
 
 ### Definitions and hover
 
@@ -94,7 +94,7 @@ Diagnostics are TeX's errors, its box warnings, and messages on the terminal tha
 | Links | the files TeX opened, at the arguments that name them |
 | Inlay hints | steps of the counters used for numbering, with their value and page |
 
-## When a document is built
+## Builds and auxiliary files
 
 A build starts once the buffers have been quiet for the debounce interval, and a newer edit cancels a running build. A LaTeX document also reads files that its previous build wrote, such as the `.aux` file with its references. fastex keeps these in memory and repeats the build until they *settle*, that is, until the next build would read what the last one read (`settling.rs` and `carried.rs` in `fastex-view`).
 
@@ -105,7 +105,7 @@ A build starts once the buffers have been quiet for the debounce interval, and a
 
 With `--engine texlive`, TeX Live builds the preview, only after an edit, and there are no language features.
 
-## Messages beyond the protocol
+## Extensions to the Language Server Protocol
 
 The server understands three messages that the Language Server Protocol does not define. They also work with the language features turned off.
 
@@ -117,7 +117,7 @@ The server understands three messages that the Language Server Protocol does not
 
 A click in the browser reaches the editor as `window/showDocument`, if the editor supports it. The VS Code extension shows the preview in a webview and exchanges positions with that directly.
 
-## A PDF on request
+## PDF output
 
 fastex cannot write PDFs yet, so `fastex/pdf` and `fastex pdf FILE` run TeX Live's `pdflatex`, or `pdftex` for plain TeX (`pdf.rs` in `fastex-view`). This happens only when a PDF is asked for. Saving never makes one, and latexmk is not used.
 
@@ -152,7 +152,7 @@ What BibTeX and biber report is shown where the user can correct it (`bibliograp
 
 `tools/lsp-sweep.py` runs the server on several hundred documents from TeX Live. It sends requests at random positions while documents are edited and broken, compares the answers with texlab's or with those of another build of fastex, and measures response times. `tools/lsp-compare.py` prints the answers of both servers for one document.
 
-## Limits
+## Limitations
 
 - Nothing is known before the first build has finished, nor about text after the point where a document that has never been built to its end stops.
 - What a command does with its argument is known only once it has been called, or if its definition or a similar command shows it. The first `\input{` of a document therefore offers no files, and the first `\cite{` usually no keys.

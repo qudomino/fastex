@@ -1,6 +1,6 @@
 # fastex Preview for VS Code
 
-This extension shows a live preview of the LaTeX or plain TeX document you are editing, in a panel beside the editor. It also provides completion, errors, go to definition, references, rename and other language features. [Installing fastex](../../README.md#installing) covers both the program and the extension.
+This extension shows a live preview of the LaTeX or plain TeX document you are editing, in a panel beside the editor. It also provides completion, errors, go to definition, references, rename and other language features. [Installing fastex](../../README.md#installation) covers both the program and the extension.
 
 Turn texlab off in workspaces that use fastex, or every completion and error appears twice. To keep texlab and use only fastex's preview, set `fastex.languageFeatures` to `false`.
 

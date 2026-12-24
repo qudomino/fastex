@@ -1,5 +1,5 @@
 #!/bin/sh
-# Measures what caching costs (docs/research.md, "What caching costs"): builds fastex-tex three ways and prints tables.
+# Measures what caching costs (docs/research.md, "Cost of caching"): builds fastex-tex three ways and prints tables.
 # Usage: tools/bench-caching.sh [interp|checkpoint|all] [program-name-filter ...]
 # Environment: FASTEX_BENCH_RUNS (repetitions, min is reported), FASTEX_BENCH_SCALE (work multiplier),
 # FASTEX_BENCH_SET (micro, the default, or texlive for the etex.src, expl3 and TikZ workloads).

@@ -2,7 +2,7 @@
 
 fastex is getting a formatter for LaTeX source. It is being built, for `.tex` files first and then for `.bib` files. Where the rules on this page say nothing, typstyle, the formatter for Typst, is the guide.
 
-## Rules
+## Formatting rules
 
 - **The pages do not change.** They are the same before and after, byte for byte in the display list. Formatting a formatted file changes nothing.
 - **Only on request.** The editor asks with `textDocument/formatting` or `textDocument/rangeFormatting`. fastex never formats on save of its own accord.
@@ -15,12 +15,12 @@ fastex is getting a formatter for LaTeX source. It is being built, for `.tex` fi
 - **Commands are never rewritten.** `$$…$$` stays `$$…$$`.
 - **`% fastex: format off`** leaves the next paragraph or environment as it is.
 
-## What may move
+## Which spaces and line breaks can change
 
 The formatter does not guess which spaces and line ends are harmless, and it has no list of commands, environments or packages. It learns this from the engine's record of the run. A space or line end may change only if the engine read it under ordinary category codes and either used it as an ordinary space or ignored it.
 
 Everything else stays as it is. This includes `verbatim`, listings, text under `\obeylines` and text that the run never reached.
 
-## The check
+## Checking that the pages stay the same
 
 The edit is applied at once, and the preview's next build is compared with the one before it. If a page differs, the editor shows a warning that names the first place, and the user can undo the edit. The builds are compared only if no other edit has come between them.
