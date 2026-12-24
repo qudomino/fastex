@@ -104,7 +104,7 @@ The first version of fastex's engine updated the hash of its state at every assi
 
 The engine therefore no longer hashes on assignment. It derives the hash from the journal at each checkpoint, hashes the save stack only then, hashes token lists in bulk, and writes no journal before the first checkpoint. On the small programs the cost fell from 7.4% to 1.6%. These programs take no checkpoints, so the second figure leaves out the journal. It also predates the record of reads. [The engine's design notes](core-design.md) give the costs of checkpoints and of recording reads.
 
-`tools/bench-m3.sh` repeats the comparison. Its build without caching still notes reads, so it does not measure that part.
+`tools/bench-caching.sh` repeats the comparison. Its build without caching still notes reads, so it does not measure that part.
 
 ## HTML
 
