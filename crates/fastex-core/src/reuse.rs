@@ -653,5 +653,6 @@ impl Engine {
         self.install_list_state(ListState { list, mode_line, ..after.level.clone() });
         self.in_paragraph = after.in_paragraph;
         self.lists.reswitch = after.reswitch;
+        self.error_count = after.error_count;
     }
 }
