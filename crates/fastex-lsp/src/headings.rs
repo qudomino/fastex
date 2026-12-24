@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::analysis::{CALL_LINES, Event, Index, NameId, Origin, Pos};
 use crate::structure::{OutlineEntry, depth};
-use crate::syntax::brace_texts;
+use crate::syntax::first_group;
 
 /// The registers a trial of a heading command stepped, and those it reset with them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,28 +61,6 @@ pub struct Known {
     pub numbering: HashMap<(NameId, Origin), Heading>,
     /// Those that make an entry of the declared outline.
     pub declaring: HashSet<(NameId, Origin)>,
-}
-
-/// The first brace group after `text`'s start with only spaces, bracketed runs and
-/// single other characters before it, and the offset behind it.
-fn first_group(text: &str) -> Option<(String, usize)> {
-    let mut brackets = 0;
-    for (i, c) in text.char_indices() {
-        match c {
-            '[' => brackets += 1,
-            ']' if brackets > 0 => brackets -= 1,
-            '{' if brackets == 0 => {
-                let group = brace_texts(&text[i..]).into_iter().next()?;
-                let from = i + 1 + text[i + 1..].find(group.as_str())?;
-                return Some((group.clone(), from + group.len()));
-            }
-            _ if brackets > 0 || c.is_whitespace() => {}
-            '\\' | '%' | '}' | '$' => return None,
-            _ if c.is_alphanumeric() => return None,
-            _ => {}
-        }
-    }
-    None
 }
 
 /// The calls in the document's source that are followed by a brace group, each once,

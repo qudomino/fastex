@@ -13,7 +13,7 @@ pub use fastex_record::{Event, MessageKind, OpenKind, Pos, Record};
 
 use crate::source::Text;
 use crate::structure::Structure;
-use crate::syntax::{brace_texts, list_items};
+use crate::syntax::{brace_texts, following_groups, list_items};
 use crate::trials::{Findings, Trials};
 
 pub type NameId = u32;
@@ -742,14 +742,15 @@ impl Index {
             || first_line == "{"
     }
 
-    /// The brace groups after each call of `command` in the document.
+    /// The brace groups that each call of `command` in the document is followed by, with
+    /// nothing in between that begins something else.
     pub fn arguments_given(&self, command: NameId) -> impl Iterator<Item = String> + '_ {
         self.call_sites.get(&command).into_iter().flatten().flat_map(|site| {
             let after = self
                 .texts
                 .get(&site.file)
                 .map(|text| text.between((site.line, site.column), (site.line + CALL_LINES, u32::MAX)));
-            brace_texts(&after.unwrap_or_default())
+            following_groups(&after.unwrap_or_default())
         })
     }
 

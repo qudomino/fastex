@@ -201,6 +201,16 @@ fn a_call_whose_argument_is_part_of_a_name_by_chance_does_not_hide_what_a_trial_
 }
 
 #[test]
+fn a_command_without_an_argument_is_not_given_that_of_the_next_command() {
+    let text = ARTICLE.replace("Here.", "\\ref{}\n\n\\cite{}\n\\bibliographystyle{plain}\n\\bibliography{refs}");
+    let mut f = Fixture::new(&text, None);
+    assert_eq!(f.offered_behind("\\ref{"), ["sec:start"]);
+    assert_eq!(f.offered_behind("\\cite{"), ["knuth84"]);
+    assert_eq!(f.offered_behind("\\bibliography{"), ["refs"]);
+    f.finish();
+}
+
+#[test]
 fn a_command_that_makes_an_unknown_name_relax_still_refers_to_it() {
     let text = ARTICLE.replace("{graphicx}", "[T1]{fontenc}\n\\usepackage{hyperref}");
     let mut f = Fixture::new(&text, Some("out"));
