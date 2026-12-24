@@ -5,7 +5,7 @@ use crate::node::BoxRef;
 use crate::reads::{self, NEVER_READ, ReadSet, ReadStamp, Reads};
 use crate::stats::{Counter, bump};
 use crate::token::{CsId, IdentityNumbers, Macro, TokList};
-use rustc_hash::FxHasher;
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
@@ -380,6 +380,14 @@ impl Value {
             Value::Box(v) => v.hash64(),
             Value::Shape(v) => v.hash64(),
             Value::Str(v) => v.hash64(),
+        }
+    }
+
+    /// Like [`Value::hash64`], but with the line numbers that a meaning holds.
+    pub fn exact_hash64(&self) -> u64 {
+        match self {
+            Value::Meaning(m) => m.line_number_hash64().unwrap_or_else(|| self.hash64()),
+            _ => self.hash64(),
         }
     }
 }
@@ -1266,6 +1274,7 @@ pub struct Written {
     pub level: Level,
 }
 
+#[derive(Clone, Copy)]
 pub struct Checkpoint {
     journal_len: usize,
     fonts: usize,
@@ -1282,6 +1291,32 @@ impl Checkpoint {
     }
 }
 
+/// What [`State::leave`] undid, to be done again.
+pub struct Left {
+    entries: Vec<JournalEntry>,
+    /// The values the entries' locations had, for fonts that were there already.
+    values: Vec<(Value, Level)>,
+    fonts: Vec<FontCells>,
+    font_contents: Vec<H128>,
+    kept_fonts: usize,
+    segment: Option<Segment>,
+}
+
+/// The record of the segment in progress, set aside by [`State::set_record_aside`].
+pub struct RecordAside {
+    segment: Option<Segment>,
+    open_since_start: Level,
+    reads: Vec<Loc>,
+    next_spec: u32,
+    identity_numbers: IdentityNumbers,
+}
+
+impl Left {
+    fn is_kept(kept_fonts: usize, e: &JournalEntry) -> bool {
+        !e.undone && e.loc.font().is_none_or(|f| f < kept_fonts)
+    }
+}
+
 #[derive(Clone)]
 pub struct State {
     pub eqtb: Eqtb,
@@ -1292,7 +1327,7 @@ pub struct State {
     next_spec: u32,
     identity_numbers: IdentityNumbers,
     pub journaling: bool,
-    line_number_meanings: rustc_hash::FxHashSet<CsId>,
+    line_number_meanings: FxHashSet<CsId>,
     /// The deepest group level that has been open ever since the segment began.
     open_since_start: Level,
 }
@@ -1367,17 +1402,7 @@ impl Eqtb {
     pub fn locations(&self) -> impl Iterator<Item = Loc> + '_ {
         let registers = (0..REGISTERS as u16)
             .flat_map(|i| [Loc::Count(i), Loc::Dimen(i), Loc::Skip(i), Loc::MuSkip(i), Loc::Toks(i), Loc::Box(i)]);
-        let fonts = self.fonts.iter().enumerate().flat_map(|(f, cells)| {
-            let f = f as u16;
-            (0..cells.params.len() as u32)
-                .map(move |n| Loc::FontDimen(f, n))
-                .chain([Loc::FontParams(f), Loc::HyphenChar(f), Loc::SkewChar(f), Loc::FontIdText(f)])
-                .chain(FONT_EXPANSION_FIELD_ORDER.iter().map(move |&field| Loc::FontExpansion(f, field)))
-                .chain(
-                    (0..cells.char_codes.len())
-                        .map(move |i| Loc::FontCharCode(f, FONT_CHAR_CODE_KIND_ORDER[i / 256], (i % 256) as u8)),
-                )
-        });
+        let fonts = (0..self.fonts.len()).flat_map(|f| self.font_locations(f));
         (0..self.meanings.len() as u32)
             .map(|i| Loc::Meaning(CsId(i)))
             .chain((0..self.int_pars.len() as u16).map(Loc::IntPar))
@@ -1395,6 +1420,18 @@ impl Eqtb {
             .chain((0..MATH_FONTS as u16).map(Loc::MathFont))
             .chain((0..ETEX_PENS as u16).map(Loc::EtexPen))
             .chain(fonts)
+    }
+
+    fn font_locations(&self, font: usize) -> impl Iterator<Item = Loc> + '_ {
+        let (f, cells) = (font as u16, &self.fonts[font]);
+        (0..cells.params.len() as u32)
+            .map(move |n| Loc::FontDimen(f, n))
+            .chain([Loc::FontParams(f), Loc::HyphenChar(f), Loc::SkewChar(f), Loc::FontIdText(f)])
+            .chain(FONT_EXPANSION_FIELD_ORDER.iter().map(move |&field| Loc::FontExpansion(f, field)))
+            .chain(
+                (0..cells.char_codes.len())
+                    .map(move |i| Loc::FontCharCode(f, FONT_CHAR_CODE_KIND_ORDER[i / 256], (i % 256) as u8)),
+            )
     }
 
     pub fn location_term(&self, loc: Loc) -> H128 {
@@ -1424,7 +1461,7 @@ impl State {
             next_spec: SpecId::FIRST_FRESH,
             identity_numbers: IdentityNumbers::default(),
             journaling: true,
-            line_number_meanings: rustc_hash::FxHashSet::default(),
+            line_number_meanings: FxHashSet::default(),
             open_since_start: LEVEL_ONE,
         }
     }
@@ -1606,6 +1643,63 @@ impl State {
         self.journal[start..].iter().filter(|e| !e.undone).map(|e| (e.loc, &e.old, e.level))
     }
 
+    /// The locations changed since the journal was `mark` entries long, with what they
+    /// held then.
+    pub fn changed_since(&self, mark: usize) -> impl Iterator<Item = (Loc, (Value, Level))> {
+        self.journal[mark..].iter().rev().filter(|e| !e.undone).map(|e| (e.loc, (e.old.clone(), e.level)))
+    }
+
+    /// The meanings `cs` had when the journal was as long as each of `marks` says.
+    pub fn meanings_at(&self, cs: CsId, marks: &[usize]) -> Vec<Meaning> {
+        let mut order: Vec<usize> = (0..marks.len()).collect();
+        order.sort_unstable_by_key(|&i| std::cmp::Reverse(marks[i]));
+        let mut meanings = vec![Meaning::UNDEFINED; marks.len()];
+        let (mut meaning, _) = self.eqtb.value(Loc::Meaning(cs));
+        let mut end = self.journal.len();
+        for i in order {
+            for e in self.journal[marks[i]..end].iter().rev() {
+                if e.loc == Loc::Meaning(cs) && !e.undone {
+                    meaning = e.old.clone();
+                }
+            }
+            end = marks[i];
+            if let Value::Meaning(m) = &meaning {
+                meanings[i] = m.clone();
+            }
+        }
+        meanings
+    }
+
+    /// Takes the locations read so far in the segment in progress, each with the hash of
+    /// the value it held when the journal was `mark` entries long, and its level. Leaves
+    /// out fonts loaded after the first `fonts`.
+    pub fn take_values_read(&mut self, mark: usize, fonts: usize) -> Vec<(Loc, u64, Level)> {
+        let mut read: FxHashSet<Loc> = FxHashSet::default();
+        for loc in self.eqtb.reads.split_off(0) {
+            match loc.font() {
+                None => _ = read.insert(loc),
+                Some(f) if f < fonts => read.extend(self.eqtb.font_locations(f)),
+                Some(_) => {}
+            }
+        }
+        read.extend((0..ALL_INT_PARS as u16).filter(|&i| reads::always_read(i as u32)).map(Loc::IntPar));
+        let replaced: FxHashMap<Loc, (Value, Level)> = self.changed_since(mark).collect();
+        let before = |loc: Loc| replaced.get(&loc).cloned().unwrap_or_else(|| self.eqtb.value(loc));
+        let hashed = |loc: Loc| {
+            let (value, level) = before(loc);
+            (loc, value.exact_hash64(), level)
+        };
+        read.into_iter().map(hashed).collect()
+    }
+
+    /// Whether every location holds the value and level that [`State::take_values_read`]
+    /// gave for it.
+    pub fn holds_values(&self, values: &[(Loc, u64, Level)]) -> bool {
+        values.iter().all(|&(loc, hash, level)| {
+            self.held(loc).is_some_and(|(now, level_now)| level_now == level && now.exact_hash64() == hash)
+        })
+    }
+
     /// Whether `loc` holds this very value at this level, asked without reading it.
     pub fn holds(&self, loc: Loc, value: &Value, level: Level) -> bool {
         self.held(loc).is_some_and(|(now, level_now)| level_now == level && now.same(value))
@@ -1678,6 +1772,72 @@ impl State {
         self.font_contents.truncate(cp.fonts);
         self.epoch += 1;
         self.segment = Some(Segment { base_hash: cp.hash, journal_start: cp.journal_len, fonts_start: cp.fonts });
+    }
+
+    /// Goes to the state of `cp` like a restore, but keeps what that undoes for
+    /// [`State::come_back`].
+    pub fn leave(&mut self, cp: &Checkpoint) -> Left {
+        assert!(cp.journal_len <= self.journal.len(), "only a checkpoint before the present state can be visited");
+        let entries = self.journal.split_off(cp.journal_len);
+        let mut values = Vec::with_capacity(entries.len());
+        for e in entries.iter().rev().filter(|e| Left::is_kept(cp.fonts, e)) {
+            values.push(self.eqtb.value(e.loc));
+            self.put(e.loc, e.old.clone(), e.level, NEVER_READ);
+        }
+        let fonts = self.eqtb.fonts.split_off(cp.fonts);
+        let font_contents = self.font_contents.split_off(cp.fonts);
+        self.epoch += 1;
+        let segment =
+            self.segment.replace(Segment { base_hash: cp.hash, journal_start: cp.journal_len, fonts_start: cp.fonts });
+        Left { entries, values, fonts, font_contents, kept_fonts: cp.fonts, segment }
+    }
+
+    /// Returns from the state [`State::leave`] went to, which must have been restored,
+    /// to the one it was called in.
+    pub fn come_back(&mut self, left: Left) {
+        let kept = left.entries.iter().filter(|e| Left::is_kept(left.kept_fonts, e));
+        for (e, (value, level)) in kept.zip(left.values.into_iter().rev()) {
+            self.put(e.loc, value, level, NEVER_READ);
+        }
+        self.journal.extend(left.entries);
+        self.eqtb.fonts.extend(left.fonts);
+        self.font_contents.extend(left.font_contents);
+        self.epoch += 1;
+        self.segment = left.segment;
+    }
+
+    /// Takes out the record of the segment in progress, so that nothing done before
+    /// [`State::take_record_back`] counts as done in it.
+    pub fn set_record_aside(&mut self) -> RecordAside {
+        let aside = RecordAside {
+            segment: self.segment,
+            open_since_start: self.open_since_start,
+            reads: self.eqtb.reads.split_off(0),
+            next_spec: self.next_spec,
+            identity_numbers: std::mem::take(&mut self.identity_numbers),
+        };
+        self.eqtb.take_reads();
+        self.start_segment();
+        aside
+    }
+
+    /// Goes on with the segment whose record `aside` is, in the state it was taken out in.
+    pub fn take_record_back(&mut self, aside: RecordAside) {
+        self.eqtb.take_reads();
+        self.epoch += 1;
+        self.segment = aside.segment;
+        self.open_since_start = aside.open_since_start;
+        self.next_spec = aside.next_spec;
+        self.identity_numbers = aside.identity_numbers;
+        let stamp = self.eqtb.reads.stamp();
+        for &loc in &aside.reads {
+            self.eqtb.set_stamp(loc, stamp);
+        }
+        self.eqtb.reads.resume(aside.reads);
+        let start = self.segment.map_or(self.journal.len(), |s| s.journal_start);
+        for e in self.journal[start..].iter().filter(|e| !e.undone) {
+            self.eqtb.set_written(e, self.epoch, stamp);
+        }
     }
 
     pub fn font_count(&self) -> usize {
@@ -1832,6 +1992,27 @@ impl Eqtb {
     fn set_stamp(&self, loc: Loc, stamp: u16) {
         if let Some(read) = self.stamp(loc) {
             read.set(stamp);
+        }
+    }
+
+    /// Marks the location of the journal entry `e` as written in `epoch`.
+    fn set_written(&mut self, e: &JournalEntry, epoch: u32, stamp: u16) {
+        fn set<T: Val>(eqtb: &mut Eqtb, loc: Loc, epoch: u32, stamp: u16)
+        where
+            Slots: Slot<T>,
+        {
+            let c = <Slots as Slot<T>>::cell(eqtb, loc);
+            c.epoch = epoch;
+            c.read.set(stamp);
+        }
+        match e.old {
+            Value::Int(_) => set::<i32>(self, e.loc, epoch, stamp),
+            Value::Glue(_) => set::<Glue>(self, e.loc, epoch, stamp),
+            Value::Meaning(_) => set::<Meaning>(self, e.loc, epoch, stamp),
+            Value::Toks(_) => set::<Option<TokList>>(self, e.loc, epoch, stamp),
+            Value::Box(_) => set::<BoxRef>(self, e.loc, epoch, stamp),
+            Value::Shape(_) => set::<Option<ParShape>>(self, e.loc, epoch, stamp),
+            Value::Str(_) => set::<Rc<str>>(self, e.loc, epoch, stamp),
         }
     }
 

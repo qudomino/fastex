@@ -157,6 +157,10 @@ impl Reads {
         self.log.get_mut().split_off(mark)
     }
 
+    pub fn resume(&mut self, log: Vec<Loc>) {
+        *self.log.get_mut() = log;
+    }
+
     /// The locations logged since the last call. Returns whether the stamps have run out,
     /// in which case the caller must reset every cell's to [`NEVER_READ`].
     pub fn take(&mut self) -> (ReadSet, bool) {

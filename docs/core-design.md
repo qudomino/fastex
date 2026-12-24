@@ -139,6 +139,33 @@ The language server answers from a record that the engine keeps of the run (`pro
 
 **Incremental runs.** The record is output like the log: a checkpoint holds its length, and a cut-off appends the recorded entries with their positions moved through the edit. The result equals the record of a run from scratch, which the tests check with random edits. The one exception is the text of a macro that holds a line number, which can be out of date after a cut-off.
 
+## Trials
+
+The language server can ask what a command does if the document's own calls do not show it. The engine then runs the command on a dummy argument at an earlier place of the last run, keeps the record of it and discards everything else (`trial.rs`). [The language server's page](language-server.md#commands-the-document-has-not-used) says what is learnt from the record.
+
+**Visits.** `Engine::visit` goes to a checkpoint and comes back. Unlike a restore, it does not abandon the later checkpoints. It undoes the journal back to the checkpoint and afterwards puts the values back, so its cost grows with the number of journal entries in between. All output produced so far is set aside during a visit. So is the record of the open [segment](#reuse-of-unaffected-segments), so that nothing the visit reads or writes counts as part of the run.
+
+**Places to visit.** Marks alone are not enough, since no paragraph ends in a preamble. A recorded run with a provenance record therefore takes extra checkpoints: one after each file that the root document reads in the preamble, and later one after a paragraph whenever the journal has grown by 50,000 entries. Each lies at the start of a segment. Re-runs do not start from them.
+
+**Limits.** A trial (`Engine::run_trial`) runs on the engine's thread while that has nothing else to do.
+
+- A build or an export that is asked for ends it at once, but still waits for the engine to come back. Going to a distant place and back took up to 26 ms in a book of 301 pages, and up to 52 ms in one of 302 pages with 300 drawings.
+- It also ends after 200,000 macro calls and commands, after 50 ms, or when the arguments and the macro being called hold more than 500,000 tokens.
+- It writes to memory only and opens no file. Files are looked up as usual, but read as if they were empty. A font that is not loaded yet is replaced by the current one.
+- Errors are skipped as in `\nonstopmode`, and `\shipout` drops the page.
+
+**Where to try a command.** The command must have the meaning asked about at the place. The engine finds this out without going there: the meaning at a checkpoint is the one that the first later change of it in the journal replaced, or the present one if there was no such change. A meaning at a checkpoint never changes, so it is kept as long as the checkpoint is. A command whose meaning is at none of the places is not tried.
+
+**When a result still holds.** A trial starts on an empty page and without errors, so that it does not depend on how full the page is. Its record says what else it depended on:
+
+- the locations it read before writing them, with the hashes of their values. For a font, these are all locations of the font.
+- a hash of the surroundings, which are those of a segment without the input stack, and of which files are open
+- the files it looked for, and what was found
+
+At any place where all this is the same, a trial would do the same, so an earlier result is used there. This also holds for a trial that was cut short by a limit. An interrupted trial has no result. The check needs a visit to the place, in which all known results are checked together.
+
+A trial that used state for which reads are not recorded (see [What always runs again](#reuse-of-unaffected-segments)) holds only at the checkpoint where it was run. An error, a new font and most commands that write to the PDF file count as such. Files do not, since the record of a trial has them (`Engine::uses_files`).
+
 ## Known differences from pdfTeX
 
 pdfTeX's output depends on its memory layout, or on memory it never initialised, in a few places. fastex differs there:

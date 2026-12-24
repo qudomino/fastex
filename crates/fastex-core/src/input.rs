@@ -164,6 +164,16 @@ pub struct FileSystem {
     content_hashes: RefCell<HashesByAddress>,
     reads: RefCell<Vec<FileRead>>,
     lookups: RefCell<Vec<Lookup>>,
+    /// Files are looked up, but read as if they were empty.
+    looks_up_only: bool,
+}
+
+/// What a file system had found and logged when a trial began.
+pub(crate) struct LookupsAside {
+    found: FxHashMap<String, Option<String>>,
+    lookups: usize,
+    reads: usize,
+    written_overlays: usize,
 }
 
 /// A name looked up and what it resolved to, `None` when nothing was found.
@@ -277,7 +287,37 @@ impl FileSystem {
             content_hashes: RefCell::default(),
             reads: RefCell::default(),
             lookups: RefCell::default(),
+            looks_up_only: false,
         }
+    }
+
+    pub(crate) fn look_up_only(&mut self, on: bool) {
+        self.looks_up_only = on;
+    }
+
+    pub(crate) fn set_aside_lookups(&mut self) -> LookupsAside {
+        LookupsAside {
+            found: self.found.take(),
+            lookups: self.lookups_mark(),
+            reads: self.reads_mark(),
+            written_overlays: self.written_overlay_mark(),
+        }
+    }
+
+    /// Forgets what was looked up, read and written since `aside` was made.
+    pub(crate) fn take_back_lookups(&mut self, aside: LookupsAside) {
+        self.undo_written_overlays(aside.written_overlays);
+        self.forget_reads_after(aside.reads);
+        self.lookups.borrow_mut().truncate(aside.lookups);
+        self.found = RefCell::new(aside.found);
+    }
+
+    pub fn lookups_since(&self, mark: usize) -> Vec<Lookup> {
+        self.lookups.borrow()[mark..].to_vec()
+    }
+
+    fn exists(&self, found: &str) -> bool {
+        self.known_as(found) || self.cwd.join(found).is_file()
     }
 
     /// Makes the job write its files to `directory`, relative to the current directory
@@ -331,7 +371,7 @@ impl FileSystem {
             return r.clone();
         }
         let r = find();
-        if !r.as_deref().is_some_and(|f| self.written_by_job(f)) {
+        if self.looks_up_only || !r.as_deref().is_some_and(|f| self.written_by_job(f)) {
             self.lookups.borrow_mut().push(Lookup { key: key.clone(), found: r.clone() });
         }
         self.found.borrow_mut().insert(key, r.clone());
@@ -346,6 +386,18 @@ impl FileSystem {
     /// a file the job wrote.
     pub fn lookups(&self) -> Vec<Lookup> {
         self.lookups.borrow().clone()
+    }
+
+    /// Whether each lookup gives what it gave, when made anew.
+    pub fn finds_as_before(&self, lookups: &[Lookup]) -> bool {
+        if lookups.is_empty() {
+            return true;
+        }
+        let (known, mark) = (self.found.take(), self.lookups_mark());
+        let same = lookups.iter().all(|l| self.look_up_again(&l.key).as_ref() == Some(&l.found));
+        self.lookups.borrow_mut().truncate(mark);
+        self.found.replace(known);
+        same
     }
 
     /// What a [`Lookup`]'s key resolves to now; `None` for a key of no known kind.
@@ -578,6 +630,9 @@ impl FileSystem {
     }
 
     pub fn read(&self, found: &str) -> Option<Rc<[u8]>> {
+        if self.looks_up_only {
+            return self.exists(found).then(|| Rc::from(&[][..]));
+        }
         let data = self.read_unlogged(found);
         let written = self.written_by_job(found);
         self.reads.borrow_mut().push(FileRead { name: found.to_string(), data: data.clone(), written });
@@ -819,12 +874,17 @@ impl Engine {
     }
 
     pub fn end_file_reading(&mut self) {
+        let mut read_a_file = false;
         if let InputLevel::File(f) = &self.cur {
             self.line = f.saved_line;
             self.spans.call_site = f.outer_call_site;
+            read_a_file = matches!(f.name, FileName::File(_));
         }
         self.pop_input();
         self.in_open -= 1;
+        if read_a_file {
+            self.file_ended();
+        }
     }
 
     pub fn firm_up_line(f: &mut FileLevel, end_line_char: i32, inactive: bool) {
@@ -1210,6 +1270,9 @@ impl Engine {
                     return Ok(FileStep::Restart);
                 }
                 self.force_eof = true;
+            }
+            if self.trial.is_some() {
+                self.end_of_trial_text()?;
             }
             let InputLevel::File(f) = &self.cur else { unreachable!() };
             let unbalanced = self.grp_stack[self.in_open] != self.cur_boundary

@@ -8,6 +8,7 @@ pub mod background;
 mod biber;
 mod bibtex;
 mod inputs;
+pub use inputs::asked_in;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};

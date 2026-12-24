@@ -169,7 +169,7 @@ impl Clone for IdentityNumbers {
 }
 
 impl IdentityNumbers {
-    const BLOCK: u64 = 1 << 20;
+    pub const BLOCK: u64 = 1 << 20;
 
     #[inline]
     pub fn fresh(&mut self) -> u64 {

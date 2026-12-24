@@ -16,6 +16,7 @@ impl Engine {
     #[inline]
     pub(crate) fn check_interrupt(&mut self) -> R<()> {
         match &self.interrupt {
+            Some(flag) if flag.load(Ordering::Relaxed) && self.trial.is_some() => self.spend_on_trial(),
             Some(flag) if flag.load(Ordering::Relaxed) => {
                 self.fatal_error("*** (job interrupted by its host)");
                 Err(Stop::Interrupted)
