@@ -49,7 +49,7 @@ Equal hashes do not guarantee the same future in two cases: `\pdfelapsedtime` re
 
 ### Reusing the engine between documents
 
-The host keeps one engine per format. Each new job restores a checkpoint from before the first job instead of loading the format again, which takes about 0.1 ms after a LaTeX document instead of 3 to 7 ms. The clock stays that of the first job on purpose. `\time` is part of the state, so with a fresh clock no state would equal one of the previous build once a minute had passed.
+The host keeps one engine per format, and has a second one only while a document [settles](language-server.md#builds-and-auxiliary-files) in a run from the start. Each new job restores a checkpoint from before the first job instead of loading the format again, which takes about 0.1 ms after a LaTeX document instead of 3 to 7 ms. The clock stays that of the first job on purpose. `\time` is part of the state, so with a fresh clock no state would equal one of the previous build once a minute had passed.
 
 ## Incremental runs
 
@@ -69,7 +69,9 @@ Which ones it marks depends only on how much text is left to read, and on how ma
 
 ### Starting point of a re-run
 
-It starts from the latest mark before which no changed text was read. The list of files read decides this. If a changed file was open at the mark, the edit must lie at or after the read position. If it had been read to its end, the mark cannot be used. Files written by the previous build, such as the `.aux` file, count as changed like any other.
+It starts from the latest mark before which no changed text was read. The list of files read decides this. If a changed file was open at the mark, the edit must lie at or after the read position. If it had been read to its end, the mark cannot be used. Files written by the previous build, such as the `.aux` file, count as changed like any other. A re-run after an interrupted one can also start from that one's marks, unless they come after the reading of a text that has changed again since.
+
+If there is no such mark, as when the first build has just written the `.aux` file, the host runs the document from the start in another engine. That run can stop between any two commands of the command loop and go on later (`Engine::go_on_recording`), so it does not hold up edits.
 
 ### Conditions for stopping early
 

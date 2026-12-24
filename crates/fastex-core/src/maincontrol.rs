@@ -56,6 +56,10 @@ impl Engine {
     pub fn command_loop(&mut self) -> R<()> {
         loop {
             self.check_interrupt()?;
+            if self.asked_to_pause() {
+                self.held_up = true;
+                return Ok(());
+            }
             if self.steps == self.pause_at_step || (self.pause_at_paragraph_ends && self.paragraph_ended()) {
                 self.paused = true;
                 return Ok(());
@@ -1399,6 +1403,9 @@ impl Engine {
         if r.is_ok() && std::mem::take(&mut self.paused) {
             return Ok(RunState::Paused);
         }
+        if r.is_ok() && std::mem::take(&mut self.held_up) {
+            return Ok(RunState::HeldUp);
+        }
         let r = r.and_then(|()| self.final_cleanup());
         self.close_files_and_terminate();
         r.map(|()| RunState::Finished).or_else(|s| if s == Stop::End { Ok(RunState::Finished) } else { Err(s) })
@@ -1443,7 +1450,10 @@ impl Engine {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RunState {
+    /// At a place the engine chose, such as a paragraph end.
     Paused,
+    /// Between any two commands, because the host asked for it.
+    HeldUp,
     Finished,
 }
 
