@@ -10,6 +10,7 @@ use crate::hash::H128;
 use crate::input::{InputLevel, Source};
 use crate::nest::ListState;
 use crate::node::{BoxNode, InsNode, Node, list_hash};
+use crate::pdfobj::{LinkObjects, ObjectsBefore};
 use crate::print::{PrintedLine, PrintedUpTo};
 use crate::provenance::ProvenanceMark;
 use crate::reads::ReadSet;
@@ -151,6 +152,8 @@ pub struct Effect {
     pub(crate) badness: i32,
     pub(crate) printed: Option<Printed>,
     pub(crate) written: Box<[WrittenToStream]>,
+    /// What it did with objects of the PDF file.
+    pub(crate) objects: Option<Box<LinkObjects>>,
     /// The epochs of the state in which it ran.
     pub(crate) epochs: RangeInclusive<u32>,
     pub steps: u64,
@@ -193,7 +196,7 @@ struct Start {
     line_numbers_scanned: u64,
     paragraph_ends: u64,
     group_level: crate::state::Level,
-    pdf_objects_used: usize,
+    objects: ObjectsBefore,
 }
 
 /// The record of the run in progress.
@@ -461,7 +464,7 @@ impl Engine {
             line_numbers_scanned: self.input_line_numbers_scanned,
             paragraph_ends: self.paragraph_ends_seen,
             group_level: self.cur_level,
-            pdf_objects_used: self.pdf.objs.uses_ever(),
+            objects: self.pdf.objs.before(),
         };
         self.save.watch_floor();
         let scanned_tokens = self.reads_scanned_tokens();
@@ -538,9 +541,13 @@ impl Engine {
         if places.len() != start.places.len() || self.reads_scanned_tokens() || self.lists.pack_begin_line != 0 {
             uses.add(Uses::OUTSIDE);
         }
-        if self.pdf.objs.uses_ever() > start.pdf_objects_used {
-            uses.add(Uses::OUTSIDE);
-        }
+        let objects = match self.pdf.objs.link_objects_since(&start.objects) {
+            Some(objects) => (!objects.is_empty()).then(|| Box::new(objects)),
+            None => {
+                uses.add(Uses::OUTSIDE);
+                None
+            }
+        };
         if uses.has(Uses::OUTSIDE) {
             self.segments.loaded = None;
         }
@@ -588,6 +595,7 @@ impl Engine {
             badness: self.last_badness,
             printed,
             written,
+            objects,
             epochs: start.epoch..=epoch,
             steps: self.steps - start.steps,
             line_numbers_read: self.line_numbers_read - start.line_numbers_read,

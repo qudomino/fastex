@@ -107,7 +107,8 @@ Some edits never lead back to a recorded state. If a page break moves, all later
 
 - which locations it read before writing them,
 - which values it left behind,
-- what it passed to the page builder, what it printed, and what it wrote to open files at once (`\immediate\write`), and
+- what it passed to the page builder, what it printed, and what it wrote to open files at once (`\immediate\write`),
+- how many links and which destinations it made, and
 - a hash of its surroundings: the input, save and condition stacks, the list under construction and the scanner's state.
 
 **When it is taken over.** The re-run keeps a list of the locations whose values differ from those of the recorded run. A segment is taken over if it starts at the same place in the text with the same surroundings, no edit touched the text it read, and it read no location on the list. If it ended groups that began earlier, the boxes it put back must also come from the same places in the source, which the hash of the save stack does not say. This is sound because a run takes the recorded steps until it first reads a value that differs, and that read would be in the record.
@@ -115,6 +116,8 @@ Some edits never lead back to a recorded state. If a page break moves, all later
 Taking a segment over writes the values it left and gives its material to the page builder again, since the page may break elsewhere now. If the page builder would ship a page or report an error earlier than it did in the recorded run, it is put back as it was and the segment runs.
 
 **What always runs again.** The output routine does, and so does every segment that used state for which reads are not recorded, such as marks, page totals or the random number generator, or that opened, closed or read a file. The engine notes this with `Uses::OUTSIDE`. If you add a way to read state that is not a location, note it there too, or segments will be taken over wrongly.
+
+**Links and destinations.** A link takes the next object number of the PDF file when it is read, and a destination asks whether one of its name has been made. A segment that did nothing else with objects is taken over if its links get the same numbers and all its destinations are still new. Every other use of objects makes it run again. The rest of what pdfTeX does for a link or destination, such as setting its place and nesting, it does when the page is shipped, which always runs again.
 
 A segment that uses or stores a line number also runs again if it now starts on another line than when it was recorded, be it through this edit or an earlier one. In LaTeX this is every segment with a `\begin` after an added line.
 

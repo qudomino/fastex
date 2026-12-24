@@ -394,6 +394,47 @@ fn linked_chapters(format: Rc<Format>) -> Case {
     }
 }
 
+impl Case {
+    /// The same document under another name, with `start` before its text.
+    fn renamed(&self, name: &'static str, start: &str) -> Case {
+        let (file, text) = (format!("{name}.tex"), format!("{start}{}", self.files[&self.edited]));
+        Case {
+            name,
+            files: BTreeMap::from([(file.clone(), text)]),
+            edited: file,
+            paragraphs: self.paragraphs.iter().map(|p| p + start.len()).collect(),
+            section: self.section,
+            format: self.format.clone(),
+        }
+    }
+}
+
+/// `linked_chapters` with paragraphs that show the number of the last link, that make a
+/// destination again, that leave a link open for the next paragraph to end, and that make a
+/// link and a destination in a box for a later page.
+fn linked_chapters_with_irregular_links(format: Rc<Format>) -> Case {
+    let case = linked_chapters(format);
+    let mut text = case.files["links.tex"].clone();
+    for c in 1..10 {
+        let again = format!("\\target{{p{}.{c}}}Chapter {c} begins\\message{{\\the\\pdflastlink}}", c - 1);
+        text = text.replacen(&format!("Chapter {c} begins"), &again, 1);
+        let boxed = format!(
+            "\\pdfstartlink goto name{{c0}}open \\setbox1\\hbox{{\\target{{b{c}}}boxed \\link{{c{c}}}}}until here.\n\n\
+             \\noindent The end\\pdfendlink\\ of it.\n\nParagraph 3, \\target{{p{c}.3}}"
+        );
+        text = text.replacen(&format!("Paragraph 3, \\target{{p{c}.3}}"), &boxed, 1);
+        let shipped = format!("\\noindent\\box1 \\target{{c{c}}}");
+        text = text.replacen(&format!("\\noindent\\target{{c{c}}}"), &shipped, 1);
+    }
+    Case {
+        name: "irregular",
+        paragraphs: paragraph_starts_after(&text, text.find("\n\n").unwrap() + 2),
+        files: BTreeMap::from([("irregular.tex".into(), text)]),
+        edited: "irregular.tex".into(),
+        ..case
+    }
+}
+
 struct Fresh {
     out: RunOutputs,
     spans: SpanTable,
@@ -753,7 +794,8 @@ fn pdf_mode_cases() -> Vec<Case> {
         latex_corpus(latex.clone()),
         latex_features(latex),
         pdf_plain(plain.clone()),
-        linked_chapters(plain),
+        linked_chapters(plain.clone()),
+        linked_chapters_with_irregular_links(plain),
     ]
 }
 
@@ -996,6 +1038,30 @@ fn paragraphs_that_write_to_a_file_are_taken_over() {
     assert!(report.segments_taken_over < SIMILAR_PARAGRAPHS / 2, "they write to another file: {report:?}");
     after(("\\immediate\\openout3=notes", ""), "\\immediate\\write3{A note.}");
     after(("First words.", "\\immediate\\openout4=other "), "\\immediate\\write4{A note.}");
+}
+
+#[test]
+fn paragraphs_with_links_and_destinations_are_taken_over() {
+    const SETUP: &str = "\\pdfoutput=1 Opening words.\n\n\\count201=1 First words.";
+    const LINK: &str = "\\pdfstartlink goto name{here}a link\\pdfendlink ";
+    const DESTINATION: &str = "\\global\\advance\\count202 by 1 \\pdfdest name{p\\the\\count202} xyz ";
+    const LAST_LINK: &str = "\\ifnum\\count202=50 \\immediate\\write16{\\the\\pdflastlink}\\fi ";
+    with_deep_stack(|| {
+        let plain = format("pdfetex.ini", "pdftex");
+        let after = |edit, command: &str| edit_before_similar_paragraphs(SETUP, edit, command, Some(plain.clone()));
+        let unrelated = ("\\count201=1", "\\count201=2");
+        for command in [LINK.to_string(), DESTINATION.to_string(), [DESTINATION, LINK, LAST_LINK].concat()] {
+            let report = after(unrelated, &command);
+            assert!(report.segments_taken_over > SIMILAR_PARAGRAPHS / 2, "{command}: {report:?}");
+        }
+        let another_link = ("First words.", LINK);
+        let report = after(another_link, &[LINK, "\\count203=\\count201 "].concat());
+        assert!(report.segments_taken_over < SIMILAR_PARAGRAPHS / 2, "the links have other numbers: {report:?}");
+        after(another_link, &[DESTINATION, LINK, LAST_LINK].concat());
+        let made_before = ("First words.", "\\pdfdest name{p40} xyz \\count201=3 ");
+        let report = after(made_before, DESTINATION);
+        assert!(report.segments_taken_over > SIMILAR_PARAGRAPHS / 2, "one destination is a duplicate: {report:?}");
+    });
 }
 
 fn last_page_lines(pages: &[Arc<fastex_display::Page>], spans: &SpanTable) -> Vec<u32> {
@@ -1411,8 +1477,14 @@ fn an_interrupted_catch_up_leaves_the_record_for_the_next_edit() {
 
 #[test]
 fn a_recording_held_up_between_commands_is_that_of_a_run_in_one_go() {
-    with_deep_stack(|| {
-        let case = generated("held", docs::plain_document(60, 5), PLAIN_SECTION, None);
+    check_held_up_recording(|| generated("held", docs::plain_document(60, 5), PLAIN_SECTION, None));
+    check_held_up_recording(|| linked_chapters(format("pdfetex.ini", "pdftex")).renamed("held", ""));
+}
+
+/// Holds a recording up at every seventh command, and then edits the document.
+fn check_held_up_recording(make: fn() -> Case) {
+    with_deep_stack(move || {
+        let mut case = make();
         let engine = || {
             let mut e = case.engine();
             e.enable_display(FontStore::new());
@@ -1426,7 +1498,7 @@ fn a_recording_held_up_between_commands_is_that_of_a_run_in_one_go() {
         e.set_pause_request(Some(StopRequest::AfterCommands(0)));
         let mut commands_run = Vec::new();
         let mut recording = e.start_recording("held");
-        let rec = loop {
+        let mut rec = loop {
             recording = match recording {
                 Recording::HeldUp(held_up) => {
                     commands_run.push(e.steps);
@@ -1447,6 +1519,16 @@ fn a_recording_held_up_between_commands_is_that_of_a_run_in_one_go() {
         put_store(&mut e, store);
         let problems = differences(&fresh, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
         assert!(problems.is_empty(), "{problems:?}");
+
+        e.set_pause_request(None);
+        let (at, words) = (case.paragraphs[case.paragraphs.len() / 2], "A few more words. ");
+        e.fs.apply_edit("held.tex", at..at, words.as_bytes()).unwrap();
+        case.files.get_mut("held.tex").unwrap().insert_str(at, words);
+        let report = e.rerun_recorded(&mut rec, &["held.tex".to_string()]);
+        assert!(report.segments_taken_over > 0, "{report:?}");
+        let (fresh, _) = fresh_outputs(&case, store_of(&mut e));
+        let problems = differences(&fresh, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+        assert!(problems.is_empty(), "{report:?}: {problems:?}");
     });
 }
 
@@ -1624,6 +1706,7 @@ fn check_interrupted_reruns(make: fn() -> Case) {
             let case = make();
             let mut e = case.engine();
             e.enable_display(FontStore::new());
+            e.fix_mark_spacing(1);
             let mut rec = e.run_recorded("interrupted").unwrap();
             let at = case.paragraphs[60];
             e.fs.apply_edit("interrupted.tex", at..at, FIRST.as_bytes()).unwrap();
@@ -1635,6 +1718,7 @@ fn check_interrupted_reruns(make: fn() -> Case) {
             let mut case = make();
             let mut e = case.engine();
             e.enable_display(FontStore::new());
+            e.fix_mark_spacing(1);
             let mut rec = e.run_recorded("interrupted").unwrap();
             let mut text = case.files["interrupted.tex"].clone();
             let edit = |e: &mut Engine, text: &mut String, paragraph: usize, words: &str| {
@@ -1878,5 +1962,8 @@ fn a_rerun_after_an_interrupted_one_equals_a_build_from_scratch() {
     check_interrupted_reruns(|| {
         let latex = format("pdflatex.ini", "pdflatex");
         generated("interrupted", docs::latex_document(120, 21), LATEX_SECTION, Some(latex))
+    });
+    check_interrupted_reruns(|| {
+        linked_chapters(format("pdfetex.ini", "pdftex")).renamed("interrupted", "\\def\\section#1{#1}")
     });
 }

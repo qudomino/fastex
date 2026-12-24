@@ -480,7 +480,8 @@ impl Engine {
         let uses = s.effect.uses;
         let read_other_lines =
             uses.has(Uses::LINE_NUMBERS) && !self.lines_being_read().eq(s.effect.lines.iter().copied());
-        let depends_on_change = read_other_lines || run.differing.meets(&s.effect.reads);
+        let other_objects = s.effect.objects.as_ref().is_some_and(|o| !self.pdf.objs.would_make_same(o));
+        let depends_on_change = read_other_lines || other_objects || run.differing.meets(&s.effect.reads);
         (!depends_on_change).then_some(found)
     }
 
@@ -612,6 +613,9 @@ impl Engine {
         }
         for w in &effect.written {
             self.out.writes[w.stream].as_mut().expect("a stream that was open then").extend_from_slice(&w.text);
+        }
+        if let Some(objects) = &effect.objects {
+            self.pdf.last_link = self.pdf.objs.make_again(objects).unwrap_or(self.pdf.last_link);
         }
         self.steps += effect.steps;
         self.line_numbers_read += effect.line_numbers_read;

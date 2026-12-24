@@ -976,8 +976,8 @@ impl Engine {
         self.scan_optional_space()?;
         let dims = if kind == DEST_FITR { self.scan_alt_rule()? } else { Dims { width: 0, height: 0, depth: 0 } };
         let key = self.obj_key(&id);
-        let used = self.pdf.objs.find(typ, &key).is_some_and(|k| self.pdf.objs.dest_set(k));
-        if used {
+        if self.pdf.objs.is_made(typ, &key) {
+            self.segments.uses(Uses::OUTSIDE);
             self.warn_dest_dup(&id, "ext4", "has been already used, duplicate ignored");
             self.cur_list.pop();
         } else {

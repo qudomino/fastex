@@ -44,6 +44,11 @@ fn makes_only_a_node(code: u32) -> bool {
     )
 }
 
+/// Whether a segment has a record of the objects that an extension command uses and makes.
+fn makes_a_link_or_destination(code: u32) -> bool {
+    matches!(code, codes::PDF_START_LINK_NODE | codes::PDF_DEST_NODE)
+}
+
 impl Engine {
     pub fn main_control(&mut self) -> R<()> {
         let every_job = self.st.eqtb.toks_par(codes::EVERY_JOB_LOC).clone();
@@ -1277,7 +1282,8 @@ impl Engine {
     }
 
     fn pdf_extension(&mut self) -> R<()> {
-        if !makes_only_a_node(self.cur_chr) {
+        let is_on_record = self.trial.is_none() && makes_a_link_or_destination(self.cur_chr);
+        if !makes_only_a_node(self.cur_chr) && !is_on_record {
             self.segments.uses(Uses::OUTSIDE);
         }
         match self.cur_chr {
