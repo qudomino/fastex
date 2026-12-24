@@ -205,6 +205,9 @@ struct Session {
 impl Session {
     fn new(format: &Dumped, scratch: &Path, job_format: Format, sites: Option<&FormatSites>) -> Session {
         let mut engine = Tex::from_format(format, FileSystem::with_progname(scratch, job_format.progname()));
+        if let Some(spacing) = std::env::var("FASTEX_MARK_SPACING").ok().and_then(|v| v.parse().ok()) {
+            (engine.paragraph_pause_spacing, engine.max_paragraph_pause_spacing) = (spacing, spacing);
+        }
         engine.interaction = Interaction::Nonstop;
         engine.enable_display(FontStore::default());
         let exporter = sites.map(|sites| {
@@ -234,6 +237,7 @@ pub struct Sessions {
     typeset: TypesetCache,
     carried: HashMap<PathBuf, CarriedFiles>,
     verify: bool,
+    catches_up: bool,
 }
 
 impl Sessions {
@@ -246,6 +250,7 @@ impl Sessions {
             typeset: TypesetCache::default(),
             carried: HashMap::new(),
             verify,
+            catches_up: std::env::var("FASTEX_CATCH_UP").map_or(true, |v| v != "0"),
         }
     }
 
@@ -256,7 +261,8 @@ impl Sessions {
     }
 
     pub fn catching_up(&self) -> bool {
-        self.sessions.values().any(|s| s.document.as_ref().is_some_and(|d| d.recorded.has_idle_work()))
+        self.catches_up
+            && self.sessions.values().any(|s| s.document.as_ref().is_some_and(|d| d.recorded.has_idle_work()))
     }
 
     /// Takes the next paragraph end of the first document still catching up

@@ -8,6 +8,10 @@ license.workspace = true
 name = "fastex"
 path = "src/main.rs"
 
+[[test]]
+name = "work"
+harness = false
+
 [dependencies]
 fastex-display.workspace = true
 fastex-font.workspace = true
@@ -29,5 +33,6 @@ tempfile.workspace = true
 md5.workspace = true
 
 [dev-dependencies]
+libc.workspace = true
 tokio-tungstenite = "0.28"
 futures-util = "0.3"
