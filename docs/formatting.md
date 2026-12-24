@@ -1,11 +1,12 @@
 # Formatting
 
-fastex is getting a formatter for LaTeX source. It is being built, for `.tex` files first and then for `.bib` files. Where the rules on this page say nothing, typstyle, the formatter for Typst, is the guide.
+fastex has no formatter yet. This page describes the one that is being built, for `.tex` files first and then for `.bib` files. Where the rules say nothing, it follows typstyle, the formatter for Typst.
 
 ## Formatting rules
 
-- **The pages do not change.** They are the same before and after, byte for byte in the display list. Formatting a formatted file changes nothing.
-- **Only on request.** The editor asks with `textDocument/formatting` or `textDocument/rangeFormatting`. fastex never formats on save of its own accord.
+- **The pages do not change.** Their display lists are the same before and after, byte for byte.
+- **Formatting twice is the same as formatting once.**
+- **Only on request.** The editor asks with `textDocument/formatting` or `textDocument/rangeFormatting`. fastex does not format on save by itself.
 - **Paragraphs are refilled to 80 columns.** A project can turn this off in `fastex.toml`.
 - **Indentation** is two spaces per level, for the contents of every environment except `document`. The lines of an `\item` after its first are indented by two more.
 - **Columns.** The `&` signs of a table or an aligned equation are lined up if every row then stands on one line and fits in 80 columns. Otherwise only the indentation changes.
@@ -23,4 +24,4 @@ Everything else stays as it is. This includes `verbatim`, listings, text under `
 
 ## Checking that the pages stay the same
 
-The edit is applied at once, and the preview's next build is compared with the one before it. If a page differs, the editor shows a warning that names the first place, and the user can undo the edit. The builds are compared only if no other edit has come between them.
+The editor applies the formatter's changes at once, and fastex compares the preview's next build with the one before. If a page differs, the editor shows a warning that names the first difference, and you can undo the formatting. If you have edited the document in between, the builds are not compared.
