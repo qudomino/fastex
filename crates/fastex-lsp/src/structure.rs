@@ -142,7 +142,7 @@ fn declared_outline(index: &Index) -> Vec<OutlineEntry> {
     let mut outline: Vec<OutlineEntry> = Vec::new();
     let mut open: Vec<usize> = Vec::new();
     for e in index.declared_outline() {
-        let Event::Outline { count, title, site } = e else { continue };
+        let Event::Outline { count, title, site, .. } = e else { continue };
         while open.last() == Some(&0) {
             open.pop();
         }

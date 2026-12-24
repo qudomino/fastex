@@ -966,7 +966,9 @@ pub fn position_of(e: &Event) -> Option<Pos> {
         | Event::Call { site, .. }
         | Event::Write { site, .. }
         | Event::Count { site, .. }
-        | Event::Outline { site, .. } => Some(site),
+        | Event::Outline { site, .. }
+        | Event::Destination { site, .. }
+        | Event::Material { site } => Some(site),
         Event::Group { at, .. } => Some(at),
         Event::Lookup { end, .. } | Event::Open { end, .. } | Event::Message { end, .. } => Some(end),
         Event::Catcodes { at, .. } | Event::Math { at, .. } => Some(at),

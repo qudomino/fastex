@@ -131,7 +131,7 @@ Spans are part of no hash, so an edit that only moves text does not keep states 
 
 The language server answers from a record that the engine keeps of the run (`provenance.rs`). [The language server's page](language-server.md) says how it is used. The record is off unless the host sets `Engine::prov.enabled`.
 
-**Entries.** The record is a list of what the run did, in order: meanings assigned and restored, changes of category codes, lines loaded, macros called from a file, names built with `\csname`, files opened and lines written, messages, formulas, counters, groups and PDF outline entries. The type `Event` in `fastex-record` documents each kind.
+**Entries.** The record is a list of what the run did, in order: meanings assigned and restored, changes of category codes, lines loaded, macros called from a file, names built with `\csname`, files opened and lines written, messages, formulas, counters, groups, PDF outline entries, destinations in the PDF, and what was added to vertical lists. The type `Event` in `fastex-record` documents each kind.
 
 **Positions.** An entry can have two kinds of position. Its *site* is where the command that caused it stands: the read position if the command came directly from a file, and otherwise the call site. Its *read position* is how far TeX had read in the innermost file.
 

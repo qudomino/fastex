@@ -130,10 +130,22 @@ pub enum Event {
         site: Pos,
         at: Pos,
     },
-    /// `\pdfoutline` with its `count` and title.
+    /// `\pdfoutline` with its `count` and title. `target` is that of the
+    /// [`Event::Destination`] it leads to, if it leads to one of the document.
     Outline {
         count: i32,
         title: u32,
+        target: Option<u64>,
+        site: Pos,
+    },
+    /// `\pdfdest` made a destination whose name or number hashes to `target`.
+    Destination {
+        target: u64,
+        site: Pos,
+    },
+    /// A paragraph began in a vertical list, or a box, a rule, an image or an
+    /// alignment was added to one, outside the output routine.
+    Material {
         site: Pos,
     },
 }
@@ -145,7 +157,9 @@ impl Event {
             Event::Define { site, .. }
             | Event::Call { site, .. }
             | Event::Write { site, .. }
-            | Event::Outline { site, .. } => (Some(site), None),
+            | Event::Outline { site, .. }
+            | Event::Destination { site, .. }
+            | Event::Material { site } => (Some(site), None),
             Event::Lookup { site, end, .. }
             | Event::Open { site, end, .. }
             | Event::Message { site, end, .. }
