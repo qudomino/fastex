@@ -29,7 +29,7 @@ For a LaTeX book of 300 pages on an Apple M1:
 
 ## Planned work
 
-1. **Faster updates after edits that move page breaks or change numbers.** In a 133-page article such an edit costs 0.45 to 0.62 of what it would without reusing [parts of the last run](core-design.md#reuse-of-unaffected-segments). Three things remain:
+1. **Faster updates after edits that move page breaks or change numbers.** In a 133-page article such an edit costs 0.60 to 0.63 of what it would without reusing [parts of the last run](core-design.md#reuse-of-unaffected-segments). Three things remain:
    - *Line numbers stored by `\begin`.* LaTeX stores the current line number at every `\begin`, so after an edit that adds a line, the parts of the run that contain one still run again.
    - *Memoised paragraphs.* When page breaks move, paragraphs should be reused as they are, and only the page builder and the output routine should run again. For an edit in the middle of a 404-page article, the estimate is about 80 ms. It took about 250 ms before parts of the last run were reused.
    - *Tracked counters.* A changed counter or reference should affect only the paragraphs that use it, instead of the document being built again until its `.aux` file no longer changes.

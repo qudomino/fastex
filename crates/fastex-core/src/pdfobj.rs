@@ -6,8 +6,9 @@ use crate::hash::{Domain, H128, Stream};
 use crate::node::{BoxNode, Span, from_same_places};
 use crate::pdfwhatsit::Dims;
 use crate::token::TokList;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use std::cell::{Cell, OnceCell, RefCell};
+use std::hash::BuildHasher;
 use std::rc::Rc;
 
 pub const MAX_HALFWORD: i32 = 0xFFF_FFFF;
@@ -99,13 +100,22 @@ impl Entry {
 
 const BLOCK: usize = 64;
 
-#[derive(Clone, Default)]
-struct Block {
-    entries: Vec<Entry>,
+#[derive(Clone)]
+struct Block<T> {
+    entries: Vec<T>,
     hash: OnceCell<H128>,
 }
 
-impl Block {
+impl<T> Default for Block<T> {
+    fn default() -> Self {
+        Block { entries: Vec::new(), hash: OnceCell::new() }
+    }
+}
+
+/// A block of a [`Table`].
+type Objects = Block<Entry>;
+
+impl Objects {
     fn hash(&self) -> H128 {
         *self.hash.get_or_init(|| {
             let mut s = StateSink(Stream::new(Domain::Pdf));
@@ -115,39 +125,75 @@ impl Block {
     }
 }
 
-/// The objects by number, from 1, in blocks that copies of the table share until one of
-/// them changes.
-#[derive(Clone, Default)]
-pub struct Table {
-    blocks: Vec<Rc<Block>>,
+/// A list in blocks that its copies share until one of them changes.
+#[derive(Clone)]
+struct Shared<T> {
+    blocks: Vec<Rc<Block<T>>>,
 }
 
-impl Table {
-    fn get(&self, n: i32) -> Option<&Entry> {
-        let i = usize::try_from(n).ok()?.checked_sub(1)?;
+impl<T> Default for Shared<T> {
+    fn default() -> Self {
+        Shared { blocks: Vec::new() }
+    }
+}
+
+impl<T: Clone> Shared<T> {
+    fn filled(value: T, blocks: usize) -> Shared<T> {
+        let block = Rc::new(Block { entries: vec![value; BLOCK], hash: OnceCell::new() });
+        Shared { blocks: vec![block; blocks] }
+    }
+
+    fn len(&self) -> usize {
+        self.blocks.last().map_or(0, |last| (self.blocks.len() - 1) * BLOCK + last.entries.len())
+    }
+
+    fn get(&self, i: usize) -> Option<&T> {
         self.blocks.get(i / BLOCK)?.entries.get(i % BLOCK)
     }
 
-    fn get_mut(&mut self, n: i32) -> Option<&mut Entry> {
-        self.get(n)?;
-        let i = n as usize - 1;
+    fn get_mut(&mut self, i: usize) -> Option<&mut T> {
+        self.get(i)?;
         let block = Rc::make_mut(&mut self.blocks[i / BLOCK]);
         block.hash.take();
         block.entries.get_mut(i % BLOCK)
     }
 
-    fn push(&mut self, e: Entry) {
+    fn push(&mut self, value: T) {
         if self.blocks.last().is_none_or(|b| b.entries.len() == BLOCK) {
             self.blocks.push(Rc::default());
         }
         let block = Rc::make_mut(self.blocks.last_mut().expect("a block with room"));
         block.hash.take();
-        block.entries.push(e);
+        block.entries.push(value);
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &T> {
+        self.blocks.iter().flat_map(|b| &b.entries)
+    }
+}
+
+/// The objects by number, from 1.
+#[derive(Clone, Default)]
+pub struct Table {
+    objects: Shared<Entry>,
+}
+
+impl Table {
+    fn get(&self, n: i32) -> Option<&Entry> {
+        self.objects.get(usize::try_from(n).ok()?.checked_sub(1)?)
+    }
+
+    fn get_mut(&mut self, n: i32) -> Option<&mut Entry> {
+        self.objects.get_mut(usize::try_from(n).ok()?.checked_sub(1)?)
+    }
+
+    fn push(&mut self, e: Entry) {
+        self.objects.push(e);
     }
 
     pub fn hash(&self) -> H128 {
         let mut s = Stream::new(Domain::Pdf);
-        for block in &self.blocks {
+        for block in &self.objects.blocks {
             let h = block.hash();
             s.push(h.0);
             s.push(h.1);
@@ -160,7 +206,7 @@ impl Table {
     /// `same_place` compares.
     pub fn differing(&self, other: &Table, same_place: &impl Fn(Span, Span) -> bool) -> Differing {
         let mut found = Differing::default();
-        for (i, (a, b)) in self.blocks.iter().zip(&other.blocks).enumerate() {
+        for (i, (a, b)) in self.objects.blocks.iter().zip(&other.objects.blocks).enumerate() {
             if Rc::ptr_eq(a, b) {
                 continue;
             }
@@ -182,7 +228,7 @@ impl Table {
     pub fn with(&self, differing: &Differing, other: &Table, patched: &mut Patched) -> Table {
         let mut table = self.clone();
         for numbers in differing.numbers.chunk_by(|a, b| (a - 1) as usize / BLOCK == (b - 1) as usize / BLOCK) {
-            let block = &mut table.blocks[(numbers[0] - 1) as usize / BLOCK];
+            let block = &mut table.objects.blocks[(numbers[0] - 1) as usize / BLOCK];
             let original = block.clone();
             let entry = patched.0.entry(Rc::as_ptr(&original)).or_insert_with(|| {
                 let mut new = Block { entries: original.entries.clone(), hash: OnceCell::new() };
@@ -200,7 +246,58 @@ impl Table {
 /// The blocks that [`Table::with`] has replaced, by address, each kept alive beside its
 /// replacement.
 #[derive(Default)]
-pub struct Patched(FxHashMap<*const Block, (Rc<Block>, Rc<Block>)>);
+pub struct Patched(FxHashMap<*const Objects, (Rc<Objects>, Rc<Objects>)>);
+
+const FREE: i32 = 0;
+
+/// Finds the number of the latest object of each type and identity in a [`Table`]. It is a
+/// hash table of these numbers, at most half full.
+#[derive(Clone, Default)]
+struct Index {
+    slots: Shared<i32>,
+    used: usize,
+}
+
+impl Index {
+    /// The slot of the object, or the free one where it belongs.
+    fn slot(&self, table: &Table, t: ObjType, info: &Ident) -> usize {
+        let start = FxBuildHasher.hash_one((t, info)) as usize;
+        let mut slots = (0..self.slots.len()).map(|i| start.wrapping_add(i) % self.slots.len());
+        let belongs = |&i: &usize| {
+            let n = self.number(i);
+            n == FREE || table.get(n).is_some_and(|e| e.typ == t && e.info == *info)
+        };
+        slots.find(belongs).expect("half of the slots are free")
+    }
+
+    fn number(&self, slot: usize) -> i32 {
+        *self.slots.get(slot).expect("a slot of the index")
+    }
+
+    fn find(&self, table: &Table, t: ObjType, info: &Ident) -> Option<i32> {
+        if self.used == 0 {
+            return None;
+        }
+        Some(self.number(self.slot(table, t, info))).filter(|&n| n != FREE)
+    }
+
+    fn insert(&mut self, table: &Table, n: i32) {
+        if 2 * (self.used + 1) > self.slots.len() {
+            let blocks = (2 * self.slots.blocks.len()).max(1);
+            let smaller = std::mem::replace(&mut self.slots, Shared::filled(FREE, blocks));
+            self.used = 0;
+            smaller.iter().filter(|&&n| n != FREE).for_each(|&n| self.put(table, n));
+        }
+        self.put(table, n);
+    }
+
+    fn put(&mut self, table: &Table, n: i32) {
+        let e = table.get(n).expect("the object is in the table");
+        let slot = self.slots.get_mut(self.slot(table, e.typ, &e.info)).expect("a slot of the index");
+        self.used += usize::from(*slot == FREE);
+        *slot = n;
+    }
+}
 
 /// How a run used its objects. What it used is named so that it can be told which
 /// differences between two tables the run would have noticed.
@@ -262,11 +359,12 @@ impl Differing {
 #[derive(Clone, Default)]
 pub struct PdfObjects {
     table: Table,
-    /// What has been used since [`PdfObjects::take_uses`] was last called.
-    uses: RefCell<Vec<ObjectUse>>,
+    /// What has been used since [`PdfObjects::take_uses`] was last called, in a run that
+    /// records it.
+    uses: Option<RefCell<Vec<ObjectUse>>>,
     uses_ever: Cell<usize>,
     lists: Rc<FxHashMap<ObjType, Vec<i32>>>,
-    index: Rc<FxHashMap<(ObjType, Ident), i32>>,
+    index: Index,
     pub obj_ptr: i32,
     pub sys_obj_ptr: i32,
     counts: FxHashMap<ObjType, i32>,
@@ -285,8 +383,14 @@ impl PdfObjects {
     }
 
     fn note(&self, used: ObjectUse) {
-        self.uses.borrow_mut().push(used);
+        if let Some(uses) = &self.uses {
+            uses.borrow_mut().push(used);
+        }
         self.uses_ever.set(self.uses_ever.get() + 1);
+    }
+
+    pub fn record_uses(&mut self) {
+        self.uses.get_or_insert_default();
     }
 
     /// How often objects have been used in the whole run.
@@ -296,7 +400,7 @@ impl PdfObjects {
 
     /// What has been used since the last call, without repetitions.
     pub fn take_uses(&mut self) -> Vec<ObjectUse> {
-        let mut uses = std::mem::take(self.uses.get_mut());
+        let mut uses = self.uses.as_mut().map(|uses| std::mem::take(uses.get_mut())).unwrap_or_default();
         let mut seen = FxHashSet::default();
         uses.retain(|used| seen.insert(used.clone()));
         uses
@@ -318,7 +422,7 @@ impl PdfObjects {
         self.obj_ptr = self.sys_obj_ptr;
         let n = self.obj_ptr;
         self.table.push(Entry { typ: t, info: info.clone(), status: Status::Fresh, aux: Aux::None });
-        Rc::make_mut(&mut self.index).insert((t, info.clone()), n);
+        self.index.insert(&self.table, n);
         if t == ObjType::Page {
             let table = &self.table;
             let page = |n: i32| match table.get(n).map(|e| &e.info) {
@@ -351,13 +455,13 @@ impl PdfObjects {
 
     pub fn find(&self, t: ObjType, info: &Ident) -> Option<i32> {
         self.note(ObjectUse::Number(t, info.clone()));
-        self.index.get(&(t, info.clone())).copied()
+        self.index.find(&self.table, t, info)
     }
 
     /// `get_obj` where nothing depends on the number.
     pub fn refer_to(&mut self, t: ObjType, info: Ident) {
         self.note(ObjectUse::Existence(t, info.clone()));
-        if !self.index.contains_key(&(t, info.clone())) {
+        if self.index.find(&self.table, t, &info).is_none() {
             self.create(t, info);
         }
     }
@@ -639,5 +743,44 @@ impl Entry {
                 s.toks(x.attr.as_ref());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_copy_finds_the_objects_it_had_when_it_was_made() {
+        let name = |i: i32| if i % 3 == 0 { Ident::Num(i / 9) } else { Ident::Name(vec![i as u32 / 2]) };
+        let types = [ObjType::Dest, ObjType::Page, ObjType::Others];
+        let mut objects = PdfObjects::default();
+        let mut expected = FxHashMap::default();
+        let mut copies = Vec::new();
+        for i in 0..5000 {
+            let t = types[i as usize % 7 % 3];
+            let n = objects.create(t, name(i));
+            expected.insert((t, name(i)), n);
+            if i % 500 == 0 {
+                copies.push((objects.clone(), expected.clone()));
+            }
+        }
+        copies.push((objects, expected));
+        for (objects, expected) in &copies {
+            for key in (0..5000).flat_map(|i| types.map(|t| (t, name(i)))) {
+                assert_eq!(objects.find(key.0, &key.1), expected.get(&key).copied(), "{key:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_object_changes_few_blocks_of_a_copied_index() {
+        let mut objects = PdfObjects::default();
+        (0..5000).for_each(|i| _ = objects.create(ObjType::Dest, Ident::Num(i)));
+        let copy = objects.clone();
+        objects.create(ObjType::Dest, Ident::Num(5000));
+        let (before, after) = (&copy.index.slots.blocks, &objects.index.slots.blocks);
+        assert_eq!(before.len(), after.len());
+        assert_eq!(before.iter().zip(after).filter(|(a, b)| !Rc::ptr_eq(a, b)).count(), 1);
     }
 }

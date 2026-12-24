@@ -564,7 +564,9 @@ fn check_edit_sequence(
     let mut rng = SplitMix::new(seed);
     let mut e = case.engine();
     e.enable_display(FontStore::new());
-    e.paragraph_pause_spacing = 1 << (seed % 3);
+    if seed % 4 < 3 {
+        e.fix_mark_spacing(1 << (seed % 4));
+    }
     e.takes_over_segments = takes_over;
     let start = e.checkpoint();
     let mut rec: Recorded = e.run_recorded(&case.first_line()).expect("not interrupted");
@@ -769,7 +771,7 @@ fn trials_between_edits_leave_what_reruns_take_over_as_it_is() {
             let [mut with, mut without] = [(); 2].map(|()| {
                 let mut e = case.engine();
                 e.enable_display(FontStore::new());
-                (e.paragraph_pause_spacing, e.max_paragraph_pause_spacing) = (1, 1);
+                e.fix_mark_spacing(1);
                 let rec = e.run_recorded(&case.first_line()).expect("not interrupted");
                 (e, rec)
             });
@@ -936,7 +938,7 @@ fn insert_a_line(text_before_bye: &str) -> (RerunReport, Vec<String>) {
         };
         let mut e = case.engine();
         e.enable_display(FontStore::new());
-        e.max_paragraph_pause_spacing = 1;
+        e.fix_mark_spacing(1);
         let mut rec = e.run_recorded("lines").unwrap();
         let lines_before = last_page_lines(&rec.out.pages, &e.span_table());
         let inserted = "\nan inserted source line";
@@ -976,7 +978,7 @@ fn a_stored_line_number_is_not_taken_over_after_a_cut_off_that_moved_its_line() 
         let mut case = generated("stored", document, PLAIN_SECTION, None);
         let mut e = case.engine();
         e.enable_display(FontStore::new());
-        e.max_paragraph_pause_spacing = 1;
+        e.fix_mark_spacing(1);
         let mut rec = e.run_recorded(&case.first_line()).unwrap();
         let mut edit = |at: usize, inserted: &str| {
             case.files.get_mut(&case.edited).unwrap().insert_str(at, inserted);
@@ -1008,7 +1010,7 @@ fn line_numbers_in_box_warnings_are_corrected_where_a_rerun_stops() {
         let mut case = reported_chapters("chap1.tex");
         let mut e = case.engine();
         e.enable_display(FontStore::new());
-        e.max_paragraph_pause_spacing = 1;
+        e.fix_mark_spacing(1);
         let mut rec = e.run_recorded(&case.first_line()).unwrap();
         assert!(box_warnings(&rec.out.log) > 20, "{}", text(&rec.out.log));
         let line = "%\n";
@@ -1050,7 +1052,7 @@ fn a_line_number_in_a_box_warning_that_gets_another_digit_keeps_a_rerun_from_sto
         let mut case = generated("digits", document, PLAIN_SECTION, None);
         let mut e = case.engine();
         e.enable_display(FontStore::new());
-        e.max_paragraph_pause_spacing = 1;
+        e.fix_mark_spacing(1);
         let mut rec = e.run_recorded(&case.first_line()).unwrap();
         let at = case.paragraphs[10];
         for (range, new, stops_before) in
@@ -1076,7 +1078,7 @@ fn an_edit_before_an_earlier_one_cuts_off_within_a_few_marks() {
         let mut case = generated("earlier", docs::plain_document(90, 7), PLAIN_SECTION, None);
         let mut e = case.engine();
         e.enable_display(FontStore::new());
-        e.max_paragraph_pause_spacing = 1;
+        e.fix_mark_spacing(1);
         let mut rec = e.run_recorded("earlier").unwrap();
         let mut reports = Vec::new();
         for paragraph in [70, 50, 30, 10] {
@@ -1147,7 +1149,7 @@ fn typing_right_behind_a_command_that_fills_a_box_cuts_off() {
         let mut case = generated("behind", document, PLAIN_SECTION, None);
         let mut e = case.engine();
         e.enable_display(FontStore::new());
-        e.max_paragraph_pause_spacing = 1;
+        e.fix_mark_spacing(1);
         let mut rec = e.run_recorded(&case.first_line()).unwrap();
         let text = case.files.get_mut(&case.edited).unwrap();
         let at = text.find("Behind").unwrap();
@@ -1189,13 +1191,52 @@ fn source_positions_follow_an_edit_after_a_restart_that_came_after_other_edits()
     });
 }
 
+/// The paragraph ends at which a run of `text` that marks one in `spacing` has its marks,
+/// and how many it saw.
+fn marked_paragraph_ends(text: String, format: Option<Rc<Format>>, spacing: u32) -> (Vec<u64>, u64) {
+    let mut e = generated("marked", Generated { text, paragraph_starts: Vec::new() }, "", format).engine();
+    e.fix_mark_spacing(spacing);
+    let rec = e.run_recorded("marked").unwrap();
+    assert_eq!(e.paragraph_pause_spacing, spacing, "the spacing is fixed");
+    (rec.marks.iter().map(|m| m.paragraph_end).collect(), e.paragraph_ends_seen)
+}
+
+#[test]
+fn a_run_can_pause_after_each_paragraph_of_latex() {
+    with_deep_stack(|| {
+        let article = |before: &str| {
+            let body = "A paragraph of plain text.\n\n".repeat(50);
+            format!("\\documentclass{{article}}\n{before}\\begin{{document}}\n{body}\\end{{document}}\n")
+        };
+        let latex = format("pdflatex.ini", "pdflatex");
+        for before in ["", "\\AddToHook{para/after}{\\relax\\empty}\n"] {
+            let (marks, seen) = marked_paragraph_ends(article(before), Some(latex.clone()), 1);
+            assert!(seen >= 50, "{seen} paragraph ends seen with {before:?}");
+            assert_eq!(marks.len() as u64, seen, "every one of them has a mark");
+        }
+    });
+}
+
+#[test]
+fn marks_are_spread_over_paragraphs_of_equal_length() {
+    with_deep_stack(|| {
+        for length in 1..40 {
+            let paragraph = format!("{}\n\n", "a".repeat(length));
+            let text = format!("\\input plain\n{}\\bye\n", paragraph.repeat(1000));
+            let (marks, _) = marked_paragraph_ends(text, None, 8);
+            let gap = marks.windows(2).map(|m| m[1] - m[0]).max().unwrap();
+            assert!(gap < 100, "{gap} paragraphs of {length} letters without a mark");
+        }
+    });
+}
+
 #[test]
 fn reading_a_document_again_after_each_edit_adds_no_source_positions_it_had() {
     with_deep_stack(|| {
         let mut case = generated("reread", docs::plain_document(100, 5), PLAIN_SECTION, None);
         let mut e = case.engine();
         e.enable_display(FontStore::new());
-        e.max_paragraph_pause_spacing = 1;
+        e.fix_mark_spacing(1);
         let mut rec = e.run_recorded(&case.first_line()).unwrap();
         let positions = e.spans.len();
         let at = case.paragraphs[10];
@@ -1216,18 +1257,19 @@ fn reading_a_document_again_after_each_edit_adds_no_source_positions_it_had() {
     });
 }
 
-#[test]
-fn catching_up_agrees_with_a_rerun_that_took_the_first_warning_over() {
-    with_deep_stack(|| {
+/// Puts `inserted`, which logs `message`, before a paragraph that a re-run takes over, and
+/// checks that catching up after a later edit agrees with what that re-run recorded.
+fn catch_up_after_taking_over(inserted: &'static str, message: &'static str) {
+    with_deep_stack(move || {
         let mut document = docs::plain_document(60, 5);
-        let (first, warning) = (document.paragraph_starts[10], document.paragraph_starts[40]);
-        document.text.insert_str(warning, "\\setbox1\\hbox to 1pt{wide}");
+        let (first, later) = (document.paragraph_starts[10], document.paragraph_starts[40]);
+        document.text.insert_str(later, inserted);
         let mut case = generated("warned", document, PLAIN_SECTION, None);
         let mut e = case.engine();
         e.enable_display(FontStore::new());
-        e.max_paragraph_pause_spacing = 1;
+        e.fix_mark_spacing(1);
         let mut rec = e.run_recorded(&case.first_line()).unwrap();
-        assert_eq!(text(&rec.out.log).matches("Overfull").count(), 1);
+        assert_eq!(text(&rec.out.log).matches(message).count(), 1);
         let mut edit = |e: &mut Engine, rec: &mut Recorded, inserted: &str| {
             case.files.get_mut(&case.edited).unwrap().insert_str(first, inserted);
             e.fs.apply_edit(&case.edited, first..first, inserted.as_bytes()).unwrap();
@@ -1240,6 +1282,16 @@ fn catching_up_agrees_with_a_rerun_that_took_the_first_warning_over() {
         let end = std::iter::repeat_with(|| e.catch_up(&mut rec)).find(|step| *step != CatchUp::Advanced);
         assert_eq!(end, Some(CatchUp::Finished { agrees: true }));
     });
+}
+
+#[test]
+fn catching_up_agrees_with_a_rerun_that_took_the_first_warning_over() {
+    catch_up_after_taking_over("\\setbox1\\hbox to 1pt{wide}", "Overfull");
+}
+
+#[test]
+fn catching_up_agrees_with_a_rerun_that_took_over_the_paragraph_after_an_error() {
+    catch_up_after_taking_over("\\undefined\\vfill\\eject\n", "Undefined control sequence");
 }
 
 #[test]
@@ -1281,7 +1333,7 @@ fn a_recording_held_up_between_commands_is_that_of_a_run_in_one_go() {
         let engine = || {
             let mut e = case.engine();
             e.enable_display(FontStore::new());
-            e.max_paragraph_pause_spacing = 1;
+            e.fix_mark_spacing(1);
             e
         };
         let mut in_one_go = engine();
@@ -1329,7 +1381,7 @@ fn a_rerun_goes_on_from_one_interrupted_after_it_read_a_replaced_file() {
         let interrupted_after = |commands: Option<u64>| {
             let mut e = case.engine();
             e.enable_display(FontStore::new());
-            e.max_paragraph_pause_spacing = 1;
+            e.fix_mark_spacing(1);
             let mut rec = e.run_recorded("reads").unwrap();
             e.fs.replace_base("last.tex", b"\\def\\pages{3}".as_slice().into());
             if let Some(commands) = commands {
@@ -1440,7 +1492,7 @@ fn report_after_words_more(line: String, ending: &'static str) -> RerunReport {
         text.insert_str(text.rfind("\\bye").unwrap(), ending);
         let mut e = case.engine();
         e.enable_display(FontStore::new());
-        (e.paragraph_pause_spacing, e.max_paragraph_pause_spacing) = (1, 1);
+        e.fix_mark_spacing(1);
         let mut rec = e.run_recorded("links").unwrap();
         let at = case.paragraphs[2 * LINKED_PARAGRAPHS + 5];
         e.fs.apply_edit("links.tex", at..at, line.as_bytes()).unwrap();
@@ -1592,7 +1644,7 @@ fn a_state_after_material_taken_over_is_the_one_after_running_it() {
             };
             let mut e = case.engine();
             e.enable_display(FontStore::new());
-            e.max_paragraph_pause_spacing = 1;
+            e.fix_mark_spacing(1);
             let mut rec = e.run_recorded("material").unwrap();
             let mut edit = |rec: &mut Recorded, insert: &str| {
                 e.fs.apply_edit("material.tex", before.len()..before.len(), insert.as_bytes()).unwrap();
@@ -1690,7 +1742,7 @@ fn a_re_run_is_not_cut_off_while_it_holds_equal_material_from_another_place() {
             };
             let mut e = case.engine();
             e.enable_display(FontStore::new());
-            e.max_paragraph_pause_spacing = 1;
+            e.fix_mark_spacing(1);
             let mut rec = e.run_recorded("places").unwrap();
             e.fs.apply_edit("places.tex", before.len()..before.len() + old.len(), new.as_bytes()).unwrap();
             let report = e.rerun_recorded(&mut rec, &["places.tex".to_string()]);
@@ -1714,7 +1766,7 @@ fn an_engine_started_again_follows_the_edits_of_its_new_texts() {
         let mut case = generated("again", docs::plain_document(60, 5), PLAIN_SECTION, None);
         let mut e = case.engine();
         e.enable_display(FontStore::new());
-        e.max_paragraph_pause_spacing = 1;
+        e.fix_mark_spacing(1);
         let start = e.checkpoint();
         let mut problems = Vec::new();
         for run in 1..=2 {

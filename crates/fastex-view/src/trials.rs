@@ -449,7 +449,7 @@ Another paragraph.\\par
         fs.overlay.insert("doc.tex".into(), DOCUMENT.as_bytes().into());
         let mut engine = Tex::new(fs);
         engine.prov.enabled = true;
-        (engine.paragraph_pause_spacing, engine.max_paragraph_pause_spacing) = (1, 1);
+        engine.fix_mark_spacing(1);
         let mut recorded = engine.run_recorded("doc").expect("not interrupted");
         let mut known = KnownTrials::default();
         let stop = Arc::new(AtomicBool::new(false));
