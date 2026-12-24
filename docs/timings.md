@@ -1,6 +1,6 @@
 # Timings
 
-These timings compare full runs of fastex and pdfLaTeX, and show how soon the preview follows an edit. They were taken in December 2026 on an Apple M1 with 16 GB of memory, with TeX Live 2025. Each figure is the average of the medians of two series, which differed by at most 5%.
+These timings compare full runs of fastex and pdfLaTeX, and show how soon the preview follows an edit. They were taken in December 2026 on an Apple M1 with 16 GB of memory, with TeX Live 2025. Each figure is the median of a series, averaged over two series whose medians differed by at most 7%.
 
 The documents are the manual of the package `enumitem`, and an article and a book generated for this purpose. The generated ones have sections, equations, lists, labels and references, but use few packages.
 
