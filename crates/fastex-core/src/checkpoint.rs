@@ -305,6 +305,7 @@ pub struct EngineCheckpoint {
     random: Random,
     pdf: Pdf,
     steps: u64,
+    macro_calls: u64,
     line_numbers_read: u64,
     in_paragraph: bool,
     paragraph_pause_spacing: u32,
@@ -492,8 +493,10 @@ impl Engine {
             last_match,
             pdf,
             interrupt: _,
+            reprieve: _,
             pause_request: _,
             steps,
+            macro_calls,
             line_numbers_read,
             input_line_numbers_scanned: _,
             pause_at_step: _,
@@ -598,6 +601,7 @@ impl Engine {
             random: Random { seed: *random_seed, randoms: randoms.clone() },
             pdf: Pdf { glyph_unicode: glyph_unicode.clone(), last_match: last_match.clone(), backend: pdf.clone() },
             steps: *steps,
+            macro_calls: *macro_calls,
             line_numbers_read: *line_numbers_read,
             in_paragraph: *in_paragraph,
             paragraph_pause_spacing: *paragraph_pause_spacing,
@@ -815,6 +819,7 @@ impl Engine {
         self.glyph_unicode = cp.pdf.glyph_unicode.clone();
         self.last_match = cp.pdf.last_match.clone();
         self.steps = cp.steps;
+        self.macro_calls = cp.macro_calls;
         self.line_numbers_read = cp.line_numbers_read;
         self.in_paragraph = cp.in_paragraph;
         self.paragraph_pause_spacing = cp.paragraph_pause_spacing;

@@ -157,6 +157,7 @@ pub struct Effect {
     /// The epochs of the state in which it ran.
     pub(crate) epochs: RangeInclusive<u32>,
     pub steps: u64,
+    pub(crate) macro_calls: u64,
     pub line_numbers_read: u64,
     pub(crate) paragraph_ends: u64,
 }
@@ -190,6 +191,7 @@ struct Start {
     provenance: ProvenanceMark,
     epoch: u32,
     steps: u64,
+    macro_calls: u64,
     line_numbers_read: u64,
     printed_lines: usize,
     written: [usize; 16],
@@ -458,6 +460,7 @@ impl Engine {
             provenance: self.prov.mark(),
             epoch: self.st.epoch(),
             steps: self.steps,
+            macro_calls: self.macro_calls,
             line_numbers_read: self.line_numbers_read,
             printed_lines: self.out.printed_lines.len(),
             written: self.written_to_streams(),
@@ -598,6 +601,7 @@ impl Engine {
             objects,
             epochs: start.epoch..=epoch,
             steps: self.steps - start.steps,
+            macro_calls: self.macro_calls - start.macro_calls,
             line_numbers_read: self.line_numbers_read - start.line_numbers_read,
             paragraph_ends: self.paragraph_ends_seen - start.paragraph_ends,
         };
