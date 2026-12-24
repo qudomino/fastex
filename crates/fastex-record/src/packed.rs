@@ -24,6 +24,8 @@ const MATH: u8 = 9;
 const COUNT: u8 = 10;
 const GROUP: u8 = 11;
 const OUTLINE: u8 = 12;
+const DESTINATION: u8 = 13;
+const MATERIAL: u8 = 14;
 
 const KIND: u8 = 0b1111;
 const FLAG: u8 = 1 << 4;
@@ -196,6 +198,10 @@ impl Packer {
         self.number(((n << 1) ^ (n >> 31)) as u32);
     }
 
+    fn hash(&mut self, hash: u64) {
+        self.code.extend_from_slice(&hash.to_le_bytes());
+    }
+
     pub fn push(&mut self, event: Event) {
         match event {
             Event::Define { name, site, level, meaning, implicit } => {
@@ -237,7 +243,7 @@ impl Packer {
             Event::Write { file, hash, site } => {
                 let places = self.site(site);
                 self.head(WRITE, false, places);
-                self.code.extend_from_slice(&hash.to_le_bytes());
+                self.hash(hash);
                 self.number(file);
             }
             Event::Message { kind, text, site, end, stack } => {
@@ -264,11 +270,21 @@ impl Packer {
                 self.head(GROUP, open, places);
                 self.number(level.into());
             }
-            Event::Outline { count, title, site } => {
+            Event::Outline { count, title, target, site } => {
                 let places = self.site(site);
-                self.head(OUTLINE, false, places);
+                self.head(OUTLINE, target.is_some(), places);
                 self.signed(count);
                 self.number(title);
+                target.into_iter().for_each(|target| self.hash(target));
+            }
+            Event::Destination { target, site } => {
+                let places = self.site(site);
+                self.head(DESTINATION, false, places);
+                self.hash(target);
+            }
+            Event::Material { site } => {
+                let places = self.site(site);
+                self.head(MATERIAL, false, places);
             }
         }
         self.len += 1;
@@ -315,6 +331,11 @@ impl<'a> Entries<'a> {
     }
 
     #[inline]
+    fn hash(&mut self) -> u64 {
+        u64::from_le_bytes(std::array::from_fn(|_| self.byte()))
+    }
+
+    #[inline]
     fn place(&mut self) -> Pos {
         *self.places.next().expect("a block lists every new place")
     }
@@ -351,7 +372,7 @@ impl Iterator for Entries<'_> {
                 Event::Open { path: self.number(), kind, site, end }
             }
             WRITE => {
-                let hash = u64::from_le_bytes(std::array::from_fn(|_| self.byte()));
+                let hash = self.hash();
                 Event::Write { file: self.number(), hash, site }
             }
             MESSAGE => {
@@ -365,7 +386,12 @@ impl Iterator for Entries<'_> {
                 Event::Count { register, value, level: self.number() as u16, site, end }
             }
             GROUP => Event::Group { open: flag, level: self.number() as u16, site, at: end },
-            _ => Event::Outline { count: self.signed(), title: self.number(), site },
+            DESTINATION => Event::Destination { target: self.hash(), site },
+            MATERIAL => Event::Material { site },
+            _ => {
+                let (count, title) = (self.signed(), self.number());
+                Event::Outline { count, title, target: flag.then(|| self.hash()), site }
+            }
         })
     }
 }

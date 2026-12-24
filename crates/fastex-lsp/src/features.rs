@@ -907,24 +907,38 @@ impl<'a> Context<'a> {
     }
 
     /// The pattern by which `command` builds the name of something defined: the one
-    /// its calls built for most of their arguments or, when most of its calls built
-    /// none, one that a trial of it built or else the nearest one in its definition.
+    /// its calls built for most of their arguments, unless a trial of it built others or,
+    /// when most of its calls built none, one that a trial of it built or else the nearest
+    /// one in its definition.
     fn name_pattern(&self, command: NameId, time: u32, learnt: Option<&Learnt>) -> Option<(String, String)> {
-        self.pattern_of_calls(command).or_else(|| match learnt.filter(|l| l.conclusive || l.knows_argument()) {
-            Some(learnt) => self.pattern_of_trial(learnt, time),
-            None => self.pattern_of_definition(command, time),
-        })
+        let of_calls = self.pattern_of_calls(command, time).map(|(pattern, _)| pattern);
+        match learnt.filter(|l| l.conclusive || l.knows_argument()) {
+            Some(learnt) => {
+                let in_trial = |(prefix, suffix): &(String, String)| {
+                    learnt.patterns.iter().any(|(p, s)| (&**p, &**s) == (prefix, suffix))
+                };
+                of_calls.filter(in_trial).or_else(|| self.pattern_of_trial(learnt, time))
+            }
+            None => of_calls.or_else(|| self.pattern_of_definition(command, time)),
+        }
     }
 
-    /// The pattern `command`'s calls built for most of their arguments.
-    fn pattern_of_calls(&self, command: NameId) -> Option<(String, String)> {
+    /// The pattern `command`'s calls built for most of their arguments, and whether that is
+    /// certain. A single short argument can be part of a name by chance, as `s` is of
+    /// `bfseries`: it takes a second argument, the argument itself as the name, or names of
+    /// the pattern that the document defined.
+    fn pattern_of_calls(&self, command: NameId, time: u32) -> Option<((String, String), bool)> {
         let calls = self.index?.sites_of(command).len();
         let patterns = self.patterns_of(command);
         let built = patterns
             .iter()
             .filter(|&(&(c, _, _), u)| c == command && u.defined * 2 >= u.seen && u.defined > 0)
             .max_by_key(|&(&(_, p, s), u)| (u.arguments.len(), usize::MAX - p.len() - s.len()));
-        built.filter(|(_, u)| u.seen * 2 >= calls).map(|(&(_, p, s), _)| (p.to_string(), s.to_string()))
+        let (&(_, prefix, suffix), used) = built.filter(|(_, u)| u.seen * 2 >= calls)?;
+        let pattern = (prefix.to_string(), suffix.to_string());
+        let is_name = prefix.is_empty() && suffix.is_empty();
+        let certain = used.arguments.len() > 1 || is_name || self.document_assigned(&pattern, time);
+        Some((pattern, certain))
     }
 
     /// The first pattern the trial of a command built by which the document defined
@@ -1048,10 +1062,12 @@ impl<'a> Context<'a> {
     }
 
     /// What a trial shows of `command`, or `None` unless `group` is its first argument
-    /// and its calls do not say what kind of argument that is.
+    /// and its calls do not say for certain what kind of argument that is.
     fn learnt(&self, command: NameId, time: u32, doc: &Doc, group: &Group) -> Result<Option<Arc<Learnt>>, NotYet> {
         let Some(index) = self.index else { return Ok(None) };
-        if index.opened_files.contains_key(&command) || self.pattern_of_calls(command).is_some() {
+        if index.opened_files.contains_key(&command)
+            || self.pattern_of_calls(command, time).is_some_and(|(_, certain)| certain)
+        {
             return Ok(None);
         }
         let Some(token) = self.command_token_before(doc, group) else { return Ok(None) };

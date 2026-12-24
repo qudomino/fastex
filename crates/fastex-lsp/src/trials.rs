@@ -41,6 +41,10 @@ pub struct Tried {
     /// The lines written for BibTeX or biber.
     pub citations: Vec<WrittenCommand>,
     pub naming: Vec<WrittenCommand>,
+    /// The control sequences outside braces in the texts given to `\write` for files.
+    pub named_in_writes: HashSet<Arc<str>>,
+    /// `\pdfoutline` was carried out.
+    pub outlines: bool,
     /// The values the count registers assigned had before.
     pub counts_before: Vec<(u16, i32)>,
     /// The level of the group the text was read in.
@@ -63,6 +67,11 @@ pub struct Learnt {
     /// It wrote its argument as the name of a database for BibTeX or biber.
     pub names_databases: bool,
     pub heading: Option<Heading>,
+    /// The control sequences outside braces in what it wrote to files, where a line names
+    /// what it calls when it is read back.
+    pub named_in_writes: HashSet<Arc<str>>,
+    /// It made an entry of the PDF outline itself.
+    pub outlines: bool,
     /// The command did all it does with one argument, so that it does nothing else
     /// than what is given here.
     pub conclusive: bool,
@@ -72,7 +81,19 @@ impl Learnt {
     /// What the trial of `command` showed; nothing when its text did not call it, as
     /// when the name has characters that are not letters there.
     pub fn of(command: &str, tried: Tried) -> Learnt {
-        let Tried { text, names, mut events, sought, citations, naming, counts_before, level, ended } = tried;
+        let Tried {
+            text,
+            names,
+            mut events,
+            sought,
+            citations,
+            naming,
+            named_in_writes,
+            outlines,
+            counts_before,
+            level,
+            ended,
+        } = tried;
         let called = events.iter().find_map(|e| match *e {
             Event::Call { name, site, .. } if site.file == 1 => Some((name, site)),
             _ => None,
@@ -122,6 +143,8 @@ impl Learnt {
             cites: given(&citations),
             names_databases: given(&naming),
             heading,
+            named_in_writes,
+            outlines,
             conclusive: ended,
         }
     }
@@ -253,15 +276,25 @@ impl Index {
 
     fn outline_so_far(&self) -> Vec<OutlineEntry> {
         let calls = headings::calls_with_arguments(self);
-        let known: HashMap<(NameId, Origin), Heading> = {
-            let known = self.findings.known();
-            let heading_of = |call: &headings::Call| {
-                let learnt = known.get(&(call.name, self.meaning_id(call.name, call.origin)?))?;
-                Some(((call.name, call.origin), learnt.as_ref()?.heading.clone()?))
-            };
-            calls.iter().filter_map(heading_of).collect()
-        };
-        headings::outline(self, &calls, &known)
+        let read_into_outline = self.commands_read_into_outline();
+        let mut of_commands = headings::Known::default();
+        for call in &calls {
+            let command = (call.name, call.origin);
+            let learnt = self.meaning_id(call.name, call.origin).and_then(|id| {
+                let known = self.findings.known();
+                known.get(&(call.name, id)).cloned().flatten()
+            });
+            let Some(learnt) = learnt else { continue };
+            if let Some(heading) = &learnt.heading {
+                of_commands.numbering.entry(command).or_insert_with(|| heading.clone());
+            }
+            if learnt.outlines
+                || read_into_outline.iter().any(|&name| learnt.named_in_writes.contains(self.analysis.name(name)))
+            {
+                of_commands.declaring.insert(command);
+            }
+        }
+        headings::outline(self, &calls, &of_commands)
     }
 
     /// Settles the outline, once every command has been tried.

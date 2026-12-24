@@ -1158,6 +1158,7 @@ impl Engine {
                 self.cur_cs = k;
                 let site = self.prov_site();
                 let (toks, _) = self.scan_toks(false, false)?;
+                self.note_write_in_trial(j, &toks);
                 self.write_out(j, &TokList::new(toks), site)?;
             }
             _ => {

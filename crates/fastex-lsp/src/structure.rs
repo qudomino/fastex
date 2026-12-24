@@ -24,6 +24,16 @@ pub struct OutlineEntry {
     pub depth: usize,
     pub number: String,
     pub title: String,
+    pub leads_to: Option<Destination>,
+}
+
+/// The destination in the PDF that an entry of a declared outline leads to.
+#[derive(Clone, Copy, Debug)]
+pub struct Destination {
+    pub site: Pos,
+    /// When the destination was made, and when the entry was after that.
+    pub made: u32,
+    pub declared: u32,
 }
 
 /// The parts of the record that describe a document's structure, by file.
@@ -141,18 +151,23 @@ fn declared_outline(index: &Index) -> Vec<OutlineEntry> {
     let analysis = &index.analysis;
     let mut outline: Vec<OutlineEntry> = Vec::new();
     let mut open: Vec<usize> = Vec::new();
-    for e in index.declared_outline() {
-        let Event::Outline { count, title, site } = e else { continue };
+    for (time, e) in index.declared_outline() {
+        let Event::Outline { count, title, target, site } = e else { continue };
         while open.last() == Some(&0) {
             open.pop();
         }
         if let Some(left) = open.last_mut() {
             *left -= 1;
         }
-        let site = index.written_from(site).unwrap_or(site);
+        let written_from = index.written_from(site);
+        let declared = if written_from.is_some() { index.call_behind(site) } else { Some(time) };
+        let site = written_from.unwrap_or(site);
         if index.is_source(site.file) {
             let title = pdf_string(analysis.string(title));
-            outline.push(OutlineEntry { site, end: site, depth: open.len(), number: String::new(), title });
+            let destination = target.and_then(|target| index.destination(target));
+            let both = destination.zip(declared).filter(|&((made, _), declared)| made < declared);
+            let leads_to = both.map(|((made, site), declared)| Destination { site, made, declared });
+            outline.push(OutlineEntry { site, end: site, depth: open.len(), number: String::new(), title, leads_to });
         }
         open.push(count.unsigned_abs() as usize);
     }
@@ -206,6 +221,7 @@ fn numbered_outline(index: &Index, steps: &[Step]) -> Vec<OutlineEntry> {
             depth: depths[&s.register],
             number: number.join("."),
             title: String::new(),
+            leads_to: None,
         });
     }
     entries.dedup_by(|b, a| a.site == b.site && a.depth == b.depth);
