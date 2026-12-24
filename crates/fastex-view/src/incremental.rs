@@ -315,15 +315,16 @@ impl Sessions {
     /// `stop` ends the trial.
     pub fn try_out(&mut self, command: &str, meaning: &Arc<MeaningInfo>, stop: &Arc<AtomicBool>) -> Reply {
         let verify = self.verify;
-        let Some(session) = self.last.and_then(|format| self.sessions.get_mut(&format)) else { return Reply::Nowhere };
+        let Some(format) = self.last else { return Reply::Nowhere };
+        let Some(session) = self.sessions.get_mut(&format) else { return Reply::Nowhere };
         let Session { engine, document, exporter, known_trials, .. } = session;
-        let (Some(document_run), Some(exporter)) = (document.as_ref(), exporter) else { return Reply::Nowhere };
-        let ran = Ran { dir: &document_run.dir, recorded: &document_run.recorded };
+        let (Some(document), Some(exporter)) = (document, exporter) else { return Reply::Nowhere };
+        let ran = Ran { dir: &document.dir, recorded: &document.recorded };
         let tried = trials::guarded(engine, verify, |engine| {
             trials::try_out(engine, exporter, known_trials, &ran, (command, meaning), stop)
         });
         tried.unwrap_or_else(|| {
-            *document = None;
+            self.sessions.remove(&format);
             Reply::Nowhere
         })
     }
