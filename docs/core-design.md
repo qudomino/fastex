@@ -182,7 +182,7 @@ Equal hashes imply an equal future (apart from the exceptions in "What the hash 
 
 An edit that moves a page break or changes a counter never brings the state back to a recorded one. Such a re-run takes over the parts of the recorded run that the edit does not affect (`segments.rs`, `reuse.rs`).
 
-**Cutting.** A recorded run is cut into segments at the tops of the command loop in outer vertical mode that follow a paragraph, at every mark, and where the page builder calls the output routine. The output routine is a segment of its own and always runs again.
+**Cutting.** A recorded run is cut into segments at the tops of the command loop in outer vertical mode that follow a paragraph, at every mark, after each file read in the preamble (see "Places"), and where the page builder calls the output routine. The output routine is a segment of its own and always runs again.
 
 **What a segment records.** Its `Effect` holds:
 - the locations it read before writing them. Every accessor of the table of equivalents stamps the cell it reads, so only a location's first read in a segment is logged;
@@ -284,9 +284,11 @@ The language server learns what a command does by running it on a dummy argument
 
 `Engine::visit(cp, there)` takes the state to that of a checkpoint, calls `there` and comes back. A restore abandons the checkpoints after the one restored; a visit does not, so all of them stay valid. It takes a checkpoint of the present state, undoes the journal back to `cp` while keeping the values it replaces, and puts them back afterwards, so its cost grows with the number of journal entries between the two states. The outputs that a restore truncates (terminal, log, written files, DVI, pages, PDF state, spans, the record, the file system's log of lookups) are set aside whole and put back. The hyphenation tables stay those of the present state during a visit.
 
+The engine may stand in the middle of a segment (see "Segments"), whose record must then go on as if there had been no visit. The visit takes the record out, with the list of locations read, and works with a stamp and an epoch of its own. Afterwards both numbers go up again, so that nothing read or written during the visit counts as part of the segment, and the locations that the segment itself had read or written are marked with the new ones. The macros and glue made during the visit do not use up numbers of the run, and the run's macros keep their identities, since a macro gets one only when it is first stored.
+
 ### Places
 
-A visit goes to one of the checkpoints that marks hold. There may be none between the commands of a LaTeX preamble, where no paragraph ends, and none between the paragraphs of its body: LaTeX's `\par` leaves hooks to expand after the paragraph, and these are expanded only on the way to the next one's first token. A recorded run therefore takes a few more checkpoints (`Engine::places_to_visit`): one after each file the root document read, until something is typeset, and then one after a paragraph whenever the journal has grown by 50,000 entries since the last, so that one is near wherever the engine stands. The first kind is taken at the first command after which nothing is left on the input stack above the root document but tokens already read from it, the second kind also when token lists are left: a trial never reads them. Re-runs do not use these checkpoints.
+A visit goes to one of the checkpoints that marks hold. There may be none between the commands of a LaTeX preamble, where no paragraph ends, and none between the paragraphs of its body: LaTeX's `\par` leaves hooks to expand after the paragraph, and these are expanded only on the way to the next one's first token. A recorded run therefore takes a few more checkpoints (`Engine::places_to_visit`): one after each file the root document read, until something is typeset, and then one after a paragraph whenever the journal has grown by 50,000 entries since the last, so that one is near wherever the engine stands. A checkpoint begins a new stretch of the journal, which the record of a segment is read from, so they are taken only where a segment begins: the first kind cuts the run there, the second waits for the next cut. The first kind is taken at the first command after which nothing is left on the input stack above the root document but tokens already read from it, the second kind also when token lists are left: a trial never reads them. Re-runs do not use these checkpoints.
 
 ### What a trial may do
 
@@ -299,7 +301,7 @@ A visit goes to one of the checkpoints that marks hold. There may be none betwee
 
 The result lists the macros called whose meanings the trial did not assign itself, with the hashes of these meanings. While they are the same, a trial of the same text need not be repeated.
 
-The tests compare the state hash and everything the engine has put out before and after trials (`tests/trials.rs`), and the random-edit identity tests run trials between edits.
+The tests compare the state hash and everything the engine has put out before and after trials, and the segments of a run that has a trial before every command with those of a run without (`tests/trials.rs`). The random-edit tests run trials between edits and while the engine catches up: the builds equal those from scratch, and they take over the same segments as without trials (`tests/incremental.rs`).
 
 ## Known differences from pdfTeX
 
