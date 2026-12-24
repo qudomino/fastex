@@ -144,7 +144,7 @@ impl Layout<'_> {
                     _ if words[first].part == Part::RowEnd => contents,
                     Some(place) if n == 0 && cell.column > 0 => place + STEP,
                     _ if n == 0 => contents,
-                    _ => filler.column + 1,
+                    place => place.map_or(filler.column, |&place| place) + 1,
                 };
                 begin(filler, first, begins, indent);
                 let continues_first_line = first == 0 && !begins;
@@ -332,18 +332,19 @@ fn keep_commands(cell: &mut [Word], is_first: bool, is_last: bool, contents: usi
     }
     let mut is_beginning = true;
     for (k, word) in cell[..end].iter_mut().enumerate() {
-        is_beginning |= word.at == Break::Always;
+        is_beginning |= word.at == Break::Always && word.outermost;
         let nothing = makes_nothing(word);
-        if k > 0 && (is_beginning || nothing) && word.outermost && word.at != Break::Always {
+        let may_begin = word.at == Break::Always || matches!(word.indent, Indent::Argument(_));
+        if k > 0 && (is_beginning || nothing) && word.outermost && !may_begin {
             word.at = Break::Never;
         }
         is_beginning &= nothing;
     }
 }
 
-/// Whether `word` begins a line of the source outside all brackets.
+/// Whether `word` begins a line of the source outside all brackets, other than as an argument.
 fn begins_line(word: &Word) -> bool {
-    matches!(word.before, White::LineEnd(_)) && word.outermost
+    matches!(word.before, White::LineEnd(_)) && word.outermost && !matches!(word.indent, Indent::Argument(_))
 }
 
 /// The first word after `k` that begins a line outside all brackets.

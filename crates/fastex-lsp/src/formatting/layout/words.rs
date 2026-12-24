@@ -60,7 +60,7 @@ pub enum White {
 }
 
 /// The indentation of a word that begins a line. Numbers are those of earlier words.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Indent {
     At(usize),
     /// That of the lines after the first of a cell.
@@ -473,7 +473,8 @@ impl Reader<'_, '_> {
             },
         };
         let mut at = at;
-        if let Source::Rows(_) = self.source {
+        let rows = matches!(self.source, Source::Rows(_));
+        if rows {
             if let White::LineEnd(_) = before {
                 indent = self.indent_beside(place).unwrap_or(indent);
             }
@@ -488,9 +489,12 @@ impl Reader<'_, '_> {
                 }
             }
         }
-        if let Some(command) = argument {
+        if let Some(command) = argument
+            && (rows || !layout.placed.breaks.contains_key(&place))
+        {
             indent = Indent::Argument(command);
         }
+        let is_placed = !rows && layout.is_laid(place);
         self.words.push(Word {
             place,
             before,
@@ -502,8 +506,8 @@ impl Reader<'_, '_> {
             indent,
             begins: None,
             inside: here.inside,
-            argument: here.argument,
-            command: here.command,
+            argument: here.argument.filter(|_| !is_placed),
+            command: here.command.filter(|_| !is_placed),
             outermost: self.is_own(),
             typesets: false,
             begins_with_command: matches!(token.kind, Kind::Command { .. }),
@@ -587,7 +591,7 @@ impl Reader<'_, '_> {
     }
 
     fn note_typeset(&mut self, line: &Line, token: &Token, word: usize, follows_space: bool) {
-        let makes_atom = line.marks_of(token).any(|m| matches!(m.meant, Meant::Atom(_)));
+        let makes_atom = line.marks_of(token).any(|m| matches!(m.meant, Meant::Atom(_) | Meant::OfFormulas));
         let typesets = match token.kind {
             Kind::Command { .. } => makes_atom,
             Kind::OpenBrace { argument: false, .. } | Kind::OpenBracket => follows_space,
@@ -664,9 +668,10 @@ impl Reader<'_, '_> {
         let ends_line = |word: &Word| match word.indent {
             Indent::With(_) => true,
             Indent::Beside(..) => false,
-            _ => word.at == Break::Always && matches!(word.before, White::LineEnd(_)),
+            _ => word.at == Break::Always,
         };
-        let mut arguments: Vec<usize> = self.words.iter().filter(|w| ends_line(w)).filter_map(|w| w.argument).collect();
+        let broken = self.words.iter().enumerate().filter(|(_, word)| ends_line(word));
+        let mut arguments: Vec<usize> = broken.flat_map(|(k, word)| [Some(k), word.argument]).flatten().collect();
         let mut commands = HashSet::new();
         while let Some(argument) = arguments.pop() {
             let Indent::Argument(command) = self.words[argument].indent else { continue };
@@ -688,8 +693,10 @@ impl Reader<'_, '_> {
         let line = &self.layout.lines[place.0];
         let of_formulas = line.is(&line.tokens[place.1], Meant::OfFormulas);
         if of_formulas || self.here().formula {
-            for (f, breakable) in self.layout.arguments_of(place) {
-                self.arguments.insert(f, Argument { command, formula: of_formulas, breakable });
+            let arguments = self.layout.arguments_of(place);
+            let by_hand = arguments.iter().any(|&(f, _)| self.layout.begins_with_line_end(f));
+            for (f, seen) in arguments {
+                self.arguments.insert(f, Argument { command, formula: of_formulas, breakable: seen && !by_hand });
             }
         }
     }
@@ -790,10 +797,13 @@ impl<'w> Filler<'w> {
             Indent::Following => self.following,
         };
         let arguments = std::iter::successors(word.argument, |&a| self.words[a].argument);
-        match (arguments.filter_map(|a| self.begun[a]).next(), word.command) {
-            (Some(column), _) => column + 1,
-            (None, Some(command)) => own.max(self.lines[command] + STEP),
-            (None, None) => own,
+        let begun = arguments.filter_map(|a| Some((self.words[a].indent, self.begun[a]?))).next();
+        let own = begun.map_or(own, |(_, column)| column + 1);
+        match word.command {
+            Some(command) if begun.is_none_or(|(of, _)| of != Indent::Argument(command)) => {
+                own.max(self.lines[command] + STEP)
+            }
+            _ => own,
         }
     }
 

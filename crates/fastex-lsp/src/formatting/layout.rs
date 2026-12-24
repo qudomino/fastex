@@ -18,7 +18,7 @@ use crate::analysis::MathClass;
 
 use rows::Placed;
 use structure::{FrameKind, Structure};
-use words::{Filler, Source, White};
+use words::{Filler, Source, White, Word};
 
 /// The indentation of a level, and the width of a tab at the start of a line.
 const STEP: usize = 2;
@@ -427,8 +427,12 @@ impl<'a> Layout<'a> {
             {
                 continue;
             }
-            let fills = self.lines[i].paragraph && self.style.refill;
-            let outer = if fills { self.indent_within(self.block_of(i), open) } else { self.indents[i].first };
+            let block = self.block_of(i);
+            let fills = self.is_filled(block, self.end_of_block(block));
+            let outer = match fills {
+                true => self.indent_within(block, open).max(self.indent_around(open)),
+                false => self.indents[i].first,
+            };
             let from = if fills { open } else { (i, 0) };
             if !self.structure.frames[f].spread {
                 let fits = outer + self.width_of(from, self.structure.frames[f].close) <= self.style.width;
@@ -451,10 +455,21 @@ impl<'a> Layout<'a> {
     /// The indentation of a line inside the braces, brackets or conditional `frame`: as
     /// far from the line that opens it as it was, but no less than what opens it.
     fn beside(&self, frame: usize, old: usize) -> usize {
-        let (line, _) = self.structure.frames[frame].open;
-        let block = self.block_of(line);
-        let opens_at = if block == line { self.indents[line].first } else { self.indent_within(block, (line, 0)) };
-        (opens_at + old).saturating_sub(self.old_indent(line)).max(self.outer(frame))
+        let open = self.structure.frames[frame].open;
+        let line = open.0;
+        (self.indent_around(open) + old).saturating_sub(self.old_indent(line)).max(self.outer(frame))
+    }
+
+    /// The indentation of the line that `place` gets to stand on.
+    fn indent_around(&self, place: Place) -> usize {
+        let block = self.block_of(place.0);
+        let end = self.end_of_block(block);
+        if self.off[block] || !self.is_filled(block, end) {
+            return if block == place.0 { self.indents[block].first } else { self.indent_within(block, (place.0, 0)) };
+        }
+        let words = self.paragraph(block, end);
+        let word = words.partition_point(|w| w.place <= place).saturating_sub(1);
+        self.filled(&words, block).lines[word]
     }
 
     /// Whether the indentation of line `i` follows from its place, rather than from the
@@ -513,7 +528,7 @@ impl<'a> Layout<'a> {
         };
         let mut i = 0;
         while i < self.lines.len() {
-            let end = (i + 1..self.lines.len()).find(|&k| !self.joined[k]).unwrap_or(self.lines.len());
+            let end = self.end_of_block(i);
             if self.off[i] || !chosen(i) {
                 i = end;
                 continue;
@@ -529,7 +544,7 @@ impl<'a> Layout<'a> {
             if line.indentable {
                 change(line.range.start..first.start, " ".repeat(self.indents[i].first));
             }
-            if end > i + 1 || line.is_code() && line.paragraph && !line.silent && self.style.refill {
+            if self.is_filled(i, end) {
                 self.fill(i, end, &mut change);
             } else {
                 for (t, token) in line.tokens.iter().enumerate().skip(1) {
@@ -553,12 +568,33 @@ impl<'a> Layout<'a> {
         changes
     }
 
-    /// Fills lines with the words of lines `start` to `end`.
-    fn fill(&self, start: usize, end: usize, change: &mut impl FnMut(Range<usize>, String)) {
-        let words = words::words(self, (start, 0), (end - 1, usize::MAX), Source::Paragraph(start));
-        let mut filler = Filler::new(&words, self.style.width, self.indents[start].first, self.indents[start].first);
+    /// The line after the last one of the paragraph that begins on line `i`.
+    fn end_of_block(&self, i: usize) -> usize {
+        (i + 1..self.lines.len()).find(|&k| !self.joined[k]).unwrap_or(self.lines.len())
+    }
+
+    /// Whether lines `start` to `end` are filled with the words they hold.
+    fn is_filled(&self, start: usize, end: usize) -> bool {
+        let line = &self.lines[start];
+        end > start + 1 || line.is_code() && line.paragraph && !line.silent && self.style.refill
+    }
+
+    fn paragraph(&self, start: usize, end: usize) -> Vec<Word> {
+        words::words(self, (start, 0), (end - 1, usize::MAX), Source::Paragraph(start))
+    }
+
+    /// Lines filled with `words`, which are those of the paragraph that begins on line `start`.
+    fn filled<'w>(&self, words: &'w [Word], start: usize) -> Filler<'w> {
+        let mut filler = Filler::new(words, self.style.width, self.indents[start].first, self.indents[start].first);
         filler.follow(0, 0);
         filler.fill(0..words.len(), true).expect("environments written on one line are kept whole here");
+        filler
+    }
+
+    /// Fills lines with the words of lines `start` to `end`.
+    fn fill(&self, start: usize, end: usize, change: &mut impl FnMut(Range<usize>, String)) {
+        let words = self.paragraph(start, end);
+        let filler = self.filled(&words, start);
         for (k, word) in words.iter().enumerate().skip(1) {
             let before = match &word.before {
                 White::Space(range) | White::LineEnd(range) => range.clone(),

@@ -544,6 +544,11 @@ fn a_line_end_in_an_argument_puts_the_arguments_on_lines_of_their_own() {
         "\\infer[Rule]{a = b \\\\\n  b = c}{a = c} and\n",
         "\\infer[Rule]\n  {a = b \\\\\n   b = c}\n  {a = c} and\n",
     );
+    check("\\[\n\\under\n{a}{b}\n\\]\n", "\\[\n  \\under\n    {a}\n    {b}\n\\]\n");
+    check(
+        "\\[\nx = \\frac{a}\n{\\under{b +\nc}}\n\\]\n",
+        "\\[\n  x = \\frac\n    {a}\n    {\\under{b +\n      c}}\n\\]\n",
+    );
     check("\\[\nx = \\frac{a\n+ b}{c}\n\\]\n", "\\[\n  x = \\frac\n    {a\n     + b}\n    {c}\n\\]\n");
     check(
         "\\begin{align}\nx &= \\frac{\n  a\n}{\n  b\n} \\\\\n\\end{align}\n",
@@ -602,11 +607,21 @@ impl Random {
                 .of(&["a", "bbb ", "\\alpha x ", "x^2 ", "[0, 1) ", "yyyyyyyyyyyy\n", "\\nonumber ", "\\label{x} "])
                 .to_string(),
             5 => format!("({}) ", self.formula(depth + 1).trim()),
-            6 => format!("\\frac{{{}}}{{{}}} ", self.formula(depth + 1).trim(), self.formula(depth + 1).trim()),
+            6 => self.command(depth + 1),
             7 => format!("\\left[{}\\right] ", self.formula(depth + 1)),
             _ => format!("\\begin{{array}}{{ll}} {} \\end{{array}} ", self.rows(2, depth + 1)),
         });
         parts.collect()
+    }
+
+    /// A command with two arguments.
+    fn command(&mut self, depth: usize) -> String {
+        let mut command = self.of(&["\\frac", "\\infer"]).to_string();
+        for _ in 0..2 {
+            command += self.of(&["", "", "\n", " "]);
+            command += &format!("{{{}}}", self.formula(depth).trim());
+        }
+        command + " "
     }
 
     fn rows(&mut self, columns: usize, depth: usize) -> String {
