@@ -193,7 +193,7 @@ pub struct Segments {
     start: Option<Start>,
     /// The segment in progress has just begun, so the engine may take one over instead.
     may_take_over: bool,
-    uses: Uses,
+    pub(crate) uses: Uses,
     /// Horizontal mode was entered, or a page shipped, since the last segment ended.
     due: bool,
     output: bool,
@@ -339,9 +339,14 @@ impl Engine {
 
     pub(crate) fn surroundings_hash(&self) -> H128 {
         let mut s = Sink::new("surroundings");
-        self.grouping_into(&mut s);
-        self.conditions_into(&mut s);
         self.input_into(&mut s);
+        self.surroundings_but_input_into(&mut s);
+        s.finish()
+    }
+
+    pub(crate) fn surroundings_but_input_into(&self, s: &mut Sink) {
+        self.grouping_into(s);
+        self.conditions_into(s);
         for x in [self.mag_set, self.shown_mode, self.mode, self.prev_depth, self.space_factor, self.prev_graf] {
             s.i32(x);
         }
@@ -366,7 +371,6 @@ impl Engine {
             s.cs(self.cur_cs);
             s.u32(self.cur_tok.0);
         }
-        s.finish()
     }
 
     /// Whether a level of the input is neither a text file nor above one.

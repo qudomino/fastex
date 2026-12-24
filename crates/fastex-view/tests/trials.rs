@@ -223,6 +223,24 @@ fn a_command_whose_helper_is_defined_anew_is_tried_anew() {
 }
 
 #[test]
+fn a_command_whose_switch_is_changed_is_tried_anew() {
+    let text = ARTICLE.replace(
+        "\\newcommand{\\seealso}[1]{see also \\cite{#1}}",
+        r"\newif\ifbooks
+\newcommand{\seealso}[1]{see \ifbooks\cite{#1}\else\ref{#1}\fi}
+\booksfalse",
+    );
+    let mut f = Fixture::new(&text, None);
+    f.replace_line("Some text.", "Some more text.");
+    assert_eq!(f.typing("Here.", "\\seealso{"), ["sec:start"]);
+    f.replace_line("\\booksfalse", "\\bookstrue");
+    assert_eq!(f.typing("Here.", "\\seealso{"), ["knuth84"]);
+    f.replace_line("\\bookstrue", "\\booksfalse");
+    assert_eq!(f.typing("Here.", "\\seealso{"), ["sec:start"]);
+    f.finish();
+}
+
+#[test]
 fn commands_that_loop_fail_or_write_do_no_harm() {
     let text = ARTICLE.replace(
         "\\begin{document}",

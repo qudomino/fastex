@@ -154,7 +154,17 @@ The language server can ask what a command does if the document's own calls do n
 - It writes to memory only and opens no file. Files are looked up as usual, but read as if they were empty. A font that is not loaded yet is replaced by the current one.
 - Errors are skipped as in `\nonstopmode`, and `\shipout` drops the page.
 
-The result lists the macros that the trial called, with the hashes of their meanings. As long as these stay the same, the trial is not repeated.
+**Where to try a command.** The command must have the meaning asked about at the place. The engine finds this out without going there: the meaning at a checkpoint is the one that the first later change of it in the journal replaced, or the present one if there was no such change. A meaning at a checkpoint never changes, so it is kept as long as the checkpoint is. A command whose meaning is at none of the places is not tried.
+
+**When a result still holds.** A trial starts on an empty page and without errors, so that it does not depend on how full the page is. Its record says what else it depended on:
+
+- the locations it read before writing them, with the hashes of their values. For a font, these are all locations of the font.
+- a hash of the surroundings, which are those of a segment without the input stack, and of which files are open
+- the files it looked for, and what was found
+
+At any place where all this is the same, a trial would do the same, so an earlier result is used there. This also holds for a trial that was cut short by a limit. An interrupted trial has no result. The check needs a visit to the place, in which all known results are checked together.
+
+A trial that used state for which reads are not recorded (see [What always runs again](#reuse-of-unaffected-segments)) holds only at the checkpoint where it was run. An error, a new font and most commands that write to the PDF file count as such. Files do not, since the record of a trial has them (`Engine::uses_files`).
 
 ## Known differences from pdfTeX
 

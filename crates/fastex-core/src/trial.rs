@@ -4,13 +4,16 @@
 //! out and ends when its text, its time or its number of macro calls is used
 //! up. The rules are in `docs/core-design.md` ("Trials").
 
-use crate::checkpoint::{EngineCheckpoint, RestoreError};
+use crate::checkpoint::{EngineCheckpoint, RestoreError, Sink};
 use crate::cmd::Cmd;
 use crate::engine::{Engine, Interaction, R, ScannerStatus, Stop};
-use crate::input::{FileName, InputLevel, LineState, Source};
+use crate::hash::H128;
+use crate::input::{FileName, InputLevel, LineState, Lookup, Source};
+use crate::node::list_hash;
+use crate::page::PageBuilder;
 use crate::provenance::{Event, Provenance};
+use crate::segments::Uses;
 use crate::state::{Level, Loc, Meaning, Value};
-use crate::token::CsId;
 use rustc_hash::FxHashMap;
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -59,9 +62,31 @@ pub enum TrialEnd {
     Panicked,
 }
 
+/// What a trial depended on. A trial of the same text does the same wherever this
+/// holds, as [`Engine::has_basis`] says, though its messages name another place.
+#[derive(Default)]
+pub struct Basis {
+    /// The table of equivalents' locations read before they were written, each with the
+    /// hash of its value and its level.
+    read: Vec<(Loc, u64, Level)>,
+    /// The state that is not in the table, compared whole.
+    surroundings: H128,
+    /// Every name looked up and what it was found as.
+    lookups: Vec<Lookup>,
+    /// The trial used something of which there is no record.
+    unrecorded: bool,
+}
+
+impl Basis {
+    pub fn lookups(&self) -> &[Lookup] {
+        &self.lookups
+    }
+}
+
 /// What a trial did.
 pub struct Trial {
     pub end: TrialEnd,
+    pub basis: Basis,
     /// The record of the trial alone, with numbers of its own for meanings and texts.
     /// Its positions are in [`TRIAL_FILE`].
     pub prov: Provenance,
@@ -76,10 +101,6 @@ pub struct Trial {
     pub counts_before: Vec<(u16, i32)>,
     /// The level of the group the text was read in.
     pub level: Level,
-    /// The macros called whose meanings the trial had not assigned itself, with the
-    /// hashes of those meanings: a trial of the same text does the same as long as
-    /// they stay.
-    pub called: Vec<(CsId, u64)>,
     pub calls: u32,
 }
 
@@ -89,7 +110,6 @@ pub struct Running {
     started: Instant,
     calls: u32,
     interrupt: Option<Arc<AtomicBool>>,
-    called: FxHashMap<CsId, (u64, usize)>,
     /// How many files are open while the trial's own text is read.
     files_open: usize,
     end: Option<TrialEnd>,
@@ -99,18 +119,13 @@ impl Engine {
     /// Counts a macro call or a command against the limits of the trial being run.
     #[cold]
     pub(crate) fn spend_on_trial(&mut self) -> R<()> {
-        let events = self.prov.record.len();
         let called = (Cmd::CALL..=Cmd::LONG_OUTER_CALL).contains(&self.cur_cmd).then_some(self.cur_cs).flatten();
         let of_arguments: usize = self.param_stack.iter().rev().take(ARGUMENTS_COUNTED).map(|a| a.len()).sum();
         let of_macro = called.map_or(0, |cs| match self.st.eqtb.meaning(cs) {
             Meaning::Macro(m) => m.toks.len(),
             _ => 0,
         });
-        let called = called.map(|cs| (cs, self.st.eqtb.meaning(cs).hash64()));
         let Some(running) = self.trial.as_deref_mut() else { return Ok(()) };
-        if let Some((cs, hash)) = called {
-            running.called.entry(cs).or_insert((hash, events));
-        }
         running.calls += 1;
         let interrupted = || running.interrupt.as_ref().is_some_and(|flag| flag.load(Ordering::Relaxed));
         let end = if running.calls > running.limits.calls {
@@ -137,9 +152,66 @@ impl Engine {
         Err(Stop::End)
     }
 
+    /// Notes that a command uses the files open or asks for one, of which a trial has a
+    /// record and a segment has not.
+    #[inline]
+    pub(crate) fn uses_files(&mut self) {
+        if self.trial.is_none() {
+            self.segments.uses(Uses::OUTSIDE);
+        }
+    }
+
+    /// Makes a trial start on an empty page without errors, so that what it does cannot
+    /// depend on how full the page is, and records what it reads from here on.
+    fn begin_trial(&mut self) {
+        self.interaction = Interaction::Nonstop;
+        self.error_count = 0;
+        self.start_new_page();
+        self.page = PageBuilder::default();
+        self.page_so_far = [0; 8];
+        self.insert_penalties = 0;
+        self.dead_cycles = 0;
+        self.last_badness = 0;
+        self.segments.uses = Uses::default();
+        self.st.discard_record(self.cur_level);
+    }
+
+    /// The state that a trial begun here can read outside the table of equivalents.
+    fn trial_surroundings(&mut self) -> H128 {
+        let mut s = Sink::new("trial");
+        self.surroundings_but_input_into(&mut s);
+        s.usize(self.in_open);
+        s.i32(self.align_state);
+        s.h(list_hash(&self.cur_list));
+        s.h(self.loaded_hash());
+        for (open, name) in self.out.writes.iter().zip(&self.write_names) {
+            s.opt_str(if open.is_some() { name } else { &None });
+        }
+        for file in &self.read_files {
+            s.bool(file.is_some());
+        }
+        s.finish()
+    }
+
+    /// Whether a trial begun at this place, reached through [`Engine::visit`], would do
+    /// what the one with this basis did.
+    pub fn has_basis(&mut self, basis: &Basis) -> bool {
+        if basis.unrecorded {
+            return false;
+        }
+        self.begin_trial();
+        self.trial_surroundings() == basis.surroundings
+            && self.st.holds_values(&basis.read)
+            && self.fs.finds_as_before(&basis.lookups)
+    }
+
     /// Runs `text` from here, as if a file with it were read. Leaves the engine in
     /// the state that gives: call it through [`Engine::visit`].
     pub fn run_trial(&mut self, text: &str, limits: TrialLimits) -> Trial {
+        self.begin_trial();
+        let surroundings = self.trial_surroundings();
+        let in_main_list = self.lists.nest.is_empty() && !self.output_active;
+        let fonts = self.st.font_count();
         let lookups = self.fs.lookups_mark();
         let (written, journal, level) = (self.written.len(), self.st.journal_len(), self.cur_level);
         let open: Vec<usize> = self.out.writes.iter().map(|w| w.as_ref().map_or(0, Vec::len)).collect();
@@ -151,12 +223,10 @@ impl Engine {
             started: Instant::now(),
             calls: 0,
             interrupt: interrupt.clone(),
-            called: FxHashMap::default(),
             files_open: self.in_open + 1,
             end: None,
         }));
         self.fs.look_up_only(true);
-        self.interaction = Interaction::Nonstop;
         let pause_at_step = std::mem::replace(&mut self.pause_at_step, u64::MAX);
         let pauses = std::mem::replace(&mut self.pause_at_paragraph_ends, false);
         let keeps_places = std::mem::replace(&mut self.keeps_places, false);
@@ -179,25 +249,19 @@ impl Engine {
         }
         let prov = std::mem::replace(&mut *self.prov, of_the_run);
         let counts_before = self.counts_before(&prov, journal);
-        let mut assigned: FxHashMap<CsId, usize> = FxHashMap::default();
-        for (i, e) in prov.record.entries().enumerate() {
-            if let Event::Define { name, .. } = e {
-                assigned.entry(CsId(name)).or_insert(i);
-            }
-        }
-        let own = |cs: &CsId, at: usize| assigned.get(cs).is_some_and(|&i| i < at);
-        let called = running.called.iter().filter(|(cs, (_, at))| !own(cs, *at)).map(|(&cs, &(hash, _))| (cs, hash));
+        let lookups = self.fs.lookups_since(lookups);
+        let basis = Basis {
+            read: self.st.take_values_read(journal, fonts),
+            surroundings,
+            lookups: lookups.clone(),
+            unrecorded: !in_main_list || self.segments.uses.has(Uses::OUTSIDE),
+        };
         Trial {
             end: if ran.is_err() { TrialEnd::Panicked } else { running.end.unwrap_or(TrialEnd::Stopped) },
-            called: called.collect(),
+            basis,
             prov,
             files: self.spans.file_names(),
-            sought: self
-                .fs
-                .lookups_since(lookups)
-                .into_iter()
-                .filter_map(|l| Some(l.key.strip_prefix("tex:")?.to_string()))
-                .collect(),
+            sought: lookups.into_iter().filter_map(|l| Some(l.key.strip_prefix("tex:")?.to_string())).collect(),
             written: files,
             counts_before,
             level,

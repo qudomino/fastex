@@ -371,7 +371,7 @@ impl FileSystem {
             return r.clone();
         }
         let r = find();
-        if !r.as_deref().is_some_and(|f| self.written_by_job(f)) {
+        if self.looks_up_only || !r.as_deref().is_some_and(|f| self.written_by_job(f)) {
             self.lookups.borrow_mut().push(Lookup { key: key.clone(), found: r.clone() });
         }
         self.found.borrow_mut().insert(key, r.clone());
@@ -386,6 +386,18 @@ impl FileSystem {
     /// a file the job wrote.
     pub fn lookups(&self) -> Vec<Lookup> {
         self.lookups.borrow().clone()
+    }
+
+    /// Whether each lookup gives what it gave, when made anew.
+    pub fn finds_as_before(&self, lookups: &[Lookup]) -> bool {
+        if lookups.is_empty() {
+            return true;
+        }
+        let (known, mark) = (self.found.take(), self.lookups_mark());
+        let same = lookups.iter().all(|l| self.look_up_again(&l.key).as_ref() == Some(&l.found));
+        self.lookups.borrow_mut().truncate(mark);
+        self.found.replace(known);
+        same
     }
 
     /// What a [`Lookup`]'s key resolves to now; `None` for a key of no known kind.

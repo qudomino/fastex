@@ -15,7 +15,7 @@ use fastex_core::files::DateTime;
 use fastex_core::incremental::Recorded;
 use fastex_core::input::FileSystem;
 use fastex_core::maincontrol::RunState;
-use fastex_core::provenance::Event;
+use fastex_core::provenance::{Event, ProvenanceLog};
 use fastex_core::segments::{Segment, Segments};
 use fastex_core::spans::Span;
 use fastex_core::state::{Loc, Meaning, Value};
@@ -156,6 +156,122 @@ fn a_run_without_a_record_keeps_no_places_to_visit() {
     e.prov.enabled = false;
     e.run_recorded("doc").expect("not interrupted");
     assert!(e.places_to_visit.is_empty());
+}
+
+/// What a trial did, in words, apart from its messages, which name the place in the document.
+fn described(e: &mut Engine, trial: &mut Trial) -> String {
+    let log = ProvenanceLog { record: trial.prov.record.clone(), files: trial.files.clone() };
+    std::mem::swap(&mut *e.prov, &mut trial.prov);
+    let mut record = e.describe_provenance(&log);
+    record.retain(|line| !line.starts_with("message"));
+    std::mem::swap(&mut *e.prov, &mut trial.prov);
+    let Trial { end, sought, written, counts_before, level, .. } = trial;
+    format!("{end:?} {sought:?} {written:?} {counts_before:?} {level} {record:?}")
+}
+
+const SWITCHED: &str = r"\input plain
+\catcode`\@=11
+\newcount\seen \newif\iflong \newwrite\notes
+\def\refer#1{\csname r@#1\endcsname}
+\def\choose#1{\iflong\csname long@#1\endcsname\else\csname short@#1\endcsname\fi}
+\def\number@#1{\advance\seen by 1 \csname\the\seen @#1\endcsname}
+\def\note#1{\immediate\write\notes{#1}}
+\def\look#1{\openin1=#1.png \ifeof1 \else\csname found@#1\endcsname\fi\closein1 }
+\def\filling#1{\hrule height 0.97\vsize \penalty0 \csname fill@#1\endcsname}
+\def\skewed#1{\csname\the\skewchar\tenrm @#1\endcsname}
+First paragraph.\par
+Second paragraph.\par
+\longtrue \advance\seen by 1
+Third paragraph.\par
+\longfalse \immediate\openout\notes=notes
+Fourth paragraph.\par
+\skewchar\tenrm=65 \immediate\closeout\notes
+Fifth paragraph.\par
+\vskip 100pt
+Sixth paragraph.\par
+Last paragraph.\par
+\bye
+";
+
+/// Whether the trial of `text` at each mark of [`SWITCHED`] holds at each other mark,
+/// after checking that it does the same at those where it does.
+fn holds(text: &str) -> Vec<Vec<bool>> {
+    let mut e = engine();
+    e.fs.overlay.insert("doc.tex".into(), Rc::from(SWITCHED.as_bytes()));
+    (e.paragraph_pause_spacing, e.max_paragraph_pause_spacing) = (1, 1);
+    let rec = e.run_recorded("doc").expect("not interrupted");
+    let marks = marks(&rec);
+    assert_eq!(marks.len(), 7);
+    let mut trials: Vec<(Trial, String)> = Vec::new();
+    for cp in &marks {
+        let mut trial = try_at(&mut e, cp, text);
+        let done = described(&mut e, &mut trial);
+        trials.push((trial, done));
+    }
+    let mut holds = Vec::new();
+    for (i, (trial, done)) in trials.iter().enumerate() {
+        let there: Vec<bool> = marks.iter().map(|cp| e.visit(cp, |e| e.has_basis(&trial.basis)).unwrap()).collect();
+        for (j, _) in there.iter().enumerate().filter(|(_, holds)| **holds) {
+            assert_eq!(done, &trials[j].1, "{text} at mark {i} and at mark {j}");
+        }
+        holds.push(there);
+    }
+    holds
+}
+
+#[test]
+fn a_trial_holds_where_all_that_it_read_is_the_same() {
+    let same = |of_mark: [u8; 7]| -> Vec<Vec<bool>> {
+        of_mark.iter().map(|a| of_mark.iter().map(|b| a == b).collect()).collect()
+    };
+    let file_is_open = same([0, 0, 0, 1, 0, 0, 0]);
+    assert_eq!(holds("\\refer{x}\n"), file_is_open);
+    assert_eq!(holds("\\note{x}\n"), file_is_open);
+    assert_eq!(holds("\\look{x}\n"), file_is_open);
+    assert_eq!(holds("\\filling{x}\n"), file_is_open, "a trial starts on an empty page");
+    assert_eq!(holds("\\choose{x}\n"), same([0, 0, 1, 2, 0, 0, 0]));
+    assert_eq!(holds("\\number@{x}\n"), same([0, 0, 1, 2, 1, 1, 1]));
+    assert_eq!(holds("\\skewed{x}\n"), same([0, 0, 0, 1, 2, 2, 2]));
+}
+
+#[test]
+fn a_trial_that_uses_what_nothing_records_holds_nowhere_else() {
+    for text in ["\\undefinedcommand.\n", "\\csname\\the\\pdfelapsedtime\\endcsname\n"] {
+        assert_eq!(holds(text), vec![vec![false; 7]; 7], "{text}");
+    }
+}
+
+#[test]
+fn a_trial_holds_as_long_as_the_same_files_are_found() {
+    let (mut e, rec) = recorded();
+    let last = *marks(&rec).last().unwrap();
+    let trial = try_at(&mut e, last, "\\show{qzx}.\n");
+    let holds = |e: &mut Engine| e.visit(last, |e| e.has_basis(&trial.basis)).unwrap();
+    assert!(!holds(&mut e), "a missing file is an error, of which there is no record");
+    assert!(e.fs.finds_as_before(trial.basis.lookups()));
+    e.fs.overlay.insert("qzx.png".into(), Rc::from(&b""[..]));
+    assert!(!e.fs.finds_as_before(trial.basis.lookups()));
+    let trial = try_at(&mut e, last, "\\show{qzx}.\n");
+    let holds = |e: &mut Engine| e.visit(last, |e| e.has_basis(&trial.basis)).unwrap();
+    assert!(holds(&mut e));
+    e.fs.overlay.remove("qzx.png");
+    assert!(!holds(&mut e));
+}
+
+#[test]
+fn the_meanings_at_checkpoints_are_those_found_in_visits() {
+    let (mut e, rec) = recorded();
+    let apart = std::mem::take(&mut e.places_to_visit);
+    let places: Vec<&EngineCheckpoint> = apart.iter().chain(marks(&rec)).collect();
+    let marks: Vec<usize> = places.iter().map(|cp| cp.journal_len()).collect();
+    for name in ["setting", "refer", "bye", "it", "undefinedhere", "bf"] {
+        let cs = e.cs.multi(name);
+        let found = e.st.meanings_at(cs, &marks);
+        for (cp, found) in places.iter().zip(found) {
+            let there = e.visit(cp, |e| e.meaning(cs).clone()).unwrap();
+            assert!(there.same(&found), "\\{name}");
+        }
+    }
 }
 
 fn on_the_stack_of_a_host(f: impl FnOnce() + Send + 'static) {

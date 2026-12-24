@@ -198,11 +198,10 @@ impl Exporter {
         }
     }
 
-    /// Whether `cs` has the meaning now that an analysis gave as `wanted`.
-    pub(crate) fn has_meaning(&mut self, engine: &mut Tex, cs: CsId, wanted: &MeaningInfo) -> bool {
-        let meaning = engine.meaning(cs).clone();
-        let now = self.spell_out(engine, &RecordedMeaning { meaning, text: None });
-        now.kind == wanted.kind && now.text == wanted.text && now.refs == wanted.refs
+    /// Whether an analysis would give `meaning` as `wanted`.
+    pub(crate) fn spells_out_as(&mut self, engine: &mut Tex, meaning: &Meaning, wanted: &MeaningInfo) -> bool {
+        let info = self.spell_out(engine, &RecordedMeaning { meaning: meaning.clone(), text: None });
+        info.kind == wanted.kind && info.text == wanted.text && info.refs == wanted.refs
     }
 
     fn add_meaning(&mut self, engine: &mut Tex, id: MeaningId) {

@@ -2,7 +2,7 @@
 //! engine goes to a checkpoint of the last run where the command has the meaning
 //! asked about, runs it there on a dummy argument, and comes back.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::Arc;
@@ -14,8 +14,9 @@ use fastex_core::checkpoint::EngineCheckpoint;
 use fastex_core::cmd::Cmd;
 use fastex_core::engine::Engine as Tex;
 use fastex_core::incremental::Recorded;
+use fastex_core::state::Meaning;
 use fastex_core::token::CsId;
-use fastex_core::trial::{TRIAL_FILE, Trial, TrialEnd, TrialLimits};
+use fastex_core::trial::{Basis, TRIAL_FILE, Trial, TrialEnd, TrialLimits};
 use fastex_lsp::analysis::{Event, MeaningInfo};
 use fastex_lsp::trials::{Learnt, MOST_GROUPS, Reply, Trials, Tried, trial_text};
 
@@ -27,8 +28,8 @@ use crate::language::{Exporter, name_of, resolve};
 /// and after that.
 const PLACES_VISITED: usize = 12;
 
-/// The most meanings of one command whose trials are kept.
-const MEANINGS_KEPT: usize = 8;
+/// The most results of trials of one command that are kept.
+const RESULTS_KEPT: usize = 8;
 
 /// A request to the engine thread for a trial.
 pub struct Request {
@@ -98,29 +99,96 @@ impl Trials for EngineTrials {
     }
 }
 
-/// A trial's result and the macros it called with the hashes of their meanings: it
-/// holds wherever they have those.
+/// A command's trials at one place, with one brace group more in each, and what they
+/// showed.
 struct Known {
-    called: Vec<(CsId, u64)>,
+    bases: Vec<Basis>,
     learnt: Arc<Learnt>,
+    /// The checkpoints, by serial number, where these trials were run or looked at again,
+    /// and whether they would show the same there.
+    holds_at: HashMap<u64, bool>,
+}
+
+impl Known {
+    fn finds_the_same_files(&self, engine: &Tex) -> bool {
+        self.bases.iter().all(|b| engine.fs.finds_as_before(b.lookups()))
+    }
+}
+
+#[derive(Default)]
+struct OfCommand {
+    trials: Vec<Known>,
+    /// The meaning the command had at each checkpoint it was looked up at.
+    meanings: HashMap<u64, Meaning>,
 }
 
 /// The results of the trials in a session, by command.
 #[derive(Default)]
-pub struct KnownTrials(HashMap<String, Vec<Known>>);
+pub struct KnownTrials(HashMap<String, OfCommand>);
 
 impl KnownTrials {
-    fn find(&self, engine: &Tex, command: &str) -> Option<Arc<Learnt>> {
-        let holds = |k: &&Known| k.called.iter().all(|&(cs, hash)| engine.meaning(cs).hash64() == hash);
-        self.0.get(command)?.iter().find(holds).map(|k| k.learnt.clone())
+    /// Forgets the checkpoints that are not among `places`.
+    fn keep_places(&mut self, places: &[&EngineCheckpoint]) {
+        let kept: HashSet<u64> = places.iter().map(|cp| cp.serial()).collect();
+        for of_command in self.0.values_mut() {
+            of_command.meanings.retain(|serial, _| kept.contains(serial));
+            of_command.trials.iter_mut().for_each(|k| k.holds_at.retain(|serial, _| kept.contains(serial)));
+        }
     }
 
-    fn add(&mut self, command: &str, known: Known) {
-        let of_command = self.0.entry(command.to_string()).or_default();
-        if of_command.len() == MEANINGS_KEPT {
-            of_command.remove(0);
+    /// The first of `places` where `is_wanted` holds of the meaning of `cs`.
+    fn place_with<'a>(
+        &mut self,
+        engine: &mut Tex,
+        (command, cs): (&str, CsId),
+        places: &[&'a EngineCheckpoint],
+        mut is_wanted: impl FnMut(&mut Tex, &Meaning) -> bool,
+    ) -> Option<&'a EngineCheckpoint> {
+        let meanings = &mut self.0.entry(command.to_string()).or_default().meanings;
+        let mut unlike: Vec<Meaning> = Vec::new();
+        for (i, place) in places.iter().enumerate() {
+            if !meanings.contains_key(&place.serial()) {
+                let ahead = if i == 0 { &places[..1] } else { &places[i..] };
+                let new: Vec<_> = ahead.iter().filter(|cp| !meanings.contains_key(&cp.serial())).collect();
+                let marks: Vec<usize> = new.iter().map(|cp| cp.journal_len()).collect();
+                let found = engine.st.meanings_at(cs, &marks);
+                meanings.extend(new.iter().map(|cp| cp.serial()).zip(found));
+            }
+            let meaning = &meanings[&place.serial()];
+            if unlike.iter().any(|m| m.same(meaning)) {
+                continue;
+            }
+            if is_wanted(engine, meaning) {
+                return Some(place);
+            }
+            unlike.push(meaning.clone());
         }
-        of_command.push(known);
+        None
+    }
+
+    /// The result that holds at the checkpoint `serial`, if one is known to.
+    fn holding_at(&self, engine: &Tex, command: &str, serial: u64) -> Option<Arc<Learnt>> {
+        let holds = |k: &&Known| k.holds_at.get(&serial) == Some(&true) && k.finds_the_same_files(engine);
+        self.0.get(command)?.trials.iter().find(holds).map(|k| k.learnt.clone())
+    }
+
+    /// Looks which results hold here, at the checkpoint `serial`, those of other commands
+    /// included, so that they need not be looked at in visits of their own, until `stop`
+    /// is set.
+    fn look_again(&mut self, engine: &mut Tex, serial: u64, stop: &AtomicBool) {
+        let known = self.0.values_mut().flat_map(|c| &mut c.trials);
+        for known in known.take_while(|_| !stop.load(Ordering::Relaxed)) {
+            known.holds_at.entry(serial).or_insert_with(|| known.bases.iter().all(|b| engine.has_basis(b)));
+        }
+    }
+
+    fn add(&mut self, command: &str, serial: u64, bases: Vec<Basis>, learnt: Arc<Learnt>) {
+        let trials = &mut self.0.entry(command.to_string()).or_default().trials;
+        trials.retain(|k| k.holds_at.get(&serial) != Some(&true));
+        if trials.len() == RESULTS_KEPT {
+            trials.remove(0);
+        }
+        trials.push(Known { bases, learnt, holds_at: HashMap::from([(serial, true)]) });
     }
 }
 
@@ -131,8 +199,7 @@ pub struct Ran<'a> {
 }
 
 /// Tries `command` at a place where it has the meaning `meaning`, unless `stop` is
-/// set before the trial ends. An earlier result is used without going anywhere when
-/// it holds where the engine stands.
+/// set before the trial ends. An earlier result is used where it holds.
 pub fn try_out(
     engine: &mut Tex,
     exporter: &mut Exporter,
@@ -143,31 +210,50 @@ pub fn try_out(
 ) -> Reply {
     let characters: Vec<u32> = command.chars().map(u32::from).collect();
     let Some(cs) = engine.cs.lookup_chars(&characters) else { return Reply::Nowhere };
-    let learnt_here =
-        engine.apart_from_run(|e| exporter.has_meaning(e, cs, meaning).then(|| known.find(e, command)).flatten());
-    if let Some(learnt) = learnt_here {
-        return Reply::Learnt(learnt);
-    }
     let apart = std::mem::take(&mut engine.places_to_visit);
+    let places = places(engine, ran, &apart);
+    known.keep_places(&places);
+    let place = engine.apart_from_run(|engine| {
+        let is_wanted = |engine: &mut Tex, m: &Meaning| exporter.spells_out_as(engine, m, meaning);
+        known.place_with(engine, (command, cs), &places, is_wanted)
+    });
     let interrupt = engine.interrupt.replace(stop.clone());
-    let mut reply = Reply::Nowhere;
-    for place in places(engine, ran, &apart) {
-        if stop.load(Ordering::Relaxed) {
-            reply = Reply::NotNow;
-            break;
-        }
-        let has_meaning = |engine: &mut Tex, exporter: &mut Exporter| exporter.has_meaning(engine, cs, meaning);
-        let there = engine.visit(place, |e| has_meaning(e, exporter).then(|| known.find(e, command)));
-        let Ok(Some(found)) = there else { continue };
-        reply = match found.or_else(|| run(engine, known, place, command, stop)) {
+    let reply = match place {
+        None => Reply::Nowhere,
+        Some(place) => match result_at(engine, known, place, command, stop) {
             Some(learnt) => Reply::Learnt(learnt),
             None => Reply::NotNow,
-        };
-        break;
-    }
+        },
+    };
     engine.interrupt = interrupt;
     engine.places_to_visit = apart;
     reply
+}
+
+/// What the command does at `place`, from an earlier trial if that holds there. `None`
+/// when the trial was interrupted.
+fn result_at(
+    engine: &mut Tex,
+    known: &mut KnownTrials,
+    place: &EngineCheckpoint,
+    command: &str,
+    stop: &Arc<AtomicBool>,
+) -> Option<Arc<Learnt>> {
+    let serial = place.serial();
+    if let Some(learnt) = known.holding_at(engine, command, serial) {
+        return Some(learnt);
+    }
+    if stop.load(Ordering::Relaxed) {
+        return None;
+    }
+    engine.visit(place, |e| known.look_again(e, serial, stop)).ok()?;
+    if let Some(learnt) = known.holding_at(engine, command, serial) {
+        return Some(learnt);
+    }
+    let (bases, learnt) = run(engine, place, command, stop)?;
+    let learnt = Arc::new(learnt);
+    known.add(command, serial, bases, learnt.clone());
+    Some(learnt)
 }
 
 /// The checkpoints to look for the command's meaning at: the last and the first place
@@ -203,31 +289,28 @@ fn places<'a>(engine: &Tex, ran: &'a Ran, apart: &'a [EngineCheckpoint]) -> Vec<
 /// for them. `None` when it was interrupted.
 fn run(
     engine: &mut Tex,
-    known: &mut KnownTrials,
     place: &EngineCheckpoint,
     command: &str,
     stop: &Arc<AtomicBool>,
-) -> Option<Arc<Learnt>> {
-    let mut groups = 1;
-    let (text, trial) = loop {
+) -> Option<(Vec<Basis>, Learnt)> {
+    let mut bases = Vec::new();
+    loop {
+        let groups = bases.len() + 1;
         let text = trial_text(command, groups);
-        let trial = engine.visit(place, |e| e.run_trial(&text, TrialLimits::default())).ok()?;
+        let mut trial = engine.visit(place, |e| e.run_trial(&text, TrialLimits::default())).ok()?;
         if trial.end == TrialEnd::Interrupted || stop.load(Ordering::Relaxed) {
             return None;
         }
-        if trial.end != TrialEnd::ReadsOn || groups == MOST_GROUPS {
-            break (text, trial);
+        bases.push(std::mem::take(&mut trial.basis));
+        if trial.end == TrialEnd::ReadsOn && groups < MOST_GROUPS {
+            continue;
         }
-        groups += 1;
-    };
-    let called = trial.called.clone();
-    let learnt = match trial.end {
-        TrialEnd::Panicked => Learnt::default(),
-        _ => Learnt::of(command, tried(engine, text, trial)),
-    };
-    let learnt = Arc::new(learnt);
-    known.add(command, Known { called, learnt: learnt.clone() });
-    Some(learnt)
+        let learnt = match trial.end {
+            TrialEnd::Panicked => Learnt::default(),
+            _ => Learnt::of(command, tried(engine, text, trial)),
+        };
+        return Some((bases, learnt));
+    }
 }
 
 /// The record of a trial in the language server's terms.
@@ -293,6 +376,7 @@ pub fn guarded(engine: &mut Tex, verify: bool, trial: impl FnOnce(&mut Tex) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fastex_core::input::FileSystem;
     use fastex_lsp::analysis::MeaningKind;
 
     fn meaning() -> Arc<MeaningInfo> {
@@ -339,5 +423,43 @@ mod tests {
         assert!(matches!(trials.try_out("cmd", &meaning, &|| false), Reply::Learnt(_)));
         engine.join().unwrap();
         assert!(matches!(trials.try_out("cmd", &meaning, &|| false), Reply::NotNow), "the engine is gone");
+    }
+
+    const DOCUMENT: &str = "\\input plain \\newif\\iflong
+\\def\\refer#1{\\iflong\\csname long@#1\\endcsname\\else\\csname short@#1\\endcsname\\fi}
+The beginning.\\par
+One paragraph.\\par
+\\longfalse{}
+Another paragraph.\\par
+\\bye
+";
+
+    #[test]
+    fn a_command_is_tried_again_only_when_what_its_trial_read_has_changed() {
+        let mut fs = FileSystem::new(std::env::temp_dir());
+        fs.overlay.insert("doc.tex".into(), DOCUMENT.as_bytes().into());
+        let mut engine = Tex::new(fs);
+        engine.prov.enabled = true;
+        (engine.paragraph_pause_spacing, engine.max_paragraph_pause_spacing) = (1, 1);
+        let mut recorded = engine.run_recorded("doc").expect("not interrupted");
+        let mut known = KnownTrials::default();
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut try_at_last_place = |engine: &mut Tex, recorded: &Recorded| {
+            let last = recorded.marks.iter().filter_map(|m| m.checkpoint.as_ref()).next_back().unwrap();
+            let learnt = result_at(engine, &mut known, last, "refer", &stop).expect("not interrupted");
+            (last.serial(), learnt)
+        };
+        let mut results = vec![try_at_last_place(&mut engine, &recorded)];
+        let mut text = DOCUMENT.to_string();
+        for (old, new) in [("One", "A first"), ("longfalse", "longtrue"), ("Another", "Yet another")] {
+            let at = text.find(old).unwrap();
+            engine.fs.apply_edit("doc.tex", at..at + old.len(), new.as_bytes()).unwrap();
+            text.replace_range(at..at + old.len(), new);
+            assert!(engine.rerun_recorded(&mut recorded, &["doc.tex".into()]).restored.is_some());
+            results.push(try_at_last_place(&mut engine, &recorded));
+        }
+        assert!(results.windows(2).all(|r| r[0].0 != r[1].0), "every edit gives a new last place");
+        let kept: Vec<bool> = results.windows(2).map(|r| Arc::ptr_eq(&r[0].1, &r[1].1)).collect();
+        assert_eq!(kept, [true, false, true]);
     }
 }

@@ -48,7 +48,7 @@ If the document's own calls do not show what a command does with its argument, t
 - a key of a `.bib` file, or the name of a database, if the trial wrote it on a line that asks BibTeX or biber for one
 - the title of a heading, if the trial added one to a counter and set others to zero
 
-A completion waits up to 40 ms for its trial. If the engine is busy for longer, a later completion has the result. After each build, the commands to which the document gives an argument are tried as well, for the outline. Results are kept until the command or a macro it uses is redefined.
+A completion waits up to 40 ms for its trial. If the engine is busy for longer, a later completion has the result. After each build, the commands to which the document gives an argument are tried as well, for the outline. A result is kept as long as [everything the trial read](core-design.md#trials) is unchanged.
 
 ## Language features
 

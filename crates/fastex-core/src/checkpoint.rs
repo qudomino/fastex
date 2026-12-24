@@ -302,6 +302,11 @@ impl EngineCheckpoint {
         self.st.journal_len()
     }
 
+    /// The number of this checkpoint, which no other of the engine's ever has.
+    pub fn serial(&self) -> u64 {
+        self.serial
+    }
+
     pub fn steps(&self) -> u64 {
         self.steps
     }

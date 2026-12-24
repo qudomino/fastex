@@ -5,7 +5,7 @@ use crate::node::BoxRef;
 use crate::reads::{self, NEVER_READ, ReadSet, ReadStamp, Reads};
 use crate::stats::{Counter, bump};
 use crate::token::{CsId, IdentityNumbers, Macro, TokList};
-use rustc_hash::FxHasher;
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
@@ -380,6 +380,14 @@ impl Value {
             Value::Box(v) => v.hash64(),
             Value::Shape(v) => v.hash64(),
             Value::Str(v) => v.hash64(),
+        }
+    }
+
+    /// Like [`Value::hash64`], but with the line numbers that a meaning holds.
+    pub fn exact_hash64(&self) -> u64 {
+        match self {
+            Value::Meaning(m) => m.line_number_hash64().unwrap_or_else(|| self.hash64()),
+            _ => self.hash64(),
         }
     }
 }
@@ -1319,7 +1327,7 @@ pub struct State {
     next_spec: u32,
     identity_numbers: IdentityNumbers,
     pub journaling: bool,
-    line_number_meanings: rustc_hash::FxHashSet<CsId>,
+    line_number_meanings: FxHashSet<CsId>,
     /// The deepest group level that has been open ever since the segment began.
     open_since_start: Level,
 }
@@ -1394,17 +1402,7 @@ impl Eqtb {
     pub fn locations(&self) -> impl Iterator<Item = Loc> + '_ {
         let registers = (0..REGISTERS as u16)
             .flat_map(|i| [Loc::Count(i), Loc::Dimen(i), Loc::Skip(i), Loc::MuSkip(i), Loc::Toks(i), Loc::Box(i)]);
-        let fonts = self.fonts.iter().enumerate().flat_map(|(f, cells)| {
-            let f = f as u16;
-            (0..cells.params.len() as u32)
-                .map(move |n| Loc::FontDimen(f, n))
-                .chain([Loc::FontParams(f), Loc::HyphenChar(f), Loc::SkewChar(f), Loc::FontIdText(f)])
-                .chain(FONT_EXPANSION_FIELD_ORDER.iter().map(move |&field| Loc::FontExpansion(f, field)))
-                .chain(
-                    (0..cells.char_codes.len())
-                        .map(move |i| Loc::FontCharCode(f, FONT_CHAR_CODE_KIND_ORDER[i / 256], (i % 256) as u8)),
-                )
-        });
+        let fonts = (0..self.fonts.len()).flat_map(|f| self.font_locations(f));
         (0..self.meanings.len() as u32)
             .map(|i| Loc::Meaning(CsId(i)))
             .chain((0..self.int_pars.len() as u16).map(Loc::IntPar))
@@ -1422,6 +1420,18 @@ impl Eqtb {
             .chain((0..MATH_FONTS as u16).map(Loc::MathFont))
             .chain((0..ETEX_PENS as u16).map(Loc::EtexPen))
             .chain(fonts)
+    }
+
+    fn font_locations(&self, font: usize) -> impl Iterator<Item = Loc> + '_ {
+        let (f, cells) = (font as u16, &self.fonts[font]);
+        (0..cells.params.len() as u32)
+            .map(move |n| Loc::FontDimen(f, n))
+            .chain([Loc::FontParams(f), Loc::HyphenChar(f), Loc::SkewChar(f), Loc::FontIdText(f)])
+            .chain(FONT_EXPANSION_FIELD_ORDER.iter().map(move |&field| Loc::FontExpansion(f, field)))
+            .chain(
+                (0..cells.char_codes.len())
+                    .map(move |i| Loc::FontCharCode(f, FONT_CHAR_CODE_KIND_ORDER[i / 256], (i % 256) as u8)),
+            )
     }
 
     pub fn location_term(&self, loc: Loc) -> H128 {
@@ -1451,7 +1461,7 @@ impl State {
             next_spec: SpecId::FIRST_FRESH,
             identity_numbers: IdentityNumbers::default(),
             journaling: true,
-            line_number_meanings: rustc_hash::FxHashSet::default(),
+            line_number_meanings: FxHashSet::default(),
             open_since_start: LEVEL_ONE,
         }
     }
@@ -1637,6 +1647,57 @@ impl State {
     /// held then.
     pub fn changed_since(&self, mark: usize) -> impl Iterator<Item = (Loc, (Value, Level))> {
         self.journal[mark..].iter().rev().filter(|e| !e.undone).map(|e| (e.loc, (e.old.clone(), e.level)))
+    }
+
+    /// The meanings `cs` had when the journal was as long as each of `marks` says.
+    pub fn meanings_at(&self, cs: CsId, marks: &[usize]) -> Vec<Meaning> {
+        let mut order: Vec<usize> = (0..marks.len()).collect();
+        order.sort_unstable_by_key(|&i| std::cmp::Reverse(marks[i]));
+        let mut meanings = vec![Meaning::UNDEFINED; marks.len()];
+        let (mut meaning, _) = self.eqtb.value(Loc::Meaning(cs));
+        let mut end = self.journal.len();
+        for i in order {
+            for e in self.journal[marks[i]..end].iter().rev() {
+                if e.loc == Loc::Meaning(cs) && !e.undone {
+                    meaning = e.old.clone();
+                }
+            }
+            end = marks[i];
+            if let Value::Meaning(m) = &meaning {
+                meanings[i] = m.clone();
+            }
+        }
+        meanings
+    }
+
+    /// Takes the locations read so far in the segment in progress, each with the hash of
+    /// the value it held when the journal was `mark` entries long, and its level. Leaves
+    /// out fonts loaded after the first `fonts`.
+    pub fn take_values_read(&mut self, mark: usize, fonts: usize) -> Vec<(Loc, u64, Level)> {
+        let mut read: FxHashSet<Loc> = FxHashSet::default();
+        for loc in self.eqtb.reads.split_off(0) {
+            match loc.font() {
+                None => _ = read.insert(loc),
+                Some(f) if f < fonts => read.extend(self.eqtb.font_locations(f)),
+                Some(_) => {}
+            }
+        }
+        read.extend((0..ALL_INT_PARS as u16).filter(|&i| reads::always_read(i as u32)).map(Loc::IntPar));
+        let replaced: FxHashMap<Loc, (Value, Level)> = self.changed_since(mark).collect();
+        let before = |loc: Loc| replaced.get(&loc).cloned().unwrap_or_else(|| self.eqtb.value(loc));
+        let hashed = |loc: Loc| {
+            let (value, level) = before(loc);
+            (loc, value.exact_hash64(), level)
+        };
+        read.into_iter().map(hashed).collect()
+    }
+
+    /// Whether every location holds the value and level that [`State::take_values_read`]
+    /// gave for it.
+    pub fn holds_values(&self, values: &[(Loc, u64, Level)]) -> bool {
+        values.iter().all(|&(loc, hash, level)| {
+            self.held(loc).is_some_and(|(now, level_now)| level_now == level && now.exact_hash64() == hash)
+        })
     }
 
     /// Whether `loc` holds this very value at this level, asked without reading it.
