@@ -27,7 +27,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -64,10 +64,10 @@ const CANVAS_JS: &str = include_str!("canvas.js");
 struct PageEntry {
     hash: u64,
     head: Arc<str>,
-    runs: Vec<u64>,
-    fonts: Vec<FontId>,
-    glyphs: Vec<(FaceId, GlyphId)>,
-    images: Vec<(String, ImageRef)>,
+    runs: Vec<(u64, Arc<str>)>,
+    fonts: Vec<(FontId, FontInstance)>,
+    glyphs: Vec<((FaceId, GlyphId), Arc<str>)>,
+    images: HashMap<String, ImageRef>,
 }
 
 #[derive(Default)]
@@ -80,10 +80,6 @@ pub struct Snapshot {
     log: Arc<str>,
     engine: &'static str,
     pages: Vec<Arc<PageEntry>>,
-    fonts: HashMap<FontId, FontInstance>,
-    glyph_paths: HashMap<(FaceId, GlyphId), Arc<str>>,
-    run_bodies: HashMap<u64, Arc<str>>,
-    images: HashMap<String, ImageRef>,
     tex_ms: f64,
     convert_ms: f64,
     source_map: Arc<SourceMap>,
@@ -158,10 +154,6 @@ impl Snapshot {
     fn keep_pages_of(&mut self, previous: &Snapshot) {
         self.pages = previous.pages.clone();
         self.source_map = previous.source_map.clone();
-        self.fonts = previous.fonts.clone();
-        self.glyph_paths = previous.glyph_paths.clone();
-        self.run_bodies = previous.run_bodies.clone();
-        self.images = previous.images.clone();
     }
 }
 
@@ -342,7 +334,7 @@ pub struct Pages {
     pub store: FontStore,
     converter: Converter,
     path_cache: HashMap<(FaceId, GlyphId), Arc<str>>,
-    run_cache: HashMap<u64, Arc<str>>,
+    run_cache: HashMap<u64, Weak<str>>,
     page_cache: HashMap<u64, Arc<PageEntry>>,
     /// The pages of the last build by address. Holding a page keeps its address from being
     /// used again, so an engine's page that a build took over is found without reading it.
@@ -435,7 +427,6 @@ impl Pages {
     /// Puts `pages` into `snapshot` and returns their line boxes.
     fn fill(&mut self, snapshot: &mut Snapshot, pages: &[Arc<Page>]) -> Vec<LineBoxes> {
         let mut page_cache = HashMap::new();
-        let mut run_cache = HashMap::new();
         let mut prepared = HashMap::with_capacity(pages.len());
         let mut line_boxes = Vec::with_capacity(pages.len());
         for page in pages {
@@ -445,36 +436,12 @@ impl Pages {
             let entry = made.entry.clone();
             line_boxes.push(made.line_boxes.clone());
             prepared.insert(address, (page.clone(), made));
-            for &run in &entry.runs {
-                if let Some(body) = self.run_cache.get(&run) {
-                    run_cache.insert(run, body.clone());
-                }
-            }
-            for &font in &entry.fonts {
-                if let Some(instance) = self.store.font(font) {
-                    snapshot.fonts.insert(font, instance);
-                }
-            }
-            for &key in &entry.glyphs {
-                let path = self
-                    .path_cache
-                    .entry(key)
-                    .or_insert_with(|| {
-                        self.store.outline(key.0, key.1).map(|o| o.to_svg_path()).unwrap_or_default().into()
-                    })
-                    .clone();
-                snapshot.glyph_paths.insert(key, path);
-            }
-            for (id, image) in &entry.images {
-                snapshot.images.insert(id.clone(), image.clone());
-            }
             page_cache.insert(entry.hash, entry.clone());
             snapshot.pages.push(entry);
         }
         self.page_cache = page_cache;
         self.prepared = prepared;
-        snapshot.run_bodies = run_cache.clone();
-        self.run_cache = run_cache;
+        self.run_cache.retain(|_, body| body.strong_count() > 0);
         line_boxes
     }
 
@@ -484,15 +451,16 @@ impl Pages {
         if let Some(entry) = self.page_cache.get(&hash) {
             return Prepared { entry: entry.clone(), line_boxes };
         }
-        let mut fonts = HashSet::new();
-        let mut glyphs = HashSet::new();
+        let mut fonts = HashMap::new();
+        let mut glyphs = HashMap::new();
         let mut images = HashMap::new();
         for drawn in page.drawn() {
             match drawn.kind {
                 DrawnKind::Glyph { font, glyph, .. } => {
-                    fonts.insert(font);
                     if let Some(instance) = self.store.font(font) {
-                        glyphs.insert((instance.face, glyph));
+                        fonts.insert(font, instance);
+                        let key = (instance.face, glyph);
+                        glyphs.entry(key).or_insert_with(|| self.glyph_path(key));
                     }
                 }
                 DrawnKind::Image { image, .. } => {
@@ -502,18 +470,30 @@ impl Pages {
             }
         }
         let page_runs = runs(page, &self.store);
-        for run in &page_runs {
-            self.run_cache.entry(run.hash).or_insert_with(|| run_body(page, run, &self.store).into());
-        }
         let entry = Arc::new(PageEntry {
             hash,
             head: page_head(page, hash, &page_runs).into(),
-            runs: page_runs.iter().map(|r| r.hash).collect(),
+            runs: page_runs.iter().map(|run| (run.hash, self.run_body(page, run))).collect(),
             fonts: fonts.into_iter().collect(),
             glyphs: glyphs.into_iter().collect(),
-            images: images.into_iter().collect(),
+            images,
         });
         Prepared { entry, line_boxes }
+    }
+
+    fn glyph_path(&mut self, (face, glyph): (FaceId, GlyphId)) -> Arc<str> {
+        let path = self.path_cache.entry((face, glyph));
+        let read = || self.store.outline(face, glyph).map(|o| o.to_svg_path()).unwrap_or_default().into();
+        path.or_insert_with(read).clone()
+    }
+
+    fn run_body(&mut self, page: &Page, run: &Run) -> Arc<str> {
+        if let Some(body) = self.run_cache.get(&run.hash).and_then(Weak::upgrade) {
+            return body;
+        }
+        let body = run_body(page, run, &self.store).into();
+        self.run_cache.insert(run.hash, Arc::downgrade(&body));
+        body
     }
 }
 
@@ -641,7 +621,7 @@ async fn image(
     State(snapshots): State<watch::Receiver<Arc<Snapshot>>>,
     UrlPath(id): UrlPath<String>,
 ) -> axum::response::Response {
-    let image = snapshots.borrow().images.get(&id).cloned();
+    let image = snapshots.borrow().pages.iter().find_map(|page| page.images.get(&id).cloned());
     let Some(image) = image else {
         return (axum::http::StatusCode::NOT_FOUND, "no such image in the current pages").into_response();
     };
@@ -706,17 +686,14 @@ impl ClientState {
         let mut fonts = Vec::new();
         let mut glyphs = Vec::new();
         for page in &new_pages {
-            for &font in &page.fonts {
-                if self.fonts.insert(font)
-                    && let Some(f) = snapshot.fonts.get(&font)
-                {
+            for &(font, f) in &page.fonts {
+                if self.fonts.insert(font) {
                     fonts.push(json!([font.0, f.face.0, f.matrix[0], f.matrix[1], f.matrix[2], f.matrix[3]]));
                 }
             }
-            for &key in &page.glyphs {
+            for &(key, ref path) in &page.glyphs {
                 if self.glyphs.insert(key) {
-                    let path = snapshot.glyph_paths.get(&key).map_or("", |p| p.as_ref());
-                    glyphs.push(json!([key.0.0, key.1.0, path]));
+                    glyphs.push(json!([key.0.0, key.1.0, &**path]));
                 }
             }
         }
@@ -728,27 +705,24 @@ impl ClientState {
         }
         for page in new_pages {
             if self.pages.insert(page.hash) {
-                messages.push(self.page_message(page, snapshot));
+                messages.push(self.page_message(page));
             }
         }
         messages.push(doc_value(snapshot).to_string());
         self.pages = snapshot.pages.iter().map(|p| p.hash).collect();
-        self.runs = snapshot.pages.iter().flat_map(|p| p.runs.iter().copied()).collect();
+        self.runs = snapshot.pages.iter().flat_map(|p| p.runs.iter().map(|&(run, _)| run)).collect();
         messages
     }
 
-    fn page_message(&mut self, page: &PageEntry, snapshot: &Snapshot) -> String {
+    fn page_message(&mut self, page: &PageEntry) -> String {
         let mut message = String::with_capacity(page.head.len() + 64);
         message.push_str(&page.head);
         message.push_str(r#","defs":{"#);
         let mut first = true;
-        for &run in &page.runs {
+        for &(run, ref body) in &page.runs {
             if !self.runs.insert(run) {
                 continue;
             }
-            let Some(body) = snapshot.run_bodies.get(&run) else {
-                continue;
-            };
             if !first {
                 message.push(',');
             }
