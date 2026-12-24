@@ -180,6 +180,54 @@ Then
 }
 
 #[test]
+fn rows_and_formulas_are_known_from_the_run() {
+    let input = r"\begin{align*}
+& \field : \op{Type} \\[1em]
+& \comp : (x : \field) \to (y : \field) \to (z : \field) \to \op{Map}(y, z) \to \op{Map}(x, y) \to \op{Map}(x, z) \\
+\end{align*}
+\begin{center}
+A line \\ another \\
+and a third
+\end{center}
+\begin{tabular}{l}
+one \\ two \\ \hline
+\end{tabular}
+
+\begin{mathpar}
+\inferrule[Var]{(x : A) \in \Gamma}{\Gamma \vdash x : A} \and \inferrule[Abs]{\Gamma, x : A \vdash t : B}{\Gamma \vdash \lambda x.\, t : A \to B}
+\end{mathpar}
+";
+    let expected = r"\begin{align*}
+  & \field : \op{Type} \\[1em]
+  & \comp : (x : \field) \to (y : \field) \to (z : \field) \to \op{Map}(y, z)
+      \to \op{Map}(x, y) \to \op{Map}(x, z) \\
+\end{align*}
+\begin{center}
+  A line \\ another \\
+  and a third
+\end{center}
+\begin{tabular}{l}
+  one \\
+  two \\ \hline
+\end{tabular}
+
+\begin{mathpar}
+  \inferrule[Var]{(x : A) \in \Gamma}{\Gamma \vdash x : A} \and
+  \inferrule[Abs]
+    {\Gamma, x : A \vdash t : B}
+    {\Gamma \vdash \lambda x.\, t : A \to B}
+\end{mathpar}
+";
+    let document = |body: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\usepackage{{amsmath,mathpartir}}\n\\newcommand{{\\op}}[1]{{\\mathsf{{#1}}}}\n\\newcommand{{\\field}}{{\\op{{F}}}}\n\\newcommand{{\\comp}}{{\\op{{comp}}}}\n\\begin{{document}}\n{body}\\end{{document}}\n"
+        )
+    };
+    let mut fixture = Fixture::new(&[("main.tex", &document(input))]);
+    assert_eq!(fixture.format("main.tex", &document(input)), document(expected));
+}
+
+#[test]
 fn text_read_under_other_category_codes_stays() {
     let body = "\\begin{verbatim}\n a   b\n\tc\n\\end{verbatim}\n{\\obeylines\na  \n  b\n}\n\\verb|a  b| and\n";
     check(
@@ -192,7 +240,7 @@ fn text_read_under_other_category_codes_stays() {
 fn a_command_that_begins_a_cell_of_formulas_is_no_delimiter() {
     check(
         "\\[\n\\begin{pmatrix} a & \\dots \\\\\nb & \\dots\\end{pmatrix}\n\\]\nso $x\n= y$ holds\n",
-        "\\[\n  \\begin{pmatrix} a & \\dots \\\\\n    b & \\dots\\end{pmatrix}\n\\]\nso $x = y$ holds\n",
+        "\\[\n  \\begin{pmatrix}\n    a & \\dots \\\\\n    b & \\dots\\end{pmatrix}\n\\]\nso $x = y$ holds\n",
     );
 }
 

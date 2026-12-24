@@ -14,8 +14,53 @@ struct Reader {
 
 const BETWEEN: [&str; 6] = ["item", "section", "centering", "caption", "medskip", "par"];
 const SILENT: [&str; 5] = ["label", "includegraphics", "vspace", "centering", "noindent"];
-const WITHOUT_PARAGRAPHS: [&str; 6] = ["tabular", "align", "equation", "tikzpicture", "pmatrix", "cases"];
-const DISPLAYS: [&str; 2] = ["align", "equation"];
+const WITHOUT_PARAGRAPHS: [&str; 8] =
+    ["tabular", "array", "align", "gather", "equation", "tikzpicture", "pmatrix", "cases"];
+const DISPLAYS: [&str; 3] = ["align", "gather", "equation"];
+const ENDING_ROWS: [&str; 2] = ["\\", "tabularnewline"];
+const BETWEEN_ROWS: [&str; 3] = ["hline", "cmidrule", "intertext"];
+const RELATIONS: [&str; 3] = ["to", "le", "in"];
+const ORDINARY: [&str; 3] = ["alpha", "frac", "infty"];
+
+fn class_of(ch: char) -> Option<MathClass> {
+    Some(match ch {
+        '=' | '<' | '>' | ':' => MathClass::Relation,
+        '+' | '-' | '*' => MathClass::Operator,
+        '(' | '[' => MathClass::Opening,
+        ')' | ']' => MathClass::Closing,
+        ',' | ';' => MathClass::Punctuation,
+        _ => return None,
+    })
+}
+
+fn meaning_of(command: &str) -> Option<Meant> {
+    Some(match command {
+        _ if ENDING_ROWS.contains(&command) => Meant::RowEnd { seen: false },
+        _ if BETWEEN_ROWS.contains(&command) => Meant::BetweenRows,
+        _ if RELATIONS.contains(&command) => Meant::Atom(MathClass::Relation),
+        _ if ORDINARY.contains(&command) => Meant::Atom(MathClass::Ordinary),
+        "times" => Meant::Atom(MathClass::Operator),
+        "infer" => Meant::OfFormulas,
+        "both" => Meant::Span(1),
+        _ => return None,
+    })
+}
+
+/// What the characters and commands in `tokens` mean in formulas.
+fn marks(text: &str, tokens: &[Token]) -> Vec<Mark> {
+    let mut marks = Vec::new();
+    for token in tokens {
+        let source = &text[token.start..token.end];
+        if let Some(name) = source.strip_prefix('\\') {
+            let meant = meaning_of(name);
+            marks.extend(meant.map(|meant| Mark { range: token.start..token.end, meant }));
+        } else if token.kind != Kind::Comment {
+            let atoms = source.char_indices().filter_map(|(at, ch)| Some((token.start + at, class_of(ch)?)));
+            marks.extend(atoms.map(|(at, class)| Mark { range: at..at + 1, meant: Meant::Atom(class) }));
+        }
+    }
+    marks
+}
 
 impl Reader {
     fn name(&mut self, name: &str) -> u32 {
@@ -36,6 +81,9 @@ impl Reader {
         }
         if text.is_empty() || text.ends_with('\n') {
             reader.line("", start);
+        }
+        for line in &mut reader.lines {
+            line.marks = marks(text, &line.tokens);
         }
         reader.lines
     }
@@ -74,7 +122,10 @@ impl Reader {
                 b'{' => {
                     i += 1;
                     self.depth += 1;
-                    Kind::OpenBrace { names: std::mem::take(&mut named) }
+                    let last = tokens.iter().rev().find(|t| !matches!(t.kind, Kind::Space { .. }));
+                    let last = last.or(self.lines.last().and_then(|l| l.tokens.last()));
+                    let argument = matches!(last, Some(t) if matches!(t.kind, Kind::CloseBrace | Kind::CloseBracket));
+                    Kind::OpenBrace { names: std::mem::take(&mut named), argument }
                 }
                 b'}' => {
                     i += 1;
@@ -124,7 +175,7 @@ impl Reader {
                     if word == "document" {
                         Kind::Text
                     } else if opens {
-                        Kind::Begin { name, display: DISPLAYS.contains(&word) }
+                        Kind::Begin { name, display: DISPLAYS.contains(&word), math: None }
                     } else {
                         Kind::End { name }
                     }
@@ -164,7 +215,7 @@ impl Reader {
         }
         let paragraph = !tokens.is_empty() && self.apart == 0 && (from_the_start || self.in_paragraph);
         let fills = self.in_paragraph && self.apart == 0;
-        self.lines.push(Line { range, tokens, indentable: true, fills, paragraph, silent });
+        self.lines.push(Line { range, tokens, marks: Vec::new(), indentable: true, fills, paragraph, silent });
     }
 }
 
@@ -296,16 +347,210 @@ fn columns_are_lined_up_where_every_row_fits_on_its_line() {
 }
 
 #[test]
-fn columns_stay_when_a_row_takes_several_lines_or_is_too_wide() {
+fn a_long_last_cell_is_continued_behind_its_beginning() {
     check(
-        "\\begin{tabular}{ll}\na & b\n  & c \\\\\nlonger & d \\\\\n\\end{tabular}\n",
-        "\\begin{tabular}{ll}\n  a & b\n    & c \\\\\n  longer & d \\\\\n\\end{tabular}\n",
+        "\\begin{align}
+f(x) &= a_0 + a_1 x + a_2 x^2 + a_3 x^3 + a_4 x^4 + a_5 x^5 + a_6 x^6 + a_7 x^7 \\\\
+g &= 1
+\\end{align}
+",
+        "\\begin{align}
+  f(x) &= a_0 + a_1 x + a_2 x^2 + a_3 x^3 + a_4 x^4 + a_5 x^5 + a_6 x^6
+          + a_7 x^7 \\\\
+  g    &= 1
+\\end{align}
+",
     );
-    let wide = "x".repeat(70);
     check(
-        &format!("\\begin{{tabular}}{{ll}}\na & bbbbb \\\\\n{wide} & bbbbbbbbbbb \\\\\n\\end{{tabular}}\n"),
-        &format!("\\begin{{tabular}}{{ll}}\n  a & bbbbb \\\\\n  {wide} & bbbbbbbbbbb \\\\\n\\end{{tabular}}\n"),
+        "\\begin{tabular}{ll}
+short & a remark that says so much about its subject that it does not fit on the line \\\\
+longer & none \\\\
+\\end{tabular}
+",
+        "\\begin{tabular}{ll}
+  short  & a remark that says so much about its subject that it does not fit on
+             the line \\\\
+  longer & none \\\\
+\\end{tabular}
+",
     );
+}
+
+#[test]
+fn a_long_first_cell_stands_on_a_line_of_its_own() {
+    check(
+        "\\begin{align}
+F(x) &= x^2 + 1 \\\\
+(a_0 + a_1 x + a_2 x^2 + a_3 x^3 + a_4 x^4) \\times (b_0 + b_1 x) &= a_0 b_0 + (a_0 b_1 + a_1 b_0) x \\\\
+G(x) &= x^3 - 1
+\\end{align}
+",
+        "\\begin{align}
+  F(x) &= x^2 + 1 \\\\
+  (a_0 + a_1 x + a_2 x^2 + a_3 x^3 + a_4 x^4) \\times (b_0 + b_1 x)
+       &= a_0 b_0 + (a_0 b_1 + a_1 b_0) x \\\\
+  G(x) &= x^3 - 1
+\\end{align}
+",
+    );
+}
+
+#[test]
+fn separators_stay_in_their_columns_after_several_long_cells() {
+    check(
+        "\\begin{tabular}{llll}
+group & operation & unit & remarks \\\\
+\\hline
+integers & addition & zero & every element has an inverse, its negative, and the order does not matter \\\\
+integers modulo a number & addition of remainders & the remainder zero & \\\\
+permutations & composition & identity & not commutative \\\\
+\\end{tabular}
+",
+        "\\begin{tabular}{llll}
+  group        & operation   & unit               & remarks \\\\
+  \\hline
+  integers     & addition    & zero               & every element has an
+                                                      inverse, its negative, and
+                                                      the order does not
+                                                      matter \\\\
+  integers modulo a number
+               & addition of remainders
+                             & the remainder zero & \\\\
+  permutations & composition & identity           & not commutative \\\\
+\\end{tabular}
+",
+    );
+}
+
+#[test]
+fn line_ends_in_rows_stay_and_what_follows_is_indented() {
+    check(
+        "\\begin{tabular}{ll}\na & b\n  & c \\\\\nlonger & d\ne \\\\\n\\end{tabular}\n",
+        "\\begin{tabular}{ll}\n  a      & b\n             & c \\\\\n  longer & d\n             e \\\\\n\\end{tabular}\n",
+    );
+    check(
+        "\\begin{align}\nx &= y % why\n+ z\n\\\\\n&=\nw\n\\end{align}\n",
+        "\\begin{align}\n  x &= y % why\n       + z\n  \\\\\n    &=\n       w\n\\end{align}\n",
+    );
+}
+
+#[test]
+fn formulas_are_split_outside_brackets_first() {
+    let long = |a: &str, b: &str| format!("\\begin{{equation}}\n{a} {b}\n\\end{{equation}}\n");
+    let split = |a: &str, b: &str| format!("\\begin{{equation}}\n  {a}\n    {b}\n\\end{{equation}}\n");
+    let halves = [
+        ("f(aaaaaaaaaa + bbbbbbbbbbbb + cccccccccccc)", "= g(aaaaaaaaaaaa + bbbbbbbbbbbbb + ccccccccccc)"),
+        ("f(aaaaaaaaaaa + bbbbbbbbbbbb) - cccccccccccc", "+ g[0, aaaaaaaaaaaa + bbbbbbbbbbbbb) ddddd eeee"),
+        ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbb", "(cccccccccccccccccccccccc dddddd + eeeee eeeee)"),
+        ("a = f(aaaaaaaaaa, bbbbbbbbbbbbb, cccccccccccccc, ddddddddddd,", "eeeeeeeeeeeeeeeeeeeeeeee, ffffffffff)"),
+    ];
+    for (a, b) in halves {
+        check(&long(a, b), &split(a, b));
+    }
+}
+
+#[test]
+fn arguments_of_a_command_that_does_not_fit_begin_lines() {
+    let (a, b) = ("aaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbb", "cccccccccccccccccccccc ddddddddddddddd");
+    check(
+        &format!("\\begin{{equation}}\nx = \\frac{{{a}}}{{{b}}}\n\\end{{equation}}\n"),
+        &format!("\\begin{{equation}}\n  x = \\frac\n    {{{a}}}\n    {{{b}}}\n\\end{{equation}}\n"),
+    );
+    check(
+        &format!("\\infer[Rule] {{a = b}}{{b = a}} \\infer[Long]{{{a}}} {{{b}}} text\n"),
+        &format!("\\infer[Rule]{{a = b}}{{b = a}}\n\\infer[Long]\n  {{{a}}}\n  {{{b}}} text\n"),
+    );
+}
+
+#[test]
+fn formulas_in_paragraphs_are_split_at_the_same_places() {
+    let start = "x".repeat(60);
+    let (a, b) = ("aaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbb cccccccccccccccc", "ddddddddddddddddd eeeeeeeeeeeeeeee");
+    check(&format!("{start} so $a = {a} + {b}$ and so on.\n"), &format!("{start} so $a\n= {a}\n+ {b}$ and so on.\n"));
+}
+
+#[test]
+fn an_environment_in_a_row_takes_several_lines_if_it_has_to() {
+    check(
+        "\\begin{align}
+f(x) &= \\begin{cases} x + 1 & \\text{if $x$ is small} \\\\ x - 1 & \\text{otherwise, that is, if it is large} \\end{cases} \\\\
+g(x) &= \\begin{cases} 1 \\\\ 2 \\end{cases}
+\\end{align}
+",
+        "\\begin{align}
+  f(x) &= \\begin{cases}
+    x + 1 & \\text{if $x$ is small} \\\\
+    x - 1 & \\text{otherwise, that is, if it is large}
+  \\end{cases} \\\\
+  g(x) &= \\begin{cases} 1 \\\\ 2 \\end{cases}
+\\end{align}
+",
+    );
+    check(
+        "\\begin{align}\nx &= \\left(\\begin{array}{cc} a & bb \\\\\nccc & d\n\\end{array}\\right) & y &= 1 \\\\\nxx &= 2 & yy &= 3\n\\end{align}\n",
+        "\\begin{align}\n  x  &= \\left(\\begin{array}{cc}\n    a   & bb \\\\\n    ccc & d\n  \\end{array}\\right)            & y  &= 1 \\\\\n  xx &= 2                       & yy &= 3\n\\end{align}\n",
+    );
+}
+
+#[test]
+fn commands_between_rows_and_cells_over_several_columns_are_seen() {
+    check(
+        "\\begin{tabular}{lll}
+\\hline
+\\both{lll} & c \\\\ \\hline
+\\cmidrule(lr){2-3}
+a & b & c \\\\ d & e & f \\\\
+\\end{tabular}
+",
+        "\\begin{tabular}{lll}
+  \\hline
+  \\both{lll} & c \\\\ \\hline
+  \\cmidrule(lr){2-3}
+  a & b      & c \\\\
+  d & e      & f \\\\
+\\end{tabular}
+",
+    );
+    check(
+        "\\begin{align}
+a &= b \\label{one} \\\\
+\\intertext{and, since this is so and a long line of text that explains it does not fit,}
+ccc &= d
+\\label{two} \\nonumber
+\\end{align}
+",
+        "\\begin{align}
+  a   &= b \\label{one} \\\\
+  \\intertext{and, since this is so and a long line of text that explains it does
+    not fit,}
+  ccc &= d
+  \\label{two} \\nonumber
+\\end{align}
+",
+    );
+}
+
+#[test]
+fn a_display_that_does_not_fit_on_its_line_takes_several() {
+    let (a, b) =
+        ("aaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbb + ccccccccccccccccc", "+ ddddddddddddddddd + eeeeeeeeeeeeeeee");
+    check(
+        &format!("We have \\[ {a} {b} \\] and so on.\n"),
+        &format!("We have\n\\[\n  {a}\n    {b}\n\\]\nand so on.\n"),
+    );
+    check(
+        "\\begin{gather}\na = b \\\\ c = d \\\\\n  e\n= f\n\\end{gather}\n",
+        "\\begin{gather}\n  a = b \\\\\n  c = d \\\\\n  e\n    = f\n\\end{gather}\n",
+    );
+}
+
+#[test]
+fn rows_are_only_lined_up_if_nothing_is_refilled() {
+    let long = "b".repeat(90);
+    let text = format!("\\begin{{align}}\na &= {long} + c \\\\ d &= e \\\\\nff &= g\n\\end{{align}}\n");
+    let got = apply(&text, &changes(&text, &Reader::read(&text), Style { refill: false }, None));
+    let expected = format!("\\begin{{align}}\n  a  &= {long} + c \\\\ d &= e \\\\\n  ff &= g\n\\end{{align}}\n");
+    assert_eq!(got, expected);
 }
 
 #[test]
@@ -318,7 +563,7 @@ fn no_space_is_added_where_there_is_none() {
 fn a_displayed_equation_stands_on_lines_of_its_own() {
     check("We have \\[ x = y \\] and so on.\n", "We have\n\\[ x = y \\]\nand so on.\n");
     check("We have $$ x = y $$ and\nso on.\n", "We have\n$$ x = y $$\nand so on.\n");
-    check("We have\n\\[\nx\n    = y\n\\]\nand\nso on.\n", "We have\n\\[\n  x\n      = y\n\\]\nand so on.\n");
+    check("We have\n\\[\nx\n    = y\n\\]\nand\nso on.\n", "We have\n\\[\n  x\n    = y\n\\]\nand so on.\n");
     check("So \\begin{equation} x \\end{equation} holds.\n", "So\n\\begin{equation} x \\end{equation}\nholds.\n");
 }
 

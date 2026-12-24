@@ -5,13 +5,17 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use crate::analysis::{Event, Index, MeaningInfo, MeaningKind, NameId, OpenKind, Pos};
+use crate::analysis::{Event, Index, MathClass, MeaningInfo, MeaningKind, NameId, OpenKind, Pos};
 use crate::source::Text;
-use crate::syntax::{self, BEGIN_GROUP, END_GROUP, END_OF_LINE, IGNORED, INVALID, MATH_SHIFT, SPACE, Tok, TokKind};
+use crate::syntax::{
+    self, BEGIN_GROUP, END_GROUP, END_OF_LINE, IGNORED, INVALID, LETTER, MATH_SHIFT, OTHER, SPACE, SUPERSCRIPT, Tok,
+    TokKind,
+};
 
-use super::layout::{self, Kind, Line, Run, Token};
+use super::layout::{self, Kind, Line, Mark, Meant, Run, Token};
 
 const ALIGNMENT_TAB: u8 = 4;
+const SUBSCRIPT: u8 = 8;
 const CARRIAGE_RETURN: i32 = 13;
 
 /// A line and a byte column.
@@ -57,6 +61,22 @@ struct Readings {
     lines: HashMap<u32, Vec<Reading>>,
     /// The commands called straight from the file, by the column behind them.
     calls: HashMap<Column, (NameId, Run)>,
+    /// The commands that were called in a formula.
+    called_in_formula: HashSet<Column>,
+    /// The commands after whose call an argument was put into a formula that a macro began.
+    arguments_in_formulas: HashSet<Column>,
+    /// How many cells the commands joined with the next one.
+    spans: HashMap<Column, usize>,
+    /// The commands that ended rows of alignments.
+    row_ends: HashSet<NameId>,
+    /// The places behind those that did so when they were called straight from the file.
+    rows_ended: HashSet<Column>,
+    /// The commands that added material between rows.
+    between_rows: HashSet<NameId>,
+    /// The places behind the left braces of undelimited arguments.
+    arguments: HashSet<Column>,
+    /// How often the first atom that a command made was of each class.
+    atoms: HashMap<NameId, HashMap<MathClass, usize>>,
     /// The commands that ended lines of paragraphs.
     line_breaks: HashSet<Column>,
     /// Where a token of the file itself ended a paragraph.
@@ -176,14 +196,40 @@ impl Scan {
                 let file = index.analysis.file(self.file);
                 self.found.read_as_text |= file == Some(Path::new(index.analysis.string(path)));
             }
-            Event::Call { name, site, .. } => {
+            Event::Call { name, site, math } => {
                 self.settle();
                 self.reach(site);
                 self.last_call = Some(site);
                 if site.file == self.file {
                     self.unsettled = true;
                     self.found.calls.entry((site.line, site.column)).or_insert((name, Run::Unseen));
+                    if math {
+                        self.found.called_in_formula.insert((site.line, site.column));
+                    }
                 }
+            }
+            Event::MathArgument => {
+                if let Some(site) = self.last_call.filter(|s| s.file == self.file) {
+                    self.found.arguments_in_formulas.insert((site.line, site.column));
+                }
+            }
+            Event::Atom { name, class } => {
+                *self.found.atoms.entry(name).or_default().entry(class).or_default() += 1;
+            }
+            Event::Row { name } => {
+                self.found.row_ends.insert(name);
+                if let Some(site) = self.last_call.filter(|s| s.file == self.file) {
+                    self.found.rows_ended.insert((site.line, site.column));
+                }
+            }
+            Event::NoAlign { name } => {
+                self.found.between_rows.insert(name);
+            }
+            Event::Span { site } if site.file == self.file => {
+                *self.found.spans.entry((site.line, site.column)).or_default() += 1;
+            }
+            Event::Argument { at } if at.file == self.file => {
+                self.found.arguments.insert((at.line, at.column));
             }
             Event::LineBreak => {
                 if let Some(site) = self.last_call.filter(|s| s.file == self.file) {
@@ -259,6 +305,12 @@ struct Commands {
     conditionals: HashSet<NameId>,
     /// Those that end the reading of a file.
     stops: HashSet<NameId>,
+    /// The classes of the atoms that they make in formulas.
+    atoms: HashMap<NameId, MathClass>,
+    /// Those that take a delimiter.
+    delimiting: HashSet<NameId>,
+    /// Those that put their arguments into formulas that they begin.
+    of_formulas: HashSet<NameId>,
 }
 
 fn begins_conditional(meaning: &MeaningInfo) -> bool {
@@ -369,6 +421,9 @@ impl Facts<'_> {
             line_breaks: HashSet::new(),
             conditionals: HashSet::new(),
             stops: HashSet::new(),
+            atoms: HashMap::new(),
+            delimiting: HashSet::new(),
+            of_formulas: self.commands_of_formulas(),
         };
         let entered: HashSet<Column> = self.found.formulas.iter().filter(|f| f.display).map(|f| f.entered).collect();
         let mut begun: HashMap<Column, String> = HashMap::new();
@@ -385,6 +440,14 @@ impl Facts<'_> {
                     }
                     if index.meanings_of(id).any(|m| is_primitive(m, "endinput")) {
                         commands.stops.insert(id);
+                    }
+                    let is_delimiting =
+                        |m: &MeaningInfo| ["left", "middle", "right"].iter().any(|n| is_primitive(m, n));
+                    if index.meanings_of(id).any(is_delimiting) {
+                        commands.delimiting.insert(id);
+                    }
+                    if let Some(class) = self.class_of(id) {
+                        commands.atoms.insert(id, class);
                     }
                 }
                 if self.found.line_breaks.contains(&(n, tok.end))
@@ -420,6 +483,24 @@ impl Facts<'_> {
         commands.formulas = self.delimiters();
         commands.formulas.retain(|name, _| !commands.begins.contains(name) && !commands.ends.contains(name));
         commands
+    }
+
+    /// The commands most of whose calls put their arguments into formulas that they began.
+    fn commands_of_formulas(&self) -> HashSet<NameId> {
+        let mut calls: HashMap<NameId, (usize, usize)> = HashMap::new();
+        for (site, (name, _)) in &self.found.calls {
+            let (all, of_formulas) = calls.entry(*name).or_default();
+            *all += 1;
+            *of_formulas += usize::from(self.found.arguments_in_formulas.contains(site));
+        }
+        calls.into_iter().filter(|&(_, (all, of_formulas))| 2 * of_formulas > all).map(|(name, _)| name).collect()
+    }
+
+    /// The class of the atoms that the command `id` mostly makes.
+    fn class_of(&self, id: NameId) -> Option<MathClass> {
+        let counted = self.found.atoms.get(&id);
+        let most = counted.and_then(|c| c.iter().max_by_key(|&(&class, &count)| (count, class as u8)));
+        most.map(|(&class, _)| class).or_else(|| self.index.meanings_of(id).find_map(|m| m.atom))
     }
 
     /// The commands that begin and end formulas: those that do so in pairs, and each time
@@ -509,9 +590,53 @@ impl Facts<'_> {
         let fills = ordinary_end && paragraph_after && following.is_some_and(|r| self.is_ordinary(r.table(0)));
         let columns = out.iter().flat_map(|t| [t.start - start, t.end - start]);
         let paragraph = columns.into_iter().any(|c| reading.in_paragraph(c as u32));
-        let mut line = Line { range, tokens: out, indentable, fills, paragraph, silent: false };
+        let marks = self.marks(n, toks, commands);
+        let mut line = Line { range, tokens: out, marks, indentable, fills, paragraph, silent: false };
         line.silent = paragraph && self.is_silent(n, &line);
         line
+    }
+
+    /// What the tokens of line `n` are in formulas, and what the commands did with cells and
+    /// arguments.
+    fn marks(&self, n: u32, toks: &[Tok], commands: &Commands) -> Vec<Mark> {
+        let start = self.text.offset(n, 0);
+        let classes = self.index.analysis.math_classes.as_deref();
+        let mut marks = Vec::new();
+        let is_script = |t: usize| t > 0 && (toks[t - 1].is_char(SUPERSCRIPT) || toks[t - 1].is_char(SUBSCRIPT));
+        for (t, tok) in toks.iter().enumerate() {
+            let id = tok.cs().and_then(|name| self.index.name_id(name));
+            let mut mark =
+                |end: u32, meant| marks.push(Mark { range: start + tok.start as usize..start + end as usize, meant });
+            let class = match tok.kind {
+                TokKind::Char { ch, cat: LETTER | OTHER } => {
+                    let before = t.checked_sub(1).and_then(|b| toks[b].cs()).and_then(|name| self.index.name_id(name));
+                    let is_delimiter = before.is_some_and(|id| commands.delimiting.contains(&id));
+                    let class = classes.and_then(|classes| classes.get(ch as usize).copied());
+                    class.filter(|&class| class != MathClass::Ordinary && !is_delimiter)
+                }
+                _ => id.and_then(|id| commands.atoms.get(&id).copied()),
+            };
+            if let Some(class) = class.filter(|_| !is_script(t)) {
+                mark(toks[with_scripts(toks, t)].end, Meant::Atom(class));
+            }
+            if let Some(&count) = self.found.spans.get(&(n, tok.end)).filter(|_| id.is_some()) {
+                mark(tok.end, Meant::Span(count));
+            }
+            if id.is_some_and(|id| self.found.row_ends.contains(&id)) {
+                let site = (n, tok.end);
+                let seen = self.found.rows_ended.contains(&site);
+                if seen || !self.found.calls.contains_key(&site) {
+                    mark(tok.end, Meant::RowEnd { seen });
+                }
+            }
+            if id.is_some_and(|id| self.found.between_rows.contains(&id)) {
+                mark(tok.end, Meant::BetweenRows);
+            }
+            if id.is_some_and(|id| commands.of_formulas.contains(&id)) {
+                mark(tok.end, Meant::OfFormulas);
+            }
+        }
+        marks
     }
 
     /// The kind of the token at `t`, and the last of the tokens it is made of.
@@ -548,7 +673,8 @@ impl Facts<'_> {
                 (Kind::Space { fills }, last)
             }
             TokKind::Char { cat: BEGIN_GROUP, .. } => {
-                (Kind::OpenBrace { names: self.names_something(source, toks, t) }, t)
+                let argument = self.found.arguments.contains(&(n, tok.end));
+                (Kind::OpenBrace { names: self.names_something(source, toks, t), argument }, t)
             }
             TokKind::Char { cat: END_GROUP, .. } => (Kind::CloseBrace, t),
             TokKind::Char { cat: ALIGNMENT_TAB, .. } => (Kind::Cell, t),
@@ -598,7 +724,11 @@ impl Facts<'_> {
             let kind = if commands.ungrouped.contains(argument) {
                 Kind::Command { name: named, run: Run::Between }
             } else if is(&commands.begins) {
-                Kind::Begin { name: named, display: commands.displays.contains(argument) }
+                let head = (n, toks[last].end);
+                let takes_formulas = [site, head].iter().any(|at| self.found.arguments_in_formulas.contains(at));
+                let is_called = self.found.calls.contains_key(&site);
+                let math = is_called.then(|| takes_formulas || self.found.called_in_formula.contains(&site));
+                Kind::Begin { name: named, display: commands.displays.contains(argument), math }
             } else {
                 Kind::End { name: named }
             };
@@ -689,6 +819,17 @@ fn push_text(out: &mut Vec<Token>, start: usize, from: u32, to: u32) {
         _ if from == to => {}
         _ => out.push(Token { start: from, end: to, kind: Kind::Text }),
     }
+}
+
+/// The last token of the superscripts and subscripts that follow the token at `t` directly, or
+/// that token itself.
+fn with_scripts(toks: &[Tok], t: usize) -> usize {
+    let scripted = |&last: &usize| {
+        toks.get(last + 1).filter(|next| next.is_char(SUPERSCRIPT) || next.is_char(SUBSCRIPT))?;
+        toks.get(last + 2).filter(|script| !script.is_char(SPACE))?;
+        if toks[last + 2].is_char(BEGIN_GROUP) { closing(toks, last + 2) } else { Some(last + 2) }
+    };
+    std::iter::successors(Some(t), scripted).last().unwrap_or(t)
 }
 
 fn is_bracket(tok: &Tok, bracket: u8) -> bool {

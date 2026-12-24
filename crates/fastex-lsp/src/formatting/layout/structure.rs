@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::{Kind, Line, Place, Run, Token};
+use super::{Kind, Line, Meant, Place, Run, Token};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FrameKind {
@@ -34,16 +34,16 @@ pub struct Frame {
     pub close: Place,
     /// It holds column separators of its own.
     pub has_cells: bool,
+    /// It holds commands that end rows of alignments, here or elsewhere.
+    pub has_row_ends: bool,
+    /// Such a command was seen to do so here.
+    has_rows: bool,
     /// The first command in it that begins an item.
     pub first_item: Option<Place>,
-    /// The command that ends its rows, when it has columns.
-    pub row_end: Option<u32>,
-}
-
-impl Frame {
-    fn spans_lines(&self) -> bool {
-        self.open.0 < self.close.0
-    }
+    /// It takes several lines, or will do so.
+    pub spread: bool,
+    /// Whether an environment was begun in a formula, when that was seen.
+    in_formula: Option<bool>,
 }
 
 pub struct Structure {
@@ -56,8 +56,6 @@ pub struct Structure {
     /// The innermost frame around each frame.
     parents: Vec<Option<usize>>,
     items: HashSet<Place>,
-    /// The lines that begin a row, following one that a row ended.
-    row_begins: HashSet<usize>,
 }
 
 enum Role {
@@ -68,7 +66,7 @@ enum Role {
 
 fn role(token: &Token) -> Option<Role> {
     Some(match token.kind {
-        Kind::OpenBrace { names } => Role::Open(if names { FrameKind::Name } else { FrameKind::Brace }),
+        Kind::OpenBrace { names, .. } => Role::Open(if names { FrameKind::Name } else { FrameKind::Brace }),
         Kind::CloseBrace => Role::Close(FrameKind::Brace),
         Kind::OpenBracket => Role::Open(FrameKind::Bracket),
         Kind::CloseBracket => Role::Close(FrameKind::Bracket),
@@ -80,7 +78,7 @@ fn role(token: &Token) -> Option<Role> {
         Kind::DisplayShift => Role::Shift(FrameKind::Display),
         Kind::OpenConditional => Role::Open(FrameKind::Conditional),
         Kind::CloseConditional => Role::Close(FrameKind::Conditional),
-        Kind::Begin { name, display } => Role::Open(FrameKind::Environment { name, display }),
+        Kind::Begin { name, display, .. } => Role::Open(FrameKind::Environment { name, display }),
         Kind::End { name } => Role::Close(FrameKind::Environment { name, display: false }),
         _ => return None,
     })
@@ -142,7 +140,20 @@ impl Structure {
     pub fn new(lines: &[Line]) -> Structure {
         let frames: Vec<Frame> = pairs(lines)
             .into_iter()
-            .map(|(kind, open, close)| Frame { kind, open, close, has_cells: false, first_item: None, row_end: None })
+            .map(|(kind, open, close)| Frame {
+                kind,
+                open,
+                close,
+                has_cells: false,
+                has_row_ends: false,
+                has_rows: false,
+                first_item: None,
+                spread: open.0 < close.0,
+                in_formula: match lines[open.0].tokens[open.1].kind {
+                    Kind::Begin { math, .. } => math,
+                    _ => None,
+                },
+            })
             .collect();
         let opened_at: HashMap<Place, usize> = frames.iter().enumerate().map(|(f, frame)| (frame.open, f)).collect();
         let closed_at: HashMap<Place, usize> = frames.iter().enumerate().map(|(f, frame)| (frame.close, f)).collect();
@@ -153,7 +164,6 @@ impl Structure {
             closed_at,
             at_line: Vec::with_capacity(lines.len()),
             items: HashSet::new(),
-            row_begins: HashSet::new(),
         };
         let mut stack: Vec<usize> = Vec::new();
         let mut called: Vec<Vec<Called>> = (0..structure.frames.len()).map(|_| Vec::new()).collect();
@@ -168,6 +178,10 @@ impl Structure {
                 } else if structure.closed_at.contains_key(&place) {
                     stack.pop();
                 } else if let Some(&f) = stack.last() {
+                    if line.ends_row(token) {
+                        structure.frames[f].has_row_ends = true;
+                        structure.frames[f].has_rows |= line.is(token, Meant::RowEnd { seen: true });
+                    }
                     match token.kind {
                         Kind::Cell => structure.frames[f].has_cells = true,
                         Kind::Command { name, run } => called[f].push(Called { place, name, run }),
@@ -179,7 +193,6 @@ impl Structure {
             }
         }
         structure.find_items(lines, &called, &first_text);
-        structure.find_rows(lines, &called);
         structure
     }
 
@@ -274,100 +287,40 @@ impl Structure {
         }
     }
 
-    /// Finds the command that ends the rows of each environment with columns: the one that
-    /// comes at the end of the line of every row but the last, and mostly at the ends of
-    /// lines wherever there are columns.
-    fn find_rows(&mut self, lines: &[Line], called: &[Vec<Called>]) {
-        let mut uses: HashMap<u32, (usize, usize)> = HashMap::new();
-        for call in called.iter().zip(&self.frames).filter(|(_, frame)| frame.has_cells).flat_map(|(calls, _)| calls) {
-            let (all, last) = uses.entry(call.name).or_default();
-            *all += 1;
-            *last += usize::from(self.ends_text(lines, call.place));
-        }
-        for (f, called) in called.iter().enumerate() {
-            if !self.frames[f].has_cells {
-                continue;
-            }
-            let rows = self.rows(lines, f);
-            let behind = |&(i, last): &Place| -> Vec<u32> {
-                let ends = |c: &&Called| {
-                    let (all, last_ones) = uses[&c.name];
-                    c.place.0 == i && c.place.1 > last && 2 * last_ones > all && self.ends_text(lines, c.place)
-                };
-                called.iter().filter(ends).map(|c| c.name).collect()
-            };
-            let Some((_, others)) = rows.split_last() else { continue };
-            let Some((first, more)) = others.split_first() else { continue };
-            let ends = |name: &u32| more.iter().all(|row| behind(row).contains(name));
-            let row_end = behind(first).into_iter().find(ends);
-            self.frames[f].row_end = row_end;
-            let Some(row_end) = row_end else { continue };
-            let ending: HashSet<usize> = called.iter().filter(|c| c.name == row_end).map(|c| c.place.0).collect();
-            let mut ended = false;
-            let inside = self.frames[f].open.0 + 1..=self.frames[f].close.0;
-            for (i, line) in inside.clone().zip(&lines[inside]) {
-                if !line.is_code() {
-                    continue;
-                }
-                if ended && self.at_line[i] == Some(f) {
-                    self.row_begins.insert(i);
-                }
-                ended = ending.contains(&i);
-            }
-        }
-    }
-
-    /// Whether no text follows the command at `place` on its line outside its arguments.
-    fn ends_text(&self, lines: &[Line], (i, command): Place) -> bool {
-        let mut depth = 0;
-        lines[i].tokens[command + 1..].iter().all(|token| {
-            match token.kind {
-                Kind::OpenBrace { .. } | Kind::OpenBracket => depth += 1,
-                Kind::CloseBrace | Kind::CloseBracket => depth -= 1,
-                Kind::Text | Kind::Cell | Kind::MathShift | Kind::OpenMath => return depth > 0,
-                _ => {}
-            }
-            true
-        })
-    }
-
-    /// Whether the command that ends the rows of frame `f` is on line `i`.
-    pub fn ends_row(&self, lines: &[Line], f: usize, i: usize) -> bool {
-        let row_end = self.frames[f].row_end;
-        lines[i].tokens.iter().any(|t| match t.kind {
-            Kind::Command { name, .. } | Kind::LineBreak { name } => Some(name) == row_end,
-            _ => false,
-        })
-    }
-
-    /// The lines with column separators of frame `f`, each with its last separator.
-    pub fn rows(&self, lines: &[Line], f: usize) -> Vec<Place> {
+    /// Whether what frame `f` holds is laid out in rows: a display or a table.
+    pub fn is_grid(&self, f: usize) -> bool {
         let frame = &self.frames[f];
-        (frame.open.0..=frame.close.0).filter_map(|i| Some((i, *self.cells(lines, f, i).last()?))).collect()
+        let has_rows = frame.has_cells || frame.has_rows || frame.has_row_ends && self.is_formula(f);
+        frame.kind.is_block() && (frame.kind.is_display() || has_rows)
     }
 
-    /// The separators on line `i` that are frame `f`'s own.
-    pub fn cells(&self, lines: &[Line], f: usize, i: usize) -> Vec<usize> {
-        let mut inner = self.at_line[i];
-        let mut cells = Vec::new();
-        for (t, token) in lines[i].tokens.iter().enumerate() {
-            if let Some(&opened) = self.opened_at.get(&(i, t)) {
-                inner = Some(opened);
-            } else if let Some(&closed) = self.closed_at.get(&(i, t)) {
-                inner = self.parents[closed];
-            } else if token.kind == Kind::Cell && inner == Some(f) {
-                cells.push(t);
-            }
-        }
-        cells
+    /// Whether what frame `f` holds is part of a formula.
+    pub fn is_formula(&self, f: usize) -> bool {
+        let is_formula = |&f: &usize| match self.frames[f].kind {
+            FrameKind::Math | FrameKind::Display | FrameKind::Environment { display: true, .. } => Some(true),
+            FrameKind::Environment { .. } => self.frames[f].in_formula,
+            _ => None,
+        };
+        std::iter::successors(Some(f), |&f| self.parents[f]).find_map(|f| is_formula(&f)).unwrap_or(false)
+    }
+
+    /// The innermost environment or display around frame `f`.
+    pub fn block_around_frame(&self, f: usize) -> Option<usize> {
+        std::iter::successors(self.parents[f], |&f| self.parents[f]).find(|&f| self.frames[f].kind.is_block())
+    }
+
+    /// The frame that begins at `place`.
+    pub fn opened_at(&self, place: Place) -> Option<usize> {
+        self.opened_at.get(&place).copied()
+    }
+
+    /// The frame that ends at `place`.
+    pub fn closed_at(&self, place: Place) -> Option<usize> {
+        self.closed_at.get(&place).copied()
     }
 
     pub fn is_item(&self, place: Place) -> bool {
         self.items.contains(&place)
-    }
-
-    pub fn begins_row(&self, line: usize) -> bool {
-        self.row_begins.contains(&line)
     }
 
     /// The innermost frame around the beginning of line `i`.
@@ -453,9 +406,9 @@ impl Structure {
     /// their own lines.
     pub fn stands_apart(&self, previous: Option<Place>, place: Place) -> bool {
         let block = |at: &HashMap<Place, usize>, place| at.get(&place).map(|&f| &self.frames[f]);
-        let apart = |f: &Frame| f.kind.is_block() && (f.kind.is_display() || f.spans_lines());
+        let apart = |f: &Frame| f.kind.is_block() && (f.kind.is_display() || f.spread);
         let begins = block(&self.opened_at, place).is_some_and(apart);
-        let ends = block(&self.closed_at, place).is_some_and(|f| f.kind.is_block() && f.spans_lines());
+        let ends = block(&self.closed_at, place).is_some_and(|f| f.kind.is_block() && f.spread);
         let follows = previous.and_then(|p| block(&self.closed_at, p)).is_some_and(apart);
         begins || ends || follows || self.is_item(place)
     }
