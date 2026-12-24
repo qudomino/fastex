@@ -12,12 +12,12 @@
 use fastex_bib::bibtex::{self, Failure, FileKind, Options};
 use md5::{Digest, Md5};
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const FILE_MARKER: &[u8] = b"%%% file: ";
@@ -429,18 +429,27 @@ struct Harness {
     cache_root: PathBuf,
     work_root: PathBuf,
     use_cache: bool,
+    /// What the installed `bibtex` gives, by cache key and time-out: the TeX Live tree
+    /// has some files several times, and their cases share a key.
+    expected: Mutex<HashMap<(String, Duration), Arc<OnceLock<RunOutput>>>>,
 }
 
 impl Harness {
-    fn check(&self, case: &Case) -> Verdict {
-        let cached = self.cache_root.join(case.cache_key(&self.setup));
-        let expected = self.use_cache.then(|| load(&cached)).flatten().unwrap_or_else(|| {
+    fn expected_of(&self, case: &Case, key: &str) -> RunOutput {
+        let cached = self.cache_root.join(key);
+        self.use_cache.then(|| load(&cached)).flatten().unwrap_or_else(|| {
             let output = case.run_installed(&self.work_root.join("bibtex").join(case.id()));
             if output.exit != TIMED_OUT && case.category != MUTATED_CASES {
                 store(&cached, &output);
             }
             output
-        });
+        })
+    }
+
+    fn check(&self, case: &Case) -> Verdict {
+        let key = case.cache_key(&self.setup);
+        let shared = self.expected.lock().unwrap().entry((key.clone(), case.timeout())).or_default().clone();
+        let expected = shared.get_or_init(|| self.expected_of(case, &key));
         let actual = case.run_library(&self.options);
         if expected.exit == KILLED_BY_SIGNAL {
             return Verdict::Skip("bibtex crashed");
@@ -448,7 +457,7 @@ impl Harness {
         if expected.exit == TIMED_OUT {
             return Verdict::Skip("bibtex did not finish in time");
         }
-        let difference = compare(&self.work_root.join("differences").join(case.id()), &expected, &actual);
+        let difference = compare(&self.work_root.join("differences").join(case.id()), expected, &actual);
         match (difference, &case.expected_problem) {
             (None, None) => Verdict::Pass,
             (None, Some(reason)) => Verdict::UnexpectedPass(reason.clone()),
@@ -492,6 +501,7 @@ fn main() -> ExitCode {
         cache_root: target.join("bibtex-diff-cache"),
         work_root: target.join("bibtex-diff-work"),
         use_cache,
+        expected: Mutex::default(),
     };
     let mut cases = written_cases(&manifest.join("tests/diff"));
     cases.extend(tex_live_cases());
