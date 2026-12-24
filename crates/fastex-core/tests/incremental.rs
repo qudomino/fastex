@@ -1071,6 +1071,61 @@ fn a_recording_held_up_between_commands_is_that_of_a_run_in_one_go() {
     });
 }
 
+/// The first re-run reads a new version of a file the run has read to its end. When an
+/// edit interrupts it, the marks it took before the edit still hold.
+#[test]
+fn a_rerun_goes_on_from_one_interrupted_after_it_read_a_replaced_file() {
+    with_deep_stack(|| {
+        let mut case = generated("reads", docs::plain_document(120, 21), PLAIN_SECTION, None);
+        let text = case.files.get_mut("reads.tex").unwrap();
+        text.insert_str(case.paragraphs[1], "\\input last \n\n");
+        let edit_at = text[case.paragraphs[100]..].find("\n\n").unwrap() + case.paragraphs[100] + 2;
+        case.files.insert("last.tex".into(), "\\def\\pages{2}".into());
+        let changed = ["last.tex".to_string(), "reads.tex".to_string()];
+        let mut went_on = false;
+        for yields in (0..24).map(|i| 1u64 << i) {
+            let mut e = case.engine();
+            e.enable_display(FontStore::new());
+            let flag = Arc::new(AtomicBool::new(false));
+            e.set_interrupt(flag.clone());
+            let mut rec = e.run_recorded("reads").unwrap();
+            e.fs.replace_base("last.tex", b"\\def\\pages{3}".as_slice().into());
+            let setter = std::thread::spawn({
+                let flag = flag.clone();
+                move || {
+                    (0..yields).for_each(|_| std::thread::yield_now());
+                    flag.store(true, Ordering::Relaxed);
+                }
+            });
+            let first = e.rerun_recorded(&mut rec, &changed[..1]);
+            setter.join().unwrap();
+            flag.store(false, Ordering::Relaxed);
+            assert!(first.restored.is_some(), "{first:?}");
+            if !first.interrupted {
+                break;
+            }
+            e.fs.apply_edit("reads.tex", edit_at..edit_at, b"An edit. ").unwrap();
+            let marks = rec.interrupted.as_ref().map_or(0, |earlier| earlier.marks.len());
+            let second = e.rerun_recorded(&mut rec, &changed);
+            if marks > 2 {
+                assert!(second.restored > first.restored, "{marks} marks were taken, but {second:?} uses none");
+                went_on = true;
+            }
+            let mut files = case.files.clone();
+            files.insert("last.tex".into(), "\\def\\pages{3}".into());
+            files.get_mut("reads.tex").unwrap().insert_str(edit_at, "An edit. ");
+            let edited = case.edited.clone();
+            let now =
+                Case { name: "reads", files, edited, paragraphs: Vec::new(), section: case.section, format: None };
+            let (expected, _) = fresh_outputs(&now, store_of(&mut e));
+            let record = e.describe_provenance(&rec.out.provenance);
+            let problems = differences(&expected, &rec.out, &e.span_table(), &record);
+            assert!(problems.is_empty(), "{problems:?}");
+        }
+        assert!(went_on, "no re-run was interrupted after it had taken marks");
+    });
+}
+
 #[test]
 fn an_interrupted_run_says_so_after_the_flag_is_cleared() {
     let stopped = with_deep_stack(|| {

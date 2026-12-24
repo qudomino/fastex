@@ -773,6 +773,13 @@ impl Engine {
         restored
     }
 
+    /// Whether a run with other texts for `files` can begin at one of `rec`'s marks.
+    pub fn has_mark_before_reading(&self, rec: &Recorded, files: &[String]) -> bool {
+        let files = ChangedNames(files);
+        let mut checkpoints = rec.marks.iter().filter_map(|m| m.checkpoint.as_ref());
+        checkpoints.any(|cp| !rec.reads[..cp.reads()].iter().any(|r| files.contains(&r.name)))
+    }
+
     fn read_a_changed_file_before(&self, cp: &EngineCheckpoint, reads: &[FileRead], changed: &ChangedNames) -> bool {
         let text_of = |l: &InputLevel| match l {
             InputLevel::File(f) => match &f.source {
@@ -783,7 +790,11 @@ impl Engine {
         };
         let mut open: Vec<Rc<[u8]>> =
             cp.input_levels().filter_map(text_of).chain(cp.read_files().map(|r| r.data.clone())).collect();
-        for r in reads[..cp.reads()].iter().filter(|r| changed.contains(&r.name)) {
+        let is_present_text = |r: &FileRead| {
+            let present = self.fs.overlay_before_written_since(&r.name, 0);
+            r.data.as_ref().zip(present).is_some_and(|(read, present)| Rc::ptr_eq(read, &present))
+        };
+        for r in reads[..cp.reads()].iter().filter(|r| changed.contains(&r.name) && !is_present_text(r)) {
             let still_open =
                 r.data.as_ref().and_then(|d| open.iter().position(|o| self.fs.is_same_or_later_version(d, o)));
             match still_open {
