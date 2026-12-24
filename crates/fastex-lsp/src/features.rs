@@ -55,6 +55,10 @@ const CONTEXT_LINES: u32 = 30;
 /// The parts of the document around a command that are searched for what it ran.
 const PARTS_SEARCHED: usize = 3;
 
+/// How far the macros that a definition uses are followed, the definition itself included.
+const DEFINITION_LEVELS_SEARCHED: usize = 6;
+const DEFINITIONS_SEARCHED: usize = 200;
+
 /// How long a completion waits for the trial of a command it asks about.
 const TRIAL_WAIT: Duration = Duration::from_millis(if cfg!(debug_assertions) { 4000 } else { 40 });
 
@@ -1176,17 +1180,16 @@ impl<'a> Context<'a> {
         open <= 0
     }
 
-    /// The names `command`'s definition, or the definitions of the macros it
-    /// names, up to three levels down, build with `\csname` around one of
-    /// their parameters, as (prefix, suffix), nearest first.
+    /// What `command`'s definition and those of the macros it uses build with `\csname`
+    /// around one of their parameters, as (prefix, suffix), nearest first.
     fn patterns_in_definition(&self, command: NameId, time: u32) -> Vec<(String, String)> {
         let mut out = Vec::new();
         let mut seen = HashSet::new();
         let mut level = vec![command];
-        for _ in 0..6 {
+        for _ in 0..DEFINITION_LEVELS_SEARCHED {
             let mut next = Vec::new();
             for name in level {
-                if !seen.insert(name) || seen.len() > 200 {
+                if !seen.insert(name) || seen.len() > DEFINITIONS_SEARCHED {
                     continue;
                 }
                 let Some((_, meaning)) = self.meaning_at(name, time) else { continue };
