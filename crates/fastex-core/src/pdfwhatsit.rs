@@ -494,6 +494,7 @@ impl Engine {
                 let n = self.cur_val;
                 self.pdf_check_obj(ObjType::XForm, n)?;
                 let dims = self.pdf.objs.xform_dims(n);
+                self.note_material();
                 self.push_pdf_node(PdfNode::RefXForm { obj: n, dims });
             }
             codes::PDF_XIMAGE_CODE => {
@@ -507,6 +508,7 @@ impl Engine {
                 let n = self.cur_val;
                 self.pdf_check_obj(ObjType::XImage, n)?;
                 let dims = self.pdf.objs.ximage_dims(n);
+                self.note_material();
                 self.push_pdf_node(PdfNode::RefXImage { obj: n, dims });
             }
             codes::PDF_ANNOT_NODE => {
@@ -897,7 +899,10 @@ impl Engine {
         };
         let title = self.scan_pdf_toks()?;
         if self.prov.enabled {
-            self.note_outline(count, &title.toks);
+            let of_document = action.kind == ActionKind::Goto && action.file.is_none();
+            let id = action.id.as_ref().filter(|_| of_document);
+            let target = id.map(|id| self.obj_key(id));
+            self.note_outline(count, &title.toks, target);
         }
         self.check_pdfversion()?;
         let j = self.pdf.objs.create(ObjType::Others, ObjKey::Num(0));
@@ -976,6 +981,9 @@ impl Engine {
             self.warn_dest_dup(&id, "ext4", "has been already used, duplicate ignored");
             self.cur_list.pop();
         } else {
+            if typ == ObjType::Dest {
+                self.note_destination(&key);
+            }
             self.set_tail_pdf_node(PdfNode::Dest { struct_obj, id, kind, zoom, dims });
         }
         Ok(())

@@ -20,6 +20,7 @@ use lsp_types::{
 use crate::analysis::{
     Event, Index, MeaningInfo, MeaningKind, MessageKind, NameId, OpenKind, OpenedFile, Origin, Pos, is_tex, names_file,
 };
+use crate::arguments::{self, Argument, Params};
 use crate::documents::Encoding;
 use crate::source::{Doc, Text};
 use crate::structure::{NamedAt, OutlineEntry, Step};
@@ -83,6 +84,8 @@ pub struct Client {
     pub snippets: bool,
     /// Hovers may hold images.
     pub images: bool,
+    /// The label of a parameter may be its place in the label of the signature.
+    pub label_offsets: bool,
 }
 
 /// The documents read for requests since the last edit or build.
@@ -766,56 +769,74 @@ impl<'a> Context<'a> {
         let index = self.index?;
         let doc = self.doc(path)?;
         let (line, column) = doc.at(position);
-        let (toks, _) = self.context(&doc, line);
-        let here = (line, column);
-        let before: Vec<&LineTok> = toks.iter().filter(|t| (t.line, t.tok.start) < here).collect();
-        let mut depth = 0i32;
-        let mut argument = 0usize;
-        let mut command = None;
-        for t in before.iter().rev() {
-            if t.tok.is_char(syntax::END_GROUP) {
-                depth += 1;
-            } else if t.tok.is_char(syntax::BEGIN_GROUP) {
-                if depth == 0 {
-                    argument += 1;
-                } else {
-                    depth -= 1;
-                    if depth == 0 {
-                        argument += 1;
-                    }
+        let lines: Vec<(u32, Rc<[Tok]>)> =
+            (line.saturating_sub(CONTEXT_LINES).max(1)..=line).map(|n| (n, doc.tokens(self.index, n))).collect();
+        let time = doc.time(index, line, column);
+        let table = time.and_then(|t| index.catcodes_at(t)).copied().unwrap_or_else(syntax::plain_catcodes);
+        let is_letter = |c: char| u8::try_from(c).is_ok_and(|c| table[c as usize] == syntax::LETTER);
+        for items in arguments::before(&lines, column, is_letter).iter().rev() {
+            let Some(argument) = arguments::argument_at_end(items, |call| self.params_of(&doc, call)) else {
+                continue;
+            };
+            let Argument { call, params, index } = argument;
+            let command = display_name(&token_name(&call.tok)?);
+            let label = format!("{command}{}", params.text);
+            let parameters = self.parameters_in(&label, command.len(), params.delimiters.len());
+            return Some(SignatureHelp {
+                signatures: vec![SignatureInformation {
+                    label,
+                    documentation: None,
+                    parameters: Some(parameters),
+                    active_parameter: Some(index as u32),
+                }],
+                active_signature: Some(0),
+                active_parameter: Some(index as u32),
+            });
+        }
+        None
+    }
+
+    /// The parameters `#1` to `#count` in `label`, which stand from `from` on.
+    fn parameters_in(&self, label: &str, mut from: usize, count: usize) -> Vec<ParameterInformation> {
+        let place = |n: usize| {
+            let name = format!("#{n}");
+            let found = label[from..].find(&name).filter(|_| self.client.label_offsets);
+            let label = match found {
+                Some(i) => {
+                    let start = label[..from + i].encode_utf16().count();
+                    from += i + name.len();
+                    ParameterLabel::LabelOffsets([start as u32, (start + name.len()) as u32])
                 }
-            } else if depth == 0
-                && let Some(name) = token_name(&t.tok)
-            {
-                command = Some((t.line, t.tok.start, name));
-                break;
+                None => ParameterLabel::Simple(name),
+            };
+            ParameterInformation { label, documentation: None }
+        };
+        (1..=count).map(place).collect()
+    }
+
+    /// The parameter text of the macro that `call` is there, if it has parameters. A macro
+    /// whose body is another one with nothing but `\relax` before it has the parameters of
+    /// that. `\DeclareRobustCommand` makes such macros, from `\protect` and the command proper.
+    fn params_of(&self, doc: &Doc, call: &LineTok) -> Option<&Params> {
+        let index = self.index?;
+        let mut name = index.name_id(&token_name(&call.tok)?)?;
+        let time = doc.time(index, call.line, call.tok.start)?;
+        let does_nothing = |&n: &NameId| self.meaning_at(n, time).is_some_and(|(_, m)| m.kind == MeaningKind::Relax);
+        let mut passed = Vec::new();
+        while !passed.contains(&name) {
+            passed.push(name);
+            let (_, meaning) = self.meaning_at(name, time)?;
+            let params = meaning.params.as_ref()?;
+            if !params.delimiters.is_empty() {
+                return Some(params);
             }
+            let (&last, before) = meaning.refs.split_last()?;
+            if !meaning.only_refs || !before.iter().all(does_nothing) {
+                return None;
+            }
+            name = last;
         }
-        let (cline, ccol, name) = command?;
-        if argument == 0 {
-            return None;
-        }
-        let id = index.name_id(&name)?;
-        let time = doc.time(index, cline, ccol)?;
-        let (_, meaning) = self.meaning_at(id, time)?;
-        let params = meaning.params.as_ref()?;
-        if params.undelimited.is_empty() {
-            return None;
-        }
-        let label = format!("{}{}", display_name(&name), params.text);
-        let parameters = (1..=params.undelimited.len())
-            .map(|n| ParameterInformation { label: ParameterLabel::Simple(format!("#{n}")), documentation: None })
-            .collect();
-        Some(SignatureHelp {
-            signatures: vec![SignatureInformation {
-                label,
-                documentation: None,
-                parameters: Some(parameters),
-                active_parameter: Some((argument - 1) as u32),
-            }],
-            active_signature: Some(0),
-            active_parameter: Some((argument - 1) as u32),
-        })
+        None
     }
 
     /// What to offer at `position`. [`NotYet`] when that depends on a trial that has not
@@ -863,13 +884,10 @@ impl<'a> Context<'a> {
             let Some(meaning) = index.meaning_of(name, origin) else { continue };
             let only_math = meaning.math_only || calls.get(&name).is_some_and(|&(m, n)| m > 0 && n == 0);
             let label = format!("\\{text}");
-            let snippet = meaning
-                .params
-                .as_ref()
-                .filter(|p| self.client.snippets && !p.undelimited.is_empty() && p.undelimited.iter().all(|&u| u));
+            let snippet = meaning.params.as_ref().filter(|p| self.client.snippets && p.are_undelimited());
             let (insert, format) = match snippet {
                 Some(p) => {
-                    let args: String = (1..=p.undelimited.len()).map(|n| format!("{{${n}}}")).collect();
+                    let args: String = (1..=p.delimiters.len()).map(|n| format!("{{${n}}}")).collect();
                     (format!("\\{text}{args}"), InsertTextFormat::SNIPPET)
                 }
                 None => (label.clone(), InsertTextFormat::PLAIN_TEXT),
@@ -907,24 +925,38 @@ impl<'a> Context<'a> {
     }
 
     /// The pattern by which `command` builds the name of something defined: the one
-    /// its calls built for most of their arguments or, when most of its calls built
-    /// none, one that a trial of it built or else the nearest one in its definition.
+    /// its calls built for most of their arguments, unless a trial of it built others or,
+    /// when most of its calls built none, one that a trial of it built or else the nearest
+    /// one in its definition.
     fn name_pattern(&self, command: NameId, time: u32, learnt: Option<&Learnt>) -> Option<(String, String)> {
-        self.pattern_of_calls(command).or_else(|| match learnt.filter(|l| l.conclusive || l.knows_argument()) {
-            Some(learnt) => self.pattern_of_trial(learnt, time),
-            None => self.pattern_of_definition(command, time),
-        })
+        let of_calls = self.pattern_of_calls(command, time).map(|(pattern, _)| pattern);
+        match learnt.filter(|l| l.conclusive || l.knows_argument()) {
+            Some(learnt) => {
+                let in_trial = |(prefix, suffix): &(String, String)| {
+                    learnt.patterns.iter().any(|(p, s)| (&**p, &**s) == (prefix, suffix))
+                };
+                of_calls.filter(in_trial).or_else(|| self.pattern_of_trial(learnt, time))
+            }
+            None => of_calls.or_else(|| self.pattern_of_definition(command, time)),
+        }
     }
 
-    /// The pattern `command`'s calls built for most of their arguments.
-    fn pattern_of_calls(&self, command: NameId) -> Option<(String, String)> {
+    /// The pattern `command`'s calls built for most of their arguments, and whether that is
+    /// certain. A single short argument can be part of a name by chance, as `s` is of
+    /// `bfseries`: it takes a second argument, the argument itself as the name, or names of
+    /// the pattern that the document defined.
+    fn pattern_of_calls(&self, command: NameId, time: u32) -> Option<((String, String), bool)> {
         let calls = self.index?.sites_of(command).len();
         let patterns = self.patterns_of(command);
         let built = patterns
             .iter()
             .filter(|&(&(c, _, _), u)| c == command && u.defined * 2 >= u.seen && u.defined > 0)
             .max_by_key(|&(&(_, p, s), u)| (u.arguments.len(), usize::MAX - p.len() - s.len()));
-        built.filter(|(_, u)| u.seen * 2 >= calls).map(|(&(_, p, s), _)| (p.to_string(), s.to_string()))
+        let (&(_, prefix, suffix), used) = built.filter(|(_, u)| u.seen * 2 >= calls)?;
+        let pattern = (prefix.to_string(), suffix.to_string());
+        let is_name = prefix.is_empty() && suffix.is_empty();
+        let certain = used.arguments.len() > 1 || is_name || self.document_assigned(&pattern, time);
+        Some((pattern, certain))
     }
 
     /// The first pattern the trial of a command built by which the document defined
@@ -1048,10 +1080,12 @@ impl<'a> Context<'a> {
     }
 
     /// What a trial shows of `command`, or `None` unless `group` is its first argument
-    /// and its calls do not say what kind of argument that is.
+    /// and its calls do not say for certain what kind of argument that is.
     fn learnt(&self, command: NameId, time: u32, doc: &Doc, group: &Group) -> Result<Option<Arc<Learnt>>, NotYet> {
         let Some(index) = self.index else { return Ok(None) };
-        if index.opened_files.contains_key(&command) || self.pattern_of_calls(command).is_some() {
+        if index.opened_files.contains_key(&command)
+            || self.pattern_of_calls(command, time).is_some_and(|(_, certain)| certain)
+        {
             return Ok(None);
         }
         let Some(token) = self.command_token_before(doc, group) else { return Ok(None) };
@@ -2218,6 +2252,7 @@ mod tests {
                 params: None,
                 register: None,
                 refs: Vec::new(),
+                only_refs: false,
                 csname_patterns,
             }))
         };
@@ -2250,7 +2285,7 @@ mod tests {
         let context = Context {
             index: Some(&index),
             open: &HashMap::from([(main.clone(), text)]),
-            client: Client { encoding: Encoding::Utf16, snippets: false, images: false },
+            client: Client { encoding: Encoding::Utf16, snippets: false, images: false, label_offsets: false },
             bibs: &[],
             docs: &DocCache::default(),
         };

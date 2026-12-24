@@ -128,13 +128,13 @@ Positions are tracked for each level of the input stack, not for each token, whi
 
 Spans are part of no hash, so an edit that only moves text does not keep states apart. A re-run keeps the whole table, since pages taken from the recorded run refer to it, and moves the positions through the edit. Its spans may be numbered differently from those of a run from scratch, but they stand for the same positions. Equal states can therefore hold material from different places, for example after an edit that only breaks lines elsewhere, or that chooses the other branch of a conditional with the same text in both. A mark keeps what the state holds for later pages (`held.rs`): the current page and what waits for it, boxes, forms, and the call sites. Before a re-run stops, it compares where this material comes from with where the recorded run's does. If the places differ, it runs on until the material has been shipped or replaced.
 
-When the table has grown to more than 16 times its first size, the host builds from the start.
+Equal positions share an entry, so text that is read again, as after every cut-off, adds nothing to the table. When edits have nevertheless made the table more than 16 times its first size, the host builds from the start.
 
 ## Provenance record
 
 The language server answers from a record that the engine keeps of the run (`provenance.rs`). [The language server's page](language-server.md) says how it is used. The record is off unless the host sets `Engine::prov.enabled`.
 
-**Entries.** The record is a list of what the run did, in order: meanings assigned and restored, changes of category codes, lines loaded, macros called from a file, names built with `\csname`, files opened, read and written, messages, formulas, paragraphs and forced line breaks in them, counters, groups, PDF outline entries and changes of `\endlinechar`. The type `Event` in `fastex-record` documents each kind.
+**Entries.** The record is a list of what the run did, in order: meanings assigned and restored, changes of category codes, lines loaded, macros called from a file, names built with `\csname`, files opened, read and written, messages, formulas, paragraphs and forced line breaks in them, counters, groups, PDF outline entries, destinations in the PDF, what was added to vertical lists, and changes of `\endlinechar`. The type `Event` in `fastex-record` documents each kind.
 
 **Positions.** An entry can have two kinds of position. Its *site* is where the command that caused it stands: the read position if the command came directly from a file, and otherwise the call site. Its *read position* is how far TeX had read in the innermost file.
 
@@ -154,7 +154,7 @@ The language server can ask what a command does if the document's own calls do n
 
 - A build or an export that is asked for ends it at once, but still waits for the engine to come back. Going to a distant place and back took up to 26 ms in a book of 301 pages, and up to 52 ms in one of 302 pages with 300 drawings.
 - It also ends after 200,000 macro calls and commands, after 50 ms, or when the arguments and the macro being called hold more than 500,000 tokens.
-- It writes to memory only and opens no file. Files are looked up as usual, but read as if they were empty. A font that is not loaded yet is replaced by the current one.
+- It writes to memory only and opens no file. The record of the trial has the control sequences outside braces in the text of each `\write`, also of one that waits for its page to be shipped out. Files are looked up as usual, but read as if they were empty. A font that is not loaded yet is replaced by the current one.
 - Errors are skipped as in `\nonstopmode`, and `\shipout` drops the page.
 
 **Where to try a command.** The command must have the meaning asked about at the place. The engine finds this out without going there: the meaning at a checkpoint is the one that the first later change of it in the journal replaced, or the present one if there was no such change. A meaning at a checkpoint never changes, so it is kept as long as the checkpoint is. A command whose meaning is at none of the places is not tried.

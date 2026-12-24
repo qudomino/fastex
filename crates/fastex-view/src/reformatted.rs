@@ -16,7 +16,7 @@ pub struct Built {
     /// The bibliographies it read, which are made in the background.
     pub bibliography: Vec<NamedFile>,
     pub pages: Vec<Arc<Page>>,
-    pub spans: Option<SpanTable>,
+    pub spans: Option<Arc<SpanTable>>,
 }
 
 impl Built {
@@ -75,7 +75,7 @@ mod tests {
             }
             pages.push(Arc::new(page));
         }
-        Built { main: PathBuf::from("/work/main.tex"), pages, spans: Some(spans), ..Built::default() }
+        Built { main: PathBuf::from("/work/main.tex"), pages, spans: Some(Arc::new(spans)), ..Built::default() }
     }
 
     #[test]

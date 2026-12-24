@@ -27,7 +27,7 @@ fn random_record(random: &mut Random, len: usize) -> (Record, Vec<Event>) {
     let (mut record, mut expected) = (Record::default(), Vec::new());
     for _ in 0..len {
         let (site, end, name, level) = (random.place(), random.place(), random.number(), random.below(300) as u16);
-        let event = match random.below(16) {
+        let event = match random.below(18) {
             0 => Event::Define { name, site, level, meaning: random.number(), implicit: random.flag() },
             1 => Event::Restore { name, retained: random.flag() },
             2 => Event::Catcodes { at: end, table: name },
@@ -59,7 +59,12 @@ fn random_record(random: &mut Random, len: usize) -> (Record, Vec<Event>) {
             12 => Event::Paragraph { open: random.flag(), direct: random.flag(), at: end },
             13 => Event::LineBreak,
             14 => Event::LineEnd { value: name as i32 },
-            _ => Event::Outline { count: name as i32, title: random.number(), site },
+            15 => {
+                let target = random.flag().then_some(random.0);
+                Event::Outline { count: name as i32, title: random.number(), target, site }
+            }
+            16 => Event::Destination { target: random.0, site },
+            _ => Event::Material { site },
         };
         record.push(event);
         expected.push(event);

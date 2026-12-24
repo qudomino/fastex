@@ -660,6 +660,7 @@ impl Engine {
         self.prev_depth = prev_depth;
         self.space_factor = space_factor;
         self.lists.clang = clang;
+        self.note_material();
         self.cur_list.extend(list);
         if self.mode == codes::VMODE as i32 {
             self.build_page()?;

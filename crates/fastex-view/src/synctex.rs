@@ -10,9 +10,11 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use fastex_display::Sp;
+use fastex_display::spans::{FileIndex, SourceSpan, SpanTable};
 
 use crate::sourcemap::{LineBox, Mark, Rect, SourceMap, normalize};
 
@@ -74,13 +76,14 @@ pub fn read(path: &Path, working_dir: &Path, rename: impl Fn(PathBuf) -> PathBuf
 }
 
 pub fn parse(text: &str, working_dir: &Path, rename: impl Fn(PathBuf) -> PathBuf) -> Result<SourceMap> {
-    let mut map = SourceMap::default();
-    let mut inputs: HashMap<u32, u32> = HashMap::new();
-    let add_input = |map: &mut SourceMap, inputs: &mut HashMap<u32, u32>, rest: &str| {
+    let mut spans = SpanTable::default();
+    let mut pages: Vec<Vec<LineBox>> = Vec::new();
+    let mut inputs: HashMap<u32, FileIndex> = HashMap::new();
+    let add_input = |spans: &mut SpanTable, inputs: &mut HashMap<u32, FileIndex>, rest: &str| {
         if let Some((tag, name)) = rest.split_once(':')
             && let Ok(tag) = tag.parse()
         {
-            let file = map.file(rename(normalize(&working_dir.join(name))));
+            let file = spans.file(&rename(normalize(&working_dir.join(name))));
             inputs.insert(tag, file);
         }
     };
@@ -97,7 +100,7 @@ pub fn parse(text: &str, working_dir: &Path, rename: impl Fn(PathBuf) -> PathBuf
         }
         let Some((key, value)) = line.split_once(':') else { continue };
         match key {
-            "Input" => add_input(&mut map, &mut inputs, value),
+            "Input" => add_input(&mut spans, &mut inputs, value),
             "Unit" => unit = value.trim().parse().unwrap_or(1.0),
             "Magnification" => magnification = value.trim().parse().unwrap_or(1000.0),
             "X Offset" => x_offset = value.trim().parse().unwrap_or(0.0),
@@ -117,13 +120,15 @@ pub fn parse(text: &str, working_dir: &Path, rename: impl Fn(PathBuf) -> PathBuf
         let Some(kind) = line.chars().next() else { continue };
         let rest = &line[kind.len_utf8()..];
         match kind {
-            'I' if line.starts_with("Input:") => add_input(&mut map, &mut inputs, &line["Input:".len()..]),
+            'I' if line.starts_with("Input:") => add_input(&mut spans, &mut inputs, &line["Input:".len()..]),
             'P' if line.starts_with("Postamble:") => break,
             '{' => {
                 page = rest.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
                 stack.clear();
-                if let Some(index) = page {
-                    map.page_mut(index);
+                if let Some(index) = page
+                    && pages.len() <= index
+                {
+                    pages.resize_with(index + 1, Vec::new);
                 }
             }
             '}' => page = None,
@@ -141,7 +146,7 @@ pub fn parse(text: &str, working_dir: &Path, rename: impl Fn(PathBuf) -> PathBuf
                     }
                     if !line_box.marks.is_empty() {
                         line_box.marks.sort_by_key(|m| m.x);
-                        map.page_mut(index).push(line_box);
+                        pages[index].push(line_box);
                     }
                 }
             }
@@ -154,9 +159,7 @@ pub fn parse(text: &str, working_dir: &Path, rename: impl Fn(PathBuf) -> PathBuf
                 let mark = inputs.get(&record.link.tag).map(|&file| Mark {
                     x,
                     y,
-                    file,
-                    line: record.link.line,
-                    column: record.link.column,
+                    source: spans.push(SourceSpan { file, line: record.link.line, column: record.link.column }),
                 });
                 match kind {
                     '[' => stack.push(Open::Vbox),
@@ -184,7 +187,7 @@ pub fn parse(text: &str, working_dir: &Path, rename: impl Fn(PathBuf) -> PathBuf
             _ => {}
         }
     }
-    Ok(map)
+    Ok(SourceMap::new(Arc::new(spans), None, pages.into_iter().map(Into::into).collect()))
 }
 
 #[cfg(test)]
@@ -224,7 +227,7 @@ Postamble:
     fn reads_boxes_and_marks_with_offsets() {
         let map = parse(SAMPLE, Path::new("/doc"), |p| p).unwrap();
         assert_eq!(map.files(), [PathBuf::from("/doc/main.tex"), PathBuf::from("/doc/sub/part.tex")]);
-        assert_eq!(map.page_count(), 2);
+        assert_eq!(map.pages().len(), 2);
         let source = map.inverse(0, 100 + 300, 200 + 300).unwrap();
         assert_eq!((source.file, source.line), (PathBuf::from("/doc/main.tex"), 5));
         let source = map.inverse(0, 100 + 950, 200 + 300).unwrap();

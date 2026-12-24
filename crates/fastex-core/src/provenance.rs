@@ -2,14 +2,15 @@
 //! where each meaning was assigned and restored, which catcode table was in
 //! force from where, which lines were read, which macros were called from the
 //! source, which names `\csname` built, which files were opened and written,
-//! which messages were issued, where formulas start and end, and which count
-//! registers were stepped. The rules are in `docs/core-design.md`
-//! ("Provenance record").
+//! which messages were issued, where formulas start and end, which count
+//! registers were stepped, and where destinations and vertical material were
+//! made. The rules are in `docs/core-design.md` ("Provenance record").
 
 use crate::codes;
 use crate::cs::CsName;
 use crate::engine::Engine;
 use crate::input::InputLevel;
+use crate::pdfobj::Ident as ObjKey;
 use crate::spans::{LineShift, SourcePos, moved_through};
 use crate::state::{LEVEL_ONE, Level, Loc, Meaning};
 use crate::token::CsId;
@@ -456,7 +457,7 @@ impl Engine {
         }
     }
 
-    pub(crate) fn note_outline(&mut self, count: i32, title: &[crate::token::Token]) {
+    pub(crate) fn note_outline(&mut self, count: i32, title: &[crate::token::Token], target: Option<ObjKey>) {
         let tally = self.out.tally;
         let ns = self.begin_new_string();
         self.token_show(title);
@@ -464,7 +465,22 @@ impl Engine {
         self.out.tally = tally;
         let title = self.prov.text(&text);
         let site = self.prov_site();
-        self.note(Event::Outline { count, title, site });
+        self.note(Event::Outline { count, title, target: target.as_ref().map(target_hash), site });
+    }
+
+    pub(crate) fn note_destination(&mut self, target: &ObjKey) {
+        if self.prov.enabled {
+            let site = self.prov_site();
+            self.note(Event::Destination { target: target_hash(target), site });
+        }
+    }
+
+    /// Records that something is added to the list being made, if that is a vertical one.
+    pub(crate) fn note_material(&mut self) {
+        if self.prov.enabled && self.mode.unsigned_abs() == codes::VMODE && !self.output_active {
+            let site = self.prov_site();
+            self.note(Event::Material { site });
+        }
     }
 
     pub(crate) fn note_lookup(&mut self, cs: CsId, defined: bool) {
@@ -541,6 +557,15 @@ impl Engine {
         record.append(&old.record, matched.0..old.record.len(), &mut |p| moved_through(moves, p));
         ProvenanceLog { record, files: self.spans.file_names() }
     }
+}
+
+fn target_hash(target: &ObjKey) -> u64 {
+    let (named, codes) = match target {
+        ObjKey::Num(n) => (0, vec![*n as u32]),
+        ObjKey::Name(name) => (1, name.clone()),
+    };
+    let bytes: Vec<u8> = codes.into_iter().flat_map(u32::to_le_bytes).collect();
+    xxhash_rust::xxh3::xxh3_64_with_seed(&bytes, named)
 }
 
 /// A hash of a written line, the same for the same bytes in any run.
@@ -652,9 +677,11 @@ impl Engine {
                 Event::Group { open, level, site, at: p } => {
                     format!("group {open} {level} at {} read {}", at(site), at(p))
                 }
-                Event::Outline { count, title, site } => {
-                    format!("outline {count} at {}: {}", at(site), self.prov.text_of(title))
+                Event::Outline { count, title, target, site } => {
+                    format!("outline {count} to {target:x?} at {}: {}", at(site), self.prov.text_of(title))
                 }
+                Event::Destination { target, site } => format!("destination {target:x} at {}", at(site)),
+                Event::Material { site } => format!("material at {}", at(site)),
             };
             lines.push(line);
         }

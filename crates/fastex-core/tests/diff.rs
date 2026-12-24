@@ -145,9 +145,9 @@ impl Case {
         args
     }
 
-    fn cache_key(&self, pdftex_version: &str) -> String {
+    fn cache_key(&self, oracle: &str) -> String {
         let mut h = Md5::new();
-        h.update(pdftex_version.as_bytes());
+        h.update(oracle.as_bytes());
         for a in self.args() {
             h.update(a.as_bytes());
             h.update([0]);
@@ -461,6 +461,10 @@ fn main() -> ExitCode {
         }
     };
 
+    let texmf_root =
+        Command::new("kpsewhich").arg("-var-value=TEXMFROOT").output().expect("kpsewhich comes with pdftex");
+    let oracle = format!("{pdftex_version} {}", String::from_utf8_lossy(&texmf_root.stdout).trim());
+
     let cases: Vec<Case> = discover(&corpus)
         .into_iter()
         .filter(|c| filters.is_empty() || filters.iter().any(|f| c.id().contains(f.as_str())))
@@ -474,7 +478,7 @@ fn main() -> ExitCode {
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(case) = cases.get(i) else { break };
-                    let key = case.cache_key(&pdftex_version);
+                    let key = case.cache_key(&oracle);
                     let cache_dir = cache_root.join(&key);
                     let expected = match use_cache.then(|| load(&cache_dir)).flatten() {
                         Some(o) => o,

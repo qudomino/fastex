@@ -328,3 +328,54 @@ fn a_file_is_said_to_be_read_as_text_once_a_line_of_it_is_taken() {
     let expected = [(OpenKind::Read, 13), (OpenKind::Read, 36), (OpenKind::Lines, 47)];
     assert_eq!(opened, expected.map(|(kind, column)| (kind, "sub.tex", column)));
 }
+
+#[test]
+fn an_outline_entry_and_the_destination_it_leads_to_have_the_same_target() {
+    let main = r"\catcode`\{=1 \catcode`\}=2 \pdfoutput=1
+\pdfoutline goto name{here}{A}
+\pdfoutline goto num 7{B}
+\pdfoutline user{<<>>}{C}
+\pdfdest num 7 fit
+\pdfdest name{here} fit
+\pdfdest name{7} fit
+\end
+";
+    let (_, log) = run(main, &[]);
+    let targets = |of: fn(Event) -> Option<(u32, Option<u64>)>| log.record.entries().filter_map(of).collect::<Vec<_>>();
+    let entries = targets(|ev| match ev {
+        Event::Outline { target, site, .. } => Some((site.line, target)),
+        _ => None,
+    });
+    let made = targets(|ev| match ev {
+        Event::Destination { target, site } => Some((site.line, Some(target))),
+        _ => None,
+    });
+    let [(5, seven), (6, here), (7, named_seven)] = made[..] else { panic!("{made:?}") };
+    assert_eq!(entries, [(2, here), (3, seven), (4, None)]);
+    assert_ne!(seven, named_seven, "a number and a name with the same digits");
+}
+
+#[test]
+fn material_is_what_a_vertical_list_gets() {
+    let main = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\&=4
+\font\tenrm=cmr10 \tenrm \hsize=100pt \vsize=100pt \output={\shipout\vbox{\box255}}
+\vskip 5pt \penalty 0 \setbox1\hbox{x}
+\hrule\relax
+A line \hbox{and} \vrule\par
+\box1
+\halign{#\cr x\cr}
+\leaders\hrule\vskip 5pt\relax
+\setbox2\vbox{\hbox{x}}
+\eject
+\unvbox2
+\end
+";
+    let (_, log) = run(main, &[]);
+    let of = |ev| match ev {
+        Event::Material { site } => Some(site.line),
+        _ => None,
+    };
+    let mut lines: Vec<u32> = log.record.entries().filter_map(of).collect();
+    lines.dedup();
+    assert_eq!(lines, [4, 5, 6, 7, 8, 9, 11]);
+}

@@ -136,7 +136,10 @@ impl Server {
                 "rootUri": root_uri,
                 "capabilities": {
                     "general": {"positionEncodings": ["utf-16"], "markdown": {"parser": "marked"}},
-                    "textDocument": {"completion": {"completionItem": {"snippetSupport": true}}},
+                    "textDocument": {
+                        "completion": {"completionItem": {"snippetSupport": true}},
+                        "signatureHelp": {"signatureInformation": {"parameterInformation": {"labelOffsetSupport": true}}},
+                    },
                     "window": {"showDocument": {"support": shows_documents}},
                 },
                 "initializationOptions": initialization_options,

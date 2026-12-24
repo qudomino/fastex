@@ -94,6 +94,7 @@ impl Engine {
             Cmd::STOP if v => return self.its_all_over(),
             Cmd::HRULE if v => {
                 let r = self.scan_rule_spec()?;
+                self.note_material();
                 self.cur_list.push(r);
                 self.prev_depth = self.st.eqtb.dimen(codes::PDF_IGNORED_DIMEN_CODE);
             }
@@ -278,6 +279,7 @@ impl Engine {
         if self.prov.enabled {
             self.note_paragraph(true);
         }
+        self.note_material();
         self.prev_graf = 0;
         if self.mode == codes::VMODE as i32 || !self.cur_list.is_empty() {
             let g = self.st.eqtb.glue(codes::PAR_SKIP_CODE);
@@ -413,6 +415,9 @@ impl Engine {
                 "And I can't open any boxes in math mode.",
             ]);
             return self.error();
+        }
+        if !p.list.is_empty() {
+            self.note_material();
         }
         if c == codes::COPY_CODE {
             self.cur_list.extend(p.list.iter().cloned());
@@ -821,6 +826,7 @@ impl Engine {
                 let stream = self.scan_write_stream_number()?;
                 self.cur_cs = k;
                 let (toks, _) = self.scan_toks(false, false)?;
+                self.note_write_in_trial(stream, &toks);
                 self.set_tail_whatsit(Whatsit::Write { stream, toks: TokList::new(toks), span });
             }
             codes::CLOSE_NODE => {

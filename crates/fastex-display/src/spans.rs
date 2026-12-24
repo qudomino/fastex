@@ -1,7 +1,7 @@
 //! Where items came from, for moving between a page and its source.
 //!
-//! An engine that attributes items to source positions interns each position
-//! here with [`SpanTable::span`] and stores the returned [`SpanId`] in
+//! An engine that attributes items to source positions puts each position here with
+//! [`SpanTable::push`] and stores the returned [`SpanId`] in
 //! [`Item::span`](crate::Item::span). A viewer turns a clicked item back into its
 //! file, line and column, and gathers the items of a source line to show where it
 //! landed on the page.
@@ -35,7 +35,6 @@ pub struct SpanTable {
     files: Vec<PathBuf>,
     file_index: HashMap<PathBuf, FileIndex>,
     spans: Vec<SourceSpan>,
-    span_index: HashMap<SourceSpan, SpanId>,
 }
 
 impl SpanTable {
@@ -50,26 +49,11 @@ impl SpanTable {
         index
     }
 
-    /// The id of `span`, adding it on first use; equal spans share an id.
-    pub fn span(&mut self, span: SourceSpan) -> SpanId {
-        if let Some(&id) = self.span_index.get(&span) {
-            return id;
-        }
-        let next = u32::try_from(self.spans.len() + 1).ok().and_then(std::num::NonZeroU32::new);
-        let id = SpanId(next.expect("fewer than 2^32 - 1 source spans"));
-        self.spans.push(span);
-        self.span_index.insert(span, id);
-        id
-    }
-
-    /// Appends `span` as the next id without looking for an equal span, for an
-    /// engine whose ids are already positions in its own table.
+    /// Appends `span` and returns its id. Equal spans get different ids.
     pub fn push(&mut self, span: SourceSpan) -> SpanId {
-        let next = u32::try_from(self.spans.len() + 1).ok().and_then(std::num::NonZeroU32::new);
-        let id = SpanId(next.expect("fewer than 2^32 - 1 source spans"));
         self.spans.push(span);
-        self.span_index.entry(span).or_insert(id);
-        id
+        let id = u32::try_from(self.spans.len()).ok().and_then(std::num::NonZeroU32::new);
+        SpanId(id.expect("fewer than 2^32 source spans"))
     }
 
     pub fn get(&self, id: SpanId) -> Option<SourceSpan> {
@@ -94,16 +78,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn equal_spans_share_an_id_and_resolve_back() {
+    fn ids_resolve_to_their_spans() {
         let mut table = SpanTable::default();
         let main = table.file(Path::new("main.tex"));
         let chapter = table.file(Path::new("chapter.tex"));
         assert_eq!(table.file(Path::new("main.tex")), main);
-        let a = table.span(SourceSpan { file: main, line: 3, column: Some(4) });
-        let b = table.span(SourceSpan { file: chapter, line: 3, column: None });
-        assert_ne!(a, b);
-        assert_eq!(table.span(SourceSpan { file: main, line: 3, column: Some(4) }), a);
-        assert_eq!(table.get(b), Some(SourceSpan { file: chapter, line: 3, column: None }));
+        let in_main = SourceSpan { file: main, line: 3, column: Some(4) };
+        let in_chapter = SourceSpan { file: chapter, line: 3, column: None };
+        let a = table.push(in_main);
+        let b = table.push(in_chapter);
+        let again = table.push(in_main);
+        assert_ne!(a, again);
+        assert_eq!([a, b, again].map(|id| table.get(id)), [Some(in_main), Some(in_chapter), Some(in_main)]);
         assert_eq!(table.path(chapter), Some(Path::new("chapter.tex")));
     }
 }

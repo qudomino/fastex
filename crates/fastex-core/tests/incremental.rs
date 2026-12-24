@@ -996,6 +996,58 @@ fn source_positions_follow_an_edit_after_a_restart_that_came_after_other_edits()
 }
 
 #[test]
+fn reading_a_document_again_after_each_edit_adds_no_source_positions_it_had() {
+    with_deep_stack(|| {
+        let mut case = generated("reread", docs::plain_document(100, 5), PLAIN_SECTION, None);
+        let mut e = case.engine();
+        e.enable_display(FontStore::new());
+        let mut rec = e.run_recorded(&case.first_line()).unwrap();
+        let positions = e.spans.len();
+        let at = case.paragraphs[10];
+        let edits = 40;
+        for i in 0..edits {
+            let (range, letter) = if i % 2 == 0 { (at..at, "x") } else { (at..at + 1, "") };
+            case.files.get_mut(&case.edited).unwrap().replace_range(range.clone(), letter);
+            e.fs.apply_edit(&case.edited, range, letter.as_bytes()).unwrap();
+            let report = e.rerun_recorded(&mut rec, std::slice::from_ref(&case.edited));
+            assert!(report.cut_off.is_some(), "edit {i} ran the whole document: {report:?}");
+            while e.catch_up(&mut rec) == CatchUp::Advanced {}
+        }
+        let added = e.spans.len() - positions;
+        assert!(added <= edits, "{added} positions added to {positions} by {edits} edits of one letter");
+        let (expected, _) = fresh_outputs(&case, store_of(&mut e));
+        let problems = differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+    });
+}
+
+#[test]
+fn catching_up_agrees_with_a_rerun_that_took_the_first_warning_over() {
+    with_deep_stack(|| {
+        let mut document = docs::plain_document(60, 5);
+        let (first, warning) = (document.paragraph_starts[10], document.paragraph_starts[40]);
+        document.text.insert_str(warning, "\\setbox1\\hbox to 1pt{wide}");
+        let mut case = generated("warned", document, PLAIN_SECTION, None);
+        let mut e = case.engine();
+        e.enable_display(FontStore::new());
+        e.max_paragraph_pause_spacing = 1;
+        let mut rec = e.run_recorded(&case.first_line()).unwrap();
+        assert_eq!(text(&rec.out.log).matches("Overfull").count(), 1);
+        let mut edit = |e: &mut Engine, rec: &mut Recorded, inserted: &str| {
+            case.files.get_mut(&case.edited).unwrap().insert_str(first, inserted);
+            e.fs.apply_edit(&case.edited, first..first, inserted.as_bytes()).unwrap();
+            e.rerun_recorded(rec, std::slice::from_ref(&case.edited))
+        };
+        let report = edit(&mut e, &mut rec, "\\count77=1 ");
+        assert!(report.cut_off.is_none() && report.segments_taken_over > 0, "{report:?}");
+        let report = edit(&mut e, &mut rec, "x");
+        assert!(report.cut_off.is_some(), "{report:?}");
+        let end = std::iter::repeat_with(|| e.catch_up(&mut rec)).find(|step| *step != CatchUp::Advanced);
+        assert_eq!(end, Some(CatchUp::Finished { agrees: true }));
+    });
+}
+
+#[test]
 fn an_interrupted_catch_up_leaves_the_record_for_the_next_edit() {
     with_deep_stack(|| {
         let mut case = generated("idle", docs::plain_document(60, 5), PLAIN_SECTION, None);

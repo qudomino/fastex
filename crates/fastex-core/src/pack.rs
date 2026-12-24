@@ -536,6 +536,7 @@ impl Engine {
                 bm.rehash();
             }
             if self.mode.unsigned_abs() == codes::VMODE {
+                self.note_material();
                 if let Some(pre) = self.lists.pre_adjust.take() {
                     self.cur_list.extend(pre);
                 }
@@ -570,6 +571,7 @@ impl Engine {
                 let vertical = self.mode.unsigned_abs() == codes::VMODE;
                 if (self.cur_cmd == Cmd::HSKIP && !vertical) || (self.cur_cmd == Cmd::VSKIP && vertical) {
                     self.append_glue()?;
+                    self.note_material();
                     if let Some(Node::Glue(g)) = self.cur_list.last_mut() {
                         g.subtype = (box_context - (codes::LEADER_FLAG - codes::A_LEADERS) as i32) as u8;
                         g.leader = Some(Rc::new(cur_box));

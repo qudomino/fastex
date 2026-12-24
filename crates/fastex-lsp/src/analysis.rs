@@ -11,9 +11,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 pub use fastex_record::{Event, MessageKind, OpenKind, Pos, Record};
 
+use crate::arguments::Params;
 use crate::source::Text;
 use crate::structure::Structure;
-use crate::syntax::{brace_texts, list_items};
+use crate::syntax::{brace_texts, following_groups, list_items};
 use crate::trials::{Findings, Trials};
 
 pub type NameId = u32;
@@ -36,14 +37,6 @@ pub enum MeaningKind {
     Character,
 }
 
-/// A macro's parameter text: for each parameter, whether it is undelimited (the
-/// next parameter or the body follows it directly).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Params {
-    pub text: String,
-    pub undelimited: Vec<bool>,
-}
-
 #[derive(Clone, Debug)]
 pub struct MeaningInfo {
     /// What `\meaning` gives, shortened for long macros.
@@ -56,6 +49,8 @@ pub struct MeaningInfo {
     pub register: Option<(Arc<str>, u32)>,
     /// For macros: the control sequences the body names, in order.
     pub refs: Vec<NameId>,
+    /// For macros: the body is nothing but the names in `refs`, each once.
+    pub only_refs: bool,
     /// For macros: the names the body builds with `\csname` around one of its
     /// parameters, as (prefix, suffix).
     pub csname_patterns: Vec<NamePattern>,
@@ -373,8 +368,9 @@ pub struct Index {
     math: Vec<(u32, bool, Pos)>,
     /// The text of each file of the document as the build read it.
     texts: HashMap<u32, Text>,
-    /// The site of the `\write` behind each line the build wrote, by file and hash.
-    writes: HashMap<(u32, u64), Pos>,
+    /// When each line the build wrote was written, and the site of its `\write`, by file and
+    /// hash.
+    writes: HashMap<(u32, u64), (u32, Pos)>,
     /// The files the build wrote.
     pub written_files: HashSet<PathBuf>,
     pub files: HashMap<PathBuf, u32>,
@@ -388,6 +384,10 @@ pub struct Index {
     /// The run time of each message and of each `\pdfoutline`, in order.
     messages: Vec<u32>,
     outline: Vec<u32>,
+    /// The run time and the site of what made each destination in the PDF, by its hash.
+    destinations: HashMap<u64, (u32, Pos)>,
+    /// The run time and the site of everything put into a vertical list, in order.
+    material: Vec<(u32, Pos)>,
     /// Where `\csname` built each name, as the site and the read position, each once.
     /// Sorted by name.
     lookups: Vec<Lookup>,
@@ -451,6 +451,8 @@ impl Index {
         let mut call_modes: HashMap<NameId, (usize, usize)> = HashMap::new();
         let mut messages = Vec::new();
         let mut outline = Vec::new();
+        let mut destinations = HashMap::new();
+        let mut material = Vec::new();
         let mut looked_up: FxHashSet<Lookup> = FxHashSet::default();
         let mut lookups = Vec::new();
         for (t, e) in (0..).zip(analysis.events()) {
@@ -458,7 +460,7 @@ impl Index {
                 Event::Write { file, hash, site } => {
                     let path = Path::new(analysis.string(file));
                     if let Some(&file) = files.get(path) {
-                        writes.entry((file, hash)).or_insert(site);
+                        writes.entry((file, hash)).or_insert((t, site));
                     }
                     if !written_files.contains(path) {
                         written_files.insert(path.to_path_buf());
@@ -468,6 +470,10 @@ impl Index {
                 Event::Math { at, entering, .. } => math.push((t, entering, at)),
                 Event::Message { .. } => messages.push(t),
                 Event::Outline { .. } => outline.push(t),
+                Event::Destination { target, site } => {
+                    destinations.entry(target).or_insert((t, site));
+                }
+                Event::Material { site } => material.push((t, site)),
                 Event::Lookup { name, site, end, .. } => {
                     let lookup = Lookup { name, site, end };
                     if looked_up.insert(lookup) {
@@ -556,6 +562,8 @@ impl Index {
             call_sites,
             messages,
             outline,
+            destinations,
+            material,
             lookups,
             first_assignments: assigned.first,
             written_assignments,
@@ -649,9 +657,35 @@ impl Index {
         self.messages.iter().filter_map(|&t| Some((t, self.analysis.record.get(t as usize)?)))
     }
 
-    /// The entries that `\pdfoutline` made, in order.
-    pub fn declared_outline(&self) -> impl Iterator<Item = Event> + '_ {
-        self.outline.iter().filter_map(|&t| self.analysis.record.get(t as usize))
+    /// The run time of each entry that `\pdfoutline` made, with the entry, in order.
+    pub fn declared_outline(&self) -> impl Iterator<Item = (u32, Event)> + '_ {
+        self.outline.iter().filter_map(|&t| Some((t, self.analysis.record.get(t as usize)?)))
+    }
+
+    /// The run time and the site of what made the destination that hashes to `target`.
+    pub fn destination(&self, target: u64) -> Option<(u32, Pos)> {
+        self.destinations.get(&target).copied()
+    }
+
+    /// The sites of what was put into vertical lists at the run times in `range`.
+    pub fn material_in(&self, range: Range<u32>) -> impl Iterator<Item = Pos> + '_ {
+        let from = self.material.partition_point(|&(t, _)| t < range.start);
+        self.material[from..].iter().take_while(move |&&(t, _)| t < range.end).map(|&(_, site)| site)
+    }
+
+    /// The macros of which a call in a file the build wrote made an entry of the declared
+    /// outline.
+    pub fn commands_read_into_outline(&self) -> HashSet<NameId> {
+        let command = |(time, entry)| {
+            let Event::Outline { site, .. } = entry else { return None };
+            let &(time, _) = self.calls_before(time).last().filter(|(_, call)| call.file == site.file)?;
+            self.written_from(site)?;
+            match self.analysis.events_in(time..time + 1).next()? {
+                Event::Call { name, .. } => Some(name),
+                _ => None,
+            }
+        };
+        self.declared_outline().filter_map(command).collect()
     }
 
     /// Where `\csname` built `name`, each place once.
@@ -703,14 +737,15 @@ impl Index {
             || first_line == "{"
     }
 
-    /// The brace groups after each call of `command` in the document.
+    /// The brace groups that each call of `command` in the document is followed by, with
+    /// nothing in between that begins something else.
     pub fn arguments_given(&self, command: NameId) -> impl Iterator<Item = String> + '_ {
         self.call_sites.get(&command).into_iter().flatten().flat_map(|site| {
             let after = self
                 .texts
                 .get(&site.file)
                 .map(|text| text.between((site.line, site.column), (site.line + CALL_LINES, u32::MAX)));
-            brace_texts(&after.unwrap_or_default())
+            following_groups(&after.unwrap_or_default())
         })
     }
 
@@ -748,7 +783,19 @@ impl Index {
     /// When `site` lies in a file the build wrote, the site of the `\write` that
     /// wrote its line, or that of the one behind that line in turn.
     pub fn written_from(&self, site: Pos) -> Option<Pos> {
-        written_from(&self.texts, &self.writes, site)
+        self.write_behind(site).map(|(_, site)| site)
+    }
+
+    /// As [`Index::written_from`], with the run time at which the line was written.
+    fn write_behind(&self, site: Pos) -> Option<(u32, Pos)> {
+        write_behind(&self.texts, &self.writes, site)
+    }
+
+    /// The run time of the call that gave the `\write` behind the line that `site` lies in.
+    /// The line may have been written long after that, when its page was shipped out.
+    pub fn call_behind(&self, site: Pos) -> Option<u32> {
+        let (written, from) = self.write_behind(site)?;
+        self.calls_before(written).iter().rfind(|&&(_, call)| call == from).map(|&(t, _)| t)
     }
 
     /// The assignment in force for `name` at run time `time`.
@@ -978,7 +1025,9 @@ pub fn position_of(e: &Event) -> Option<Pos> {
         | Event::Call { site, .. }
         | Event::Write { site, .. }
         | Event::Count { site, .. }
-        | Event::Outline { site, .. } => Some(site),
+        | Event::Outline { site, .. }
+        | Event::Destination { site, .. }
+        | Event::Material { site } => Some(site),
         Event::Group { at, .. } => Some(at),
         Event::Lookup { end, .. } | Event::Open { end, .. } | Event::Message { end, .. } => Some(end),
         Event::Catcodes { at, .. } | Event::Math { at, .. } | Event::Paragraph { at, .. } => Some(at),
@@ -1091,14 +1140,14 @@ struct Written {
     read: bool,
 }
 
-fn written_from(texts: &HashMap<u32, Text>, writes: &HashMap<(u32, u64), Pos>, site: Pos) -> Option<Pos> {
+fn write_behind(texts: &HashMap<u32, Text>, writes: &HashMap<(u32, u64), (u32, Pos)>, site: Pos) -> Option<(u32, Pos)> {
     let writer = |site: Pos| {
         let hash = xxhash(texts.get(&site.file)?.line(site.line).as_bytes());
         writes.get(&(site.file, hash)).copied()
     };
     let mut origin = writer(site)?;
     for _ in 0..3 {
-        match writer(origin) {
+        match writer(origin.1) {
             Some(further) => origin = further,
             None => break,
         }
@@ -1131,7 +1180,7 @@ impl Assigned {
         analysis: &Analysis,
         sources: &HashSet<u32>,
         texts: &HashMap<u32, Text>,
-        writes: &HashMap<(u32, u64), Pos>,
+        writes: &HashMap<(u32, u64), (u32, Pos)>,
     ) -> Assigned {
         let document: Vec<bool> = (0..=analysis.files.len() as u32).map(|file| analysis.is_document(file)).collect();
         let mut first = vec![None; analysis.names.len()];
@@ -1145,7 +1194,7 @@ impl Assigned {
             first[name as usize].get_or_insert((time, site));
             let writer = match last {
                 Some((known, writer)) if known == site => writer,
-                _ => written_from(texts, writes, site),
+                _ => write_behind(texts, writes, site).map(|(_, site)| site),
             };
             last = Some((site, writer));
             if let Some(writer) = writer
@@ -1537,6 +1586,7 @@ mod tests {
                 params: None,
                 register: None,
                 refs: Vec::new(),
+                only_refs: false,
                 csname_patterns: Vec::new(),
             }))
         };

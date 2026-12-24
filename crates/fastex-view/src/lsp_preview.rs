@@ -19,7 +19,6 @@ use crate::pdf::TexLivePdf;
 use crate::reformatted;
 use crate::server::{self, Cue, Pages, Preview, Report, Snapshot};
 use crate::settling::Settling;
-use crate::sourcemap::SourceMap;
 use crate::texlive::{Engine, Output, RunResult};
 use fastex_lsp::analysis::Analysis;
 
@@ -247,10 +246,7 @@ impl PreviewBuilder {
             log: done.log,
             bibliography_log: bibliographies.log(),
             success,
-            source_map: done
-                .spans
-                .as_ref()
-                .map(|spans| SourceMap::from_spans(&done.pages, spans, &self.pages.store, &dir, |path| path)),
+            sources: done.spans.clone().map(|spans| (spans, dir)),
         };
         let snapshot = self.pages.snapshot_of_pages(&done.pages, report, &self.current);
         let summary = self.publish(snapshot, project);

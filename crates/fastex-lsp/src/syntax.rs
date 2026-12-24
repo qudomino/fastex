@@ -248,6 +248,40 @@ pub fn brace_texts(text: &str) -> Vec<String> {
     out
 }
 
+/// The first brace group after `text`'s start with only spaces, bracketed runs and
+/// single other characters before it, and the offset of its end.
+pub fn first_group(text: &str) -> Option<(String, usize)> {
+    let mut brackets = 0;
+    for (i, c) in text.char_indices() {
+        match c {
+            '[' => brackets += 1,
+            ']' if brackets > 0 => brackets -= 1,
+            '{' if brackets == 0 => {
+                let group = brace_texts(&text[i..]).into_iter().next()?;
+                let from = i + 1 + text[i + 1..].find(group.as_str())?;
+                return Some((group.clone(), from + group.len()));
+            }
+            _ if brackets > 0 || c.is_whitespace() => {}
+            '\\' | '%' | '}' | '$' => return None,
+            _ if c.is_alphanumeric() => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The brace groups after `text`'s start with only what [`first_group`] skips between them.
+pub fn following_groups(text: &str) -> Vec<String> {
+    let mut groups = Vec::new();
+    let mut rest = text;
+    while let Some((group, end)) = first_group(rest) {
+        groups.push(group);
+        rest = &rest[end..];
+        rest = &rest[rest.find('}').map_or(rest.len(), |i| i + 1)..];
+    }
+    groups
+}
+
 /// The items of a comma-separated list, trimmed; commas inside braces separate nothing.
 pub fn list_items(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
@@ -271,6 +305,13 @@ pub fn list_items(text: &str) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_groups_that_follow_a_call_end_where_something_else_begins() {
+        assert_eq!(following_groups("[a]{b}\n* {c{d} } {} text {e}"), ["b", "c{d}", ""]);
+        assert_eq!(following_groups("{}\n\\other{a}"), [""]);
+        assert_eq!(following_groups("text {a}"), [""; 0]);
+    }
 
     #[test]
     fn list_items_are_what_lies_between_commas_outside_braces() {

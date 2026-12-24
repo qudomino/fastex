@@ -14,7 +14,8 @@ use crate::page::PageBuilder;
 use crate::provenance::{Event, Provenance};
 use crate::segments::Uses;
 use crate::state::{Level, Loc, Meaning, Value};
-use rustc_hash::FxHashMap;
+use crate::token::{CsId, Token};
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
@@ -97,6 +98,9 @@ pub struct Trial {
     /// What was written to each file at once. A `\write` that waits for its page to be
     /// shipped out is not carried out.
     pub written: Vec<(String, Vec<u8>)>,
+    /// The control sequences outside braces in the text of each `\write` to a file,
+    /// whether that was carried out or not.
+    pub named_in_writes: FxHashSet<CsId>,
     /// The values the count registers assigned had before.
     pub counts_before: Vec<(u16, i32)>,
     /// The level of the group the text was read in.
@@ -112,6 +116,7 @@ pub struct Running {
     interrupt: Option<Arc<AtomicBool>>,
     /// How many files are open while the trial's own text is read.
     files_open: usize,
+    named_in_writes: FxHashSet<CsId>,
     end: Option<TrialEnd>,
 }
 
@@ -224,6 +229,7 @@ impl Engine {
             calls: 0,
             interrupt: interrupt.clone(),
             files_open: self.in_open + 1,
+            named_in_writes: FxHashSet::default(),
             end: None,
         }));
         self.fs.look_up_only(true);
@@ -263,6 +269,7 @@ impl Engine {
             files: self.spans.file_names(),
             sought: lookups.into_iter().filter_map(|l| Some(l.key.strip_prefix("tex:")?.to_string())).collect(),
             written: files,
+            named_in_writes: running.named_in_writes,
             counts_before,
             level,
             calls: running.calls,
@@ -299,6 +306,23 @@ impl Engine {
             f.state = LineState::NewLine;
         }
         self.command_loop()
+    }
+
+    /// Notes what a `\write` of `toks` to `stream` names in the trial being run, if any.
+    pub(crate) fn note_write_in_trial(&mut self, stream: i32, toks: &[Token]) {
+        let Some(running) = self.trial.as_deref_mut().filter(|_| (0..16).contains(&stream)) else { return };
+        let mut depth = 0;
+        for &token in toks {
+            if token.is_cs() {
+                if depth == 0 {
+                    running.named_in_writes.insert(token.cs_id());
+                }
+            } else if token.cmd() == Cmd::LEFT_BRACE {
+                depth += 1;
+            } else if token.cmd() == Cmd::RIGHT_BRACE {
+                depth -= 1;
+            }
+        }
     }
 
     /// `\shipout` in a trial drops the page, with the `\write`s on it.

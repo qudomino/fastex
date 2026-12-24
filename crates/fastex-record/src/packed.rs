@@ -23,12 +23,16 @@ const MESSAGE: u8 = 8;
 const MATH: u8 = 9;
 const COUNT: u8 = 10;
 const GROUP: u8 = 11;
-const OUTLINE: u8 = 12;
-const PARAGRAPH: u8 = 13;
-const LINE_BREAK: u8 = 14;
-const LINE_END: u8 = 15;
+const PARAGRAPH: u8 = 12;
+const MATERIAL: u8 = 13;
+const OUTLINE: u8 = 15;
+const DESTINATION: u8 = 16;
+const LINE_BREAK: u8 = 17;
+const LINE_END: u8 = 18;
 
 const KIND: u8 = 0b1111;
+/// Kinds from this one on are rare. The first byte holds this number and the next one the kind.
+const RARE: u8 = 15;
 const FLAG: u8 = 1 << 4;
 const NEW_SITE: u8 = 1 << 5;
 const NEW_END: u8 = 1 << 6;
@@ -184,7 +188,10 @@ impl Packer {
     }
 
     fn head(&mut self, kind: u8, flag: bool, places: u8) {
-        self.code.push(kind | if flag { FLAG } else { 0 } | places);
+        self.code.push(kind.min(RARE) | if flag { FLAG } else { 0 } | places);
+        if kind >= RARE {
+            self.code.push(kind);
+        }
     }
 
     fn number(&mut self, mut n: u32) {
@@ -197,6 +204,10 @@ impl Packer {
 
     fn signed(&mut self, n: i32) {
         self.number(((n << 1) ^ (n >> 31)) as u32);
+    }
+
+    fn hash(&mut self, hash: u64) {
+        self.code.extend_from_slice(&hash.to_le_bytes());
     }
 
     pub fn push(&mut self, event: Event) {
@@ -240,7 +251,7 @@ impl Packer {
             Event::Write { file, hash, site } => {
                 let places = self.site(site);
                 self.head(WRITE, false, places);
-                self.code.extend_from_slice(&hash.to_le_bytes());
+                self.hash(hash);
                 self.number(file);
             }
             Event::Message { kind, text, site, end, stack } => {
@@ -268,11 +279,21 @@ impl Packer {
                 self.head(GROUP, open, places);
                 self.number(level.into());
             }
-            Event::Outline { count, title, site } => {
+            Event::Outline { count, title, target, site } => {
                 let places = self.site(site);
-                self.head(OUTLINE, false, places);
+                self.head(OUTLINE, target.is_some(), places);
                 self.signed(count);
                 self.number(title);
+                target.into_iter().for_each(|target| self.hash(target));
+            }
+            Event::Destination { target, site } => {
+                let places = self.site(site);
+                self.head(DESTINATION, false, places);
+                self.hash(target);
+            }
+            Event::Material { site } => {
+                let places = self.site(site);
+                self.head(MATERIAL, false, places);
             }
             Event::Paragraph { open, direct, at } => {
                 let places = self.end(at);
@@ -329,6 +350,11 @@ impl<'a> Entries<'a> {
     }
 
     #[inline]
+    fn hash(&mut self) -> u64 {
+        u64::from_le_bytes(std::array::from_fn(|_| self.byte()))
+    }
+
+    #[inline]
     fn place(&mut self) -> Pos {
         *self.places.next().expect("a block lists every new place")
     }
@@ -350,7 +376,11 @@ impl Iterator for Entries<'_> {
             self.end = self.site;
         }
         let (site, end) = (self.site, self.end);
-        Some(match head & KIND {
+        let kind = match head & KIND {
+            RARE => self.byte(),
+            kind => kind,
+        };
+        Some(match kind {
             DEFINE => {
                 let (name, level, meaning) = (self.number(), self.number() as u16, self.number());
                 Event::Define { name, site, level, meaning, implicit: flag }
@@ -365,7 +395,7 @@ impl Iterator for Entries<'_> {
                 Event::Open { path: self.number(), kind, site, end }
             }
             WRITE => {
-                let hash = u64::from_le_bytes(std::array::from_fn(|_| self.byte()));
+                let hash = self.hash();
                 Event::Write { file: self.number(), hash, site }
             }
             MESSAGE => {
@@ -379,10 +409,16 @@ impl Iterator for Entries<'_> {
                 Event::Count { register, value, level: self.number() as u16, site, end }
             }
             GROUP => Event::Group { open: flag, level: self.number() as u16, site, at: end },
-            OUTLINE => Event::Outline { count: self.signed(), title: self.number(), site },
             PARAGRAPH => Event::Paragraph { open: flag, direct: self.byte() != 0, at: end },
+            MATERIAL => Event::Material { site },
+            DESTINATION => Event::Destination { target: self.hash(), site },
             LINE_BREAK => Event::LineBreak,
-            _ => Event::LineEnd { value: self.signed() },
+            LINE_END => Event::LineEnd { value: self.signed() },
+            OUTLINE => {
+                let (count, title) = (self.signed(), self.number());
+                Event::Outline { count, title, target: flag.then(|| self.hash()), site }
+            }
+            kind => unreachable!("no entry has the kind {kind}"),
         })
     }
 }
