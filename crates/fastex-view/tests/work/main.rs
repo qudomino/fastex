@@ -68,6 +68,22 @@ fn article(sections: usize) -> String {
     text + "\\end{document}\n"
 }
 
+/// Paragraphs without headings, as many as in an article of so many sections, each
+/// after a single empty line.
+fn plain_text(sections: usize) -> String {
+    let mut text = String::from("\\documentclass{article}\n\\begin{document}\n");
+    for line in article(sections).lines() {
+        if line.starts_with("Lines") {
+            text.push('\n');
+        }
+        if line.starts_with("Lines") || line.starts_with("of") {
+            text.push_str(line);
+            text.push('\n');
+        }
+    }
+    text + "\n\\end{document}\n"
+}
+
 /// What the server does for an edit.
 #[derive(Clone, Copy, PartialEq)]
 enum Work {
@@ -155,15 +171,20 @@ impl Session {
         Ok(counts)
     }
 
-    /// The instructions of a completion behind `needle` in the document.
-    fn completion(&mut self, needle: &str) -> Result<f64, String> {
-        let before = self.count_when_idle()?;
+    /// The instructions of each of `count` equal completions behind `needle` in the
+    /// document. The C library tidies up freed memory in some of them only.
+    fn completions(&mut self, needle: &str, count: usize) -> Result<Vec<f64>, String> {
         let (line, text) = self.text.lines().enumerate().find(|(_, l)| l.contains(needle)).expect("it is there");
         let position = json!({"line": line, "character": text.find(needle).unwrap() + needle.len()});
         let params = json!({"textDocument": {"uri": uri(&self.main)}, "position": position});
-        let items = self.server.request("textDocument/completion", params);
-        assert!(!items.as_array().unwrap().is_empty(), "nothing is offered behind {needle}");
-        Ok(self.count_when_idle()? - before)
+        let mut counts = Vec::new();
+        for _ in 0..count {
+            let before = self.count_when_idle()?;
+            let items = self.server.request("textDocument/completion", params.clone());
+            assert!(!items.as_array().unwrap().is_empty(), "nothing is offered behind {needle}");
+            counts.push(self.count_when_idle()? - before);
+        }
+        Ok(counts)
     }
 }
 
@@ -176,35 +197,40 @@ async fn measure() -> Result<Vec<(String, f64)>, String> {
     let (warm_up, _) = Session::open(&article(1), Work::Update).await?;
     warm_up.server.shutdown();
     let mut measured = Vec::new();
+    let mut add = |document: &str, case: &str, count: f64| {
+        println!("{count:10.2}  {document}: {case}");
+        measured.push((format!("{document}: {case}"), count));
+    };
     for (size, sections) in SECTIONS {
-        let mut add = |case: &str, count: f64| {
-            println!("{count:10.2}  {size}: {case}");
-            measured.push((format!("{size}: {case}"), count));
-        };
         let text = article(sections);
         let (mut session, first) = Session::open(&text, Work::Update).await?;
-        add("the first builds", first);
+        add(size, "the first builds", first);
         for (place, percent) in PLACES {
-            add(&format!("a letter {place}"), mean(&session.edits(percent, 3, "", "x").await?));
+            add(size, &format!("a letter {place}"), mean(&session.edits(percent, 3, "", "x").await?));
         }
         session.server.shutdown();
         let (mut session, _) = Session::open(&text, Work::Update).await?;
-        add("a line in the middle", mean(&session.edits(50, 3, "", NEW_LINE).await?));
+        add(size, "a line in the middle", mean(&session.edits(50, 3, "", NEW_LINE).await?));
         session.server.shutdown();
         let (mut session, _) = Session::open(&text, Work::UpdateAndRest).await?;
         let letters = session.edits(10, 12, "", "x").await?;
         let costliest = letters.into_iter().fold(0.0, f64::max);
-        add("the costliest of 24 letters at the beginning, with the work after the update", costliest);
+        add(size, "the costliest of 24 letters at the beginning, with the work after the update", costliest);
         session.server.shutdown();
         let (mut session, _) = Session::open(&text, Work::Everything).await?;
         add(
+            size,
             "a letter in the middle, with the work after the update and the language index",
             mean(&session.edits(50, 3, "", "x").await?),
         );
-        add("completion of a label", session.completion("\\ref{")?);
-        add("completion of a command", session.completion("a \\keyw")?);
+        add(size, "completion of a label", mean(&session.completions("\\ref{", 6)?));
+        add(size, "completion of a command", mean(&session.completions("a \\keyw", 6)?));
         session.server.shutdown();
     }
+    let (mut session, _) = Session::open(&plain_text(120), Work::Update).await?;
+    let letter = mean(&session.edits(50, 3, "", "x").await?);
+    session.server.shutdown();
+    add("long without headings", "a letter in the middle", letter);
     Ok(measured)
 }
 

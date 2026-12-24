@@ -501,6 +501,7 @@ impl Engine {
             places_to_visit: _,
             keeps_places: _,
             paragraph_pause_spacing,
+            min_paragraph_pause_spacing: _,
             max_paragraph_pause_spacing: _,
             paragraph_ends_seen,
             in_paragraph,

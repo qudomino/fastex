@@ -211,7 +211,7 @@ pub struct PdfState {
     pub catalog_openaction: i32,
     pub total_pages: i32,
     pub font_num: Vec<i32>,
-    pub marks: Rc<Vec<PageMarks>>,
+    pub marks: Rc<Vec<Rc<PageMarks>>>,
     pub(crate) colorstacks: Vec<ColorStack>,
     page_mode: bool,
     matrix_stack: Vec<[f64; 6]>,
@@ -632,7 +632,7 @@ impl Engine {
     }
 
     /// The shipped pages' annotations, links and destinations.
-    pub fn pdf_page_marks(&self) -> &[PageMarks] {
+    pub fn pdf_page_marks(&self) -> &[Rc<PageMarks>] {
         &self.pdf.marks
     }
 
@@ -883,7 +883,7 @@ impl Engine {
             }
         }
         if shipping_page {
-            Rc::make_mut(&mut self.pdf.marks).push(std::mem::take(&mut ship.marks));
+            Rc::make_mut(&mut self.pdf.marks).push(Rc::new(std::mem::take(&mut ship.marks)));
         }
         Ok(lr_problems)
     }

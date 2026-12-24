@@ -272,7 +272,7 @@ impl Session {
 
     fn around(mut engine: Tex, sites: Option<&FormatSites>, same_start: Option<&EngineCheckpoint>) -> Session {
         if let Some(spacing) = std::env::var("FASTEX_MARK_SPACING").ok().and_then(|v| v.parse().ok()) {
-            (engine.paragraph_pause_spacing, engine.max_paragraph_pause_spacing) = (spacing, spacing);
+            engine.fix_mark_spacing(spacing);
         }
         engine.interaction = Interaction::Nonstop;
         engine.enable_display(FontStore::default());
