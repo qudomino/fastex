@@ -94,4 +94,6 @@ This project was designed and directed by a software engineer with a formal educ
 
 ## Licence
 
-[MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
+fastex is free software under the [GNU General Public License](LICENSE), version 3 or later. pdfTeX is under the GPL too, and fastex's engine follows its source closely.
+
+Two benchmark programs come from [Texcraft](https://github.com/jamespfennell/texcraft) and keep its [MIT licence](crates/fastex-core/benches/tex/LICENCE-texcraft).
