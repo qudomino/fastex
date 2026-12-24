@@ -5,7 +5,7 @@ use crate::checkpoint::Unshipped;
 use crate::engine::Engine;
 use crate::input::InputLevel;
 use crate::node::{BoxNode, from_same_places};
-use crate::spans::{Span, Spans};
+use crate::spans::{Side, Span, Spans};
 use std::rc::Rc;
 
 pub(crate) struct Held {
@@ -45,7 +45,7 @@ impl Engine {
             unshipped,
             saved_boxes: self.save.saved_boxes().map(|(_, b)| b.clone()).collect(),
             forms: self.pdf.objs.forms.clone(),
-            call_sites: sites.map(|site| self.spans.intern(site)).collect(),
+            call_sites: sites.map(|site| self.spans.intern(site, Side::End)).collect(),
         }
     }
 }

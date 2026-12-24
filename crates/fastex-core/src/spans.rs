@@ -27,16 +27,26 @@ impl Span {
 
 pub use fastex_record::Pos as SourcePos;
 
-/// The engine's table of source positions. Equal positions share one entry, also
-/// between a run and a later one that reads the same text again: an edit moves
-/// equal positions to the same place, so they stay equal.
+/// What a position in the table is, which decides where text inserted right there leaves
+/// it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Side {
+    /// The end of what was read before it: inserted text comes after it.
+    End,
+    /// The beginning of a character: inserted text comes before it.
+    Start,
+}
+
+/// The engine's table of source positions. Equal positions on the same side share one
+/// entry, also between a run and a later one that reads the same text again: an edit
+/// moves them to the same place, so they stay equal.
 pub struct Spans {
     pub enabled: bool,
     files: Vec<Rc<str>>,
     file_index: FxHashMap<Rc<str>, u32>,
     positions: Vec<SourcePos>,
     places: Places,
-    latest: Span,
+    latest: (Span, Side),
     pub(crate) call_site: SourcePos,
     pub(crate) shipped: Vec<(usize, Span)>,
 }
@@ -49,23 +59,25 @@ impl Default for Spans {
             file_index: FxHashMap::default(),
             positions: Vec::new(),
             places: Places::default(),
-            latest: Span::NONE,
+            latest: (Span::NONE, Side::End),
             call_site: SourcePos::default(),
             shipped: Vec::new(),
         }
     }
 }
 
+type Column = (u32, Side);
+
 /// The spans of a table by file, line and column.
 #[derive(Default)]
 struct Places {
     /// For each file, for each line, the columns with their spans, in order.
-    files: Vec<Vec<Vec<(u32, Span)>>>,
+    files: Vec<Vec<Vec<(Column, Span)>>>,
 }
 
 impl Places {
-    /// The span at `pos`, which becomes `new` when there is none.
-    fn find_or_insert(&mut self, pos: SourcePos, new: Span) -> Span {
+    /// The span at `side` of `pos`, which becomes `new` when there is none.
+    fn find_or_insert(&mut self, pos: SourcePos, side: Side, new: Span) -> Span {
         let (file, line) = (pos.file as usize - 1, pos.line as usize);
         if self.files.len() <= file {
             self.files.resize_with(file + 1, Vec::new);
@@ -75,14 +87,15 @@ impl Places {
             lines.resize_with(line + 1, Vec::new);
         }
         let columns = &mut lines[line];
+        let wanted = (pos.column, side);
         let at = match columns.last() {
-            Some(&(last, _)) if last >= pos.column => columns.partition_point(|&(column, _)| column < pos.column),
+            Some(&(last, _)) if last >= wanted => columns.partition_point(|&(column, _)| column < wanted),
             _ => columns.len(),
         };
         match columns.get(at) {
-            Some(&(column, span)) if column == pos.column => span,
+            Some(&(column, span)) if column == wanted => span,
             _ => {
-                columns.insert(at, (pos.column, new));
+                columns.insert(at, (wanted, new));
                 new
             }
         }
@@ -90,7 +103,7 @@ impl Places {
 
     fn remove(&mut self, pos: SourcePos, span: Span) {
         let columns = &mut self.files[pos.file as usize - 1][pos.line as usize];
-        let from = columns.partition_point(|&(column, _)| column < pos.column);
+        let from = columns.partition_point(|&((column, _), _)| column < pos.column);
         let at = columns[from..].iter().position(|&(_, s)| s == span).expect("every position has its place");
         columns.remove(from + at);
     }
@@ -101,12 +114,13 @@ impl Places {
         let Some(lines) = self.files.get_mut(file) else { return };
         let number = file as u32 + 1;
         let last = edit.end.0 as usize;
-        let after: Vec<Vec<(u32, Span)>> = lines.split_off(lines.len().min(last + 1));
+        let after: Vec<Vec<(Column, Span)>> = lines.split_off(lines.len().min(last + 1));
         let rest = lines.get_mut(last).map(|columns| {
-            let from = columns.partition_point(|&(column, _)| column < edit.end.1);
+            let first_moved = (edit.end.1, if edit.inserts { Side::Start } else { Side::End });
+            let from = columns.partition_point(|&(column, _)| column < first_moved);
             columns.split_off(from)
         });
-        let mut put = |line: usize, mut columns: Vec<(u32, Span)>| {
+        let mut put = |line: usize, mut columns: Vec<(Column, Span)>| {
             if lines.len() <= line {
                 lines.resize_with(line + 1, Vec::new);
             }
@@ -118,7 +132,7 @@ impl Places {
             }
         };
         let mut rest = rest.unwrap_or_default();
-        for (column, span) in &mut rest {
+        for ((column, _), span) in &mut rest {
             let to = edit.moved(SourcePos { file: number, line: edit.end.0, column: *column });
             *column = to.column;
             moved(*span, to);
@@ -127,7 +141,7 @@ impl Places {
         for (line, columns) in after.into_iter().enumerate() {
             let line = edit.new_end.0 + 1 + line as u32;
             if edit.changes_lines() {
-                columns.iter().for_each(|&(column, span)| moved(span, SourcePos { file: number, line, column }));
+                columns.iter().for_each(|&((column, _), span)| moved(span, SourcePos { file: number, line, column }));
             }
             put(line as usize, columns);
         }
@@ -161,18 +175,20 @@ impl Spans {
     }
 
     #[inline]
-    pub fn intern(&mut self, pos: SourcePos) -> Span {
+    pub fn intern(&mut self, pos: SourcePos, side: Side) -> Span {
         if pos.file == 0 {
             return Span::NONE;
         }
-        if self.get(self.latest) != Some(pos) {
+        let (latest, latest_side) = self.latest;
+        if latest_side != side || self.get(latest) != Some(pos) {
             let next = u32::try_from(self.positions.len() + 1).expect("fewer than 2^32 source positions");
-            self.latest = self.places.find_or_insert(pos, Span(next));
-            if self.latest == Span(next) {
+            let span = self.places.find_or_insert(pos, side, Span(next));
+            if span == Span(next) {
                 self.positions.push(pos);
             }
+            self.latest = (span, side);
         }
-        self.latest
+        self.latest.0
     }
 
     pub fn get(&self, span: Span) -> Option<SourcePos> {
@@ -286,6 +302,8 @@ pub struct LineShift {
     file: String,
     end: (u32, u32),
     new_end: (u32, u32),
+    /// Whether the edit removes nothing.
+    inserts: bool,
 }
 
 impl LineShift {
@@ -294,6 +312,7 @@ impl LineShift {
             file: edit.file.clone(),
             end: line_and_column(&edit.from, edit.range.end),
             new_end: line_and_column(&edit.to, edit.range.start + edit.new_len),
+            inserts: edit.range.is_empty(),
         }
     }
 
@@ -343,13 +362,14 @@ impl Engine {
         if !self.spans.enabled {
             return Span::NONE;
         }
-        let pos = match &self.cur {
+        let (pos, side) = match &self.cur {
             InputLevel::File(f) if f.span_file != 0 => {
-                SourcePos { file: f.span_file, line: f.line as u32, column: f.loc.saturating_sub(1) as u32 }
+                let column = f.loc.saturating_sub(1) as u32;
+                (SourcePos { file: f.span_file, line: f.line as u32, column }, Side::Start)
             }
-            _ => self.spans.call_site,
+            _ => (self.spans.call_site, Side::End),
         };
-        self.spans.intern(pos)
+        self.spans.intern(pos, side)
     }
 
     #[inline]
@@ -386,11 +406,11 @@ mod tests {
     fn consecutive_equal_positions_share_a_span() {
         let mut spans = Spans::default();
         let main = spans.file(&Rc::from("main.tex"));
-        let a = spans.intern(pos(main, 3, 0));
-        assert_eq!(spans.intern(pos(main, 3, 0)), a);
-        let b = spans.intern(pos(main, 3, 6));
+        let a = spans.intern(pos(main, 3, 0), Side::Start);
+        assert_eq!(spans.intern(pos(main, 3, 0), Side::Start), a);
+        let b = spans.intern(pos(main, 3, 6), Side::Start);
         assert_ne!(a, b);
-        assert_eq!(spans.intern(pos(0, 3, 6)), Span::NONE);
+        assert_eq!(spans.intern(pos(0, 3, 6), Side::Start), Span::NONE);
         assert_eq!(spans.get(b), Some(pos(main, 3, 6)));
         let table = spans.table();
         let resolved = table.get(b.id().unwrap()).unwrap();
@@ -403,8 +423,8 @@ mod tests {
         let mut spans = Spans::default();
         let main = spans.file(&Rc::from("main.tex"));
         let mut places = [(1, 0), (2, 0), (2, 4), (3, 0), (3, 6), (5, 2)].map(|(l, c)| pos(main, l, c));
-        let ids = places.map(|p| spans.intern(p));
-        assert_eq!(places.map(|p| spans.intern(p)), ids);
+        let ids = places.map(|p| spans.intern(p, Side::Start));
+        assert_eq!(places.map(|p| spans.intern(p, Side::Start)), ids);
         let edit = |from: &str, range: std::ops::Range<usize>, new: &str| {
             let mut to = from.to_string();
             to.replace_range(range.clone(), new);
@@ -428,7 +448,7 @@ mod tests {
             spans.follow_edits(&[edit]);
             for (id, place) in ids.into_iter().zip(places) {
                 assert_eq!(spans.get(id), Some(place), "after an edit to {current:?}");
-                let again = spans.intern(place);
+                let again = spans.intern(place, Side::Start);
                 assert_eq!(spans.get(again), Some(place), "after an edit to {current:?}");
             }
             assert_eq!(spans.len(), ids.len(), "after an edit to {current:?}");
@@ -440,7 +460,7 @@ mod tests {
         let mut spans = Spans::default();
         let main = spans.file(&Rc::from("main.tex"));
         let (one, two, later) = (pos(main, 1, 2), pos(main, 1, 6), pos(main, 1, 10));
-        let [one, two, later] = [one, two, later].map(|place| spans.intern(place));
+        let [one, two, later] = [one, two, later].map(|place| spans.intern(place, Side::Start));
         assert!(!spans.same_place(one, two));
         spans.follow_edits(&[TextEdit {
             file: "main.tex".to_string(),
@@ -454,26 +474,48 @@ mod tests {
     }
 
     #[test]
+    fn text_inserted_between_a_command_and_a_character_moves_only_the_character() {
+        let mut spans = Spans::default();
+        let main = spans.file(&Rc::from("main.tex"));
+        let between = pos(main, 1, 4);
+        let [end, start] = [Side::End, Side::Start].map(|side| spans.intern(between, side));
+        assert!(end != start && spans.same_place(end, start));
+        let edit = |from: &'static [u8], to: &'static [u8], range: std::ops::Range<usize>, new_len| TextEdit {
+            file: "main.tex".to_string(),
+            from: Rc::from(from),
+            to: Rc::from(to),
+            range,
+            new_len,
+        };
+        spans.follow_edits(&[edit(b"\\foo.", b"\\foo~~.", 4..4, 2)]);
+        assert_eq!((spans.get(end), spans.get(start)), (Some(between), Some(pos(main, 1, 6))));
+        assert_eq!(spans.intern(between, Side::End), end);
+        assert_eq!(spans.intern(pos(main, 1, 6), Side::Start), start);
+        spans.follow_edits(&[edit(b"\\foo~~.", b"\\x~~.", 1..4, 1)]);
+        assert_eq!((spans.get(end), spans.get(start)), (Some(pos(main, 1, 2)), Some(pos(main, 1, 4))));
+    }
+
+    #[test]
     fn truncating_to_a_mark_forgets_later_positions_and_files() {
         let mut spans = Spans::default();
         let main = spans.file(&Rc::from("main.tex"));
-        spans.intern(pos(main, 1, 0));
+        spans.intern(pos(main, 1, 0), Side::Start);
         let mark = spans.mark();
         let chapter = spans.file(&Rc::from("chapter.tex"));
-        spans.intern(pos(chapter, 1, 0));
-        spans.intern(pos(main, 1, 4));
+        spans.intern(pos(chapter, 1, 0), Side::Start);
+        spans.intern(pos(main, 1, 4), Side::Start);
         spans.truncate(&mark);
         assert_eq!(spans.len(), 1);
         assert_eq!(spans.file(&Rc::from("other.tex")), 2);
-        assert_eq!(spans.intern(pos(main, 1, 4)), Span(2));
+        assert_eq!(spans.intern(pos(main, 1, 4), Side::Start), Span(2));
     }
 
     #[test]
     fn positions_kept_across_a_restore_follow_later_edits() {
         let mut spans = Spans::default();
         let main = spans.file(&Rc::from("main.tex"));
-        let first = spans.intern(pos(main, 1, 0));
-        let later = spans.intern(pos(main, 3, 2));
+        let first = spans.intern(pos(main, 1, 0), Side::Start);
+        let later = spans.intern(pos(main, 3, 2), Side::Start);
         let edit = TextEdit {
             file: "./main.tex".to_string(),
             from: Rc::from(&b"one two\nthree\nfour\n"[..]),

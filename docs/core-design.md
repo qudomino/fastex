@@ -128,7 +128,9 @@ Positions are tracked for each level of the input stack, not for each token, whi
 
 Spans are part of no hash, so an edit that only moves text does not keep states apart. A re-run keeps the whole table, since pages taken from the recorded run refer to it, and moves the positions through the edit. Its spans may be numbered differently from those of a run from scratch, but they stand for the same positions. Equal states can therefore hold material from different places, for example after an edit that only breaks lines elsewhere, or that chooses the other branch of a conditional with the same text in both. A mark keeps what the state holds for later pages (`held.rs`): the current page and what waits for it, boxes, forms, and the call sites. Before a re-run stops, it compares where this material comes from with where the recorded run's does. If the places differ, it runs on until the material has been shipped or replaced.
 
-Equal positions share an entry, so text that is read again, as after every cut-off, adds nothing to the table. When edits have nevertheless made the table more than 16 times its first size, the host builds from the start.
+A position is either the beginning of a character or, for a call site, the end of what was read of the call. The table keeps the two apart, because text inserted exactly there moves the character but not the call site.
+
+Equal positions of the same kind share an entry, so text that is read again, as after every cut-off, adds nothing to the table. When edits have nevertheless made the table more than 16 times its first size, the host builds from the start.
 
 ## Provenance record
 

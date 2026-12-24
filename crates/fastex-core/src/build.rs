@@ -820,8 +820,11 @@ impl Engine {
             }
             codes::WRITE_NODE => {
                 let k = self.cur_cs;
-                let span =
-                    if self.prov.enabled { self.spans.intern(self.prov_site()) } else { crate::spans::Span::NONE };
+                let span = if self.prov.enabled {
+                    self.spans.intern(self.prov_site(), crate::spans::Side::End)
+                } else {
+                    crate::spans::Span::NONE
+                };
                 self.push_whatsit(Whatsit::Write { stream: 0, toks: TokList::empty(), span });
                 let stream = self.scan_write_stream_number()?;
                 self.cur_cs = k;

@@ -968,6 +968,31 @@ fn the_record_after_a_cut_off_can_be_spelt_out_where_it_names_a_font_loaded_late
 }
 
 #[test]
+fn typing_right_behind_a_command_that_fills_a_box_cuts_off() {
+    with_deep_stack(|| {
+        let mut document = docs::plain_document(60, 5);
+        let (first, last) = (document.paragraph_starts[10], document.paragraph_starts[50]);
+        document.text.insert_str(last, "\\box200\n");
+        document.text.insert_str(first, "\\*Behind the command. ");
+        document.text.insert_str(document.paragraph_starts[0], "\\def\\*{\\setbox200\\hbox{kept}}\n");
+        let mut case = generated("behind", document, PLAIN_SECTION, None);
+        let mut e = case.engine();
+        e.enable_display(FontStore::new());
+        e.max_paragraph_pause_spacing = 1;
+        let mut rec = e.run_recorded(&case.first_line()).unwrap();
+        let text = case.files.get_mut(&case.edited).unwrap();
+        let at = text.find("Behind").unwrap();
+        text.insert(at, 'x');
+        e.fs.apply_edit(&case.edited, at..at, b"x").unwrap();
+        let report = e.rerun_recorded(&mut rec, std::slice::from_ref(&case.edited));
+        assert!(report.cut_off.is_some() && report.marks_taken < 15, "{report:?}");
+        let (expected, _) = fresh_outputs(&case, store_of(&mut e));
+        let problems = differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+        assert!(problems.is_empty(), "{problems:?}");
+    });
+}
+
+#[test]
 fn source_positions_follow_an_edit_after_a_restart_that_came_after_other_edits() {
     with_deep_stack(|| {
         let mut case = generated("restarted", docs::plain_document(60, 5), PLAIN_SECTION, None);
@@ -1001,6 +1026,7 @@ fn reading_a_document_again_after_each_edit_adds_no_source_positions_it_had() {
         let mut case = generated("reread", docs::plain_document(100, 5), PLAIN_SECTION, None);
         let mut e = case.engine();
         e.enable_display(FontStore::new());
+        e.max_paragraph_pause_spacing = 1;
         let mut rec = e.run_recorded(&case.first_line()).unwrap();
         let positions = e.spans.len();
         let at = case.paragraphs[10];
