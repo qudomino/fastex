@@ -18,7 +18,7 @@ use fastex_core::maincontrol::RunState;
 use fastex_core::provenance::Event;
 use fastex_core::segments::{Segment, Segments};
 use fastex_core::spans::Span;
-use fastex_core::state::{Meaning, Value};
+use fastex_core::state::{Loc, Meaning, Value};
 use fastex_core::token::{CsId, IdentityNumbers};
 use fastex_core::trial::{Trial, TrialEnd, TrialLimits};
 use fastex_font::FontStore;
@@ -332,4 +332,14 @@ fn a_trial_leaves_the_macros_of_a_format_their_identities() {
     let place = rec.marks.iter().find_map(|m| m.checkpoint.as_ref()).unwrap();
     try_at(&mut e, place, "\\let\\other\\old \\let\\another\\old \\other\n");
     assert_eq!(identity(&e), before);
+}
+
+#[test]
+fn places_to_visit_leave_the_record_of_the_run_whole() {
+    let (mut e, rec) = recorded();
+    for name in ["sectno", "setting", "refer", "tenrm"] {
+        let loc = Loc::Meaning(e.cs.multi(name));
+        let written = rec.segments.iter().any(|s| s.effect.writes.iter().any(|w| w.loc == loc));
+        assert!(written, "no segment has the definition of \\{name}");
+    }
 }
