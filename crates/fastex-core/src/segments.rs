@@ -10,6 +10,7 @@ use crate::hash::H128;
 use crate::input::{InputLevel, Source};
 use crate::nest::ListState;
 use crate::node::{InsNode, Node, list_hash};
+use crate::print::Selector;
 use crate::provenance::ProvenanceMark;
 use crate::reads::ReadSet;
 use crate::reuse::{EarlierRun, Trial};
@@ -320,6 +321,7 @@ impl Engine {
         self.lists.main_loop_flags = Default::default();
         self.lists.auto_kern_tail = false;
         self.out.tally = 0;
+        self.diag_old_selector = Selector::TERM_ONLY;
         if self.interaction != crate::engine::Interaction::ErrorStop || self.error_count == 0 {
             self.help_lines.clear();
         }
