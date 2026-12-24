@@ -142,7 +142,7 @@ impl Engine {
     pub fn init_math(&mut self) -> R<()> {
         if self.prov.enabled {
             let at = self.read_position();
-            self.note(crate::provenance::Event::Math { at, entering: true });
+            self.note(crate::provenance::Event::Math { at, entering: true, display: false });
         }
         self.get_token()?;
         if self.cur_cmd == Cmd::MATH_SHIFT && self.mode > 0 {
@@ -801,8 +801,7 @@ impl Engine {
 
     fn after_math(&mut self) -> R<()> {
         if self.prov.enabled {
-            let at = self.read_position();
-            self.note(crate::provenance::Event::Math { at, entering: false });
+            self.note_formula_end();
         }
         let mut j = self.retrieve_prototype_box();
         let mut danger = self.check_math_fonts()?;

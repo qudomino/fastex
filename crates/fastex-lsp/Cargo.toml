@@ -15,6 +15,7 @@ lsp-server.workspace = true
 lsp-types.workspace = true
 crossbeam-channel.workspace = true
 rustc-hash.workspace = true
+unicode-width.workspace = true
 xxhash-rust.workspace = true
 
 [dev-dependencies]

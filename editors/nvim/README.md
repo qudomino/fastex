@@ -51,6 +51,18 @@ Pass these as `opts` in lazy.nvim, or to `require("fastex").setup()`.
 vim.o.statusline = "%f %=%{%v:lua.require'fastex'.status()%} %l:%c"
 ```
 
+## Formatting
+
+With `language_features = true`, fastex can also [format `.tex` files](../../docs/formatting.md). It does so only when you ask. For a key that formats the whole file:
+
+```lua
+vim.keymap.set("n", "<localleader>=", function()
+  vim.lsp.buf.format({ name = "fastex", timeout_ms = 10000 })
+end)
+```
+
+The timeout is long because fastex first waits until it has built the text as it is now. `gq` formats the paragraphs and environments in the lines it is given.
+
 ## Tests
 
 From the root of the repository, with an optional word to choose tests by name:

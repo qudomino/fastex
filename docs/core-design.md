@@ -82,6 +82,7 @@ A re-run may stop at a mark if all of the following hold:
 - The recorded run opened no changed file after this mark.
 - If a file that is still being written is read back later, both runs have written the same to it so far.
 - The two runs agree on which names have the very same macro (see [Reuse of unaffected segments](#reuse-of-unaffected-segments)).
+- What the two runs hold for later pages comes from the same places in the source (see [Source spans](#source-spans)).
 - In DVI mode, the size of the file, which TeX prints in the log, keeps its number of digits.
 
 Equal states and equal input give equal output, so the rest of the recorded run is what this run would have produced. The recorded marks after this point are kept for the next edit, but their checkpoints are not, since they belong to a run that has been undone. While the preview has nothing else to do, `Engine::catch_up` runs on from the cut-off and gives these marks new checkpoints. If it finds that the state or the output differs from the record, the record is dropped. `FASTEX_CATCH_UP=0` leaves this step out, so that a test can count the work of an edit alone.
@@ -105,7 +106,7 @@ Some edits never lead back to a recorded state. If a page break moves, all later
 - what it passed to the page builder, and what it printed, and
 - a hash of its surroundings: the input, save and condition stacks, the list under construction and the scanner's state.
 
-**When it is taken over.** The re-run keeps a list of the locations whose values differ from those of the recorded run. A segment is taken over if it starts at the same place in the text with the same surroundings, no edit touched the text it read, and it read no location on the list. This is sound because a run takes the recorded steps until it first reads a value that differs, and that read would be in the record.
+**When it is taken over.** The re-run keeps a list of the locations whose values differ from those of the recorded run. A segment is taken over if it starts at the same place in the text with the same surroundings, no edit touched the text it read, and it read no location on the list. If it ended groups that began earlier, the boxes it put back must also come from the same places in the source, which the hash of the save stack does not say. This is sound because a run takes the recorded steps until it first reads a value that differs, and that read would be in the record.
 
 Taking a segment over writes the values it left and gives its material to the page builder again, since the page may break elsewhere now. If the page builder would ship a page or report an error earlier than it did in the recorded run, it is put back as it was and the segment runs.
 
@@ -127,13 +128,17 @@ The preview relates pages to the source through a number on each displayed item,
 
 Positions are tracked for each level of the input stack, not for each token, which keeps the cost at one comparison per word and per character on a page. A file opened by a macro has call sites of its own, and when it ends, the call site of that macro is put back.
 
-Spans are part of no hash, so an edit that only moves text does not keep states apart. A re-run keeps the whole table, since pages taken from the recorded run refer to it, and moves the positions through the edit. Its spans may be numbered differently from those of a run from scratch, but they stand for the same positions. Equal positions share an entry, so text that is read again, as after every cut-off, adds nothing to the table. When edits have nevertheless made the table more than 16 times its first size, the host builds from the start.
+Spans are part of no hash, so an edit that only moves text does not keep states apart. A re-run keeps the whole table, since pages taken from the recorded run refer to it, and moves the positions through the edit. Its spans may be numbered differently from those of a run from scratch, but they stand for the same positions. Equal states can therefore hold material from different places, for example after an edit that only breaks lines elsewhere, or that chooses the other branch of a conditional with the same text in both. A mark keeps what the state holds for later pages (`held.rs`): the current page and what waits for it, boxes, forms, and the call sites. Before a re-run stops, it compares where this material comes from with where the recorded run's does. If the places differ, it runs on until the material has been shipped or replaced.
+
+A position is either the beginning of a character or, for a call site, the end of what was read of the call. The table keeps the two apart, because text inserted exactly there moves the character but not the call site.
+
+Equal positions of the same kind share an entry, so text that is read again, as after every cut-off, adds nothing to the table. When edits have nevertheless made the table more than 16 times its first size, the host builds from the start.
 
 ## Provenance record
 
 The language server answers from a record that the engine keeps of the run (`provenance.rs`). [The language server's page](language-server.md) says how it is used. The record is off unless the host sets `Engine::prov.enabled`.
 
-**Entries.** The record is a list of what the run did, in order: meanings assigned and restored, changes of category codes, lines loaded, macros called from a file, names built with `\csname`, files opened and lines written, messages, formulas, counters, groups, PDF outline entries, destinations in the PDF, and what was added to vertical lists. The type `Event` in `fastex-record` documents each kind.
+**Entries.** The record is a list of what the run did, in order: meanings assigned and restored, changes of category codes, lines loaded, macros called from a file, names built with `\csname`, files opened, read and written, messages, formulas, paragraphs and forced line breaks in them, counters, groups, PDF outline entries, destinations in the PDF, what was added to vertical lists, and changes of `\endlinechar`. The type `Event` in `fastex-record` documents each kind.
 
 **Positions.** An entry can have two kinds of position. Its *site* is where the command that caused it stands: the read position if the command came directly from a file, and otherwise the call site. Its *read position* is how far TeX had read in the innermost file.
 

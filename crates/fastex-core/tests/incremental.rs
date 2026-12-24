@@ -10,6 +10,8 @@ use fastex_core::files::DateTime;
 use fastex_core::format::Format;
 use fastex_core::incremental::{CatchUp, Recorded, Recording, RerunReport, RunOutputs, first_differing_page};
 use fastex_core::input::FileSystem;
+use fastex_core::provenance::Event;
+use fastex_core::token::CsId;
 use fastex_core::trial::TrialLimits;
 use fastex_display::spans::SpanTable;
 use fastex_font::FontStore;
@@ -260,6 +262,15 @@ nothing is left.\end{proof}
 Balanced columns hold this text, which is somewhat longer, so that there is something to balance.
 \end{multicols}
 
+\begin{center}A centred line\\ and another, of part NUMBER, \\[2pt] and a third\end{center}
+Before a formula \[ E_{NUMBER} = m \text{ for $m$ of part NUMBER} \] and after it.
+
+{\endlinechar=32
+Words whose line ends are spaces,
+\endlinechar=32 in part NUMBER,
+and an \parbox{3cm}{argument that
+is a paragraph} of its own.\par}
+
 {\small\renewcommand\shade[1]{\textit{#1}}A smaller paragraph with \shade{its own meaning} of a command, \verb|\verbatim| words.\par}
 
 \begin{longtable}{l|r}\hline Name & Value\\\hline\endhead one & NUMBER\\ two & 2\\ three & 3\\\hline\end{longtable}
@@ -375,7 +386,7 @@ struct Tally {
     from_scratch: usize,
     taken_over: usize,
     by_kind: BTreeMap<String, (usize, usize)>,
-    blocked: BTreeMap<String, [usize; 5]>,
+    blocked: BTreeMap<String, [usize; 6]>,
 }
 
 fn record(tally: &mut Tally, kind: EditKind, report: &RerunReport) {
@@ -399,6 +410,7 @@ fn record(tally: &mut Tally, kind: EditKind, report: &RerunReport) {
         b.changed_file_read_later,
         b.written_file_read_back,
         b.dvi_size_digits,
+        b.places_of_material,
     ]) {
         *c += n;
     }
@@ -609,7 +621,7 @@ fn run_cases(
         let summary = format!(
             "{} segments taken over; {} incremental builds: {} restored a checkpoint, {} from scratch, {} cut off early; by edit (builds, cut off): {:?}; \
              paragraph ends at a recorded position kept from cutting off by (state, line numbers read later, changed file \
-             read later, written file read back, DVI size digits): {:?}",
+             read later, written file read back, DVI size digits, places of material): {:?}",
             tally.taken_over,
             tally.builds,
             tally.restored,
@@ -775,38 +787,48 @@ const SHOWN_STATE: &[(&str, &str, &str)] = &[
     ("a line number stored in a macro", "%\n", "\\xdef\\probe{\\the\\inputlineno}\\message{\\probe}"),
     ("a file opened", "\\immediate\\openout6=opened.tmp ", "\\immediate\\write6{shown}"),
     ("a file being written", "\\immediate\\openout5=shown.tmp ", "\\immediate\\write5{shown}"),
+    ("\\endlinechar", "\\global\\endlinechar=32", "\\endlinechar=32 \\endlinechar=13 "),
     ("column of the terminal", "\\message{a rather long message, which moves the column}", "\\message{x}"),
 ];
 
+/// Inserts `edit` between `setup` and a paragraph that `reader` is in, and returns how the
+/// re-run differs from a build from scratch.
+fn edit_before_reader(setup: &str, edit: &str, reader: &str) -> (RerunReport, Vec<String>) {
+    let words = "Some words that fill a paragraph of this document. ".repeat(6);
+    let filler = format!("{words}\\par\n").repeat(12);
+    let before = format!("\\input plain\n{setup}\n{words}\\par\n");
+    let after = format!("{filler}{words} {reader} {words}\\par\n{filler}\\bye\n");
+    let mut case = Case {
+        name: "shown",
+        files: BTreeMap::from([
+            ("shown.tex".into(), format!("{before}{after}")),
+            ("one.tmp".into(), "the same line\n".into()),
+            ("other.tmp".into(), "the same line\n".into()),
+        ]),
+        edited: "shown.tex".into(),
+        paragraphs: Vec::new(),
+        section: PLAIN_SECTION,
+        format: None,
+    };
+    let mut e = case.engine();
+    e.enable_display(FontStore::new());
+    let mut rec = e.run_recorded("shown").unwrap();
+    let edit = format!("{edit}{}", if edit.ends_with(['\n', ' ']) { "" } else { "\\relax " });
+    e.fs.apply_edit("shown.tex", before.len()..before.len(), edit.as_bytes()).unwrap();
+    let report = e.rerun_recorded(&mut rec, &["shown.tex".to_string()]);
+    case.files.insert("shown.tex".into(), format!("{before}{edit}{after}"));
+    let (expected, _) = fresh_outputs(&case, store_of(&mut e));
+    let problems = differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+    (report, problems)
+}
+
 #[test]
 fn a_segment_that_shows_state_an_edit_changed_runs_again() {
+    const SETUP: &str = "\\def\\probe{x}\\font\\unused=cmr7 scaled 1234 \\global\\setbox200\\hbox{x}";
     let failures = with_deep_stack(|| {
         let mut failures = Vec::new();
         for (kind, edit, reader) in SHOWN_STATE {
-            let words = "Some words that fill a paragraph of this document. ".repeat(6);
-            let filler = format!("{words}\\par\n").repeat(12);
-            let before = format!(
-                "\\input plain\n\\def\\probe{{x}}\\font\\unused=cmr7 scaled 1234 \\global\\setbox200\\hbox{{x}}\n{words}\\par\n"
-            );
-            let after = format!("{filler}{words} {reader} {words}\\par\n{filler}\\bye\n");
-            let mut case = Case {
-                name: "shown",
-                files: BTreeMap::from([("shown.tex".into(), format!("{before}{after}"))]),
-                edited: "shown.tex".into(),
-                paragraphs: Vec::new(),
-                section: PLAIN_SECTION,
-                format: None,
-            };
-            let mut e = case.engine();
-            e.enable_display(FontStore::new());
-            let mut rec = e.run_recorded("shown").unwrap();
-            let edit = format!("{edit}{}", if edit.ends_with(['\n', ' ']) { "" } else { "\\relax " });
-            e.fs.apply_edit("shown.tex", before.len()..before.len(), edit.as_bytes()).unwrap();
-            let report = e.rerun_recorded(&mut rec, &["shown.tex".to_string()]);
-            case.files.insert("shown.tex".into(), format!("{before}{edit}{after}"));
-            let (expected, _) = fresh_outputs(&case, store_of(&mut e));
-            let problems =
-                differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+            let (report, problems) = edit_before_reader(SETUP, edit, reader);
             if !problems.is_empty() {
                 failures.push(format!("{kind} ({report:?}): {problems:?}"));
             } else if report.segments_taken_over == 0 && report.cut_off.is_none() {
@@ -816,6 +838,13 @@ fn a_segment_that_shows_state_an_edit_changed_runs_again() {
         failures
     });
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn a_file_opened_for_read_is_known_by_its_name_and_not_only_its_text() {
+    let (report, problems) =
+        with_deep_stack(|| edit_before_reader("\\openin4=one.tmp ", "\\openin4=other.tmp ", "\\read4 to\\probe "));
+    assert!(problems.is_empty(), "{report:?}: {problems:?}");
 }
 
 fn last_page_lines(pages: &[Arc<fastex_display::Page>], spans: &SpanTable) -> Vec<u32> {
@@ -908,6 +937,62 @@ fn an_edit_before_an_earlier_one_cuts_off_within_a_few_marks() {
 }
 
 #[test]
+fn the_record_after_a_cut_off_can_be_spelt_out_where_it_names_a_font_loaded_later() {
+    with_deep_stack(|| {
+        let g = docs::plain_document(60, 5);
+        let mut case = generated("fonts", g, PLAIN_SECTION, None);
+        let (edited, loads) = (case.paragraphs[10], case.paragraphs[40]);
+        let text = case.files.get_mut("fonts.tex").unwrap();
+        text.insert_str(loads, "\\font\\late=cmr7 scaled 1234 \\edef\\naming{\\the\\late}\n");
+        let mut e = case.engine();
+        e.enable_display(FontStore::new());
+        let mut rec = e.run_recorded("fonts").unwrap();
+        let fonts = e.st.font_count();
+        let inserted = "Words ";
+        e.fs.apply_edit("fonts.tex", edited..edited, inserted.as_bytes()).unwrap();
+        case.files.get_mut("fonts.tex").unwrap().insert_str(edited, inserted);
+        let report = e.rerun_recorded(&mut rec, &["fonts.tex".to_string()]);
+        assert!(report.cut_off.is_some() && e.st.font_count() < fonts, "the font is loaded later: {report:?}");
+
+        let defined = rec.out.provenance.record.entries().find_map(|entry| match entry {
+            Event::Define { name, meaning, .. } if e.cs_text(CsId(name)) == "naming" => Some(meaning),
+            _ => None,
+        });
+        let meaning = e.prov.meaning_of(defined.expect("the definition is recorded")).clone();
+        assert_eq!(e.recorded_meaning_text(&meaning, 1000), "macro:->\\late ");
+
+        let (expected, _) = fresh_outputs(&case, store_of(&mut e));
+        let problems = differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+        assert!(problems.is_empty(), "{problems:?}");
+    });
+}
+
+#[test]
+fn typing_right_behind_a_command_that_fills_a_box_cuts_off() {
+    with_deep_stack(|| {
+        let mut document = docs::plain_document(60, 5);
+        let (first, last) = (document.paragraph_starts[10], document.paragraph_starts[50]);
+        document.text.insert_str(last, "\\box200\n");
+        document.text.insert_str(first, "\\*Behind the command. ");
+        document.text.insert_str(document.paragraph_starts[0], "\\def\\*{\\setbox200\\hbox{kept}}\n");
+        let mut case = generated("behind", document, PLAIN_SECTION, None);
+        let mut e = case.engine();
+        e.enable_display(FontStore::new());
+        e.max_paragraph_pause_spacing = 1;
+        let mut rec = e.run_recorded(&case.first_line()).unwrap();
+        let text = case.files.get_mut(&case.edited).unwrap();
+        let at = text.find("Behind").unwrap();
+        text.insert(at, 'x');
+        e.fs.apply_edit(&case.edited, at..at, b"x").unwrap();
+        let report = e.rerun_recorded(&mut rec, std::slice::from_ref(&case.edited));
+        assert!(report.cut_off.is_some() && report.marks_taken < 15, "{report:?}");
+        let (expected, _) = fresh_outputs(&case, store_of(&mut e));
+        let problems = differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+        assert!(problems.is_empty(), "{problems:?}");
+    });
+}
+
+#[test]
 fn source_positions_follow_an_edit_after_a_restart_that_came_after_other_edits() {
     with_deep_stack(|| {
         let mut case = generated("restarted", docs::plain_document(60, 5), PLAIN_SECTION, None);
@@ -941,6 +1026,7 @@ fn reading_a_document_again_after_each_edit_adds_no_source_positions_it_had() {
         let mut case = generated("reread", docs::plain_document(100, 5), PLAIN_SECTION, None);
         let mut e = case.engine();
         e.enable_display(FontStore::new());
+        e.max_paragraph_pause_spacing = 1;
         let mut rec = e.run_recorded(&case.first_line()).unwrap();
         let positions = e.spans.len();
         let at = case.paragraphs[10];
@@ -1248,6 +1334,211 @@ fn check_interrupted_reruns(make: fn() -> Case) {
     });
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert!(resumed > 0, "some re-run restores a checkpoint an interrupted one took");
+}
+
+#[test]
+fn a_state_after_material_taken_over_is_the_one_after_running_it() {
+    const MATERIAL: &[(&str, &str)] = &[
+        ("an alignment", "\\halign{#&#\\cr one&two\\cr \\omit three&four\\cr}"),
+        ("a paragraph after an error", "\\undefined\\setbox0\\hbox{x}A paragraph.\\par"),
+        ("an object written at once", "\\immediate\\pdfobj{[0]}A paragraph.\\par"),
+        ("a form written at once", "\\setbox1\\hbox{x}\\immediate\\pdfxform1 A paragraph.\\par"),
+        ("an annotation", "\\pdfannot width 1cm{/Subtype/Text}A paragraph.\\par"),
+        ("an overfull box", "\\setbox0\\hbox to 1pt{an overfull box}A paragraph.\\par"),
+        ("a trace", "\\tracingparagraphs=1 A paragraph.\\par\\tracingparagraphs=0 "),
+        (
+            "a split box",
+            "\\savingvdiscards=1 \\setbox1\\vbox{\\hbox{a}\\vskip3pt\\hbox{b}}\\setbox2\\vsplit1 to 5pt A paragraph.\\par",
+        ),
+        ("a match", "\\setbox0\\hbox{\\number\\pdfmatch{a}{ab}}A paragraph.\\par"),
+        ("a display", "A paragraph $$x+y$$ and more.\\par"),
+        ("a literal", "\\pdfliteral{1 0 0 rg}A paragraph.\\par"),
+        ("a colour stack", "\\pdfcolorstack0 push{1 0 0 rg}A paragraph.\\pdfcolorstack0 pop\\par"),
+        ("a link", "A \\pdfstartlink goto name{x} link\\pdfendlink{} in a paragraph.\\par"),
+        ("a destination", "\\pdfdest name{x} xyz A paragraph.\\par"),
+        ("a saved position", "A paragraph\\pdfsavepos.\\par"),
+        ("a language", "\\language=1 A paragraph.\\language=0 \\par"),
+        ("scanned tokens", "\\scantokens{A paragraph.}\\par"),
+        ("a shape", "\\parshape 1 1cm 5cm A paragraph.\\par"),
+        ("an adjustment", "A \\vadjust{\\kern1pt}paragraph.\\par"),
+        ("a mark", "\\mark{x}A paragraph.\\par"),
+        ("an insertion", "A paragraph\\footnote*{A note.}.\\par"),
+        ("text from right to left", "\\TeXXeTstate=1 A \\beginL paragraph\\endL.\\par"),
+        ("a reserved object", "\\pdfobj reserveobjnum A paragraph.\\par"),
+        ("a form", "\\setbox1\\hbox{x}\\pdfxform1 A paragraph.\\par"),
+        ("a font", "\\font\\another=cmr5 \\another A paragraph.\\par\\tenrm "),
+        ("a random number", "\\setbox0\\hbox{\\pdfuniformdeviate 5 }A paragraph.\\par"),
+        (
+            "a box put back by a group",
+            "\\setbox1\\hbox{x}\\begingroup\\setbox1\\hbox{y}A paragraph.\\par A paragraph.\\par\\endgroup\\copy1 A paragraph.\\par",
+        ),
+        ("a token after a group", "\\begingroup\\aftergroup\\relax A paragraph.\\par\\endgroup"),
+        ("a character's Unicode value", "\\pdfglyphtounicode{A}{0041}A paragraph.\\par"),
+        ("a character's margin", "\\rpcode\\tenrm`x=5 A paragraph.\\par"),
+        ("spaces between words", "\\pdfinterwordspaceon A paragraph.\\par"),
+        ("an outline entry", "\\pdfoutline goto name{x}{y}A paragraph.\\par"),
+        ("a document's information", "\\pdfinfo{/Title(x)}A paragraph.\\par"),
+    ];
+    let failures = with_deep_stack(|| {
+        let format = format("pdfetex.ini", "pdftex");
+        let mut failures = Vec::new();
+        for (kind, material) in MATERIAL {
+            let paragraph = "Some words that fill a paragraph of this document. ".repeat(6) + "\\par\n";
+            let before = paragraph.clone();
+            let mut text = format!("{before}{paragraph}{paragraph}{material}\n{}\\bye\n", paragraph.repeat(4));
+            let mut case = Case {
+                name: "material",
+                files: BTreeMap::from([("material.tex".into(), text.clone())]),
+                edited: "material.tex".into(),
+                paragraphs: Vec::new(),
+                section: PLAIN_SECTION,
+                format: Some(format.clone()),
+            };
+            let mut e = case.engine();
+            e.enable_display(FontStore::new());
+            e.max_paragraph_pause_spacing = 1;
+            let mut rec = e.run_recorded("material").unwrap();
+            let mut edit = |rec: &mut Recorded, insert: &str| {
+                e.fs.apply_edit("material.tex", before.len()..before.len(), insert.as_bytes()).unwrap();
+                let report = e.rerun_recorded(rec, &["material.tex".to_string()]);
+                text.insert_str(before.len(), insert);
+                case.files.insert("material.tex".into(), text.clone());
+                let (expected, store) = fresh_outputs(&case, store_of(&mut e));
+                put_store(&mut e, store);
+                let record = e.describe_provenance(&rec.out.provenance);
+                (report, differences(&expected, &rec.out, &e.span_table(), &record))
+            };
+            let (changing_all_states, problems) = edit(&mut rec, "\\global\\count200=7 ");
+            assert!(changing_all_states.cut_off.is_none() && changing_all_states.segments_taken_over > 0, "{kind}");
+            failures.extend(problems.into_iter().map(|p| format!("{kind}, taken over: {p}")));
+            let (changing_none, problems) = edit(&mut rec, "\\relax ");
+            assert!(changing_none.cut_off.is_some(), "{kind}: {changing_none:?}");
+            failures.extend(problems.into_iter().map(|p| format!("{kind}, cut off: {p}")));
+            loop {
+                match e.catch_up(&mut rec) {
+                    CatchUp::Advanced => {}
+                    CatchUp::Idle | CatchUp::Finished { agrees: true } => break,
+                    other => {
+                        failures.push(format!("{kind}: catching up {other:?}"));
+                        break;
+                    }
+                }
+            }
+        }
+        failures
+    });
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn a_re_run_is_not_cut_off_while_it_holds_equal_material_from_another_place() {
+    let words = "Some words that fill a paragraph of this document. ".repeat(6);
+    let paragraph = format!("{words}\\par\n");
+    let either = |text: &str| format!(" {text}%\n\\else\n{text}%\n\\fi\n");
+    let (few, many) = (paragraph.repeat(4), paragraph.repeat(24));
+    let edits = [
+        ("a paragraph", "\\ifnum1=".to_string(), "1", "2", either("The same words.\\par") + &many, true),
+        ("a paragraph of a file", "\\input ".to_string(), "one", "two", format!(".tmp \n{many}"), true),
+        ("a word", format!("{words}A "), "word", "wo%\nrd", format!(" here.\\par\n{many}"), true),
+        ("a footnote", format!("{words}\\footnote*{{A "), "note", "no%\nte", format!(".}}\\par\n{many}"), true),
+        (
+            "a box in a register",
+            "\\ifnum1=".to_string(),
+            "1",
+            "2",
+            either("\\setbox1\\hbox{boxed}") + &few + "\\box1 " + &many,
+            true,
+        ),
+        (
+            "a box saved by a group",
+            "\\ifnum1=".to_string(),
+            "1",
+            "2",
+            either("\\setbox1\\hbox{boxed}") + "\\begingroup\\setbox1\\hbox{x}" + &few + "\\endgroup\\box1 " + &many,
+            true,
+        ),
+        (
+            "a form",
+            "\\ifnum1=".to_string(),
+            "1",
+            "2",
+            either("\\setbox1\\hbox{boxed}\\pdfxform1 ") + &few + "\\pdfrefxform\\pdflastxform " + &many,
+            false,
+        ),
+        (
+            "the call that reads a file",
+            "\\def\\reads#1{\\input #1 Words after the file.\\par}\\ifnum1=".to_string(),
+            "1",
+            "2",
+            either("\\reads{long.tmp}") + &many,
+            true,
+        ),
+    ];
+    let failures = with_deep_stack(move || {
+        let format = format("pdfetex.ini", "pdftex");
+        let mut failures = Vec::new();
+        for (kind, before, old, new, after, is_shipped) in edits {
+            let before = format!("{paragraph}{before}");
+            let mut case = Case {
+                name: "places",
+                files: BTreeMap::from([
+                    ("places.tex".into(), format!("{before}{old}{after}\\bye\n")),
+                    ("one.tmp".into(), "The words of a file.\\par\n".into()),
+                    ("two.tmp".into(), "The words of a file.\\par\n".into()),
+                    ("long.tmp".into(), few.clone()),
+                ]),
+                edited: "places.tex".into(),
+                paragraphs: Vec::new(),
+                section: PLAIN_SECTION,
+                format: Some(format.clone()),
+            };
+            let mut e = case.engine();
+            e.enable_display(FontStore::new());
+            e.max_paragraph_pause_spacing = 1;
+            let mut rec = e.run_recorded("places").unwrap();
+            e.fs.apply_edit("places.tex", before.len()..before.len() + old.len(), new.as_bytes()).unwrap();
+            let report = e.rerun_recorded(&mut rec, &["places.tex".to_string()]);
+            case.files.insert("places.tex".into(), format!("{before}{new}{after}\\bye\n"));
+            let (expected, store) = fresh_outputs(&case, store_of(&mut e));
+            put_store(&mut e, store);
+            let record = e.describe_provenance(&rec.out.provenance);
+            let problems = differences(&expected, &rec.out, &e.span_table(), &record);
+            if !problems.is_empty() || report.cut_off.is_some() != is_shipped {
+                failures.push(format!("{kind}: {problems:?}, {report:?}"));
+            }
+        }
+        failures
+    });
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn an_engine_started_again_follows_the_edits_of_its_new_texts() {
+    let problems = with_deep_stack(|| {
+        let mut case = generated("again", docs::plain_document(60, 5), PLAIN_SECTION, None);
+        let mut e = case.engine();
+        e.enable_display(FontStore::new());
+        e.max_paragraph_pause_spacing = 1;
+        let start = e.checkpoint();
+        let mut problems = Vec::new();
+        for run in 1..=2 {
+            let mut rec = e.run_recorded(&case.first_line()).unwrap();
+            let text = case.files.get_mut(&case.edited).unwrap();
+            let at = case.paragraphs[20] + text[case.paragraphs[20]..].find('\n').unwrap();
+            let inserted = "\nan inserted source line";
+            text.insert_str(at, inserted);
+            e.fs.apply_edit(&case.edited, at..at, inserted.as_bytes()).unwrap();
+            let report = e.rerun_recorded(&mut rec, std::slice::from_ref(&case.edited));
+            assert!(report.cut_off.is_some(), "run {run}: {report:?}");
+            let (expected, store) = fresh_outputs(&case, store_of(&mut e));
+            put_store(&mut e, store);
+            let record = e.describe_provenance(&rec.out.provenance);
+            problems.push(differences(&expected, &rec.out, &e.span_table(), &record));
+            e.restart_with(&start, case.file_system()).unwrap();
+        }
+        problems
+    });
+    assert_eq!(problems, [Vec::<String>::new(), Vec::new()]);
 }
 
 #[test]

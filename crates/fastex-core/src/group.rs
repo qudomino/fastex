@@ -3,9 +3,11 @@ use crate::codes;
 use crate::engine::{Engine, R};
 use crate::hash::{H128, h3};
 use crate::input::{InputLevel, TokLevel, TokenType};
+use crate::node::BoxNode;
 use crate::print::REGISTER_FLAG;
 use crate::state::{LEVEL_ONE, Level, Loc, MacroRef, Meaning, SavedBase, Slot, Slots, Val, Value};
 use crate::token::Token;
+use std::rc::Rc;
 
 pub const SAVE_SIZE: usize = 200_000;
 pub const MAX_LEVEL: Level = 255;
@@ -142,6 +144,22 @@ impl SaveStack {
             _ => None,
         });
         (self.floor, macros)
+    }
+
+    /// The boxes that the groups in progress put back when they end.
+    pub(crate) fn saved_boxes(&self) -> impl Iterator<Item = (Loc, &Rc<BoxNode>)> {
+        let in_entries = self.entries.iter().flat_map(|e| {
+            let (old, chain) = match e {
+                SaveEntry::Restore { loc, old, .. } => (Some((*loc, old)), &[][..]),
+                SaveEntry::RestoreSa { chain, .. } => (None, &chain[..]),
+                _ => (None, &[][..]),
+            };
+            old.into_iter().chain(chain.iter().map(|s| (s.loc, &s.old)))
+        });
+        in_entries.chain(self.sa_chain.iter().map(|s| (s.loc, &s.old))).filter_map(|(loc, value)| match value {
+            Value::Box(b) => Some((loc, b.as_ref()?)),
+            _ => None,
+        })
     }
 
     pub fn len(&self) -> usize {
@@ -514,6 +532,9 @@ impl Engine {
         let what = if cur_level == LEVEL_ONE {
             "retaining"
         } else {
+            if outlasts_start && let Value::Box(Some(b)) = &old {
+                self.segments.puts_box_back(loc, b);
+            }
             self.st.restore_saved(loc, old, level, base);
             "restoring"
         };

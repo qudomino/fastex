@@ -36,6 +36,8 @@ pub enum OpenKind {
     Input,
     Read,
     Image,
+    /// `\read` took the first line of a file opened before.
+    Lines,
 }
 
 /// One entry of the record. A site is where the command that caused it comes
@@ -49,105 +51,52 @@ pub enum Event {
     /// An assignment to a meaning, at `level` (1 when global). `site` is right
     /// after the name's token when the name was read from a file. `implicit`
     /// marks the `\relax` that `\csname` gives an undefined name.
-    Define {
-        name: u32,
-        site: Pos,
-        level: u16,
-        meaning: u32,
-        implicit: bool,
-    },
+    Define { name: u32, site: Pos, level: u16, meaning: u32, implicit: bool },
     /// The end of a group saved a meaning: it was restored, or retained because
     /// it had been assigned globally since.
-    Restore {
-        name: u32,
-        retained: bool,
-    },
+    Restore { name: u32, retained: bool },
     /// The catcode table of characters 0–255 from the read position `at` on.
-    Catcodes {
-        at: Pos,
-        table: u32,
-    },
-    /// A line of a file was loaded into TeX's buffer.
-    Line {
-        file: u32,
-        line: u32,
-    },
+    Catcodes { at: Pos, table: u32 },
+    /// A line of a file was loaded into TeX's buffer, while TeX was making a
+    /// `paragraph` outside alignments, or a formula in a line of one.
+    Line { file: u32, line: u32, paragraph: bool },
     /// A macro read straight from a file was expanded, in math mode or not.
-    Call {
-        name: u32,
-        site: Pos,
-        math: bool,
-    },
+    Call { name: u32, site: Pos, math: bool },
     /// `\csname` or `\ifcsname` built `name`, which was or was not defined then;
     /// `end` is the read position, after the arguments of the call at `site`.
-    Lookup {
-        name: u32,
-        site: Pos,
-        end: Pos,
-        defined: bool,
-    },
+    Lookup { name: u32, site: Pos, end: Pos, defined: bool },
     /// A file was found and opened under the name `path`.
-    Open {
-        path: u32,
-        kind: OpenKind,
-        site: Pos,
-        end: Pos,
-    },
+    Open { path: u32, kind: OpenKind, site: Pos, end: Pos },
     /// `\write` wrote a line whose text hashes to `hash` to the file `file`.
-    Write {
-        file: u32,
-        hash: u64,
-        site: Pos,
-    },
+    Write { file: u32, hash: u64, site: Pos },
     /// A message, with the read position of every file level when it was issued
     /// ([`Record::stacks`] at `stack`) and, for box warnings, the extent of the
     /// offending material.
-    Message {
-        kind: MessageKind,
-        text: u32,
-        site: Pos,
-        end: Pos,
-        stack: u32,
-    },
-    Math {
-        at: Pos,
-        entering: bool,
-    },
+    Message { kind: MessageKind, text: u32, site: Pos, end: Pos, stack: u32 },
+    /// A formula began or ended. Its end says whether it was a displayed one.
+    Math { at: Pos, entering: bool, display: bool },
     /// A global assignment to `\count<register>` outside the output routine,
     /// made at group level `level`; `end` is the read position then.
-    Count {
-        register: u16,
-        value: i32,
-        level: u16,
-        site: Pos,
-        end: Pos,
-    },
+    Count { register: u16, value: i32, level: u16, site: Pos, end: Pos },
     /// A group began (`open`) or ended at `level`, the level inside it, while
     /// a document file was the innermost one read.
-    Group {
-        open: bool,
-        level: u16,
-        site: Pos,
-        at: Pos,
-    },
+    Group { open: bool, level: u16, site: Pos, at: Pos },
     /// `\pdfoutline` with its `count` and title. `target` is that of the
     /// [`Event::Destination`] it leads to, if it leads to one of the document.
-    Outline {
-        count: i32,
-        title: u32,
-        target: Option<u64>,
-        site: Pos,
-    },
+    Outline { count: i32, title: u32, target: Option<u64>, site: Pos },
     /// `\pdfdest` made a destination whose name or number hashes to `target`.
-    Destination {
-        target: u64,
-        site: Pos,
-    },
+    Destination { target: u64, site: Pos },
     /// A paragraph began in a vertical list, or a box, a rule, an image or an
     /// alignment was added to one, outside the output routine.
-    Material {
-        site: Pos,
-    },
+    Material { site: Pos },
+    /// A paragraph outside alignments and the output routine began (`open`) or ended,
+    /// while a document file was the innermost one read. `direct` says that a token read
+    /// straight from the file did it, rather than one from an expansion.
+    Paragraph { open: bool, direct: bool, at: Pos },
+    /// The last macro called made the line of its paragraph end there.
+    LineBreak,
+    /// `\endlinechar` is `value` from here on. It is 13 when the run begins.
+    LineEnd { value: i32 },
 }
 
 impl Event {
@@ -165,15 +114,15 @@ impl Event {
             | Event::Message { site, end, .. }
             | Event::Count { site, end, .. }
             | Event::Group { site, at: end, .. } => (Some(site), Some(end)),
-            Event::Catcodes { at, .. } | Event::Math { at, .. } => (Some(at), None),
-            Event::Restore { .. } | Event::Line { .. } => (None, None),
+            Event::Catcodes { at, .. } | Event::Math { at, .. } | Event::Paragraph { at, .. } => (Some(at), None),
+            Event::Restore { .. } | Event::Line { .. } | Event::LineBreak | Event::LineEnd { .. } => (None, None),
         };
         first.into_iter().chain(second)
     }
 
     /// The entry with every place, a line's included, passed through `moved`.
     fn moved(mut self, moved: &mut impl FnMut(Pos) -> Pos) -> Event {
-        if let Event::Line { file, line } = &mut self {
+        if let Event::Line { file, line, .. } = &mut self {
             let place = moved(Pos { file: *file, line: *line, column: 0 });
             (*file, *line) = (place.file, place.line);
         }

@@ -708,7 +708,7 @@ fn publish(done: &mut Done, out: &RunOutputs, engine: &Tex, built: &Built) {
     done.pages = out.pages.clone();
     done.log = String::from_utf8_lossy(&out.log).into_owned();
     done.warnings = engine.display_warnings();
-    done.spans = engine.spans.enabled.then(|| engine.span_table());
+    done.spans = engine.spans.enabled.then(|| Arc::new(engine.span_table()));
     done.errors = errors_in(&done.log);
     done.incremental = Some(match (built, built.report()) {
         (_, None) => "built from the start".to_string(),

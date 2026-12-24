@@ -11,6 +11,7 @@ mod bibliography;
 pub mod documents;
 pub mod features;
 pub mod format;
+pub mod formatting;
 mod headings;
 mod pdf;
 pub mod root;
@@ -52,6 +53,8 @@ pub struct Project {
     pub settings: Result<Settings, String>,
     /// Increases with every change to `main` or `buffers`.
     pub generation: u64,
+    /// The generation whose text formatting turned into this one, without another change.
+    pub reformats: Option<u64>,
 }
 
 impl Project {
@@ -116,6 +119,13 @@ pub trait Builder: Send + 'static {
     /// this returned true.
     fn wants_another_build(&mut self) -> bool {
         false
+    }
+
+    /// Called when the project built last is not to be built again for now. Returns a
+    /// warning when formatting changed what the project's pages look like.
+    fn settled(&mut self, project: &Project) -> Option<String> {
+        let _ = project;
+        None
     }
 
     /// Asks the builder to record its builds for the language features.
