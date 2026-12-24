@@ -335,6 +335,23 @@ impl Record {
         }
     }
 
+    /// Gives the message that is entry `i` the text numbered `new`.
+    pub fn set_text(&mut self, i: usize, new: u32) {
+        self.pack_last();
+        self.seal();
+        let at = self.block_of(i);
+        let block = &mut self.blocks[at];
+        let mut packer = Packer::starting_at(block.first(), block.messages());
+        for (j, mut event) in (block.first()..).zip(block.entries()) {
+            if j == i {
+                let Event::Message { text, .. } = &mut event else { panic!("entry {i} is not a message") };
+                *text = new;
+            }
+            packer.push(event);
+        }
+        *block = packer.seal().expect("a block has entries");
+    }
+
     /// How many entries at the beginning `self` and `other` share, and so have in common.
     pub fn shared_with(&self, other: &Record) -> usize {
         let pairs = self.blocks.iter().zip(&other.blocks);

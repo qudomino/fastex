@@ -16,7 +16,7 @@ use crate::nest::NestSnapshot;
 use crate::node::{BoxNode, Node, list_hash};
 use crate::page::{EMPTY, PageBuilder};
 use crate::pdfstr::LastMatch;
-use crate::print::{MAX_ERROR_LINE, Selector};
+use crate::print::{MAX_ERROR_LINE, PrintedLine, Selector};
 use crate::segments::Segments;
 use crate::spans::{SpansAside, SpansMark};
 use crate::state::{Checkpoint, Glue, Left, Level, RecordAside};
@@ -106,6 +106,7 @@ pub(crate) struct Input {
     pub(crate) in_open: usize,
     pub(crate) open_parens: usize,
     pub(crate) line: i32,
+    pub(crate) line_file: Option<u32>,
     pub(crate) force_eof: bool,
     pub(crate) align_state: i32,
     pub(crate) scanner_status: ScannerStatus,
@@ -151,6 +152,7 @@ struct Printer {
     selector: Selector,
     term_len: usize,
     log_len: usize,
+    printed_lines: usize,
     term_offset: usize,
     file_offset: usize,
     tally: usize,
@@ -200,6 +202,7 @@ struct ListsSnapshot {
     adjust: Option<Vec<Node>>,
     pre_adjust: Option<Vec<Node>>,
     pack_begin_line: i32,
+    pack_begin_file: Option<u32>,
     font_in_short_display: u32,
     reswitch: bool,
     main_loop_flags: [bool; 4],
@@ -261,6 +264,7 @@ pub(crate) struct Away {
     paused: bool,
     term: Vec<u8>,
     log: Vec<u8>,
+    printed_lines: Vec<PrintedLine>,
     writes: Vec<Option<Vec<u8>>>,
     write_names: Vec<Option<String>>,
     write_generations: [u64; 16],
@@ -397,6 +401,7 @@ impl Engine {
             in_open: _,
             open_parens: _,
             line: _,
+            line_file: _,
             force_eof: _,
             align_state: _,
             scanner_status: _,
@@ -546,6 +551,7 @@ impl Engine {
                 selector: out.selector,
                 term_len: out.term.len(),
                 log_len: out.log.len(),
+                printed_lines: out.printed_lines.len(),
                 term_offset: out.term_offset,
                 file_offset: out.file_offset,
                 tally: out.tally,
@@ -632,6 +638,7 @@ impl Engine {
             in_open: self.in_open,
             open_parens: self.open_parens,
             line: self.line,
+            line_file: self.line_file,
             force_eof: self.force_eof,
             align_state: self.align_state,
             scanner_status: self.scanner_status,
@@ -685,6 +692,7 @@ impl Engine {
             adjust: self.lists.adjust.clone(),
             pre_adjust: self.lists.pre_adjust.clone(),
             pack_begin_line: self.lists.pack_begin_line,
+            pack_begin_file: self.lists.pack_begin_file,
             font_in_short_display: self.lists.font_in_short_display,
             reswitch: self.lists.reswitch,
             main_loop_flags: self.lists.main_loop_flags,
@@ -775,6 +783,7 @@ impl Engine {
         self.out.selector = p.selector;
         self.out.term.truncate(p.term_len);
         self.out.log.truncate(p.log_len);
+        self.out.printed_lines.truncate(p.printed_lines);
         self.out.term_offset = p.term_offset;
         self.out.file_offset = p.file_offset;
         self.out.tally = p.tally;
@@ -858,6 +867,7 @@ impl Engine {
             paused,
             term: std::mem::take(&mut self.out.term),
             log: std::mem::take(&mut self.out.log),
+            printed_lines: std::mem::take(&mut self.out.printed_lines),
             writes: std::mem::replace(&mut self.out.writes, writes),
             write_names: std::mem::replace(&mut self.write_names, write_names),
             write_generations: self.write_generations,
@@ -898,6 +908,7 @@ impl Engine {
         self.put_back(&here, here.input.cur.clone(), here.input.input_stack.clone());
         self.out.term = away.term;
         self.out.log = away.log;
+        self.out.printed_lines = away.printed_lines;
         self.out.writes = away.writes;
         self.write_names = away.write_names;
         self.write_generations = away.write_generations;
@@ -945,6 +956,7 @@ impl Engine {
         self.in_open = i.in_open;
         self.open_parens = i.open_parens;
         self.line = i.line;
+        self.line_file = i.line_file;
         self.force_eof = i.force_eof;
         self.align_state = i.align_state;
         self.scanner_status = i.scanner_status;
@@ -1040,6 +1052,7 @@ impl Engine {
         self.lists.adjust = l.adjust.clone();
         self.lists.pre_adjust = l.pre_adjust.clone();
         self.lists.pack_begin_line = l.pack_begin_line;
+        self.lists.pack_begin_file = l.pack_begin_file;
         self.lists.font_in_short_display = l.font_in_short_display;
         self.lists.reswitch = l.reswitch;
         self.lists.main_loop_flags = l.main_loop_flags;

@@ -10,6 +10,7 @@ use crate::hash::H128;
 use crate::input::{InputLevel, Source};
 use crate::nest::ListState;
 use crate::node::{BoxNode, InsNode, Node, list_hash};
+use crate::print::{PrintedLine, PrintedUpTo};
 use crate::provenance::ProvenanceMark;
 use crate::reads::ReadSet;
 use crate::reuse::{EarlierRun, Trial};
@@ -92,6 +93,8 @@ impl Before {
 pub(crate) struct Printed {
     pub term: Box<[u8]>,
     pub log: Box<[u8]>,
+    /// The line numbers in it, with places counted from the segment's start.
+    pub lines: Box<[PrintedLine]>,
     pub term_offset: usize,
     pub file_offset: usize,
 }
@@ -178,6 +181,7 @@ struct Start {
     epoch: u32,
     steps: u64,
     line_numbers_read: u64,
+    printed_lines: usize,
     line_numbers_scanned: u64,
     paragraph_ends: u64,
     group_level: crate::state::Level,
@@ -440,6 +444,7 @@ impl Engine {
             epoch: self.st.epoch(),
             steps: self.steps,
             line_numbers_read: self.line_numbers_read,
+            printed_lines: self.out.printed_lines.len(),
             line_numbers_scanned: self.input_line_numbers_scanned,
             paragraph_ends: self.paragraph_ends_seen,
             group_level: self.cur_level,
@@ -508,7 +513,9 @@ impl Engine {
         if opened > 0 || self.cur_level < start.group_level || self.cond_stack.len() > self.segments.conditionals_kept {
             uses.add(Uses::LEAVES_OPEN);
         }
+        let printed_lines = &self.out.printed_lines[start.printed_lines..];
         if self.line_numbers_read > start.line_numbers_read
+            || !printed_lines.is_empty()
             || self.input_line_numbers_scanned > start.line_numbers_scanned
             || record.writes.iter().any(|w| w.value.holds_line_number())
         {
@@ -527,6 +534,10 @@ impl Engine {
         let printed = (self.out.term.len() > start.term || self.out.log.len() > start.log).then(|| Printed {
             term: self.out.term[start.term..].into(),
             log: self.out.log[start.log..].into(),
+            lines: {
+                let from = PrintedUpTo { term: start.term, log: start.log, entries: start.provenance.0 };
+                printed_lines.iter().map(|n| n.rebased(from, PrintedUpTo::default())).collect()
+            },
             term_offset: self.out.term_offset,
             file_offset: self.out.file_offset,
         });

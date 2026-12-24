@@ -324,6 +324,11 @@ impl LineShift {
         self.end.0 != self.new_end.0
     }
 
+    /// The new number of a line of the edited file, some of which is read after the edit.
+    pub(crate) fn moved_line(&self, line: u32) -> u32 {
+        if line >= self.end.0 { line + self.new_end.0 - self.end.0 } else { line }
+    }
+
     /// Whether the edit was made in `file`.
     pub fn concerns(&self, file: &str) -> bool {
         same_file(&self.file, file)
@@ -348,9 +353,17 @@ pub(crate) fn moves_by_file(files: &[Rc<str>], edits: &[TextEdit]) -> Vec<Vec<Li
     files.iter().map(|name| moves.iter().filter(|m| m.concerns(name)).cloned().collect()).collect()
 }
 
+fn moves_of(moves: &[Vec<LineShift>], file: u32) -> &[LineShift] {
+    (file as usize).checked_sub(1).and_then(|i| moves.get(i)).map_or(&[], Vec::as_slice)
+}
+
 pub(crate) fn moved_through(moves: &[Vec<LineShift>], pos: SourcePos) -> SourcePos {
-    let moves = (pos.file as usize).checked_sub(1).and_then(|i| moves.get(i));
-    moves.map_or(pos, |moves| moves.iter().fold(pos, |p, m| m.moved(p)))
+    moves_of(moves, pos.file).iter().fold(pos, |p, m| m.moved(p))
+}
+
+/// The new number of a line of `file`, some of which is read after the edits.
+pub(crate) fn line_moved_through(moves: &[Vec<LineShift>], file: u32, line: u32) -> u32 {
+    moves_of(moves, file).iter().fold(line, |line, m| m.moved_line(line))
 }
 
 impl Engine {

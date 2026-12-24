@@ -130,6 +130,32 @@ fn observing_line_numbers() -> Case {
     }
 }
 
+/// Material that is reported with the line, or the two lines, where TeX found it.
+const REPORTED: [&str; 4] = [
+    "\\setbox1\\hbox to 1pt{wide}\n",
+    "\\setbox1\\vbox to 1pt{\\vskip 1in}\n",
+    "{\\hsize=30pt A paragraph\nwith narrow lines.\\par}\n\n",
+    "\\halign to 1pt{#\\cr\nwide\\cr}\n\n",
+];
+
+/// Two chapters and a last part in the main file, all with box warnings.
+fn reported_chapters(edited: &str) -> Case {
+    let mut case = chapters(1);
+    let last = docs::plain_document(20, 43);
+    let last = &last.text[last.paragraph_starts[0]..last.text.rfind("\\bye").unwrap()];
+    let main = case.files["chapters.tex"].replace("\\bye\n", &format!("{last}\\bye\n"));
+    case.files.insert("chapters.tex".into(), main);
+    for text in case.files.values_mut() {
+        let paragraphs = paragraph_starts_after(text, text.find("\\input chap2").unwrap_or(0));
+        for (i, &at) in paragraphs.iter().enumerate().rev().filter(|(i, _)| i % 4 == 3) {
+            text.insert_str(at, REPORTED[i / 4 % REPORTED.len()]);
+        }
+    }
+    let text = &case.files[edited];
+    let paragraphs = paragraph_starts_after(text, text.find("\\input chap2").unwrap_or(0));
+    Case { edited: edited.into(), paragraphs, ..case }
+}
+
 /// A document whose names often have the very same macro, not just equal ones, so that
 /// assigning one to another changes nothing. The provenance record tells the two apart.
 fn sharing_macros() -> Case {
@@ -421,7 +447,7 @@ struct Tally {
     from_scratch: usize,
     taken_over: usize,
     by_kind: BTreeMap<String, (usize, usize)>,
-    blocked: BTreeMap<String, [usize; 6]>,
+    blocked: BTreeMap<String, [usize; 7]>,
 }
 
 fn record(tally: &mut Tally, kind: EditKind, report: &RerunReport) {
@@ -442,6 +468,7 @@ fn record(tally: &mut Tally, kind: EditKind, report: &RerunReport) {
     for (c, n) in counts.iter_mut().zip([
         b.state,
         b.line_numbers_read_later,
+        b.line_numbers_printed_later,
         b.changed_file_read_later,
         b.written_file_read_back,
         b.dvi_size_digits,
@@ -657,8 +684,8 @@ fn run_cases(
         assert_eq!(tally.taken_over > 0, takes_over, "segments are taken over exactly when that is turned on");
         let summary = format!(
             "{} segments taken over; {} incremental builds: {} restored a checkpoint, {} from scratch, {} cut off early; by edit (builds, cut off): {:?}; \
-             paragraph ends at a recorded position kept from cutting off by (state, line numbers read later, changed file \
-             read later, written file read back, DVI size digits, places of material): {:?}",
+             paragraph ends at a recorded position kept from cutting off by (state, line numbers read later, line numbers \
+             printed later, changed file read later, written file read back, DVI size digits, places of material): {:?}",
             tally.taken_over,
             tally.builds,
             tally.restored,
@@ -681,6 +708,8 @@ fn plain_cases() -> Vec<Case> {
         sharing_macros(),
         chapters(1),
         chapters(2),
+        reported_chapters("chap1.tex"),
+        reported_chapters("chapters.tex"),
     ]
 }
 
@@ -933,7 +962,7 @@ fn a_shifted_line_number_cuts_off_only_when_nothing_later_reads_one() {
     let (report, problems) = insert_a_line("");
     assert!(problems.is_empty(), "{problems:?}");
     assert!(report.cut_off.is_some(), "with no line number read later the re-run converges: {report:?}");
-    for reader in ["\\message{[\\the\\inputlineno]}\n", "\\setbox0=\\vbox to 1pt{\\vskip 1in}\n"] {
+    for reader in ["\\message{[\\the\\inputlineno]}\n", "\\undefined\n"] {
         let (report, problems) = insert_a_line(reader);
         assert!(problems.is_empty(), "{reader}: {problems:?}");
         assert!(report.cut_off.is_none() && report.blocked.line_numbers_read_later > 0, "{reader}: {report:?}");
@@ -968,6 +997,78 @@ fn a_stored_line_number_is_not_taken_over_after_a_cut_off_that_moved_its_line() 
         let report = edit(starts[10] + line.len(), change);
         assert!(report.cut_off.is_none() && report.segments_taken_over > 0, "{report:?}");
         edit(shown + line.len() + change.len(), "\\message{\\where}\\where\\par ");
+    });
+}
+
+fn box_warnings(log: &[u8]) -> usize {
+    text(log).lines().filter(|l| ["Overfull", "Underfull", "Tight", "Loose"].iter().any(|w| l.starts_with(w))).count()
+}
+
+#[test]
+fn line_numbers_in_box_warnings_are_corrected_where_a_rerun_stops() {
+    with_deep_stack(|| {
+        let mut case = reported_chapters("chap1.tex");
+        let mut e = case.engine();
+        e.enable_display(FontStore::new());
+        e.fix_mark_spacing(1);
+        let mut rec = e.run_recorded(&case.first_line()).unwrap();
+        assert!(box_warnings(&rec.out.log) > 20, "{}", text(&rec.out.log));
+        let line = "%\n";
+        let main_text = case.files["chapters.tex"].find("\\input chap1").unwrap();
+        let (early, late) = (case.paragraphs[4], case.paragraphs[12]);
+        let edits = [
+            ("chap1.tex", late..late, line),
+            ("chap1.tex", early..early, line),
+            ("chapters.tex", main_text..main_text, line),
+            ("chap1.tex", early..early + line.len(), ""),
+            ("chap1.tex", early..early, "%\n%\n"),
+        ];
+        for (i, (file, range, new)) in edits.into_iter().enumerate() {
+            case.files.get_mut(file).unwrap().replace_range(range.clone(), new);
+            e.fs.apply_edit(file, range, new.as_bytes()).unwrap();
+            let report = e.rerun_recorded(&mut rec, &[file.to_string()]);
+            assert!(report.cut_off.is_some() && report.marks_taken <= 10, "edit {}: {report:?}", i + 1);
+            let (expected, store) = fresh_outputs(&case, store_of(&mut e));
+            put_store(&mut e, store);
+            let problems =
+                differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+            assert!(problems.is_empty(), "edit {}: {}", i + 1, problems.join("\n"));
+            if i % 2 == 1 {
+                let end = std::iter::repeat_with(|| e.catch_up(&mut rec)).find(|step| *step != CatchUp::Advanced);
+                assert_eq!(end, Some(CatchUp::Finished { agrees: true }), "edit {}", i + 1);
+            }
+        }
+    });
+}
+
+#[test]
+fn a_line_number_in_a_box_warning_that_gets_another_digit_keeps_a_rerun_from_stopping() {
+    with_deep_stack(|| {
+        let mut document = docs::plain_document(60, 5);
+        let warning = document.paragraph_starts[40];
+        let lines_before = document.text[..warning].matches('\n').count();
+        let missing = [98, 998].into_iter().find(|&n| n >= lines_before).unwrap() - lines_before;
+        document.text.insert_str(warning, &format!("{}{}", "%\n".repeat(missing), REPORTED[0]));
+        let mut case = generated("digits", document, PLAIN_SECTION, None);
+        let mut e = case.engine();
+        e.enable_display(FontStore::new());
+        e.fix_mark_spacing(1);
+        let mut rec = e.run_recorded(&case.first_line()).unwrap();
+        let at = case.paragraphs[10];
+        for (range, new, stops_before) in
+            [(at..at, "An added line\n", false), (at..at + 14, "", false), (at..at, "x", true)]
+        {
+            case.files.get_mut(&case.edited).unwrap().replace_range(range.clone(), new);
+            e.fs.apply_edit(&case.edited, range, new.as_bytes()).unwrap();
+            let report = e.rerun_recorded(&mut rec, std::slice::from_ref(&case.edited));
+            assert_eq!(report.blocked.line_numbers_printed_later == 0, stops_before, "{report:?}");
+            assert!(report.cut_off.is_some(), "{report:?}");
+            let (expected, store) = fresh_outputs(&case, store_of(&mut e));
+            put_store(&mut e, store);
+            let problems =
+                differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        }
     });
 }
 

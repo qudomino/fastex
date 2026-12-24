@@ -65,7 +65,7 @@ PDF objects are the one part of the state that may differ at a cut-off. An edit 
 
 ### Placement of marks
 
-Marks are taken after a paragraph in outer vertical mode, when the next token comes from a file. LaTeX's `\par` leaves hooks behind to be expanded, which are often empty. The engine therefore first expands what is left after a paragraph, and pauses if that leads back to the file without a command (`get_x_token_unless_quiescent`). A mark costs 10 to 20 µs in plain TeX and up to 70 µs in LaTeX, about as much as typesetting a short paragraph. A run therefore marks only some paragraph ends, one in 1, 2, 4 and so on up to 32, to keep the cost within 3% of its time. The time is the processor time of the engine's thread, which other programs hardly change. In a re-run it is scaled up to what the re-run would take without [reusing segments](#reuse-of-unaffected-segments), because a later edit may have to run these paragraphs. Marks therefore do not move apart when a re-run is fast. In 470 pages of LaTeX text without headings, a run has nearly 800 marks, which take about 50 MB. `FASTEX_MARK_SPACING=2` fixes the number, here to one in 2, for tests that count work.
+Marks are taken after a paragraph in outer vertical mode, when the next token comes from a file. LaTeX's `\par` leaves hooks behind to be expanded, which are often empty. The engine therefore first expands what is left after a paragraph, and pauses if that leads back to the file without a command (`get_x_token_unless_quiescent`). A mark costs 10 to 20 µs in plain TeX and up to 70 µs in LaTeX, about as much as typesetting a short paragraph. A run therefore marks only some paragraph ends, one in 1, 2, 4 and so on up to 32, to keep the cost within 3% of its time. The time is the processor time of the engine's thread, which other programs hardly change. In a re-run it is scaled up to what the re-run would take without [reusing segments](#reuse-of-unaffected-segments), because a later edit may have to run these paragraphs. Marks therefore do not move apart when a re-run is fast. In 470 pages of LaTeX text without headings, a run has about 850 marks, which take about 25 MB. `FASTEX_MARK_SPACING=2` fixes the number, here to one in 2, for tests that count work.
 
 Which ones it marks depends only on that number and on a hash of how much text is left to read. A mark for one in 8, say, is also one for one in 4. Once a re-run is past the edit, it therefore meets marks of the recorded run even if the number has risen or fallen since.
 
@@ -80,7 +80,7 @@ If there is no such mark, as when the first build has just written the `.aux` fi
 A re-run may stop at a mark if all of the following hold:
 
 - The state is equal, apart from line numbers, and so is the text left to read.
-- The line numbers are equal, or the recorded run used none after this mark.
+- The line numbers are equal, or the recorded run used none after this mark other than by printing one in a box warning, and each of these keeps its number of digits.
 - The recorded run opened no changed file after this mark.
 - If a file that is still being written is read back later, both runs have written the same to it so far.
 - The two runs agree on which names have the very same macro (see [Reuse of unaffected segments](#reuse-of-unaffected-segments)).
@@ -93,7 +93,9 @@ pdfTeX's encoding of a DVI page depends on where the page lies in its output buf
 
 ### Line numbers
 
-An inserted line changes every later line number, although hardly any output depends on them. Line numbers are therefore hashed apart from the rest of the state, and the engine counts each use of one (`Engine::line_number_read`): `\inputlineno`, error messages, box warnings and some traces. Everywhere else they are only copied or incremented. Two runs that differ only in line numbers take the same steps until one is used, which is why a cut-off is sound if the recorded run used none later.
+An inserted line changes every later line number, although hardly any output depends on them. Line numbers are therefore hashed apart from the rest of the state, and the engine counts each use of one (`Engine::line_number_read`): `\inputlineno`, error messages and some traces. Everywhere else they are only copied or incremented. Two runs that differ only in line numbers take the same steps until one is used, which is why a cut-off is sound if the recorded run used none later.
+
+Box warnings also name lines, and most documents have a few, so they do not count as uses. The engine records instead where in the log and on the terminal it prints such a number, which file's line it is, and which message of the provenance record repeats it (`PrintedLine`). A cut-off writes the new number over the old one in all three places. All edits lie before the mark, so the numbers of lines read after it move by as much as those being read at the mark. TeX breaks long lines of the log after a fixed number of characters, so the new number must have as many digits as the old one. Otherwise the re-run goes on.
 
 LaTeX's `\begin` stores the line number in a macro, with `\edef`. Such a macro is marked, its text is hashed with the line numbers, and only using it counts as using one. A line number stored in any other way, as by `\count1=\inputlineno`, is an ordinary value. It keeps the states apart while it is stored.
 
@@ -118,7 +120,7 @@ A segment that uses or stores a line number also runs again if it now starts on 
 
 **The same macro.** A document can find out whether two names have the very same macro, not only an equal one: assigning one to the other then changes nothing, and the record for the language server has no entry for it. Each macro therefore has an identity, and one made in a re-run takes that of the recorded macro it stands for. The identities of token lists and glue are not followed. Only traces of assignments show them, and a re-run that prints such a trace after taking a segment over is given up.
 
-**Cost.** In generated documents of 109 and 133 pages, recording adds 5% (plain TeX) and 10% (LaTeX) to a run's instructions. An edit that adds lines and moves a page break, or adds a numbered item, costs 0.47 to 0.64 of what it costs without segments.
+**Cost.** In generated documents of 109 and 133 pages, recording adds 5% (plain TeX) and 10% (LaTeX) to a run's instructions. An edit that adds lines and moves a page break, or adds a numbered item, costs 0.46 to 0.63 of what it costs without segments.
 
 ## Source spans
 

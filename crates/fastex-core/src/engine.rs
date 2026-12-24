@@ -69,6 +69,9 @@ pub struct Engine {
     pub in_open: usize,
     pub open_parens: usize,
     pub line: i32,
+    /// The file that `line` is a line of, as [`crate::print::PrintedLine`] names it, if
+    /// it is one.
+    pub line_file: Option<u32>,
     pub force_eof: bool,
     pub align_state: i32,
     pub scanner_status: ScannerStatus,
@@ -260,6 +263,7 @@ impl Engine {
             in_open: 0,
             open_parens: 0,
             line: 0,
+            line_file: None,
             force_eof: false,
             align_state: 1_000_000,
             scanner_status: ScannerStatus::Normal,

@@ -33,7 +33,7 @@ An inserted line changes the number of every later line, and TeX keeps line numb
 
 PhiTeX met the same problem with the line on which a paragraph starts. Reading it at every paragraph made an insertion re-run all later ones, so PhiTeX now looks the number up only if a warning prints it.
 
-fastex uses both ideas. It hashes line numbers apart from the rest of the state, marks macros that hold one, and ignores a difference in line numbers if the rest of the recorded run never read any.
+fastex uses both ideas. It hashes line numbers apart from the rest of the state, marks macros that hold one, and ignores a difference in line numbers if the rest of the recorded run read none, other than to print them in box warnings, where it corrects them.
 
 ## Dependency tracking
 

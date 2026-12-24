@@ -11,6 +11,7 @@ pub struct ListState {
     pub list: Vec<Node>,
     pub prev_graf: i32,
     pub mode_line: i32,
+    pub mode_line_file: Option<u32>,
     pub prev_depth: i32,
     pub space_factor: i32,
     pub clang: i32,
@@ -33,11 +34,13 @@ impl ListState {
 pub struct Lists {
     pub nest: Vec<ListState>,
     pub mode_line: i32,
+    pub mode_line_file: Option<u32>,
     pub clang: i32,
     pub cancel_boundary: bool,
     pub adjust: Option<Vec<Node>>,
     pub pre_adjust: Option<Vec<Node>>,
     pub pack_begin_line: i32,
+    pub pack_begin_file: Option<u32>,
     pub font_in_short_display: u32,
     pub reswitch: bool,
     pub page_discards: Vec<Node>,
@@ -82,6 +85,7 @@ impl Engine {
             list: Vec::new(),
             prev_graf: self.prev_graf,
             mode_line: self.lists.mode_line,
+            mode_line_file: self.lists.mode_line_file,
             prev_depth: self.prev_depth,
             space_factor: self.space_factor,
             clang: self.lists.clang,
@@ -98,6 +102,7 @@ impl Engine {
         self.cur_list = l.list;
         self.prev_graf = l.prev_graf;
         self.lists.mode_line = l.mode_line;
+        self.lists.mode_line_file = l.mode_line_file;
         self.prev_depth = l.prev_depth;
         self.space_factor = l.space_factor;
         self.lists.clang = l.clang;
@@ -117,6 +122,7 @@ impl Engine {
             list: std::mem::take(&mut self.cur_list),
             prev_graf: self.prev_graf,
             mode_line: self.lists.mode_line,
+            mode_line_file: self.lists.mode_line_file,
             prev_depth: self.prev_depth,
             space_factor: self.space_factor,
             clang: self.lists.clang,
@@ -125,6 +131,7 @@ impl Engine {
         self.lists.nest.push(saved);
         self.prev_graf = 0;
         self.lists.mode_line = self.line;
+        self.lists.mode_line_file = self.line_file;
         Ok(())
     }
 

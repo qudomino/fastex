@@ -8,10 +8,11 @@ use crate::maincontrol::RunState;
 use crate::page::EMPTY;
 use crate::pdfmode::PageMarks;
 use crate::pdfobj::{ObjectUse, Patched, Table};
+use crate::print::{PrintedLine, PrintedUpTo};
 use crate::provenance::{ProvenanceLog, ProvenanceMark};
 use crate::reuse::{EarlierRun, Progress, share_identities};
 use crate::segments::{Segment, Segments};
-use crate::spans::moves_by_file;
+use crate::spans::{LineShift, line_moved_through, moves_by_file};
 use fastex_display::Page;
 use fastex_display::spans::SpanTable;
 use rustc_hash::FxHashMap;
@@ -37,6 +38,7 @@ pub struct OpenStream {
 pub struct OutputLengths {
     pub term: usize,
     pub log: usize,
+    pub printed_lines: usize,
     pub pages: usize,
     pub page_errors: usize,
     pub page_marks: usize,
@@ -57,6 +59,9 @@ pub struct Mark {
     pub state: H128,
     pub lines: H128,
     pub line_numbers_read: u64,
+    /// The line being read of each open text, with the file's number as in
+    /// [`PrintedLine`].
+    lines_read: Vec<(Option<u32>, u32)>,
     /// How many paragraph ends the run had passed, which orders marks as the run met
     /// them whichever spacing chose them.
     pub paragraph_end: u64,
@@ -90,6 +95,7 @@ pub struct DviOutput {
 pub struct RunOutputs {
     pub term: Vec<u8>,
     pub log: Vec<u8>,
+    pub printed_lines: Vec<PrintedLine>,
     pub written: Vec<WrittenFile>,
     pub pages: Vec<Arc<Page>>,
     pub page_errors: Vec<String>,
@@ -126,6 +132,13 @@ pub struct Recorded {
 }
 
 type LastUses<'r> = FxHashMap<&'r ObjectUse, usize>;
+
+/// What a re-run works out once when a comparison with the recorded run needs it.
+#[derive(Default)]
+struct WorkedOut<'r> {
+    last_uses_of_pdf_objects: Option<LastUses<'r>>,
+    moves: Option<Vec<Vec<LineShift>>>,
+}
 
 impl Recorded {
     /// For each use of PDF objects, the first mark after the last time that the run made it.
@@ -210,6 +223,9 @@ pub struct RerunReport {
 pub struct Blocked {
     pub state: usize,
     pub line_numbers_read_later: usize,
+    /// A line number printed later would no longer have as many digits, or the edits do
+    /// not say what becomes of it.
+    pub line_numbers_printed_later: usize,
     pub changed_file_read_later: usize,
     pub written_file_read_back: usize,
     pub dvi_size_digits: usize,
@@ -315,6 +331,26 @@ fn thread_time() -> Duration {
 
 const DVI_TRAILER_BYTE: u8 = 223;
 const BOP_BACK_POINTER: usize = 41;
+
+impl OutputLengths {
+    fn printed_up_to(&self) -> PrintedUpTo {
+        PrintedUpTo { term: self.term, log: self.log, entries: self.provenance.0 }
+    }
+}
+
+impl Mark {
+    /// The lines being read at this mark, taken through `moves`. If these are the ones read
+    /// at a mark of a re-run, then `moves` are also right for all lines read later.
+    fn lines_read_moved(&self, moves: &[Vec<LineShift>]) -> impl Iterator<Item = (Option<u32>, u32)> {
+        self.lines_read.iter().map(|&(file, line)| (file, line_moved_through(moves, file.unwrap_or(0), line)))
+    }
+}
+
+impl PrintedLine {
+    fn keeps_its_length(&self, moves: &[Vec<LineShift>]) -> bool {
+        decimal_digits(line_moved_through(moves, self.file, self.line) as usize) == decimal_digits(self.line as usize)
+    }
+}
 
 fn decimal_digits(n: usize) -> usize {
     n.to_string().len()
@@ -461,6 +497,7 @@ impl Engine {
         OutputLengths {
             term: self.out.term.len(),
             log: self.out.log.len(),
+            printed_lines: self.out.printed_lines.len(),
             pages,
             page_errors,
             page_marks: self.pdf_page_marks().len(),
@@ -487,6 +524,7 @@ impl Engine {
             state: hashes.beside_mark(),
             lines: hashes.lines,
             line_numbers_read: self.line_numbers_read,
+            lines_read: self.lines_read(),
             paragraph_end: self.paragraph_ends_seen,
             out: self.output_lengths(),
             checkpoint: Some(checkpoint),
@@ -515,6 +553,15 @@ impl Engine {
         }
     }
 
+    fn lines_read(&self) -> Vec<(Option<u32>, u32)> {
+        let levels = self.input_stack.iter().chain(std::iter::once(&self.cur));
+        let files = levels.filter_map(|level| match level {
+            InputLevel::File(f) => f.numbers_lines_of().map(|file| (file, f.line as u32)),
+            _ => None,
+        });
+        files.collect()
+    }
+
     fn written_files(&self) -> Vec<WrittenFile> {
         let stream_of = |i: usize| self.written_streams.iter().find(|w| w.0 == i).map(|w| w.1);
         let files = self.written.iter().enumerate();
@@ -538,6 +585,7 @@ impl Engine {
         RunOutputs {
             term: self.out.term.clone(),
             log: self.out.log.clone(),
+            printed_lines: self.out.printed_lines.clone(),
             written: self.written_files(),
             pages,
             page_errors,
@@ -700,7 +748,7 @@ impl Engine {
         for (i, m) in rec.marks.iter().enumerate().skip(k + 1) {
             candidates.entry(m.position).or_default().push(i);
         }
-        let mut last_uses_of_pdf_objects = None;
+        let mut worked_out = WorkedOut::default();
         self.pause_at_paragraph_ends = true;
         let mut cost = MarkingCost::starting(self);
         let steps_before = self.steps;
@@ -727,8 +775,7 @@ impl Engine {
             };
             let comparing = Instant::now();
             report.marks_compared += 1;
-            let mut may_cut_off =
-                |o| self.may_cut_off(&n, rec, o, &changed, &mut last_uses_of_pdf_objects, &mut report.blocked);
+            let mut may_cut_off = |o| self.may_cut_off(&n, rec, o, &changed, &mut worked_out, &mut report.blocked);
             let matched = old.iter().copied().find(|&o| may_cut_off(o));
             let matched = matched.filter(|&o| {
                 let to = rec.marks[o].segments - segments_kept;
@@ -837,6 +884,7 @@ impl Engine {
                     || m.state != n.state
                     || m.pdf_objects.hash() != n.pdf_objects.hash()
                     || m.out.log != n.out.log
+                    || m.out.printed_lines != n.out.printed_lines
                     || m.out.pages != n.out.pages
                 {
                     rec.catch_up = None;
@@ -922,15 +970,13 @@ impl Engine {
         false
     }
 
-    /// `last_uses` holds what `rec` says about the last uses of PDF objects once that has
-    /// been needed.
     fn may_cut_off<'r>(
         &self,
         n: &Mark,
         rec: &'r Recorded,
         o: usize,
         changed: &ChangedNames,
-        last_uses: &mut Option<LastUses<'r>>,
+        worked_out: &mut WorkedOut<'r>,
         blocked: &mut Blocked,
     ) -> bool {
         let old = &rec.marks[o];
@@ -941,6 +987,17 @@ impl Engine {
         if old.lines != n.lines && rec.line_numbers_read != old.line_numbers_read {
             blocked.line_numbers_read_later += 1;
             return false;
+        }
+        let printed_later = &rec.out.printed_lines[old.out.printed_lines..];
+        if !printed_later.is_empty() {
+            let moves = worked_out
+                .moves
+                .get_or_insert_with(|| moves_by_file(&self.spans.file_names(), &self.fs.edits()[rec.edits_seen..]));
+            let same_lines = old.lines_read_moved(moves).eq(n.lines_read.iter().copied());
+            if !same_lines || !printed_later.iter().all(|p| p.keeps_its_length(moves)) {
+                blocked.line_numbers_printed_later += 1;
+                return false;
+            }
         }
         let later_reads = &rec.reads[old.out.reads..];
         if later_reads.iter().any(|r| changed.contains(&r.name)) {
@@ -966,7 +1023,7 @@ impl Engine {
         if differing.is_empty() {
             return true;
         }
-        let last_uses = last_uses.get_or_insert_with(|| rec.last_uses_of_pdf_objects());
+        let last_uses = worked_out.last_uses_of_pdf_objects.get_or_insert_with(|| rec.last_uses_of_pdf_objects());
         let used_later = differing.telling_uses().any(|used| last_uses.get(&used).is_some_and(|&at| at > o));
         blocked.pdf_objects_used_later += usize::from(used_later);
         !used_later
@@ -998,7 +1055,7 @@ impl Engine {
         page_marks.extend(rec.out.page_marks[old.page_marks..].iter().cloned());
         let mut unsupported = self.unsupported.clone();
         unsupported.extend(rec.out.unsupported[old.unsupported..].iter().cloned());
-        let provenance = if self.prov.enabled {
+        let mut provenance = if self.prov.enabled {
             self.splice_provenance(&rec.out.provenance, &old_marks[k].out.provenance, &old.provenance, &moves)
         } else {
             ProvenanceLog::default()
@@ -1027,6 +1084,21 @@ impl Engine {
         if let Some(printed) = dvi.as_ref().and_then(|d: &DviOutput| d.size_printed.as_ref()) {
             write_digits(&mut log[printed.log.clone()], printed.value);
             write_digits(&mut term[printed.term.clone()], printed.value);
+        }
+
+        let mut printed_lines = self.out.printed_lines.clone();
+        let later = rec.out.printed_lines[old.printed_lines..].iter();
+        printed_lines.extend(later.map(|p| p.rebased(old.printed_up_to(), new.printed_up_to())));
+        for p in &mut printed_lines[new.printed_lines..] {
+            let line = line_moved_through(&moves, p.file, p.line);
+            if line != p.line {
+                p.line = line;
+                write_digits(&mut term[p.term.clone()], line as usize);
+                write_digits(&mut log[p.log.clone()], line as usize);
+                if let Some((entry, at)) = &p.message {
+                    self.prov.correct_message(&mut provenance.record, *entry, at.clone(), line);
+                }
+            }
         }
 
         let mut reads = self.fs.reads_since(0);
@@ -1058,13 +1130,24 @@ impl Engine {
             let paragraph_end = (m.paragraph_end as i64 + paragraph_shift) as u64;
             let segments = m.segments - segments_before + segments_now;
             let pdf_objects = m.pdf_objects.with(&differing_objects, &pdf_objects, &mut patched);
-            marks.push(Mark { out, line_numbers_read, paragraph_end, checkpoint: None, segments, pdf_objects, ..m });
+            let lines_read = m.lines_read_moved(&moves).collect();
+            marks.push(Mark {
+                out,
+                line_numbers_read,
+                lines_read,
+                paragraph_end,
+                checkpoint: None,
+                segments,
+                pdf_objects,
+                ..m
+            });
         }
         *rec = Recorded {
             marks,
             out: RunOutputs {
                 term,
                 log,
+                printed_lines,
                 written,
                 pages,
                 page_errors,
@@ -1188,7 +1271,7 @@ fn patch_four(bytes: &mut [u8], at: usize, f: impl FnOnce(i32) -> i32) {
     *field = f(i32::from_be_bytes(*field)).to_be_bytes();
 }
 
-fn write_digits(printed: &mut [u8], value: usize) {
+pub(crate) fn write_digits(printed: &mut [u8], value: usize) {
     if printed.is_empty() {
         return;
     }
@@ -1217,6 +1300,7 @@ fn rebase(m: &OutputLengths, old: &OutputLengths, new: &OutputLengths, written: 
     OutputLengths {
         term: shift(m.term, old.term, new.term),
         log: shift(m.log, old.log, new.log),
+        printed_lines: shift(m.printed_lines, old.printed_lines, new.printed_lines),
         pages: shift(m.pages, old.pages, new.pages),
         page_errors: shift(m.page_errors, old.page_errors, new.page_errors),
         page_marks: shift(m.page_marks, old.page_marks, new.page_marks),
