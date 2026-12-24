@@ -78,10 +78,12 @@ impl Layout<'_> {
         let mut words = words(self, (open.0, open.1 + 1), close, Source::Rows(f));
         let items = items(&mut words, self.structure.is_formula(f), contents);
         let rows = || items.iter().filter_map(|item| if let Item::Row(row) = item { Some(row) } else { None });
-        let has_own_lines =
-            self.style.refill && (rows().count() > 1 || frame.has_cells || frame.open.0 == frame.close.0);
         let limit = if self.style.refill { self.style.width } else { usize::MAX / 2 };
-        let cells = measured(&words, rows().filter(|row| !row.is_partial));
+        let goes_on = |w: &&Word| !matches!(w.before, White::LineEnd(_));
+        let first_line = column + words.iter().take_while(goes_on).map(|w| w.gap + w.width).sum::<usize>();
+        let has_own_lines = self.style.refill
+            && (rows().count() > 1 || frame.has_cells || frame.open.0 == frame.close.0 || first_line > limit);
+        let cells = measured(&words, contents, rows().filter(|row| !row.is_partial));
         let places = columns::places(&cells, contents, limit);
         let mut filler = Filler::new(&words, limit, outer, column);
         filler.least = contents;
@@ -97,7 +99,6 @@ impl Layout<'_> {
             };
             match item {
                 Item::Commands(range) => {
-                    filler.following = contents + STEP;
                     begin(&mut filler, first, begins_line, contents);
                     filler.fill(range.clone(), true)?;
                 }
@@ -196,24 +197,29 @@ fn note_places(words: &[Word], filler: &Filler, placed: &mut Placed) {
     }
 }
 
-/// The cells of `rows` as they would stand on one line each, or up to the first environment
-/// in them that takes several lines.
-fn measured<'r>(words: &[Word], rows: impl Iterator<Item = &'r Row>) -> Vec<Cell> {
+/// The cells of `rows` as they would stand on one line each. Of one with an environment that
+/// takes several lines, the line counts that the separator is to follow, or the first one if
+/// there is none. `contents` is the indentation of the rows.
+fn measured<'r>(words: &[Word], contents: usize, rows: impl Iterator<Item = &'r Row>) -> Vec<Cell> {
     let spaces = |k: usize| usize::from(words[k].before != White::Nothing);
     let mut cells = Vec::new();
     for (n, cell) in rows.flat_map(|row| row.cells.iter().enumerate()) {
         let mut width = 0;
+        let mut start = None;
         for k in cell.words.clone().filter(|&k| !words[k].alone && !words[k].comment) {
-            width += words[k].width + if k > cell.words.start { words[k].gap } else { 0 };
+            width += words[k].width + if width > 0 { words[k].gap } else { 0 };
             if words[k].begins.is_some() {
-                break;
+                if cell.separator.is_none() {
+                    break;
+                }
+                (start, width) = (Some(contents), 0);
             }
         }
-        let is_empty = cell.words.is_empty();
-        let before = if n > 0 && !is_empty { spaces(cell.words.start) } else { 0 };
+        let is_empty = cell.words.clone().all(|k| words[k].alone);
+        let before = if n > 0 && !is_empty && start.is_none() { spaces(cell.words.start) } else { 0 };
         let after = cell.separator.filter(|_| n > 0 || !is_empty).map_or(0, spaces);
         let is_last = cell.separator.is_none();
-        cells.push(Cell { column: cell.column, span: cell.span, width: width + before + after, is_last });
+        cells.push(Cell { column: cell.column, start, span: cell.span, width: width + before + after, is_last });
     }
     cells
 }
@@ -238,6 +244,7 @@ fn items(words: &mut [Word], formula: bool, contents: usize) -> Vec<Item> {
         if (k == 0 || begins_line(&words[k])) && row.cells.is_empty() {
             let end = line_end(words, k);
             if are_commands(&words[k..end], formula) {
+                set_apart(&mut words[k..end], contents);
                 items.push(Item::Commands(k..end));
                 k = end;
                 continue;
@@ -250,16 +257,18 @@ fn items(words: &mut [Word], formula: bool, contents: usize) -> Vec<Item> {
         while continues(k, words) {
             if formula && begins_line(&words[k]) && (k > start || !row.cells.is_empty()) {
                 let end = line_end(words, k);
+                let end = (k..end).find(|&n| words[n].part != Part::Text).unwrap_or(end);
                 if are_commands(&words[k..end], true) {
-                    for (n, word) in words[k..end].iter_mut().enumerate() {
-                        word.alone = true;
-                        word.indent = Indent::At(if n == 0 { contents } else { contents + STEP });
-                    }
+                    set_apart(&mut words[k..end], contents);
                     k = end;
                     continue;
                 }
             }
             k += 1;
+        }
+        if formula {
+            let is_last = words.get(k).is_none_or(|w| w.part != Part::Separator);
+            keep_commands(&mut words[start..k], row.cells.is_empty(), is_last, contents);
         }
         let span = words[start..k].iter().map(|w| w.span).sum();
         let mut cell = RowCell { column, span, words: start..k, separator: None };
@@ -289,6 +298,47 @@ fn items(words: &mut [Word], formula: bool, contents: usize) -> Vec<Item> {
         items.push(Item::Row(row));
     }
     items
+}
+
+/// Makes the lines of commands that make nothing, which stand apart from the cell they are in.
+fn set_apart(words: &mut [Word], contents: usize) {
+    for word in words {
+        word.alone = true;
+        if word.outermost && word.begins_with_command {
+            word.indent = Indent::At(contents);
+        } else if let Indent::Following = word.indent {
+            word.indent = Indent::At(contents + STEP);
+        }
+    }
+}
+
+/// Sees to it that no line of a cell in a formula gets only commands that make nothing, except
+/// those that end a row, such as labels, which are the first to go on a line of their own.
+/// A row can also begin with a line of them.
+fn keep_commands(cell: &mut [Word], is_first: bool, is_last: bool, contents: usize) {
+    let makes_nothing = |w: &Word| !w.typesets && (w.comment || !w.outermost || w.begins_with_command);
+    let mut end = cell.iter().rposition(|w| !makes_nothing(w)).map_or(0, |last| last + 1);
+    while end < cell.len() && !(cell[end].outermost && cell[end].begins_with_command) {
+        end += 1;
+    }
+    if is_first && end == 0 {
+        return set_apart(cell, contents);
+    }
+    if is_last && end > 0 && end < cell.len() {
+        set_apart(&mut cell[end..], contents);
+        cell[end].at = cell[end].at.or_first();
+    } else {
+        end = cell.len();
+    }
+    let mut is_beginning = true;
+    for (k, word) in cell[..end].iter_mut().enumerate() {
+        is_beginning |= word.at == Break::Always;
+        let nothing = makes_nothing(word);
+        if k > 0 && (is_beginning || nothing) && word.outermost && word.at != Break::Always {
+            word.at = Break::Never;
+        }
+        is_beginning &= nothing;
+    }
 }
 
 /// Whether `word` begins a line of the source outside all brackets.

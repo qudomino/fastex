@@ -11,6 +11,8 @@ const LAST_COLUMN: usize = 4;
 #[derive(Clone, Copy, Debug)]
 pub struct Cell {
     pub column: usize,
+    /// Where it begins, if that is not where its column does.
+    pub start: Option<usize>,
     /// How many of the following columns it covers as well.
     pub span: usize,
     /// With the white space around it.
@@ -41,7 +43,7 @@ fn natural(cells: &[Cell], start: usize, count: usize) -> Vec<usize> {
     for next in 1..=count {
         let text = |column: usize| places[column] + usize::from(column > 0);
         let ends = cells.iter().filter(|c| !c.is_last && c.column + c.span + 1 == next);
-        let place = ends.map(|c| text(c.column) + c.width).max().unwrap_or(0);
+        let place = ends.map(|c| c.start.unwrap_or(text(c.column)) + c.width).max().unwrap_or(0);
         places.push(place.max(places[next - 1] + usize::from(next > 1)));
     }
     places
@@ -74,16 +76,18 @@ fn fewest_lines(cells: &[Cell], start: usize, limit: usize, count: usize) -> Vec
     };
     let mut best: Vec<BTreeMap<usize, (Cost, usize)>> = vec![BTreeMap::from([(start, (Cost::default(), 0))])];
     for column in 0..count {
-        let widths: Vec<usize> =
-            cells.iter().filter(|c| c.column == column && !c.is_last && c.span == 0).map(|c| c.width).collect();
-        let least = widths.iter().copied().max().unwrap_or(STEP).min(STEP);
-        let candidates: BTreeSet<usize> = widths.iter().copied().filter(|&w| w <= limit).chain([least]).collect();
+        let own = || cells.iter().filter(|c| c.column == column && !c.is_last && c.span == 0);
         let mut next: BTreeMap<usize, (Cost, usize)> = BTreeMap::new();
         for (&place, &(cost, _)) in &best[column] {
             let text = place + usize::from(column > 0);
             let lines = cost.lines + continued(column, text);
-            for &width in candidates.iter().filter(|&&w| w >= least) {
-                let overflowing = widths.iter().filter(|&&w| w > width).count();
+            let mut widths: Vec<usize> =
+                own().map(|c| c.start.map_or(c.width, |start| (start + c.width).saturating_sub(text))).collect();
+            widths.sort_unstable();
+            let least = widths.last().map_or(STEP, |&widest| widest.min(STEP));
+            let candidates: BTreeSet<usize> = widths.iter().copied().filter(|&w| w <= limit).chain([least]).collect();
+            for &width in candidates.range(least..) {
+                let overflowing = widths.len() - widths.partition_point(|&w| w <= width);
                 let cost = Cost { lines: lines + 2 * overflowing, overflowing: cost.overflowing + overflowing, ..cost };
                 let entry = next.entry(text + width).or_insert((cost, place));
                 *entry = (*entry).min((cost, place));
@@ -110,7 +114,7 @@ mod tests {
     use super::*;
 
     fn cell(column: usize, width: usize, is_last: bool) -> Cell {
-        Cell { column, span: 0, width, is_last }
+        Cell { column, start: None, span: 0, width, is_last }
     }
 
     #[test]
@@ -133,7 +137,7 @@ mod tests {
 
     #[test]
     fn a_cell_over_several_columns_widens_the_last_of_them() {
-        let wide = Cell { column: 0, span: 1, width: 20, is_last: false };
+        let wide = Cell { column: 0, start: None, span: 1, width: 20, is_last: false };
         let cells = [wide, cell(2, 4, true), cell(0, 5, false), cell(1, 5, false), cell(2, 4, true)];
         assert_eq!(places(&cells, 0, 80), [0, 5, 20]);
     }

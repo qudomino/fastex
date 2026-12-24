@@ -304,6 +304,11 @@ impl Structure {
         std::iter::successors(Some(f), |&f| self.parents[f]).find_map(|f| is_formula(&f)).unwrap_or(false)
     }
 
+    /// The innermost frame around frame `f`.
+    pub fn parent(&self, f: usize) -> Option<usize> {
+        self.parents[f]
+    }
+
     /// The innermost environment or display around frame `f`.
     pub fn block_around_frame(&self, f: usize) -> Option<usize> {
         std::iter::successors(self.parents[f], |&f| self.parents[f]).find(|&f| self.frames[f].kind.is_block())

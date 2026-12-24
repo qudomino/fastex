@@ -39,6 +39,9 @@ fn meaning_of(command: &str) -> Option<Meant> {
         _ if BETWEEN_ROWS.contains(&command) => Meant::BetweenRows,
         _ if RELATIONS.contains(&command) => Meant::Atom(MathClass::Relation),
         _ if ORDINARY.contains(&command) => Meant::Atom(MathClass::Ordinary),
+        "quad" => Meant::Apart,
+        "left" => Meant::Atom(MathClass::Opening),
+        "right" => Meant::Atom(MathClass::Closing),
         "times" => Meant::Atom(MathClass::Operator),
         "infer" => Meant::OfFormulas,
         "both" => Meant::Span(1),
@@ -493,7 +496,7 @@ g(x) &= \\begin{cases} 1 \\\\ 2 \\end{cases}
     );
     check(
         "\\begin{align}\nx &= \\left(\\begin{array}{cc} a & bb \\\\\nccc & d\n\\end{array}\\right) & y &= 1 \\\\\nxx &= 2 & yy &= 3\n\\end{align}\n",
-        "\\begin{align}\n  x  &= \\left(\\begin{array}{cc}\n    a   & bb \\\\\n    ccc & d\n  \\end{array}\\right)            & y  &= 1 \\\\\n  xx &= 2                       & yy &= 3\n\\end{align}\n",
+        "\\begin{align}\n  x  &= \\left(\\begin{array}{cc}\n    a   & bb \\\\\n    ccc & d\n  \\end{array}\\right) & y  &= 1 \\\\\n  xx &= 2            & yy &= 3\n\\end{align}\n",
     );
 }
 
@@ -536,6 +539,38 @@ ccc &= d
 }
 
 #[test]
+fn a_line_end_in_an_argument_puts_the_arguments_on_lines_of_their_own() {
+    check(
+        "\\infer[Rule]{a = b \\\\\n  b = c}{a = c} and\n",
+        "\\infer[Rule]\n  {a = b \\\\\n   b = c}\n  {a = c} and\n",
+    );
+    check("\\[\nx = \\frac{a\n+ b}{c}\n\\]\n", "\\[\n  x = \\frac\n    {a\n     + b}\n    {c}\n\\]\n");
+    check(
+        "\\begin{align}\nx &= \\frac{\n  a\n}{\n  b\n} \\\\\n\\end{align}\n",
+        "\\begin{align}\n  x &= \\frac{\n    a\n  }{\n    b\n  } \\\\\n\\end{align}\n",
+    );
+    check("\\[\nx = \\alpha{a\n+ b}\n\\]\n", "\\[\n  x = \\alpha{a\n    + b}\n\\]\n");
+}
+
+#[test]
+fn formulas_are_split_after_wide_white_space_first() {
+    let (a, b) = ("aaaaaaaaaaaaaaaaaaaa = bbbbbbbbbbbbbbbbbb", "ccccccccccccccccccccc = ddddddddddddddd");
+    check(&format!("\\[\n{a} \\quad {b}\n\\]\n"), &format!("\\[\n  {a} \\quad\n    {b}\n\\]\n"));
+    check(
+        &format!("\\infer[Rule]{{{a} \\quad {b}}}{{x}}\n"),
+        &format!("\\infer[Rule]\n  {{{a} \\quad\n   {b}}}\n  {{x}}\n"),
+    );
+}
+
+#[test]
+fn the_last_cells_of_shorter_rows_do_not_widen_columns() {
+    check(
+        "\\begin{tabular}{lll}\na & b & c \\\\\na & longer \\\\\nthe longest \\\\\n\\end{tabular}\n",
+        "\\begin{tabular}{lll}\n  a & b & c \\\\\n  a & longer \\\\\n  the longest \\\\\n\\end{tabular}\n",
+    );
+}
+
+#[test]
 fn lines_are_as_long_as_the_style_says() {
     let text = "\\begin{align}\nf(x) &= a_0 + a_1 x + a_2 x^2 + a_3 x^3 \\\\\ng &= 1\n\\end{align}\nsome words in a line that is long enough\n";
     let narrow = "\\begin{align}\n  f(x) &= a_0 + a_1 x + a_2 x^2\n          + a_3 x^3 \\\\\n  g    &= 1\n\\end{align}\nsome words in a line that is\nlong enough\n";
@@ -543,6 +578,97 @@ fn lines_are_as_long_as_the_style_says() {
     let words = "word ".repeat(30);
     let filled = formatted_to(120, &format!("{words}\n"));
     assert_eq!(filled.lines().map(str::len).collect::<Vec<_>>(), [119, 29]);
+}
+
+/// Numbers that look random, the same ones each time.
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, limit: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % limit as u64) as usize
+    }
+
+    fn of<'a>(&mut self, from: &[&'a str]) -> &'a str {
+        from[self.below(from.len())]
+    }
+
+    fn formula(&mut self, depth: usize) -> String {
+        let parts = (0..=self.below(5)).map(|_| match self.below(if depth > 1 { 5 } else { 9 }) {
+            0 | 1 => self.of(&["= ", "+ ", "\\to ", "- ", "\\quad ", "=\n"]).to_string(),
+            2..5 => self
+                .of(&["a", "bbb ", "\\alpha x ", "x^2 ", "[0, 1) ", "yyyyyyyyyyyy\n", "\\nonumber ", "\\label{x} "])
+                .to_string(),
+            5 => format!("({}) ", self.formula(depth + 1).trim()),
+            6 => format!("\\frac{{{}}}{{{}}} ", self.formula(depth + 1).trim(), self.formula(depth + 1).trim()),
+            7 => format!("\\left[{}\\right] ", self.formula(depth + 1)),
+            _ => format!("\\begin{{array}}{{ll}} {} \\end{{array}} ", self.rows(2, depth + 1)),
+        });
+        parts.collect()
+    }
+
+    fn rows(&mut self, columns: usize, depth: usize) -> String {
+        let mut rows = String::new();
+        for _ in 0..=self.below(3) {
+            for n in 0..=self.below(columns) {
+                rows += if n > 0 { self.of(&["& ", "& ", "&", "\n& "]) } else { "" };
+                rows += &self.formula(depth);
+                rows += self.of(&["", " "]);
+            }
+            rows += self.of(&[" \\\\\n", "\\\\ ", " \\\\ \\hline\n", " % why\n\\\\\n"]);
+        }
+        rows
+    }
+}
+
+/// The columns at which the separators outside inner environments stand, for each row.
+fn separators(text: &str) -> Vec<Vec<usize>> {
+    let mut rows = vec![Vec::new()];
+    let mut depth = 0;
+    for line in text.lines() {
+        for (at, _) in line.char_indices() {
+            let rest = &line[at..];
+            depth += usize::from(rest.starts_with("\\begin"));
+            depth -= usize::from(rest.starts_with("\\end"));
+            if depth == 1 && rest.starts_with('&') {
+                rows.last_mut().unwrap().push(at);
+            } else if depth == 1 && rest.starts_with("\\\\") && !line[..at].ends_with('\\') {
+                rows.push(Vec::new());
+            }
+        }
+    }
+    rows
+}
+
+/// What is wrong with the table `text` when it is formatted, if anything is.
+fn mistake(width: usize, text: &str) -> Option<String> {
+    let style = Style { width, ..Style::default() };
+    let once = apply(text, &changes(text, &Reader::read(text), style, None));
+    let twice = apply(&once, &changes(&once, &Reader::read(&once), style, None));
+    if twice != once {
+        return Some(format!("formatting twice changes something, from\n{once}to\n{twice}"));
+    }
+    let is_tight = |(at, _): (usize, &str)| !text[..at].ends_with([' ', '\n']);
+    let rows = separators(&once);
+    let differ = |a: &Vec<usize>| rows.iter().any(|b| a.iter().zip(b).any(|(a, b)| a != b));
+    let not_lined_up = !text.match_indices('&').any(is_tight) && rows.iter().any(differ);
+    not_lined_up.then(|| format!("the separators are not lined up in\n{once}"))
+}
+
+#[test]
+fn any_table_is_lined_up_at_any_width_and_stays_when_formatted_again() {
+    let mut random = Random(0x9e37_79b9_7f4a_7c15);
+    let texts = (0..5000).map(|_| {
+        let columns = 1 + random.below(6);
+        let width = 20 + random.below(100);
+        (width, format!("\\begin{{align}}\n{}\\end{{align}}\n", random.rows(columns, 0)))
+    });
+    let mistakes = texts.filter_map(|(width, text)| Some((mistake(width, &text)?, width, text)));
+    if let Some((mistake, width, text)) = mistakes.min_by_key(|(_, _, text)| text.len()) {
+        panic!("at the width {width}, of\n{text}\n{mistake}");
+    }
 }
 
 #[test]

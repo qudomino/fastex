@@ -1,7 +1,7 @@
 //! The words of paragraphs and of the rows of displays and tables, and how lines are filled
 //! with them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use unicode_width::UnicodeWidthStr;
@@ -14,7 +14,8 @@ use super::{Kind, Layout, Line, Meant, Place, STEP, Token};
 /// How well a line can end at some white space. The least is the best.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Level {
-    after_operator: bool,
+    /// It follows a relation or an operator, or wide white space follows it.
+    avoided: bool,
     /// How many brackets are around it.
     depth: usize,
     rank: Rank,
@@ -22,6 +23,10 @@ pub struct Level {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Rank {
+    /// Before the commands that end a row and make nothing.
+    Trailing,
+    /// After wide white space, which keeps the parts of a formula apart.
+    Apart,
     BeforeOperator,
     Between,
     /// Before an argument. The other arguments of the command then begin lines as well.
@@ -33,6 +38,16 @@ pub enum Break {
     Never,
     Allowed(Level),
     Always,
+}
+
+impl Break {
+    /// The same, but if a line may end here, before any other is ended elsewhere.
+    pub fn or_first(self) -> Break {
+        match self {
+            Break::Allowed(_) => Break::Allowed(Level { avoided: false, depth: 0, rank: Rank::Trailing }),
+            other => other,
+        }
+    }
 }
 
 /// What stands before a word.
@@ -90,8 +105,10 @@ pub struct Word {
     pub begins: Option<usize>,
     /// The outermost environment written on one line that the white space before it is in.
     inside: Option<usize>,
-    /// The word that begins the innermost argument around it.
+    /// The word that begins the innermost argument around it that a line may begin with.
     argument: Option<usize>,
+    /// The word with the innermost command around whose arguments it is in.
+    command: Option<usize>,
     /// It stands in no brackets, arguments or environments of the row.
     pub outermost: bool,
     /// It typesets something, as far as the record shows.
@@ -124,6 +141,7 @@ struct Surroundings {
     fixed: bool,
     inside: Option<usize>,
     argument: Option<usize>,
+    command: Option<usize>,
 }
 
 struct Argument {
@@ -143,6 +161,8 @@ struct Reader<'l, 'a> {
     /// The end of the last token, and the last class of an atom with the end of that atom.
     last_end: usize,
     last_atom: Option<(usize, MathClass)>,
+    /// The end of the last command that made wide white space.
+    last_apart: Option<usize>,
     /// The opening atoms without a closing one so far: their words, and how many
     /// surroundings there were.
     opened: Vec<(usize, usize)>,
@@ -162,7 +182,8 @@ struct Reader<'l, 'a> {
 /// The words from the token at `from` up to the one at `to`, which is not included.
 pub fn words(layout: &Layout, from: Place, to: Place, source: Source) -> Vec<Word> {
     let formula = matches!(source, Source::Rows(f) if layout.structure.is_formula(f));
-    let base = Surroundings { frame: None, depth: 0, formula, fixed: false, inside: None, argument: None };
+    let base =
+        Surroundings { frame: None, depth: 0, formula, fixed: false, inside: None, argument: None, command: None };
     let mut reader = Reader {
         layout,
         source,
@@ -172,6 +193,7 @@ pub fn words(layout: &Layout, from: Place, to: Place, source: Source) -> Vec<Wor
         fills: false,
         last_end: 0,
         last_atom: None,
+        last_apart: None,
         opened: Vec::new(),
         pairs: vec![0],
         arguments: HashMap::new(),
@@ -202,6 +224,106 @@ pub fn words(layout: &Layout, from: Place, to: Place, source: Source) -> Vec<Wor
         }
     }
     reader.finish()
+}
+
+impl Layout<'_> {
+    /// The braces of the arguments of the command at `place`, in brackets or braces that
+    /// follow it directly, or after white space if TeX was seen to read them as arguments.
+    /// Whether a line may begin with one comes with it.
+    fn arguments_of(&self, place: Place) -> Vec<(usize, bool)> {
+        let token = &self.lines[place.0].tokens[place.1];
+        let is_word = self.text[token.start..token.end].ends_with(char::is_alphabetic);
+        let mut braces: Vec<usize> = Vec::new();
+        let mut at = place;
+        let mut seen = false;
+        let mut is_first = is_word;
+        while let Some((next, after_space)) = self.next(at) {
+            let Some(f) = self.structure.opened_at(next) else { break };
+            match self.lines[next.0].tokens[next.1].kind {
+                Kind::OpenBracket if !after_space => {}
+                Kind::OpenBrace { argument, .. } if argument || is_first => {
+                    seen |= argument;
+                    braces.push(f);
+                }
+                _ => break,
+            }
+            is_first = false;
+            at = self.structure.frames[f].close;
+        }
+        braces.into_iter().map(|f| (f, seen)).collect()
+    }
+
+    /// Whether frame `f` holds an argument that is part of a formula.
+    fn is_formula_argument(&self, f: usize) -> bool {
+        if self.structure.frames[f].kind != FrameKind::Brace {
+            return false;
+        }
+        let mut open = self.structure.frames[f].open;
+        let command = loop {
+            let Some(before) = self.previous(open) else { return false };
+            match self.structure.closed_at(before) {
+                Some(argument) => open = self.structure.frames[argument].open,
+                None => break before,
+            }
+        };
+        let line = &self.lines[command.0];
+        let token = &line.tokens[command.1];
+        matches!(token.kind, Kind::Command { .. })
+            && (line.is(token, Meant::OfFormulas) || self.structure.is_formula(f))
+            && self.arguments_of(command).iter().any(|&(argument, _)| argument == f)
+    }
+
+    /// Whether what begins frame `f` also ends its line.
+    fn begins_with_line_end(&self, f: usize) -> bool {
+        let (line, token) = self.structure.frames[f].open;
+        let rest = &self.lines[line].tokens[token + 1..];
+        rest.iter().all(|t| matches!(t.kind, Kind::Space { .. } | Kind::Comment))
+    }
+
+    /// The argument around the beginning of line `i` that is part of a formula and whose
+    /// lines are indented as its text.
+    pub fn argument_around_line(&self, i: usize) -> Option<usize> {
+        let around = std::iter::successors(self.structure.around_line(i), |&f| self.structure.parent(f));
+        let mut inside = around.take_while(|&f| !self.structure.frames[f].kind.is_block());
+        inside.find(|&f| self.is_formula_argument(f)).filter(|&f| !self.begins_with_line_end(f))
+    }
+
+    /// The place of the last token before `place` that is not white space.
+    fn previous(&self, (mut i, mut t): Place) -> Option<Place> {
+        loop {
+            while t == 0 {
+                i = i.checked_sub(1)?;
+                t = self.lines[i].tokens.len();
+            }
+            t -= 1;
+            if !matches!(self.lines[i].tokens[t].kind, Kind::Space { .. }) {
+                return Some((i, t));
+            }
+        }
+    }
+
+    /// The place after `place` that is not white space or a comment, and whether there was
+    /// something of the kind in between.
+    fn next(&self, (mut i, t): Place) -> Option<(Place, bool)> {
+        let mut t = t + 1;
+        let mut after_space = false;
+        loop {
+            let line = self.lines.get(i)?;
+            match line.tokens.get(t) {
+                Some(token) if !matches!(token.kind, Kind::Space { .. } | Kind::Comment) => {
+                    return Some(((i, t), after_space));
+                }
+                Some(_) => t += 1,
+                None => {
+                    (i, t) = (i + 1, 0);
+                    if self.lines.get(i)?.is_blank() {
+                        return None;
+                    }
+                }
+            }
+            after_space = true;
+        }
+    }
 }
 
 impl Reader<'_, '_> {
@@ -274,11 +396,13 @@ impl Reader<'_, '_> {
             .closed_at(place)
             .filter(|&f| rows && layout.structure.frames[f].kind.is_block() && layout.structure.frames[f].spread);
         let follows_part = self.words.last().is_some_and(|w| w.part != Part::Text);
+        let follows_space = self.before != White::Nothing;
         let begins_word = self.words.is_empty()
-            || self.before != White::Nothing
+            || follows_space
             || part != Part::Text
             || argument.is_some()
             || closes.is_some()
+            || !rows && layout.placed.breaks.contains_key(&place)
             || follows_part;
         if begins_word {
             self.begin_word(place, token, part, argument, closes);
@@ -292,7 +416,7 @@ impl Reader<'_, '_> {
             self.words[word].span += spans.sum::<usize>();
         }
         self.note_atoms(line, token, word);
-        self.note_typeset(line, token, word);
+        self.note_typeset(line, token, word, follows_space);
         self.leave(place);
         self.enter(place, word);
         if let Kind::Command { .. } = token.kind {
@@ -332,11 +456,12 @@ impl Reader<'_, '_> {
                 });
                 gap = layout.placed.gaps.get(&place).copied().unwrap_or(gap);
                 match before {
+                    White::LineEnd(_) if place.1 == 0 && layout.kept[place.0] => Break::Always,
                     _ if layout.placed.breaks.contains_key(&place) => Break::Always,
                     _ if laid => Break::Never,
                     White::Nothing if argument.is_none() => Break::Never,
                     _ if stays || !(self.fills || before == White::Nothing) => Break::Never,
-                    _ if layout.structure.stands_apart(self.previous(place), place) => Break::Always,
+                    _ if layout.structure.stands_apart(layout.previous(place), place) => Break::Always,
                     _ => Break::Allowed(level),
                 }
             }
@@ -378,6 +503,7 @@ impl Reader<'_, '_> {
             begins: None,
             inside: here.inside,
             argument: here.argument,
+            command: here.command,
             outermost: self.is_own(),
             typesets: false,
             begins_with_command: matches!(token.kind, Kind::Command { .. }),
@@ -387,20 +513,6 @@ impl Reader<'_, '_> {
             skipped: self.skipped.take(),
         });
         self.pairs.push(0);
-    }
-
-    /// The place of the last token before `place` that is not white space.
-    fn previous(&self, (mut i, mut t): Place) -> Option<Place> {
-        loop {
-            while t == 0 {
-                i = i.checked_sub(1)?;
-                t = self.layout.lines[i].tokens.len();
-            }
-            t -= 1;
-            if !matches!(self.layout.lines[i].tokens[t].kind, Kind::Space { .. }) {
-                return Some((i, t));
-            }
-        }
     }
 
     fn level(&self, line: &Line, token: &Token, here: Surroundings, argument: bool) -> Level {
@@ -417,12 +529,15 @@ impl Reader<'_, '_> {
             Some(MathClass::Operator) => !is_sign,
             _ => false,
         };
+        let after_space = self.last_apart == Some(self.last_end);
+        let before_space = line.marks_of(token).any(|m| m.range.start == token.start && m.meant == Meant::Apart);
         let rank = match argument {
             true => Rank::BeforeArgument,
+            false if here.formula && after_space => Rank::Apart,
             false if here.formula && before_operator => Rank::BeforeOperator,
             false => Rank::Between,
         };
-        Level { after_operator: here.formula && after_operator, depth: here.depth, rank }
+        Level { avoided: here.formula && (after_operator || before_space), depth: here.depth, rank }
     }
 
     /// The indentation of the line that begins at `place`, if it begins inside braces,
@@ -430,17 +545,17 @@ impl Reader<'_, '_> {
     /// beginning ends a line.
     fn indent_beside(&self, place: Place) -> Option<Indent> {
         let layout = self.layout;
-        let frame = &layout.structure.frames[self.here().frame?];
+        let f = self.here().frame?;
+        let frame = &layout.structure.frames[f];
         if frame.kind.is_block() || frame.open.0 == place.0 || frame.kind == FrameKind::Math {
             return None;
         }
-        let rest = &layout.lines[frame.open.0].tokens[frame.open.1 + 1..];
-        let ends_line = rest.iter().all(|t| matches!(t.kind, Kind::Space { .. } | Kind::Comment));
-        if !(frame.has_cells || frame.has_row_ends || ends_line) {
+        let is_table = !self.arguments.contains_key(&f) && (frame.has_cells || frame.has_row_ends);
+        if !(is_table || layout.begins_with_line_end(f)) {
             return None;
         }
         let more = layout.old_indent(place.0) as isize - layout.old_indent(frame.open.0) as isize;
-        Some(Indent::Beside(*self.begun_in.get(&self.here().frame?)?, more))
+        Some(Indent::Beside(*self.begun_in.get(&f)?, more))
     }
 
     fn note_atoms(&mut self, line: &Line, token: &Token, word: usize) {
@@ -448,6 +563,11 @@ impl Reader<'_, '_> {
             return;
         }
         for mark in line.marks_of(token) {
+            if mark.meant == Meant::Apart {
+                self.last_apart = Some(mark.range.end);
+                let is_own = self.is_own();
+                self.words[word].typesets |= is_own;
+            }
             let Meant::Atom(class) = mark.meant else { continue };
             self.last_atom = Some((mark.range.end, class));
             match class {
@@ -466,11 +586,12 @@ impl Reader<'_, '_> {
         }
     }
 
-    fn note_typeset(&mut self, line: &Line, token: &Token, word: usize) {
+    fn note_typeset(&mut self, line: &Line, token: &Token, word: usize, follows_space: bool) {
         let makes_atom = line.marks_of(token).any(|m| matches!(m.meant, Meant::Atom(_)));
         let typesets = match token.kind {
             Kind::Command { .. } => makes_atom,
-            Kind::Comment | Kind::OpenBrace { .. } | Kind::CloseBrace | Kind::OpenBracket | Kind::CloseBracket => false,
+            Kind::OpenBrace { argument: false, .. } | Kind::OpenBracket => follows_space,
+            Kind::Comment | Kind::OpenBrace { .. } | Kind::CloseBrace | Kind::CloseBracket => false,
             _ => true,
         };
         self.words[word].typesets |= typesets && self.is_own();
@@ -503,6 +624,7 @@ impl Reader<'_, '_> {
                 if let Some(argument) = self.arguments.get(&f) {
                     here.depth += usize::from(argument.formula && !here.formula);
                     here.formula |= argument.formula;
+                    here.command = Some(argument.command);
                     if argument.breakable {
                         here.argument = Some(word);
                     }
@@ -537,58 +659,38 @@ impl Reader<'_, '_> {
         self.around.push(here);
     }
 
-    /// Finds the arguments of the command at `place`: the brackets and braces that follow it
-    /// directly, and those after white space if TeX was seen to read them as arguments.
-    fn expect_arguments(&mut self, place: Place, command: usize) {
-        let layout = self.layout;
-        let line = &layout.lines[place.0];
-        let token = &line.tokens[place.1];
-        let of_formulas = line.is(token, Meant::OfFormulas);
-        if !of_formulas && !self.here().formula {
-            return;
-        }
-        let is_word = layout.text[token.start..token.end].ends_with(char::is_alphabetic);
-        let mut found: Vec<(usize, bool)> = Vec::new();
-        let mut at = place;
-        let mut seen = false;
-        while let Some((next, after_space)) = self.next(at) {
-            let Some(f) = layout.structure.opened_at(next) else { break };
-            let is_first = found.is_empty() && is_word;
-            match layout.lines[next.0].tokens[next.1].kind {
-                Kind::OpenBracket if !after_space => found.push((f, false)),
-                Kind::OpenBrace { argument, .. } if argument || is_first => {
-                    seen |= argument;
-                    found.push((f, true));
-                }
-                _ => break,
+    /// Lets the arguments of a command begin lines if one of them has a line end inside.
+    fn begin_arguments(&mut self) {
+        let ends_line = |word: &Word| match word.indent {
+            Indent::With(_) => true,
+            Indent::Beside(..) => false,
+            _ => word.at == Break::Always && matches!(word.before, White::LineEnd(_)),
+        };
+        let mut arguments: Vec<usize> = self.words.iter().filter(|w| ends_line(w)).filter_map(|w| w.argument).collect();
+        let mut commands = HashSet::new();
+        while let Some(argument) = arguments.pop() {
+            let Indent::Argument(command) = self.words[argument].indent else { continue };
+            if commands.insert(command) {
+                arguments.extend(self.words[argument].argument);
             }
-            at = layout.structure.frames[f].close;
         }
-        for (f, is_brace) in found {
-            self.arguments.insert(f, Argument { command, formula: of_formulas, breakable: seen && is_brace });
+        for k in 0..self.words.len() {
+            let is_command = matches!(self.source, Source::Paragraph(_)) && commands.contains(&k);
+            let is_argument = matches!(self.words[k].indent, Indent::Argument(command) if commands.contains(&command));
+            if (is_command || is_argument) && matches!(self.words[k].at, Break::Allowed(_)) {
+                self.words[k].at = Break::Always;
+            }
         }
     }
 
-    /// The place after `place` that is not white space or a comment, and whether there was
-    /// something of the kind in between.
-    fn next(&self, (mut i, t): Place) -> Option<(Place, bool)> {
-        let mut t = t + 1;
-        let mut after_space = false;
-        loop {
-            let line = self.layout.lines.get(i)?;
-            match line.tokens.get(t) {
-                Some(token) if !matches!(token.kind, Kind::Space { .. } | Kind::Comment) => {
-                    return Some(((i, t), after_space));
-                }
-                Some(_) => t += 1,
-                None => {
-                    (i, t) = (i + 1, 0);
-                    if self.layout.lines.get(i)?.is_blank() {
-                        return None;
-                    }
-                }
+    /// Notes the arguments of the command at `place`.
+    fn expect_arguments(&mut self, place: Place, command: usize) {
+        let line = &self.layout.lines[place.0];
+        let of_formulas = line.is(&line.tokens[place.1], Meant::OfFormulas);
+        if of_formulas || self.here().formula {
+            for (f, breakable) in self.layout.arguments_of(place) {
+                self.arguments.insert(f, Argument { command, formula: of_formulas, breakable });
             }
-            after_space = true;
         }
     }
 
@@ -600,6 +702,7 @@ impl Reader<'_, '_> {
                 level.depth += around.unsigned_abs();
             }
         }
+        self.begin_arguments();
         self.words
     }
 }
@@ -629,9 +732,6 @@ pub struct Filler<'w> {
     /// The white space before the others.
     pub gaps: Vec<usize>,
 }
-
-/// The column behind an environment whose last line is not laid out here.
-const UNKNOWN: usize = 1 << 40;
 
 impl<'w> Filler<'w> {
     /// Goes on at `column` of a line indented by `line`.
@@ -690,7 +790,11 @@ impl<'w> Filler<'w> {
             Indent::Following => self.following,
         };
         let arguments = std::iter::successors(word.argument, |&a| self.words[a].argument);
-        arguments.filter_map(|a| self.begun[a]).next().map_or(own, |column| column + STEP)
+        match (arguments.filter_map(|a| self.begun[a]).next(), word.command) {
+            (Some(column), _) => column + 1,
+            (None, Some(command)) => own.max(self.lines[command] + STEP),
+            (None, None) => own,
+        }
     }
 
     /// The width of words `range` on one line.
@@ -717,7 +821,7 @@ impl<'w> Filler<'w> {
                 self.begin_line(k);
             } else {
                 self.follow(k, self.words[k].gap);
-                self.column = UNKNOWN;
+                self.column = self.limit;
             }
             (start, placed) = (k, true);
         }

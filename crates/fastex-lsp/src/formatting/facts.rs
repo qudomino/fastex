@@ -67,6 +67,8 @@ struct Readings {
     arguments_in_formulas: HashSet<Column>,
     /// How many cells the commands joined with the next one.
     spans: HashMap<Column, usize>,
+    /// The commands that made wide white space in formulas.
+    wide_spaces: HashSet<NameId>,
     /// The commands that ended rows of alignments.
     row_ends: HashSet<NameId>,
     /// The places behind those that did so when they were called straight from the file.
@@ -215,6 +217,9 @@ impl Scan {
             }
             Event::Atom { name, class } => {
                 *self.found.atoms.entry(name).or_default().entry(class).or_default() += 1;
+            }
+            Event::WideSpace { name } => {
+                self.found.wide_spaces.insert(name);
             }
             Event::Row { name } => {
                 self.found.row_ends.insert(name);
@@ -628,6 +633,9 @@ impl Facts<'_> {
                 if seen || !self.found.calls.contains_key(&site) {
                     mark(tok.end, Meant::RowEnd { seen });
                 }
+            }
+            if id.is_some_and(|id| self.found.wide_spaces.contains(&id) && !self.found.atoms.contains_key(&id)) {
+                mark(tok.end, Meant::Apart);
             }
             if id.is_some_and(|id| self.found.between_rows.contains(&id)) {
                 mark(tok.end, Meant::BetweenRows);

@@ -36,8 +36,8 @@ becomes
 - **Rows that are too long** are split. A long last cell goes on below its beginning, two spaces further in. A cell wider than its column has a line of its own, and its `&` begins the next one.
 - **Columns** are as wide as their widest cell if all rows then fit. Otherwise their widths are chosen so that few cells are wider than their column and the table takes few lines, with at least a quarter of the line for the last cell.
 - **Displayed equations** go on lines of their own and keep their line breaks.
-- **Formulas**, also those in paragraphs, are split before a relation or an operator, and inside brackets only if there is no other way. Your own macros and `\mathrel` count as well.
-- **Arguments** such as those of `\frac` begin lines of their own if the command does not fit on one.
+- **Formulas**, also those in paragraphs, are split after a wide space such as `\quad`, or else before a relation or an operator, and inside brackets only if there is no other way. Your own macros and `\mathrel` count as well.
+- **Arguments** such as those of `\frac` begin lines of their own if the command does not fit on one, or if one of them has a line break inside.
 - **Blank lines, comments and commands** are kept. For example, `$$…$$` does not become `\[…\]`.
 
 For example, a long left side and a long right side:

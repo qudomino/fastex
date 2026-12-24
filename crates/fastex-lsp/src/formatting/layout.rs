@@ -106,6 +106,9 @@ pub enum Meant {
     RowEnd { seen: bool },
     /// The command adds material between rows.
     BetweenRows,
+    /// The command only makes wide white space in a formula, which keeps what is around it
+    /// apart.
+    Apart,
     /// The arguments of the command are formulas.
     OfFormulas,
 }
@@ -220,6 +223,8 @@ struct Layout<'a> {
     off: Vec<bool>,
     /// For each line, whether its words follow on those of the line before.
     joined: Vec<bool>,
+    /// Those of them that keep their line ends, inside arguments in formulas.
+    kept: Vec<bool>,
     /// The indentation of each line and, for the lines of a paragraph that begins there,
     /// of those after it.
     indents: Vec<Indent>,
@@ -244,10 +249,15 @@ impl<'a> Layout<'a> {
             structure,
             off,
             joined: vec![false; lines.len()],
+            kept: vec![false; lines.len()],
             indents: vec![Indent::default(); lines.len()],
             placed: Placed::default(),
         };
-        layout.joined = (0..lines.len()).map(|i| style.refill && i > 0 && layout.joins(i)).collect();
+        for i in 1..lines.len() {
+            let joins = style.refill && layout.joins(i);
+            layout.kept[i] = style.refill && !joins && layout.keeps(i);
+            layout.joined[i] = joins || layout.kept[i];
+        }
         layout.indent();
         layout
     }
@@ -274,6 +284,24 @@ impl<'a> Layout<'a> {
             && !self.structure.is_unmatched((i - 1, 0), &before.tokens[0])
             && !self.structure.is_unmatched((i, 0), &line.tokens[0])
             && !self.structure.begins_block_on(i - 1)
+    }
+
+    /// Whether line `i` goes on inside an argument in a formula that the paragraph of the
+    /// line before it holds.
+    fn keeps(&self, i: usize) -> bool {
+        let (before, line) = (&self.lines[i - 1], &self.lines[i]);
+        before.is_code()
+            && line.is_code()
+            && line.indentable
+            && !self.off[i - 1]
+            && !self.off[i]
+            && !before.ends_in_comment()
+            && !self.structure.ends_group_on(i)
+            && !self.structure.begins_block_on(i - 1)
+            && self.argument_around_line(i).is_some_and(|f| {
+                let in_rows = self.structure.block_around_frame(f).is_some_and(|block| self.structure.is_grid(block));
+                !in_rows && self.block_of(i - 1) <= self.structure.frames[f].open.0
+            })
     }
 
     /// Whether line `i` begins with a command that was not seen to run, inside braces begun
@@ -386,17 +414,13 @@ impl<'a> Layout<'a> {
             if open.0 != i {
                 break;
             }
-            let is_inside = |around: usize| {
-                let is_kept = !self.structure.frames[around].spread;
-                is_kept || self.structure.is_grid(around)
+            let is_settled = |around: usize| {
+                let frame = &self.structure.frames[around];
+                self.structure.is_grid(around) || frame.open.0 == i && !frame.spread
             };
             if !self.structure.is_grid(f)
                 || self.placed.outer.contains_key(&f)
-                || self
-                    .structure
-                    .block_around_frame(f)
-                    .filter(|&b| self.structure.frames[b].open.0 == i)
-                    .is_some_and(is_inside)
+                || self.structure.block_around_frame(f).is_some_and(is_settled)
             {
                 continue;
             }

@@ -195,6 +195,8 @@ one \\ two \\ \hline
 
 \begin{mathpar}
 \inferrule[Var]{(x : A) \in \Gamma}{\Gamma \vdash x : A} \and \inferrule[Abs]{\Gamma, x : A \vdash t : B}{\Gamma \vdash \lambda x.\, t : A \to B}
+\and \inferrule[Eq]{\Gamma \vdash t : A \\
+\Gamma \vdash A \equiv B}{\Gamma \vdash t : B}
 \end{mathpar}
 ";
     let expected = r"\begin{align*}
@@ -215,7 +217,11 @@ one \\ two \\ \hline
   \inferrule[Var]{(x : A) \in \Gamma}{\Gamma \vdash x : A} \and
   \inferrule[Abs]
     {\Gamma, x : A \vdash t : B}
-    {\Gamma \vdash \lambda x.\, t : A \to B}
+    {\Gamma \vdash \lambda x.\, t : A \to B} \and
+  \inferrule[Eq]
+    {\Gamma \vdash t : A \\
+     \Gamma \vdash A \equiv B}
+    {\Gamma \vdash t : B}
 \end{mathpar}
 ";
     let document = |body: &str| {
