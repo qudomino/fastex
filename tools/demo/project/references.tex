@@ -1,0 +1,19 @@
+\documentclass{article}
+\usepackage[a6paper, margin=9mm]{geometry}
+\newtheorem{theorem}{Theorem}
+\newcommand{\thmref}[1]{Theorem~\ref{#1}}
+\pagestyle{empty}
+\begin{document}
+
+\begin{theorem}\label{thm:leaf}
+  Every finite tree with an edge has a leaf.
+\end{theorem}
+
+\begin{theorem}\label{thm:edges}
+  A tree with $n$ vertices has $n - 1$ edges.
+\end{theorem}
+
+By \thmref{thm:edges}, the average degree is below 2.
+The converse of \thmref{thm:edges} is false.
+
+\end{document}
