@@ -112,15 +112,6 @@ impl Event {
         first.into_iter().chain(second)
     }
 
-    fn has_place(self, wanted: &mut impl FnMut(Pos) -> bool) -> bool {
-        let mut found = false;
-        self.moved(&mut |p| {
-            found |= wanted(p);
-            p
-        });
-        found
-    }
-
     /// The entry with every place, a line's included, passed through `moved`.
     fn moved(mut self, moved: &mut impl FnMut(Pos) -> Pos) -> Event {
         if let Event::Line { file, line, .. } = &mut self {
@@ -266,19 +257,6 @@ impl Record {
         let blocks = self.blocks.iter().rev().flat_map(move |b| reversed(b.entries()));
         let open = std::iter::once_with(move || reversed(self.open.entries())).flatten();
         self.last.into_iter().chain(open).chain(blocks)
-    }
-
-    /// The last entry from entry `start` on with a place that is `wanted`.
-    pub fn last_with_place(&self, start: usize, wanted: &mut impl FnMut(Pos) -> bool) -> Option<usize> {
-        let mut last = None;
-        for block in &self.blocks[self.block_of(start)..] {
-            if block.has_place(wanted) {
-                let entries = (block.first()..).zip(block.entries());
-                last = entries.filter(|&(i, event)| i >= start && event.has_place(wanted)).last().or(last);
-            }
-        }
-        let entries = (self.open.first()..).zip(self.open.entries().chain(self.last));
-        entries.filter(|&(i, event)| i >= start && event.has_place(wanted)).last().or(last).map(|(i, _)| i)
     }
 
     /// Adds the entries of `other` in `range`, their places passed through `moved`.

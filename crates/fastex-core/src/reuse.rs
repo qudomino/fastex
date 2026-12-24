@@ -412,6 +412,9 @@ impl Engine {
     /// Returns whether there were any.
     pub(crate) fn take_over_segments(&mut self) -> R<bool> {
         self.segments.nothing_to_take_over();
+        if !self.takes_over_segments {
+            return Ok(false);
+        }
         let Some(mut run) = self.segments.earlier.take() else { return Ok(false) };
         let mut provenance = 0..0;
         let mut after: Option<usize> = None;

@@ -407,7 +407,7 @@ fn record(tally: &mut Tally, kind: EditKind, report: &RerunReport) {
         b.changed_file_read_later,
         b.written_file_read_back,
         b.dvi_size_digits,
-        b.replaced_text_used_later,
+        b.places_of_material,
     ]) {
         *c += n;
     }
@@ -588,7 +588,7 @@ fn run_cases(
         let summary = format!(
             "{} segments taken over; {} incremental builds: {} restored a checkpoint, {} from scratch, {} cut off early; by edit (builds, cut off): {:?}; \
              paragraph ends at a recorded position kept from cutting off by (state, line numbers read later, changed file \
-             read later, written file read back, DVI size digits, replaced text used later): {:?}",
+             read later, written file read back, DVI size digits, places of material): {:?}",
             tally.taken_over,
             tally.builds,
             tally.restored,
@@ -1102,6 +1102,80 @@ fn a_state_after_material_taken_over_is_the_one_after_running_it() {
                         break;
                     }
                 }
+            }
+        }
+        failures
+    });
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn a_re_run_is_not_cut_off_while_it_holds_equal_material_from_another_place() {
+    let words = "Some words that fill a paragraph of this document. ".repeat(6);
+    let paragraph = format!("{words}\\par\n");
+    let either = |text: &str| format!(" {text}%\n\\else\n{text}%\n\\fi\n");
+    let (few, many) = (paragraph.repeat(4), paragraph.repeat(24));
+    let edits = [
+        ("a paragraph", "\\ifnum1=".to_string(), "1", "2", either("The same words.\\par") + &many, true),
+        ("a paragraph of a file", "\\input ".to_string(), "one", "two", format!(".tmp \n{many}"), true),
+        ("a word", format!("{words}A "), "word", "wo%\nrd", format!(" here.\\par\n{many}"), true),
+        ("a footnote", format!("{words}\\footnote*{{A "), "note", "no%\nte", format!(".}}\\par\n{many}"), true),
+        (
+            "a box in a register",
+            "\\ifnum1=".to_string(),
+            "1",
+            "2",
+            either("\\setbox1\\hbox{boxed}") + &few + "\\box1 " + &many,
+            true,
+        ),
+        (
+            "a form",
+            "\\ifnum1=".to_string(),
+            "1",
+            "2",
+            either("\\setbox1\\hbox{boxed}\\pdfxform1 ") + &few + "\\pdfrefxform\\pdflastxform " + &many,
+            false,
+        ),
+        (
+            "the call that reads a file",
+            "\\def\\reads#1{\\input #1 Words after the file.\\par}\\ifnum1=".to_string(),
+            "1",
+            "2",
+            either("\\reads{long.tmp}") + &many,
+            true,
+        ),
+    ];
+    let failures = with_deep_stack(move || {
+        let format = format("pdfetex.ini", "pdftex");
+        let mut failures = Vec::new();
+        for (kind, before, old, new, after, is_shipped) in edits {
+            let before = format!("{paragraph}{before}");
+            let mut case = Case {
+                name: "places",
+                files: BTreeMap::from([
+                    ("places.tex".into(), format!("{before}{old}{after}\\bye\n")),
+                    ("one.tmp".into(), "The words of a file.\\par\n".into()),
+                    ("two.tmp".into(), "The words of a file.\\par\n".into()),
+                    ("long.tmp".into(), few.clone()),
+                ]),
+                edited: "places.tex".into(),
+                paragraphs: Vec::new(),
+                section: PLAIN_SECTION,
+                format: Some(format.clone()),
+            };
+            let mut e = case.engine();
+            e.enable_display(FontStore::new());
+            e.max_paragraph_pause_spacing = 1;
+            let mut rec = e.run_recorded("places").unwrap();
+            e.fs.apply_edit("places.tex", before.len()..before.len() + old.len(), new.as_bytes()).unwrap();
+            let report = e.rerun_recorded(&mut rec, &["places.tex".to_string()]);
+            case.files.insert("places.tex".into(), format!("{before}{new}{after}\\bye\n"));
+            let (expected, store) = fresh_outputs(&case, store_of(&mut e));
+            put_store(&mut e, store);
+            let record = e.describe_provenance(&rec.out.provenance);
+            let problems = differences(&expected, &rec.out, &e.span_table(), &record);
+            if !problems.is_empty() || report.cut_off.is_some() != is_shipped {
+                failures.push(format!("{kind}: {problems:?}, {report:?}"));
             }
         }
         failures

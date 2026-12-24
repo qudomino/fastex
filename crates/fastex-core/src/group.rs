@@ -3,9 +3,11 @@ use crate::codes;
 use crate::engine::{Engine, R};
 use crate::hash::{H128, h3};
 use crate::input::{InputLevel, TokLevel, TokenType};
+use crate::node::BoxNode;
 use crate::print::REGISTER_FLAG;
 use crate::state::{LEVEL_ONE, Level, Loc, MacroRef, Meaning, SavedBase, Slot, Slots, Val, Value};
 use crate::token::Token;
+use std::rc::Rc;
 
 pub const SAVE_SIZE: usize = 200_000;
 pub const MAX_LEVEL: Level = 255;
@@ -142,6 +144,22 @@ impl SaveStack {
             _ => None,
         });
         (self.floor, macros)
+    }
+
+    /// The boxes that the groups in progress put back when they end.
+    pub(crate) fn saved_boxes(&self) -> impl Iterator<Item = &Rc<BoxNode>> {
+        let in_entries = self.entries.iter().flat_map(|e| {
+            let (old, chain) = match e {
+                SaveEntry::Restore { old, .. } => (Some(old), &[][..]),
+                SaveEntry::RestoreSa { chain, .. } => (None, &chain[..]),
+                _ => (None, &[][..]),
+            };
+            old.into_iter().chain(chain.iter().map(|s| &s.old))
+        });
+        in_entries.chain(self.sa_chain.iter().map(|s| &s.old)).filter_map(|value| match value {
+            Value::Box(b) => b.as_ref(),
+            _ => None,
+        })
     }
 
     pub fn len(&self) -> usize {

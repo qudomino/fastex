@@ -79,10 +79,6 @@ impl Block {
         Block { first: first as u32, messages: messages as u32, places: moved(&self.places, by), ..self.clone() }
     }
 
-    pub fn has_place(&self, wanted: &mut impl FnMut(Pos) -> bool) -> bool {
-        self.places.iter().any(|&p| wanted(p))
-    }
-
     pub fn is_shared_with(&self, other: &Block) -> bool {
         Arc::ptr_eq(&self.code, &other.code) && Arc::ptr_eq(&self.places, &other.places)
     }

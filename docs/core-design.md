@@ -80,7 +80,7 @@ A re-run may stop at a mark if all of the following hold:
 - The recorded run opened no changed file after this mark.
 - If a file that is still being written is read back later, both runs have written the same to it so far.
 - The two runs agree on which names have the very same macro (see [Reuse of unaffected segments](#reuse-of-unaffected-segments)).
-- Nothing that the recorded run shipped or noted in its provenance record after this mark comes from text that the edit replaced (see [Source spans](#source-spans)).
+- What the two runs hold for later pages comes from the same places in the source (see [Source spans](#source-spans)).
 - In DVI mode, the size of the file, which TeX prints in the log, keeps its number of digits.
 
 Equal states and equal input give equal output, so the rest of the recorded run is what this run would have produced. The recorded marks after this point are kept for the next edit, but their checkpoints are not, since they belong to a run that has been undone. While the preview has nothing else to do, `Engine::catch_up` runs on from the cut-off and gives these marks new checkpoints. If it finds that the state or the output differs from the record, the record is dropped.
@@ -126,7 +126,7 @@ The preview relates pages to the source through a number on each displayed item,
 
 Positions are tracked for each level of the input stack, not for each token, which keeps the cost at one comparison per word and per character on a page. A file opened by a macro has call sites of its own, and when it ends, the call site of that macro is put back.
 
-Spans are part of no hash, so an edit that only moves text does not keep states apart. A re-run keeps the whole table, since pages taken from the recorded run refer to it, and moves the positions through the edit. Its spans may be numbered differently from those of a run from scratch, but they stand for the same positions. Nobody knows where replaced text is afterwards. After an edit that leaves the typeset text as it was, such as breaking lines elsewhere, two states can be equal while the page or a box still holds material of the replaced text, whose positions are wrong. The spans of such text are marked when the positions are moved, and a re-run stops only after their last use in the recorded run.
+Spans are part of no hash, so an edit that only moves text does not keep states apart. A re-run keeps the whole table, since pages taken from the recorded run refer to it, and moves the positions through the edit. Its spans may be numbered differently from those of a run from scratch, but they stand for the same positions. Equal states can therefore hold material from different places, for example after an edit that only breaks lines elsewhere, or that chooses the other branch of a conditional with the same text in both. A mark keeps what the state holds for later pages (`held.rs`): the current page and what waits for it, boxes, forms, and the call sites. Before a re-run stops, it compares where this material comes from with where the recorded run's does. If the places differ, it runs on until the material has been shipped or replaced.
 
 When the table has grown to more than 16 times its first size, the host builds from the start.
 

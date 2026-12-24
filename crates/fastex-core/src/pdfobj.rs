@@ -93,6 +93,8 @@ struct Entry {
 pub struct PdfObjects {
     entries: Rc<Vec<Entry>>,
     lists: Rc<FxHashMap<ObjType, Vec<i32>>>,
+    /// What the forms made so far show, in order.
+    pub(crate) forms: Rc<Vec<Rc<BoxNode>>>,
     index: Rc<FxHashMap<(ObjType, Ident), i32>>,
     pub obj_ptr: i32,
     pub sys_obj_ptr: i32,
@@ -236,6 +238,7 @@ impl PdfObjects {
     }
 
     pub fn set_xform(&mut self, n: i32, x: XForm) {
+        Rc::make_mut(&mut self.forms).push(x.content.clone());
         if let Some(e) = self.entry_mut(n) {
             e.aux = Aux::XForm(Box::new(x));
         }
