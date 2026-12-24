@@ -46,7 +46,7 @@ fastex records, for each segment of a run, the locations it read before writing 
 Such a system also needs a way to find the recorded result that belongs to a piece of text:
 
 - A running number does not work, because an insertion changes all later numbers. [Typst](https://github.com/typst/typst) rejects one for this reason. fastex looks a segment up by its place in the text, which it follows through the edits.
-- The planned cache of paragraphs will use the content of the input as its key. [Nominal Adapton](https://arxiv.org/abs/1503.07792) shows where this fails: in a linked list, an insertion changes the results before it too, because they point to what follows. A paragraph's output does not point to its neighbours.
+- The content of the input can serve as a key, and suits the memoised paragraphs that are planned. [Nominal Adapton](https://arxiv.org/abs/1503.07792) shows where this fails: in a linked list, an insertion changes the results before it too, because they point to what follows. A paragraph's output does not point to its neighbours.
 - [Build systems à la carte](https://www.microsoft.com/en-us/research/uploads/prod/2020/04/build-systems-jfp.pdf) shows why a key should have several results. With only one, nothing can be reused when a value changes back, as when you undo an edit.
 
 ### Counters and page numbers
@@ -69,7 +69,7 @@ The idea of keeping TeX running is older. [Fine's Instant Preview](https://tug.o
 
 ## Keeping results between runs
 
-Between runs, fastex keeps only formats so far. The planned cache of typeset material takes these ideas from other systems:
+Between runs, fastex keeps only formats so far. The [roadmap](roadmap.md) plans a cache of results, for which other systems offer these ideas:
 
 - **Results as well as reads.** Build systems à la carte calls a record of both a constructive trace. It allows a result to be fetched without running anything, also from another machine.
 - **Classes of input.** salsa marks inputs by how often they change. An edit then need not check anything that depends only on [durable inputs](https://rust-analyzer.github.io/blog/2023/07/24/durable-incrementality.html), which for fastex would be the files of TeX Live.
@@ -79,7 +79,7 @@ The LaTeX package [memoize](https://github.com/sasozivanovic/memoize) already ke
 
 ## Parallel runs
 
-FlashTeX dropped the idea of typesetting later parts of a document in parallel from predicted states: "when state converges, the old pages are reused anyway; when it doesn't, the speculative work is wrong". PhiTeX does this, but its notes report 2.6 s for the 44 pages of `amsldoc` on one thread and 2.5–2.7 s on eight, with most of the work discarded. fastex typesets on one thread, and the roadmap asks for a measurement of wrong predictions before anyone builds more.
+FlashTeX dropped the idea of typesetting later parts of a document in parallel from predicted states: "when state converges, the old pages are reused anyway; when it doesn't, the speculative work is wrong". PhiTeX does this, but its notes report 2.6 s for the 44 pages of `amsldoc` on one thread and 2.5–2.7 s on eight, with most of the work discarded. fastex typesets on one thread. Before building anything of this kind, we would measure how often the predictions are wrong.
 
 ## Speed of a single pass
 
