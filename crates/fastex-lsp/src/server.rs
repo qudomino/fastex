@@ -338,7 +338,10 @@ impl Language {
         for request in std::mem::take(&mut self.formatting) {
             let formatted = || answer_formatting(&request, &index, session);
             let response = match answered(&request, formatted) {
-                Ok((edits, formatted)) => {
+                Ok((edits, warning, formatted)) => {
+                    if let Some(warning) = warning {
+                        warn(sender, warning);
+                    }
                     session.formatted = Some(formatted);
                     Response::new_ok(request.id, edits)
                 }
@@ -459,6 +462,12 @@ fn refresh(sender: &Sender<Message>, supported: [bool; 2]) {
 static REFRESHES: AtomicU64 = AtomicU64::new(0);
 
 /// Asks the client to show `source` and to put the cursor there.
+/// Has the editor show a warning.
+fn warn(sender: &Sender<Message>, message: String) {
+    let params = ShowMessageParams { typ: MessageType::WARNING, message };
+    let _ = sender.send(Notification::new(ShowMessage::METHOD.to_string(), params).into());
+}
+
 fn show_document(sender: &Sender<Message>, session: &Session, source: &SourceLocation) {
     static SHOWN: AtomicU64 = AtomicU64::new(0);
     let Some(uri) = session.uris.get(&source.file).cloned().or_else(|| Url::from_file_path(&source.file).ok()) else {
@@ -541,12 +550,13 @@ fn answered<T>(request: &Request, answer: impl FnOnce() -> Result<T, Failure>) -
     })
 }
 
-/// The edits a request for formatting asks for, and what the document then reads.
+/// The edits a request for formatting asks for, a warning to go with them, and what the
+/// document then reads.
 fn answer_formatting(
     request: &Request,
     index: &Index,
     session: &Session,
-) -> Result<(serde_json::Value, Formatted), Failure> {
+) -> Result<(serde_json::Value, Option<String>, Formatted), Failure> {
     let (document, range) = if request.method == FORMATTING_REQUESTS[0] {
         (parse::<DocumentFormattingParams>(request)?.text_document, None)
     } else {
@@ -566,9 +576,9 @@ fn answer_formatting(
     };
     let file = index.file_id(&path);
     let doc = Doc::new(&path, text.clone(), file.and_then(|f| index.text(f)), file, session.encoding);
-    let edits = formatting::edits(index, &doc, style, range).map_err(failed)?;
+    let (edits, warning) = formatting::edits(index, &doc, style, range).map_err(failed)?;
     let text = formatting::applied(&doc, &edits);
-    Ok((json!(edits), Formatted { path, text, generation: session.generation }))
+    Ok((json!(edits), warning, Formatted { path, text, generation: session.generation }))
 }
 
 struct Failure(ErrorCode, String);
@@ -1080,8 +1090,7 @@ fn build_loop_with(
                     continue;
                 }
                 if let Some(warning) = builder.settled(&project) {
-                    let params = ShowMessageParams { typ: MessageType::WARNING, message: warning };
-                    let _ = sender.send(Notification::new(ShowMessage::METHOD.to_string(), params).into());
+                    warn(sender, warning);
                 }
                 export(builder);
             }

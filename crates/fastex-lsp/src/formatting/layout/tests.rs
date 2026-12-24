@@ -672,6 +672,32 @@ fn any_table_is_lined_up_at_any_width_and_stays_when_formatted_again() {
 }
 
 #[test]
+fn lines_between_noindent_comments_stay() {
+    check(
+        "a\nb\n% \\begin{noindent}\n  c\nd  \n\n\n e & f\n%% %\\end{noindent}\ng\nh\n",
+        "a b\n% \\begin{noindent}\n  c\nd  \n\n\n e & f\n%% %\\end{noindent}\ng h\n",
+    );
+    check(
+        "\\begin{center}\n  %\\begin{noindent}\na\n   \\begin{quote}\n  b\n %\\end{noindent}\nc\nd\n\\end{quote}\ne\n\\end{center}\n",
+        "\\begin{center}\n  %\\begin{noindent}\na\n   \\begin{quote}\n  b\n %\\end{noindent}\n     c d\n   \\end{quote}\n  e\n\\end{center}\n",
+    );
+    check(
+        "\\begin{align}\na &= b \\\\\n% \\begin{noindent}\nlonger   &=   c \\\\\n% \\end{noindent}\nddd &= e\n\\end{align}\n",
+        "\\begin{align}\n  a   &= b \\\\\n% \\begin{noindent}\nlonger   &=   c \\\\\n% \\end{noindent}\n  ddd &= e\n\\end{align}\n",
+    );
+}
+
+#[test]
+fn a_noindent_comment_without_an_end_holds_for_the_rest() {
+    let text = "a\nb\n% \\begin{noindent}\nc\nd\n\ne\nf\n";
+    check(text, &text.replace("a\nb", "a b"));
+    assert_eq!(unended(text, &Reader::read(text)), Some(2));
+    check("a\nb\n% \\end{noindent}\nc\nd\n", "a b\n% \\end{noindent}\nc d\n");
+    check("a % \\begin{noindent}\nb\nc\n", "a % \\begin{noindent}\nb c\n");
+    check("% \\begin{noindent} here\nb\nc\n", "% \\begin{noindent} here\nb c\n");
+}
+
+#[test]
 fn a_display_that_does_not_fit_on_its_line_takes_several() {
     let (a, b) =
         ("aaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbb + ccccccccccccccccc", "+ ddddddddddddddddd + eeeeeeeeeeeeeeee");

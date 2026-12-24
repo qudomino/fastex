@@ -26,6 +26,9 @@ const STEP: usize = 2;
 /// The comment that leaves the paragraph or environment after it as it is.
 const OFF: &str = "fastex: format off";
 
+/// The comments around lines that stay as they are. latexindent has the same ones.
+const NOINDENT: [&str; 2] = [r"\begin{noindent}", r"\end{noindent}"];
+
 /// What the run showed of a command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Run {
@@ -640,12 +643,43 @@ impl<'a> Layout<'a> {
     }
 }
 
-/// The lines that a comment says to leave as they are.
+/// What the comment that line `i` consists of says.
+fn comment<'t>(text: &'t str, line: &Line) -> Option<&'t str> {
+    let comment = || &text[line.tokens[0].start..line.range.end];
+    line.is_comment().then(|| comment().trim_start_matches(['%', ' ', '\t']).trim_end())
+}
+
+/// The stretches of lines between a pair of comments that leaves them as they are, both
+/// included. One without an end goes up to the last line, and is told apart.
+fn unindented(text: &str, lines: &[Line]) -> (Vec<Range<usize>>, Option<usize>) {
+    let [begins, ends] = NOINDENT;
+    let mut stretches = Vec::new();
+    let mut at = 0;
+    let find = |from: usize, wanted: &str| (from..lines.len()).find(|&i| comment(text, &lines[i]) == Some(wanted));
+    while let Some(begin) = find(at, begins) {
+        let end = find(begin + 1, ends);
+        at = end.map_or(lines.len(), |end| end + 1);
+        stretches.push(begin..at);
+        if end.is_none() {
+            return (stretches, Some(begin));
+        }
+    }
+    (stretches, None)
+}
+
+/// The line with a comment that begins a stretch to be left as it is, if the end is missing.
+pub fn unended(text: &str, lines: &[Line]) -> Option<usize> {
+    unindented(text, lines).1
+}
+
+/// The lines that comments say to leave as they are.
 fn switched_off(text: &str, lines: &[Line], structure: &Structure) -> Vec<bool> {
     let mut off = vec![false; lines.len()];
-    for (i, line) in lines.iter().enumerate().filter(|(_, l)| l.is_comment()) {
-        let comment = &text[line.tokens[0].start..line.range.end];
-        if comment.trim_start_matches('%').trim() != OFF {
+    for stretch in unindented(text, lines).0 {
+        off[stretch].fill(true);
+    }
+    for (i, line) in lines.iter().enumerate() {
+        if comment(text, line) != Some(OFF) || off[i] {
             continue;
         }
         let Some(first) = (i + 1..lines.len()).find(|&k| lines[k].is_code()) else { continue };

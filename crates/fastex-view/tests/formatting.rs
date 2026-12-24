@@ -351,6 +351,29 @@ fn a_project_can_set_the_width_of_lines() {
 }
 
 #[test]
+fn noindent_comments_leave_lines_alone_and_one_without_an_end_is_reported() {
+    let stretch = "% \\begin{noindent}\na\n  b\n% \\end{noindent}\n";
+    let verbatim = "\\begin{verbatim}\n% \\begin{noindent}\n\\end{verbatim}\n";
+    check(&format!("{stretch}{verbatim}c\nd\n"), &format!("{stretch}{verbatim}c d\n"));
+
+    let text = with_body("a\nb\n\n% \\begin{noindent}\nc\nd\n");
+    let mut fixture = Fixture::new(&[("main.tex", &text)]);
+    let format = |fixture: &mut Fixture, line: usize| {
+        let mut params = fixture.document("main.tex");
+        params["range"] = json!({"start": {"line": line, "character": 0}, "end": {"line": line, "character": 1}});
+        fixture.server.request("textDocument/rangeFormatting", params)
+    };
+    let line = text[..text.find("c\n").unwrap()].matches('\n').count();
+    let begins = text[..text.find("% ").unwrap()].matches('\n').count();
+    assert_ne!(format(&mut fixture, begins - 3), json!([]));
+    assert_eq!(fixture.server.shown, Vec::<String>::new());
+    assert_eq!(format(&mut fixture, line), json!([]));
+    let warning =
+        format!("main.tex:{}: this \\begin{{noindent}} has no end, so nothing after it is formatted", begins + 1);
+    assert_eq!(fixture.server.shown, [warning]);
+}
+
+#[test]
 fn a_range_formats_the_paragraph_it_touches() {
     let text = with_body("a\nb\n\nc\nd\n");
     let mut fixture = Fixture::new(&[("main.tex", &text)]);

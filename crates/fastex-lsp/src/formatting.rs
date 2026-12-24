@@ -15,8 +15,14 @@ use crate::source::Doc;
 pub use layout::Style;
 
 /// The edits that format `doc`, or with `range` the paragraphs and environments it
-/// touches. `index` must be that of a build that read the text as it is now.
-pub fn edits(index: &Index, doc: &Doc, style: Style, range: Option<Range>) -> Result<Vec<TextEdit>, String> {
+/// touches, and a warning about it if there is reason for one. `index` must be that of a
+/// build that read the text as it is now.
+pub fn edits(
+    index: &Index,
+    doc: &Doc,
+    style: Style,
+    range: Option<Range>,
+) -> Result<(Vec<TextEdit>, Option<String>), String> {
     let built = doc.file.filter(|&file| index.is_source(file)).and_then(|file| Some((file, index.text(file)?)));
     let Some((file, _)) = built.filter(|(_, text)| *text.text == *doc.text.text) else {
         return Err(format!(
@@ -34,7 +40,15 @@ pub fn edits(index: &Index, doc: &Doc, style: Style, range: Option<Range>) -> Re
         let (from, to) = (doc.text.at(change.range.start), doc.text.at(change.range.end));
         TextEdit { range: doc.range(from, to), new_text: change.text }
     };
-    Ok(changes.into_iter().map(edit).collect())
+    let unended = layout::unended(&doc.text.text, &lines).filter(|&line| range.is_none_or(|(_, last)| line <= last));
+    let warning = unended.map(|line| {
+        format!(
+            "{}:{}: this \\begin{{noindent}} has no end, so nothing after it is formatted",
+            name(&doc.path),
+            line + 1
+        )
+    });
+    Ok((changes.into_iter().map(edit).collect(), warning))
 }
 
 /// `text` with `edits` made to it.

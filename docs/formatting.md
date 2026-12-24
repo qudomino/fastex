@@ -52,7 +52,16 @@ For example, a long left side and a long right side:
 \end{align*}
 ```
 
-To leave a paragraph or an environment as it is, write `% fastex: format off` on the line before it.
+To leave a paragraph or an environment as it is, write `% fastex: format off` on the line before it. To leave any other lines as they are, put them between two comments, which latexindent also knows:
+
+```latex
+% \begin{noindent}
+  a   &= 1 \\
+  bcd &= 2 \\
+% \end{noindent}
+```
+
+Each comment needs a line of its own with nothing else on it. If the second one is missing, nothing after the first is formatted, and your editor shows a warning.
 
 ## How the pages stay the same
 
