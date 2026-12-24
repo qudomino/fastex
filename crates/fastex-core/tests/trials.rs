@@ -337,7 +337,7 @@ fn a_trial_leaves_the_macros_of_a_format_their_identities() {
 #[test]
 fn places_to_visit_leave_the_record_of_the_run_whole() {
     let (mut e, rec) = recorded();
-    for name in ["sectno", "setting", "refer", "tenrm"] {
+    for name in ["bye", "sectno", "setting", "refer"] {
         let loc = Loc::Meaning(e.cs.multi(name));
         let written = rec.segments.iter().any(|s| s.effect.writes.iter().any(|w| w.loc == loc));
         assert!(written, "no segment has the definition of \\{name}");
