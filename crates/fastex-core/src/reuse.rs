@@ -170,7 +170,6 @@ pub struct EarlierRun {
     /// The segments before this one have been passed in the recorded run.
     next: usize,
     differing: Differing,
-    lines_moved: bool,
     /// The edits since the recorded run, by the file number of the positions they move.
     moves: Vec<Vec<LineShift>>,
     provenance: ProvenanceLog,
@@ -265,7 +264,6 @@ impl EarlierRun {
             starting_at,
             next: progress.next,
             differing,
-            lines_moved: moves.iter().flatten().any(LineShift::changes_lines),
             moves,
             provenance: provenance.clone(),
             taken_over: 0,
@@ -479,8 +477,9 @@ impl Engine {
         run.pass(&self.st, &self.spans, found);
         let s = run.segments[found].as_ref()?;
         let uses = s.effect.uses;
-        let holds_lines = uses.has(Uses::LINE_NUMBERS);
-        let depends_on_change = run.lines_moved && holds_lines || run.differing.meets(&s.effect.reads);
+        let read_other_lines =
+            uses.has(Uses::LINE_NUMBERS) && !self.lines_being_read().eq(s.effect.lines.iter().copied());
+        let depends_on_change = read_other_lines || run.differing.meets(&s.effect.reads);
         (!depends_on_change).then_some(found)
     }
 

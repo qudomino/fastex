@@ -114,7 +114,7 @@ Taking a segment over writes the values it left and gives its material to the pa
 
 **What always runs again.** The output routine does, and so does every segment that used state for which reads are not recorded, such as marks, page totals, files or the random number generator. The engine notes this with `Uses::OUTSIDE`. If you add a way to read state that is not a location, note it there too, or segments will be taken over wrongly.
 
-After an edit that changes the number of lines, segments that use or store a line number also run again. In LaTeX this is every segment with a `\begin`.
+A segment that uses or stores a line number also runs again if it now starts on another line than when it was recorded, be it through this edit or an earlier one. In LaTeX this is every segment with a `\begin` after an added line.
 
 **The same macro.** A document can find out whether two names have the very same macro, not only an equal one: assigning one to the other then changes nothing, and the record for the language server has no entry for it. Each macro therefore has an identity, and one made in a re-run takes that of the recorded macro it stands for. The identities of token lists and glue are not followed. Only traces of assignments show them, and a re-run that prints such a trace after taking a segment over is given up.
 

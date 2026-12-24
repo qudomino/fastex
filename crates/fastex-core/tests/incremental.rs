@@ -939,6 +939,37 @@ fn a_shifted_line_number_cuts_off_only_when_nothing_later_reads_one() {
 }
 
 #[test]
+fn a_stored_line_number_is_not_taken_over_after_a_cut_off_that_moved_its_line() {
+    with_deep_stack(|| {
+        let mut document = docs::plain_document(60, 5);
+        let starts = document.paragraph_starts.clone();
+        document.text.insert_str(starts[20], "\\edef\\where{\\the\\inputlineno}");
+        let mut case = generated("stored", document, PLAIN_SECTION, None);
+        let mut e = case.engine();
+        e.enable_display(FontStore::new());
+        e.max_paragraph_pause_spacing = 1;
+        let mut rec = e.run_recorded(&case.first_line()).unwrap();
+        let mut edit = |at: usize, inserted: &str| {
+            case.files.get_mut(&case.edited).unwrap().insert_str(at, inserted);
+            e.fs.apply_edit(&case.edited, at..at, inserted.as_bytes()).unwrap();
+            let report = e.rerun_recorded(&mut rec, std::slice::from_ref(&case.edited));
+            let (expected, store) = fresh_outputs(&case, store_of(&mut e));
+            put_store(&mut e, store);
+            let problems =
+                differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+            assert!(problems.is_empty(), "inserted {inserted:?}: {}", problems.join("\n"));
+            report
+        };
+        let shown = starts[30] + "\\edef\\where{\\the\\inputlineno}".len();
+        let (line, change) = ("%\n", "\\count77=1 ");
+        assert!(edit(starts[5], line).cut_off.is_some());
+        let report = edit(starts[10] + line.len(), change);
+        assert!(report.cut_off.is_none() && report.segments_taken_over > 0, "{report:?}");
+        edit(shown + line.len() + change.len(), "\\message{\\where}\\where\\par ");
+    });
+}
+
+#[test]
 fn an_edit_before_an_earlier_one_cuts_off_within_a_few_marks() {
     let reports = with_deep_stack(|| {
         let mut case = generated("earlier", docs::plain_document(90, 7), PLAIN_SECTION, None);

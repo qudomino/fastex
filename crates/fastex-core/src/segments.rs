@@ -460,6 +460,11 @@ impl Engine {
         r.waiting = self.cur_list.len();
     }
 
+    /// The line being read of each open text.
+    pub(crate) fn lines_being_read(&self) -> impl Iterator<Item = i32> + '_ {
+        open_texts(&self.input_stack, &self.cur).map(|(_, line)| line)
+    }
+
     /// Forgets the segment in progress and what it read, as when a checkpoint has been
     /// restored, and begins one here.
     pub(crate) fn restart_segment(&mut self) {
