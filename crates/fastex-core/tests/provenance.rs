@@ -312,6 +312,114 @@ fn an_alignment_has_no_paragraphs_and_a_line_end_character_is_recorded() {
     assert_eq!(paragraphs(main), expected);
 }
 
+fn formula_entries(main: &str) -> Vec<String> {
+    let (e, log) = run(&format!("{PLAIN_CATCODES}\n{main}"), &[]);
+    let events = log.record.entries().filter_map(|ev| match ev {
+        Event::Line { line, .. } => Some(format!("line {line}")),
+        Event::Atom { name, class } => Some(format!("{} {class:?}", e.cs_text(CsId(name)))),
+        Event::MathArgument => Some("math argument".to_string()),
+        Event::Span { site } => Some(format!("span {}:{}", site.line, site.column)),
+        Event::Argument { at } => Some(format!("argument {}:{}", at.line, at.column)),
+        Event::Row { name } => Some(format!("row {}", e.cs_text(CsId(name)))),
+        Event::NoAlign { name } => Some(format!("between {}", e.cs_text(CsId(name)))),
+        _ => None,
+    });
+    events.skip_while(|e| e != "line 3").collect()
+}
+
+const FORMULAS: &str = r"\catcode`\_=8 \def\,{\mskip3mu }\def\to{\mathrel{\mathchar`b}}\def\gets{\,\to}\def\id#1{#1}\def\type#1{\hbox{#1}}\def\both#1{\setbox0\hbox{#1}\to}\mathchardef\plus=`+ \mathcode`<=`<";
+
+#[test]
+fn macros_get_the_class_of_the_first_atom_they_make() {
+    let main = format!(
+        r"{FORMULAS}
+$a\to b \gets c \id\to \type x$
+$\id<\left<x\right.\,\mathopen{{\to}}$
+$\both{{$\gets$}}\id{{\gets}}$
+\end
+"
+    );
+    let entries = formula_entries(&main);
+    let atoms: Vec<&str> = entries.iter().filter(|e| !e.starts_with("line")).map(String::as_str).collect();
+    assert_eq!(
+        atoms,
+        [
+            "to Relation",
+            "gets Relation",
+            "to Relation",
+            "type Ordinary",
+            "to Relation",
+            "gets Relation",
+            "both Relation",
+            "gets Relation"
+        ]
+    );
+}
+
+#[test]
+fn a_formula_that_a_macro_begins_and_puts_its_argument_into_is_noted() {
+    let main = format!(
+        r"{FORMULAS}\def\math#1{{$\plus#1$}}\def\text#1{{#1 $a$}}
+\def\rows#1{{\halign{{$##$&$##$\cr#1\crcr}}}}\def\begins{{$}}
+\math{{x}}\text{{$x$}}
+\begins\id{{x}}$
+\rows{{x&y\cr x&y}}
+\end
+"
+    );
+    let entries = formula_entries(&main);
+    let entries: Vec<&str> = entries.iter().filter(|e| !e.starts_with("row")).map(String::as_str).collect();
+    assert_eq!(entries, ["line 3", "line 4", "math argument", "line 5", "line 6", "math argument", "line 7"]);
+}
+
+#[test]
+fn arguments_are_noted_where_white_space_before_them_would_be_skipped() {
+    let main = r"\def\two#1#2{}\def\more#1{\peeked}\def\peeked#1{}\def\peeking#1{\futurelet\next\peeked}
+\two{a}{b}\two a {b}\two
+{a}
+  {b}\more{a}{b}\peeking{a}{b}\two{{a}}b
+\end
+";
+    let expected =
+        ["line 3", "argument 3:8", "argument 3:18", "line 4", "line 5", "argument 5:3", "argument 5:14", "line 6"];
+    assert_eq!(formula_entries(main), expected);
+}
+
+#[test]
+fn joined_cells_name_the_macro_that_joined_them() {
+    let main = r"\def\both#1{\omit\span\omit#1}
+\halign{#&#&#\cr \both a&b\cr a&\both b\cr a&b&c\cr}
+\end
+";
+    let entries = formula_entries(main);
+    assert_eq!(entries, ["line 3", "span 3:22", "row cr", "span 3:37", "row cr", "row cr", "line 4"]);
+}
+
+#[test]
+fn the_commands_that_end_rows_are_those_in_the_text_of_the_alignment() {
+    let main = r"\def\nl{\relax\nlb}\def\nlb{\ifnum1=1 \cr\fi}\def\id#1{#1}\def\rule{\noalign{\id{}}}\def\begintable#1{\halign{\relax##&\relax##\cr#1\crcr}}
+\halign{#&#\cr\rule\id a&b\nl \nl a&\id{b}\cr a&\id{\vbox{\halign{#\cr a\cr\id b\nl}}}\nl}
+\begintable{a&\id b\nl a&\id b\nl\noalign{}\id a&\id b}
+\end
+";
+    let expected = [
+        "line 3",
+        "between rule",
+        "row nl",
+        "row nl",
+        "row cr",
+        "row cr",
+        "row nl",
+        "row nl",
+        "line 4",
+        "row nl",
+        "row nl",
+        "between noalign",
+    ];
+    let entries = formula_entries(main).into_iter().filter(|e| !e.starts_with("argument"));
+    assert_eq!(entries.collect::<Vec<_>>(), [&expected[..], &["line 5"]].concat());
+}
+
 #[test]
 fn a_file_is_said_to_be_read_as_text_once_a_line_of_it_is_taken() {
     let main = r"\openin1=sub \closein1 \openin2=sub \read2 to\x \read2 to\x \end

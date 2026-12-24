@@ -9,7 +9,7 @@ use std::sync::{Arc, OnceLock};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-pub use fastex_record::{Event, MessageKind, OpenKind, Pos, Record};
+pub use fastex_record::{Event, MathClass, MessageKind, OpenKind, Pos, Record};
 
 use crate::arguments::Params;
 use crate::source::Text;
@@ -44,6 +44,8 @@ pub struct MeaningInfo {
     pub kind: MeaningKind,
     /// TeX accepts the token only in math mode.
     pub math_only: bool,
+    /// The class of the atom it makes in a formula, or begins to make. Macros have none.
+    pub atom: Option<MathClass>,
     pub params: Option<Params>,
     /// For registers: the register's kind (`count`, `dimen`, …) and number.
     pub register: Option<(Arc<str>, u32)>,
@@ -168,6 +170,9 @@ pub struct Analysis {
     /// Where the format assigned the initial meanings, when it recorded that.
     pub initial_sites: HashMap<NameId, (PathBuf, u32, u32)>,
     pub initial_catcodes: Option<Arc<[u8; 256]>>,
+    /// The classes of the ASCII characters in formulas. Those that open or close something
+    /// but cannot be delimiters, such as `!`, count as ordinary.
+    pub math_classes: Option<Arc<[MathClass; 128]>>,
     pub typeset: Option<Arc<dyn Typeset>>,
     /// The bibliographies the build asked for.
     pub bibliographies: Vec<Bibliography>,
@@ -204,6 +209,9 @@ impl Analysis {
             Event::Define { name, .. }
             | Event::Restore { name, .. }
             | Event::Call { name, .. }
+            | Event::Atom { name, .. }
+            | Event::Row { name }
+            | Event::NoAlign { name }
             | Event::Lookup { name, .. } => *name = self.names_of[*name as usize],
             Event::Open { path, .. } => *path = self.opened[path],
             Event::Write { file, .. } => *file = self.written[file],
@@ -1027,11 +1035,21 @@ pub fn position_of(e: &Event) -> Option<Pos> {
         | Event::Count { site, .. }
         | Event::Outline { site, .. }
         | Event::Destination { site, .. }
-        | Event::Material { site } => Some(site),
+        | Event::Material { site }
+        | Event::Span { site } => Some(site),
         Event::Group { at, .. } => Some(at),
         Event::Lookup { end, .. } | Event::Open { end, .. } | Event::Message { end, .. } => Some(end),
-        Event::Catcodes { at, .. } | Event::Math { at, .. } | Event::Paragraph { at, .. } => Some(at),
-        Event::Restore { .. } | Event::Line { .. } | Event::LineBreak | Event::LineEnd { .. } => None,
+        Event::Catcodes { at, .. } | Event::Math { at, .. } | Event::Paragraph { at, .. } | Event::Argument { at } => {
+            Some(at)
+        }
+        Event::Restore { .. }
+        | Event::Line { .. }
+        | Event::LineBreak
+        | Event::Atom { .. }
+        | Event::MathArgument
+        | Event::Row { .. }
+        | Event::NoAlign { .. }
+        | Event::LineEnd { .. } => None,
     }
 }
 
@@ -1583,6 +1601,7 @@ mod tests {
                 text: n.to_string().into(),
                 kind: MeaningKind::Macro,
                 math_only: false,
+                atom: None,
                 params: None,
                 register: None,
                 refs: Vec::new(),

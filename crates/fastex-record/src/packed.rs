@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use crate::{Event, MessageKind, OpenKind, Pos};
+use crate::{Event, MathClass, MessageKind, OpenKind, Pos};
 
 /// The most entries of a block. Reading one entry unpacks those before it in its block.
 const BLOCK: usize = 256;
@@ -25,10 +25,16 @@ const COUNT: u8 = 10;
 const GROUP: u8 = 11;
 const PARAGRAPH: u8 = 12;
 const MATERIAL: u8 = 13;
+const ATOM: u8 = 14;
 const OUTLINE: u8 = 15;
 const DESTINATION: u8 = 16;
 const LINE_BREAK: u8 = 17;
 const LINE_END: u8 = 18;
+const MATH_ARGUMENT: u8 = 19;
+const SPAN: u8 = 20;
+const ARGUMENT: u8 = 21;
+const ROW: u8 = 22;
+const NO_ALIGN: u8 = 23;
 
 const KIND: u8 = 0b1111;
 /// Kinds from this one on are rare. The first byte holds this number and the next one the kind.
@@ -44,6 +50,14 @@ const MESSAGE_KINDS: [MessageKind; 5] = [
     MessageKind::Underfull,
     MessageKind::Terminal,
     MessageKind::Unsupported,
+];
+const MATH_CLASSES: [MathClass; 6] = [
+    MathClass::Ordinary,
+    MathClass::Operator,
+    MathClass::Relation,
+    MathClass::Opening,
+    MathClass::Closing,
+    MathClass::Punctuation,
 ];
 const OPEN_KINDS: [OpenKind; 4] = [OpenKind::Input, OpenKind::Read, OpenKind::Image, OpenKind::Lines];
 
@@ -301,6 +315,28 @@ impl Packer {
                 self.code.push(direct as u8);
             }
             Event::LineBreak => self.head(LINE_BREAK, false, 0),
+            Event::Atom { name, class } => {
+                self.head(ATOM, false, 0);
+                self.code.push(class as u8);
+                self.number(name);
+            }
+            Event::MathArgument => self.head(MATH_ARGUMENT, false, 0),
+            Event::Row { name } => {
+                self.head(ROW, false, 0);
+                self.number(name);
+            }
+            Event::NoAlign { name } => {
+                self.head(NO_ALIGN, false, 0);
+                self.number(name);
+            }
+            Event::Span { site } => {
+                let places = self.site(site);
+                self.head(SPAN, false, places);
+            }
+            Event::Argument { at } => {
+                let places = self.end(at);
+                self.head(ARGUMENT, false, places);
+            }
             Event::LineEnd { value } => {
                 self.head(LINE_END, false, 0);
                 self.signed(value);
@@ -413,6 +449,15 @@ impl Iterator for Entries<'_> {
             MATERIAL => Event::Material { site },
             DESTINATION => Event::Destination { target: self.hash(), site },
             LINE_BREAK => Event::LineBreak,
+            ATOM => {
+                let class = MATH_CLASSES[self.byte() as usize];
+                Event::Atom { name: self.number(), class }
+            }
+            MATH_ARGUMENT => Event::MathArgument,
+            ROW => Event::Row { name: self.number() },
+            NO_ALIGN => Event::NoAlign { name: self.number() },
+            SPAN => Event::Span { site },
+            ARGUMENT => Event::Argument { at: end },
             LINE_END => Event::LineEnd { value: self.signed() },
             OUTLINE => {
                 let (count, title) = (self.signed(), self.number());

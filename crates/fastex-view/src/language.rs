@@ -10,6 +10,7 @@ use fastex_core::cmd::Cmd;
 use fastex_core::cs::CsName;
 use fastex_core::engine::Engine as Tex;
 use fastex_core::input::FileRead;
+use fastex_core::mathmode::{class_of_math_code, math_class};
 use fastex_core::provenance::{Event, ProvenanceLog, RecordedMeaning};
 use fastex_core::state::Meaning;
 use fastex_core::token::{CsId, Macro};
@@ -18,7 +19,9 @@ use fastex_display::spans::{FileIndex, SpanTable};
 use fastex_display::{FaceId, FontId, FontInstance, GlyphId, GlyphSource, ItemKind, Outline, Page, SP_PER_BP};
 use fastex_font::FontStore;
 use fastex_kpse::{self as kpse, Kpse};
-use fastex_lsp::analysis::{Analysis, Library, MeaningId, MeaningInfo, MeaningKind, NameId, NamePattern, Typeset};
+use fastex_lsp::analysis::{
+    Analysis, Library, MathClass, MeaningId, MeaningInfo, MeaningKind, NameId, NamePattern, Typeset,
+};
 use fastex_lsp::arguments::Params;
 use fastex_lsp::syntax::TokKind;
 
@@ -122,6 +125,14 @@ impl Library for TexLibrary {
         let names: Arc<[String]> = self.kpse.names_with_suffix(&format!(".{extension}"), kpse::Format::Tex).into();
         listed.insert(extension.to_string(), names.clone());
         names
+    }
+}
+
+fn class_of_character(engine: &Tex, c: u32) -> MathClass {
+    let (math_code, delimiter_code) = engine.st.eqtb.math_codes_unnoted(c);
+    match class_of_math_code(math_code) {
+        MathClass::Opening | MathClass::Closing if delimiter_code < 0 => MathClass::Ordinary,
+        class => class,
     }
 }
 
@@ -243,8 +254,18 @@ impl Exporter {
         let only_refs = matches!(&m.meaning, Meaning::Macro(mac)
             if mac.toks.len() - (mac.body_start as usize).min(mac.toks.len()) == refs.len());
         let math_only = !matches!(m.meaning, Meaning::Macro(_)) && MATH_ONLY.contains(&cmd);
+        let chr = m.meaning.chr();
+        let atom = match &m.meaning {
+            Meaning::Macro(_) => None,
+            _ if cmd == Cmd::MATH_GIVEN => Some(class_of_math_code(chr as i32)),
+            _ if cmd == Cmd::MATH_COMP || cmd == Cmd::LEFT_RIGHT => Some(math_class(chr as u8)),
+            _ if matches!(cmd, Cmd::CHAR_GIVEN | Cmd::RADICAL | Cmd::MATH_ACCENT | Cmd::VCENTER) => {
+                Some(MathClass::Ordinary)
+            }
+            _ => None,
+        };
         let text = text.into();
-        MeaningInfo { text, kind, math_only, params, register, refs, only_refs, csname_patterns }
+        MeaningInfo { text, kind, math_only, atom, params, register, refs, only_refs, csname_patterns }
     }
 
     /// The control sequences a macro's body names, and the names it builds with
@@ -377,6 +398,7 @@ impl Exporter {
             initial: self.initial.clone(),
             initial_sites: self.initial_sites.clone(),
             initial_catcodes: self.initial_catcodes.clone(),
+            math_classes: Some(Arc::new(std::array::from_fn(|c| class_of_character(engine, c as u32)))),
             typeset: None,
             bibliographies: Vec::new(),
             library: self.library.clone(),

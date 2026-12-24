@@ -932,6 +932,13 @@ impl Eqtb {
         self.char_code(&self.math, Loc::Math(c), c)
     }
 
+    /// The math code and the delimiter code of `c`, for a host that asks between runs: this
+    /// is not noted as something the run read.
+    pub fn math_codes_unnoted(&self, c: u32) -> (i32, i32) {
+        let value = |table: &CharTable<i32>| table.peek_cell(c).map_or_else(|| table.default_for(c), |cell| cell.v);
+        (value(&self.math), value(&self.del))
+    }
+
     pub fn del(&self, c: u32) -> i32 {
         self.char_code(&self.del, Loc::Del(c), c)
     }

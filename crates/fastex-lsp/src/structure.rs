@@ -318,6 +318,7 @@ mod tests {
             text: "".into(),
             kind: MeaningKind::Macro,
             math_only: false,
+            atom: None,
             params: None,
             register: None,
             refs: Vec::new(),

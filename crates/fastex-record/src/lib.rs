@@ -40,6 +40,19 @@ pub enum OpenKind {
     Lines,
 }
 
+/// The class TeX gives an atom of a formula, as far as it decides where a line may be
+/// split. Large operators and fractions count as ordinary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MathClass {
+    Ordinary,
+    /// A binary operator.
+    Operator,
+    Relation,
+    Opening,
+    Closing,
+    Punctuation,
+}
+
 /// One entry of the record. A site is where the command that caused it comes
 /// from: the innermost file's read position when that file is the innermost
 /// level, or lies directly below a token TeX backed up after looking ahead;
@@ -95,6 +108,22 @@ pub enum Event {
     Paragraph { open: bool, direct: bool, at: Pos },
     /// The last macro called made the line of its paragraph end there.
     LineBreak,
+    /// The first atom that a macro called in a formula made itself, rather than one from
+    /// its arguments. Calls from the bodies of other macros are left out.
+    Atom { name: u32, class: MathClass },
+    /// A formula begun by a macro or in the template of an alignment got an atom from an
+    /// argument. Mostly that is the argument of the last macro called from a file.
+    MathArgument,
+    /// The command that ended a row of an alignment: `\\cr` itself, or the macro that led to
+    /// it from the text of the alignment.
+    Row { name: u32 },
+    /// The command that added material between rows of an alignment, found in the same way.
+    NoAlign { name: u32 },
+    /// The macro at `site` joined a cell of an alignment with the next one.
+    Span { site: Pos },
+    /// A macro read an undelimited argument straight from a document's file, and TeX had
+    /// read it up to `at`, behind its left brace, when it did not follow a letter.
+    Argument { at: Pos },
     /// `\endlinechar` is `value` from here on. It is 13 when the run begins.
     LineEnd { value: i32 },
 }
@@ -108,14 +137,25 @@ impl Event {
             | Event::Write { site, .. }
             | Event::Outline { site, .. }
             | Event::Destination { site, .. }
-            | Event::Material { site } => (Some(site), None),
+            | Event::Material { site }
+            | Event::Span { site } => (Some(site), None),
             Event::Lookup { site, end, .. }
             | Event::Open { site, end, .. }
             | Event::Message { site, end, .. }
             | Event::Count { site, end, .. }
             | Event::Group { site, at: end, .. } => (Some(site), Some(end)),
-            Event::Catcodes { at, .. } | Event::Math { at, .. } | Event::Paragraph { at, .. } => (Some(at), None),
-            Event::Restore { .. } | Event::Line { .. } | Event::LineBreak | Event::LineEnd { .. } => (None, None),
+            Event::Catcodes { at, .. }
+            | Event::Math { at, .. }
+            | Event::Paragraph { at, .. }
+            | Event::Argument { at } => (Some(at), None),
+            Event::Restore { .. }
+            | Event::Line { .. }
+            | Event::LineBreak
+            | Event::Atom { .. }
+            | Event::MathArgument
+            | Event::Row { .. }
+            | Event::NoAlign { .. }
+            | Event::LineEnd { .. } => (None, None),
         };
         first.into_iter().chain(second)
     }
