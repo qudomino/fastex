@@ -171,15 +171,20 @@ impl Session {
         Ok(counts)
     }
 
-    /// The instructions of a completion behind `needle` in the document.
-    fn completion(&mut self, needle: &str) -> Result<f64, String> {
-        let before = self.count_when_idle()?;
+    /// The instructions of each of `count` equal completions behind `needle` in the
+    /// document. The C library tidies up freed memory in some of them only.
+    fn completions(&mut self, needle: &str, count: usize) -> Result<Vec<f64>, String> {
         let (line, text) = self.text.lines().enumerate().find(|(_, l)| l.contains(needle)).expect("it is there");
         let position = json!({"line": line, "character": text.find(needle).unwrap() + needle.len()});
         let params = json!({"textDocument": {"uri": uri(&self.main)}, "position": position});
-        let items = self.server.request("textDocument/completion", params);
-        assert!(!items.as_array().unwrap().is_empty(), "nothing is offered behind {needle}");
-        Ok(self.count_when_idle()? - before)
+        let mut counts = Vec::new();
+        for _ in 0..count {
+            let before = self.count_when_idle()?;
+            let items = self.server.request("textDocument/completion", params.clone());
+            assert!(!items.as_array().unwrap().is_empty(), "nothing is offered behind {needle}");
+            counts.push(self.count_when_idle()? - before);
+        }
+        Ok(counts)
     }
 }
 
@@ -218,8 +223,8 @@ async fn measure() -> Result<Vec<(String, f64)>, String> {
             "a letter in the middle, with the work after the update and the language index",
             mean(&session.edits(50, 3, "", "x").await?),
         );
-        add(size, "completion of a label", session.completion("\\ref{")?);
-        add(size, "completion of a command", session.completion("a \\keyw")?);
+        add(size, "completion of a label", mean(&session.completions("\\ref{", 6)?));
+        add(size, "completion of a command", mean(&session.completions("a \\keyw", 6)?));
         session.server.shutdown();
     }
     let (mut session, _) = Session::open(&plain_text(120), Work::Update).await?;
