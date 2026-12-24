@@ -8,6 +8,7 @@
         Then it requires that
           - only white space changed, and formatting a second time changes nothing;
           - the server gave no warning that a page of the preview changed;
+          - no panic and no wrong incremental build was reported on standard error;
           - WORKER, the example latex-sweep-worker of fastex-core, makes the same DVI file
             from the formatted copy as from the original.
 
@@ -129,8 +130,9 @@ class Formatting:
         if text is None:
             self.problem("skipped", "the main file is not UTF-8")
             return
-        server = Server("fastex", [self.args.fastex, "lsp", "--main", str(main)], main.parent,
-                        {"debounceMs": 10}, SWEEP.ENV)
+        with (directory / "stderr.txt").open("w") as stderr:
+            server = Server("fastex", [self.args.fastex, "lsp", "--main", str(main)], main.parent,
+                            {"debounceMs": 10}, SWEEP.ENV, stderr)
         try:
             editor = LSP.Editor(server, main, text)
             if not editor.settle():
@@ -150,6 +152,9 @@ class Formatting:
             return
         finally:
             server.stop()
+            for line in (directory / "stderr.txt").read_text(errors="replace").splitlines():
+                if "panicked" in line or "build wrong" in line:
+                    self.problem("standard error", line)
         (reply, before), (again, after) = self.worker.dvi(original), self.worker.dvi(main)
         if reply != again:
             self.problem("outcome", f"{reply} before, {again} after")
