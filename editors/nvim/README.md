@@ -16,6 +16,8 @@ The keys work in TeX buffers.
 
 While following is on, the preview scrolls to the text at the cursor. A click in the preview moves the cursor to the source of what you clicked. In Ghostty on macOS, it also brings the terminal to the front.
 
+<img src="../../docs/images/navigation.gif" width="938" alt="A click on a sentence in the preview moves the cursor to it in Neovim, and a search in Neovim scrolls the preview to the word found">
+
 The preview opens in Google Chrome or Chromium if one of them is installed, and otherwise in the default browser. Pressing `<localleader>p` again opens a second window, because Neovim cannot tell whether the first is still there.
 
 On macOS, a PDF opens in Skim at the cursor's line if Skim is installed. If TeX reports errors while making it, they go to the quickfix list, which `:copen` shows.

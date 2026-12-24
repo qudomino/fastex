@@ -1,0 +1,63 @@
+\documentclass{article}
+\usepackage[a6paper, margin=9mm]{geometry}
+\begin{document}
+
+\section{Graphs}
+
+A graph consists of a set $V$ of vertices and a
+set $E$ of edges, each of which joins two
+different vertices. The degree $d(v)$ of a vertex
+$v$ is the number of edges that meet it.
+
+Every edge has two ends, so it is counted twice
+when all degrees are added:
+\[ \sum_{v \in V} d(v) = 2 |E|. \]
+
+The number of vertices of odd degree is therefore
+even.
+
+\section{Paths}
+
+A path is a sequence of different vertices in
+which each is joined to the next. A graph is
+connected if there is a path between any two of
+its vertices.
+
+If two vertices are joined by a walk, they are
+also joined by a path. To see this, take a
+shortest walk and suppose that it visits a vertex
+twice. Leaving out the part between the two visits
+gives a shorter walk, which is impossible.
+
+A cycle is a path of at least three vertices whose
+last vertex is joined to its first.
+
+\section{Trees}
+
+A tree is a connected graph without cycles. In a
+tree, any two vertices are joined by exactly one
+path, since two different paths would contain a
+cycle.
+
+Every tree with at least two vertices has a leaf,
+that is, a vertex of degree one. Take a longest
+path in the tree. Its last vertex has no neighbour
+outside the path, because the path could then be
+extended, and no second neighbour on it, because
+that would close a cycle.
+
+Removing a leaf leaves a smaller tree. By
+induction, a tree with $n$ vertices has $n - 1$
+edges.
+
+\section{Colourings}
+
+A colouring gives each vertex a colour such that
+the two ends of every edge differ. The least
+number of colours is the chromatic number $\chi$.
+
+Every tree can be coloured with two colours:
+remove a leaf, colour the rest, and give the leaf
+the colour that its neighbour does not have.
+
+\end{document}
