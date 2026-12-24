@@ -63,9 +63,9 @@ The third step is called a *cut-off*. The host, `incremental.rs` in `fastex-view
 
 ### Placement of marks
 
-Marks are taken after a paragraph in outer vertical mode, when the next token comes from a file. A mark costs 10 to 20 µs in plain TeX and up to 70 µs in LaTeX, about as much as typesetting a short paragraph. A run therefore marks only some paragraph ends, to keep the cost within 3% of its time.
+Marks are taken after a paragraph in outer vertical mode, when the next token comes from a file. A mark costs 10 to 20 µs in plain TeX and up to 70 µs in LaTeX, about as much as typesetting a short paragraph. A run therefore marks only some paragraph ends, one in 1, 2, 4 and so on up to 32, to keep the cost within 3% of its time. That number depends on measured time, so a busy machine can change it. `FASTEX_MARK_SPACING=2` fixes it, here to one in 2, for tests that count work.
 
-Which ones it marks depends only on how much text is left to read. A re-run thus chooses the same places as the recorded run once it is past the edit.
+Which ones it marks depends only on how much text is left to read, and on how many it leaves out between two marks. A re-run thus chooses the same places as the recorded run once it is past the edit.
 
 ### Starting point of a re-run
 
@@ -84,7 +84,7 @@ A re-run may stop at a mark if all of the following hold:
 - The two runs agree on which names have the very same macro (see [Reuse of unaffected segments](#reuse-of-unaffected-segments)).
 - In DVI mode, the size of the file, which TeX prints in the log, keeps its number of digits.
 
-Equal states and equal input give equal output, so the rest of the recorded run is what this run would have produced. The recorded marks after this point are kept for the next edit, but their checkpoints are not, since they belong to a run that has been undone. While the preview has nothing else to do, `Engine::catch_up` runs on from the cut-off and gives these marks new checkpoints. If it finds that the state or the output differs from the record, the record is dropped.
+Equal states and equal input give equal output, so the rest of the recorded run is what this run would have produced. The recorded marks after this point are kept for the next edit, but their checkpoints are not, since they belong to a run that has been undone. While the preview has nothing else to do, `Engine::catch_up` runs on from the cut-off and gives these marks new checkpoints. If it finds that the state or the output differs from the record, the record is dropped. `FASTEX_CATCH_UP=0` leaves this step out, so that a test can count the work of an edit alone.
 
 pdfTeX's encoding of a DVI page depends on where the page lies in its output buffer. Recorded runs encode each page on its own instead (`DviWriter::relocatable`), so that pages can be moved. The file means the same but can differ from pdfTeX's in size.
 

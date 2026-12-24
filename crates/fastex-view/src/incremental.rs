@@ -271,6 +271,9 @@ impl Session {
     }
 
     fn around(mut engine: Tex, sites: Option<&FormatSites>) -> Session {
+        if let Some(spacing) = std::env::var("FASTEX_MARK_SPACING").ok().and_then(|v| v.parse().ok()) {
+            (engine.paragraph_pause_spacing, engine.max_paragraph_pause_spacing) = (spacing, spacing);
+        }
         engine.interaction = Interaction::Nonstop;
         engine.enable_display(FontStore::default());
         let exporter = sites.map(|sites| {
@@ -345,6 +348,7 @@ pub struct Sessions {
     typeset: TypesetCache,
     carried: HashMap<PathBuf, CarriedFiles>,
     verify: bool,
+    catches_up: bool,
 }
 
 impl Sessions {
@@ -357,6 +361,7 @@ impl Sessions {
             typeset: TypesetCache::default(),
             carried: HashMap::new(),
             verify,
+            catches_up: std::env::var("FASTEX_CATCH_UP").map_or(true, |v| v != "0"),
         }
     }
 
@@ -367,7 +372,8 @@ impl Sessions {
     }
 
     pub fn has_idle_work(&self) -> bool {
-        self.engines.values().any(|e| e.done_with.is_some() || e.shown.is_catching_up())
+        let to_free = self.engines.values().any(|e| e.done_with.is_some());
+        to_free || self.catches_up && self.engines.values().any(|e| e.shown.is_catching_up())
     }
 
     /// Frees what a run of no more use takes up, or takes the next paragraph

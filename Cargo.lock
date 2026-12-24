@@ -455,6 +455,7 @@ dependencies = [
  "fastex-lsp",
  "fastex-render",
  "futures-util",
+ "libc",
  "md-5",
  "serde",
  "serde_json",
