@@ -490,7 +490,9 @@ fn check_edit_sequence(
     let mut rng = SplitMix::new(seed);
     let mut e = case.engine();
     e.enable_display(FontStore::new());
-    e.paragraph_pause_spacing = 1 << (seed % 3);
+    if seed % 4 < 3 {
+        e.fix_mark_spacing(1 << (seed % 4));
+    }
     e.takes_over_segments = takes_over;
     let start = e.checkpoint();
     let mut rec: Recorded = e.run_recorded(&case.first_line()).expect("not interrupted");
@@ -691,7 +693,7 @@ fn trials_between_edits_leave_what_reruns_take_over_as_it_is() {
             let [mut with, mut without] = [(); 2].map(|()| {
                 let mut e = case.engine();
                 e.enable_display(FontStore::new());
-                (e.paragraph_pause_spacing, e.max_paragraph_pause_spacing) = (1, 1);
+                e.fix_mark_spacing(1);
                 let rec = e.run_recorded(&case.first_line()).expect("not interrupted");
                 (e, rec)
             });
@@ -841,7 +843,7 @@ fn insert_a_line(text_before_bye: &str) -> (RerunReport, Vec<String>) {
         };
         let mut e = case.engine();
         e.enable_display(FontStore::new());
-        e.max_paragraph_pause_spacing = 1;
+        e.fix_mark_spacing(1);
         let mut rec = e.run_recorded("lines").unwrap();
         let lines_before = last_page_lines(&rec.out.pages, &e.span_table());
         let inserted = "\nan inserted source line";
@@ -878,7 +880,7 @@ fn an_edit_before_an_earlier_one_cuts_off_within_a_few_marks() {
         let mut case = generated("earlier", docs::plain_document(90, 7), PLAIN_SECTION, None);
         let mut e = case.engine();
         e.enable_display(FontStore::new());
-        e.max_paragraph_pause_spacing = 1;
+        e.fix_mark_spacing(1);
         let mut rec = e.run_recorded("earlier").unwrap();
         let mut reports = Vec::new();
         for paragraph in [70, 50, 30, 10] {
@@ -939,8 +941,9 @@ fn source_positions_follow_an_edit_after_a_restart_that_came_after_other_edits()
 /// and how many it saw.
 fn marked_paragraph_ends(text: String, format: Option<Rc<Format>>, spacing: u32) -> (Vec<u64>, u64) {
     let mut e = generated("marked", Generated { text, paragraph_starts: Vec::new() }, "", format).engine();
-    (e.paragraph_pause_spacing, e.max_paragraph_pause_spacing) = (spacing, spacing);
+    e.fix_mark_spacing(spacing);
     let rec = e.run_recorded("marked").unwrap();
+    assert_eq!(e.paragraph_pause_spacing, spacing, "the spacing is fixed");
     (rec.marks.iter().map(|m| m.paragraph_end).collect(), e.paragraph_ends_seen)
 }
 
@@ -1008,7 +1011,7 @@ fn catching_up_agrees_with_a_rerun_that_took_the_first_warning_over() {
         let mut case = generated("warned", document, PLAIN_SECTION, None);
         let mut e = case.engine();
         e.enable_display(FontStore::new());
-        e.max_paragraph_pause_spacing = 1;
+        e.fix_mark_spacing(1);
         let mut rec = e.run_recorded(&case.first_line()).unwrap();
         assert_eq!(text(&rec.out.log).matches("Overfull").count(), 1);
         let mut edit = |e: &mut Engine, rec: &mut Recorded, inserted: &str| {

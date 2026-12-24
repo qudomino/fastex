@@ -78,7 +78,7 @@ fn engine() -> Engine {
 
 fn recorded() -> (Engine, Recorded) {
     let mut e = engine();
-    (e.paragraph_pause_spacing, e.max_paragraph_pause_spacing) = (1, 1);
+    e.fix_mark_spacing(1);
     let rec = e.run_recorded("doc").expect("not interrupted");
     (e, rec)
 }
@@ -198,7 +198,7 @@ Last paragraph.\par
 fn holds(text: &str) -> Vec<Vec<bool>> {
     let mut e = engine();
     e.fs.overlay.insert("doc.tex".into(), Rc::from(SWITCHED.as_bytes()));
-    (e.paragraph_pause_spacing, e.max_paragraph_pause_spacing) = (1, 1);
+    e.fix_mark_spacing(1);
     let rec = e.run_recorded("doc").expect("not interrupted");
     let marks = marks(&rec);
     assert_eq!(marks.len(), 7);

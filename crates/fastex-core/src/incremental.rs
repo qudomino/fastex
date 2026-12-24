@@ -206,15 +206,62 @@ const JOURNAL_BETWEEN_PLACES: usize = 50_000;
 
 const MARKING_BUDGET: f64 = 0.03;
 /// How many paragraph ends a re-run checks at the spacing of the checkpoint it
-/// restored before it spaces its checkpoints out by the marking budget. Most edits
-/// that converge do so within a few, and are checked at every one the recording was.
-const MARKS_BEFORE_WIDENING: usize = 16;
+/// restored before it spaces its checkpoints by the marking budget. Most edits that
+/// converge do so within a few.
+const MARKS_BEFORE_SPACING: usize = 16;
 
 /// The source positions of abandoned runs stay in the engine's table, since the pages and
 /// segments taken over from them refer to them. Past this multiple of what the document
 /// needs, a re-run declines, so that the host starts afresh.
 const MAX_SPAN_GROWTH: usize = 16;
 const MIN_SPANS_KEPT: usize = 1 << 16;
+
+/// What the marks of a run have cost so far. It is measured in the processor time of the
+/// thread, which other programs hardly change.
+struct MarkingCost {
+    started: Duration,
+    measured_at: Duration,
+    paragraph_ends_before: u64,
+    steps_before: u64,
+    marking: Duration,
+    marks: u32,
+}
+
+impl MarkingCost {
+    fn starting(engine: &Engine) -> MarkingCost {
+        let started = thread_time();
+        MarkingCost {
+            started,
+            measured_at: started,
+            paragraph_ends_before: engine.paragraph_ends_seen,
+            steps_before: engine.steps,
+            marking: Duration::ZERO,
+            marks: 0,
+        }
+    }
+
+    fn adding(&mut self, mark: impl FnOnce() -> Mark) -> Mark {
+        let before = thread_time();
+        let mark = mark();
+        self.measured_at = thread_time();
+        self.marking += self.measured_at - before;
+        self.marks += 1;
+        mark
+    }
+
+    fn forget_marks(&mut self) {
+        (self.marking, self.marks) = (Duration::ZERO, 0);
+    }
+}
+
+/// The processor time that this thread has used.
+fn thread_time() -> Duration {
+    let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: the call only writes to `time`.
+    let status = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time) };
+    assert_eq!(status, 0, "{}", std::io::Error::last_os_error());
+    Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
+}
 
 const DVI_TRAILER_BYTE: u8 = 223;
 const BOP_BACK_POINTER: usize = 41;
@@ -464,46 +511,56 @@ impl Engine {
         }
     }
 
-    /// Raises `paragraph_pause_spacing` to the power of two that keeps `marks` marks,
-    /// which took `marking`, within `MARKING_BUDGET` of a run that took `elapsed` over
-    /// `paragraph_ends` paragraph ends.
-    fn widen_pause_spacing(&mut self, marking: Duration, marks: usize, elapsed: Duration, paragraph_ends: u64) {
-        let per_mark = marking.as_secs_f64() / marks.max(1) as f64;
-        let per_paragraph = elapsed.as_secs_f64() / paragraph_ends.max(1) as f64;
+    /// Makes runs mark one in `spacing` paragraph ends, whatever the marks cost.
+    pub fn fix_mark_spacing(&mut self, spacing: u32) {
+        self.paragraph_pause_spacing = spacing;
+        self.min_paragraph_pause_spacing = spacing;
+        self.max_paragraph_pause_spacing = spacing;
+    }
+
+    /// Sets `paragraph_pause_spacing` to the power of two that keeps the marks of a run
+    /// within `MARKING_BUDGET` of what the run would take if it took no segments over. A
+    /// later re-run that starts at one of the marks has to run the paragraphs after it.
+    fn space_marks(&mut self, cost: &MarkingCost) {
+        let paragraph_ends = self.paragraph_ends_seen - cost.paragraph_ends_before;
+        let steps = self.steps - cost.steps_before;
+        let taken_over = self.segments.earlier.as_ref().map_or(0, |e| e.steps_taken_over);
+        let without_taking_over = steps as f64 / (steps - taken_over).max(1) as f64;
+        let run = (cost.measured_at - cost.started).as_secs_f64() * without_taking_over;
+        let per_mark = cost.marking.as_secs_f64() / cost.marks.max(1) as f64;
+        let per_paragraph = run / paragraph_ends.max(1) as f64;
         let wanted = (per_mark / (MARKING_BUDGET * per_paragraph)).ceil() as u32;
         self.paragraph_pause_spacing =
-            self.paragraph_pause_spacing.max(wanted.next_power_of_two()).min(self.max_paragraph_pause_spacing);
+            wanted.next_power_of_two().clamp(self.min_paragraph_pause_spacing, self.max_paragraph_pause_spacing);
     }
 
     /// Runs the job from the start, checkpointing at every paragraph end. Returns
     /// `None` when the host interrupted the run.
     ///
     /// A checkpoint costs about as much as a short paragraph, so the run spaces them
-    /// out: after each it raises `paragraph_pause_spacing` to the power of two that
-    /// keeps checkpoints within `MARKING_BUDGET` of the run, at the cost per
-    /// checkpoint and the time per paragraph end measured so far. The first
-    /// checkpoint, which hashes all of eqtb, is left out of the cost.
+    /// out: after each it sets `paragraph_pause_spacing` to the power of two that keeps
+    /// checkpoints within `MARKING_BUDGET` of the run, at the cost per checkpoint and
+    /// the time per paragraph end measured so far. The first checkpoint, which hashes
+    /// all of eqtb, is left out of the cost.
     pub fn run_recorded(&mut self, first_line: &str) -> Option<Recorded> {
         self.pause_at_paragraph_ends = true;
         *self.segments = Segments::recording();
         self.dvi.relocatable = true;
-        let started = Instant::now();
-        let mut marking = Duration::ZERO;
-        let mut marks = Vec::new();
         self.paragraph_ends_seen = 0;
+        let mut cost = MarkingCost::starting(self);
+        let mut marks = Vec::new();
         self.places_to_visit.clear();
         self.keeps_places = self.prov.enabled;
         let r = self.start_run(first_line);
         let mut r = self.run_on_to_mark(r);
         while r == Ok(RunState::Paused) {
-            let t = Instant::now();
-            marks.push(self.mark());
+            let mark = cost.adding(|| self.mark());
+            marks.push(mark);
             if marks.len() == 1 {
-                r = self.resume_to_mark();
-                continue;
+                cost.forget_marks();
+            } else {
+                self.space_marks(&cost);
             }
-            marking += t.elapsed();
-            self.widen_pause_spacing(marking, marks.len() - 1, started.elapsed(), self.paragraph_ends_seen);
             r = self.resume_to_mark();
         }
         (r != Err(Stop::Interrupted)).then(|| self.recorded(marks, &r))
@@ -561,7 +618,7 @@ impl Engine {
             candidates.entry(m.position).or_default().push(i);
         }
         self.pause_at_paragraph_ends = true;
-        let paragraph_ends_before = self.paragraph_ends_seen;
+        let mut cost = MarkingCost::starting(self);
         let steps_before = self.steps;
         let rerun_started = Instant::now();
         let r = loop {
@@ -573,13 +630,12 @@ impl Engine {
                 return RerunReport::default();
             }
             let marking = Instant::now();
-            let n = self.mark();
+            let n = cost.adding(|| self.mark());
             progress.push(self.segments.earlier.as_ref().map_or_else(Progress::default, |e| e.progress()));
             report.marking += marking.elapsed();
             report.marks_taken += 1;
-            if report.marks_taken > MARKS_BEFORE_WIDENING {
-                let paragraph_ends = self.paragraph_ends_seen - paragraph_ends_before;
-                self.widen_pause_spacing(report.marking, report.marks_taken, rerun_started.elapsed(), paragraph_ends);
+            if report.marks_taken > MARKS_BEFORE_SPACING {
+                self.space_marks(&cost);
             }
             let Some(old) = candidates.get(&n.position) else {
                 fresh.push(n);

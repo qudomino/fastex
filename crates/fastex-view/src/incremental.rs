@@ -206,7 +206,7 @@ impl Session {
     fn new(format: &Dumped, scratch: &Path, job_format: Format, sites: Option<&FormatSites>) -> Session {
         let mut engine = Tex::from_format(format, FileSystem::with_progname(scratch, job_format.progname()));
         if let Some(spacing) = std::env::var("FASTEX_MARK_SPACING").ok().and_then(|v| v.parse().ok()) {
-            (engine.paragraph_pause_spacing, engine.max_paragraph_pause_spacing) = (spacing, spacing);
+            engine.fix_mark_spacing(spacing);
         }
         engine.interaction = Interaction::Nonstop;
         engine.enable_display(FontStore::default());

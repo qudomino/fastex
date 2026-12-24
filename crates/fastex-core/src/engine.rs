@@ -177,7 +177,8 @@ pub struct Engine {
     /// Whether the run takes checkpoints for `places_to_visit`.
     pub(crate) keeps_places: bool,
     pub paragraph_pause_spacing: u32,
-    /// How far a run may space out its checkpoints when they take it too long.
+    /// How close together and how far apart a run may space its checkpoints.
+    pub min_paragraph_pause_spacing: u32,
     pub max_paragraph_pause_spacing: u32,
     pub paragraph_ends_seen: u64,
     pub in_paragraph: bool,
@@ -350,6 +351,7 @@ impl Engine {
             places_to_visit: Vec::new(),
             keeps_places: false,
             paragraph_pause_spacing: 1,
+            min_paragraph_pause_spacing: 1,
             max_paragraph_pause_spacing: 32,
             paragraph_ends_seen: 0,
             in_paragraph: false,
