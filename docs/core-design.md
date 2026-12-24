@@ -63,7 +63,7 @@ The third step is called a *cut-off*. The host, `incremental.rs` in `fastex-view
 
 ### Placement of marks
 
-Marks are taken after a paragraph in outer vertical mode, when the next token comes from a file. LaTeX's `\par` leaves hooks behind to be expanded, which are often empty. The engine therefore first expands what is left after a paragraph, and pauses if that leads back to the file without a command (`get_x_token_unless_quiescent`). A mark costs 10 to 20 µs in plain TeX and up to 70 µs in LaTeX, about as much as typesetting a short paragraph. A run therefore marks only some paragraph ends, one in 1, 2, 4 and so on up to 32, to keep the cost within 3% of its time. The time is the processor time of the engine's thread, which other programs hardly change. In a re-run it is scaled up to what the re-run would take without [reusing segments](#reuse-of-unaffected-segments), because a later edit may have to run these paragraphs. Marks therefore do not move apart when a re-run is fast. `FASTEX_MARK_SPACING=2` fixes the number, here to one in 2, for tests that count work.
+Marks are taken after a paragraph in outer vertical mode, when the next token comes from a file. LaTeX's `\par` leaves hooks behind to be expanded, which are often empty. The engine therefore first expands what is left after a paragraph, and pauses if that leads back to the file without a command (`get_x_token_unless_quiescent`). A mark costs 10 to 20 µs in plain TeX and up to 70 µs in LaTeX, about as much as typesetting a short paragraph. A run therefore marks only some paragraph ends, one in 1, 2, 4 and so on up to 32, to keep the cost within 3% of its time. The time is the processor time of the engine's thread, which other programs hardly change. In a re-run it is scaled up to what the re-run would take without [reusing segments](#reuse-of-unaffected-segments), because a later edit may have to run these paragraphs. Marks therefore do not move apart when a re-run is fast. In 470 pages of LaTeX text without headings, a run has nearly 800 marks, which take about 50 MB. `FASTEX_MARK_SPACING=2` fixes the number, here to one in 2, for tests that count work.
 
 Which ones it marks depends only on that number and on a hash of how much text is left to read. A mark for one in 8, say, is also one for one in 4. Once a re-run is past the edit, it therefore meets marks of the recorded run even if the number has risen or fallen since.
 
@@ -113,7 +113,7 @@ After an edit that changes the number of lines, segments that use or store a lin
 
 **The same macro.** A document can find out whether two names have the very same macro, not only an equal one: assigning one to the other then changes nothing, and the record for the language server has no entry for it. Each macro therefore has an identity, and one made in a re-run takes that of the recorded macro it stands for. The identities of token lists and glue are not followed. Only traces of assignments show them, and a re-run that prints such a trace after taking a segment over is given up.
 
-**Cost.** In generated documents of 109 and 133 pages, recording takes 7% (plain TeX) and 9% (LaTeX) of a run's instructions. An edit that adds lines and moves a page break, or adds a numbered item, costs 0.45 to 0.62 of what it costs without segments.
+**Cost.** In generated documents of 109 and 133 pages, recording adds 5% (plain TeX) and 10% (LaTeX) to a run's instructions. An edit that adds lines and moves a page break, or adds a numbered item, costs 0.47 to 0.64 of what it costs without segments.
 
 ## Source spans
 
