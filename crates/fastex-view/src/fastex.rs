@@ -17,11 +17,12 @@ use fastex_core::input::FileSystem;
 use fastex_display::Page;
 use fastex_display::spans::SpanTable;
 use fastex_font::FontStore;
+use fastex_lsp::Cancel;
 use fastex_lsp::format::Format;
 use fastex_lsp::trials::Trials;
 
 use crate::bibliography::{NamedFile, Traces};
-use crate::incremental::Sessions;
+use crate::incremental::{Requests, Sessions};
 use crate::language::{FormatSites, format_sites};
 use crate::trials::{EngineTrials, Request, Waiting};
 use fastex_lsp::analysis::Analysis;
@@ -145,7 +146,7 @@ impl WrittenFiles {
 pub struct FastexEngine {
     jobs: Sender<Message>,
     done: Receiver<Done>,
-    interrupt: Arc<AtomicBool>,
+    requests: Requests,
     /// Set before a build or an export is sent to the engine thread, which ends a trial.
     wanted: Arc<AtomicBool>,
 }
@@ -156,8 +157,8 @@ impl FastexEngine {
     pub fn start(scratch: PathBuf) -> Result<FastexEngine> {
         let (jobs, incoming) = crossbeam_channel::unbounded::<Message>();
         let (finished, done) = crossbeam_channel::unbounded();
-        let interrupt = Arc::new(AtomicBool::new(false));
-        let flag = interrupt.clone();
+        let requests = Requests::default();
+        let asked = requests.clone();
         let wanted = Arc::new(AtomicBool::new(false));
         let stop_trial = wanted.clone();
         std::thread::Builder::new()
@@ -201,7 +202,8 @@ impl FastexEngine {
                         Message::Export(reply) => {
                             stop_trial.store(false, Ordering::Relaxed);
                             let store = idle_store.as_ref();
-                            let analysis = catch_unwind(AssertUnwindSafe(|| worker.sessions.export(&flag, store)));
+                            let analysis =
+                                catch_unwind(AssertUnwindSafe(|| worker.sessions.export(&asked.stop, store)));
                             let _ = reply.send(analysis.unwrap_or_else(|payload| {
                                 eprintln!(
                                     "fastex: recording the build for the language server panicked: {}",
@@ -215,7 +217,7 @@ impl FastexEngine {
                             if let Some(store) = idle_store.take() {
                                 job.store = store;
                             }
-                            if finished.send(worker.build(job, &flag)).is_err() {
+                            if finished.send(worker.build(job, &asked)).is_err() {
                                 return;
                             }
                         }
@@ -223,13 +225,14 @@ impl FastexEngine {
                 }
             })
             .context("cannot start the engine thread")?;
-        Ok(FastexEngine { jobs, done, interrupt, wanted })
+        Ok(FastexEngine { jobs, done, requests, wanted })
     }
 
-    /// Runs `job`, interrupting it once `cancelled` returns true; the reply carries
-    /// the font store back.
-    pub fn build(&self, job: Job, cancelled: &dyn Fn() -> bool) -> Result<Done> {
-        self.interrupt.store(false, Ordering::Relaxed);
+    /// Runs `job`, interrupting it as `cancelled` says; the reply carries the font
+    /// store back.
+    pub fn build(&self, job: Job, cancelled: &dyn Fn() -> Cancel) -> Result<Done> {
+        self.requests.newer_edit.store(false, Ordering::Relaxed);
+        self.requests.stop.store(false, Ordering::Relaxed);
         self.wanted.store(true, Ordering::Relaxed);
         if self.jobs.send(Message::Job(job)).is_err() {
             bail!("the engine thread has stopped");
@@ -238,8 +241,12 @@ impl FastexEngine {
             match self.done.recv_timeout(Duration::from_millis(2)) {
                 Ok(done) => return Ok(done),
                 Err(RecvTimeoutError::Timeout) => {
-                    if cancelled() {
-                        self.interrupt.store(true, Ordering::Relaxed);
+                    let cancel = cancelled();
+                    if cancel == Cancel::AtOnce {
+                        self.requests.stop.store(true, Ordering::Relaxed);
+                    }
+                    if cancel != Cancel::No {
+                        self.requests.newer_edit.store(true, Ordering::Relaxed);
                     }
                 }
                 Err(RecvTimeoutError::Disconnected) => bail!("the engine thread has stopped"),
@@ -263,7 +270,7 @@ impl FastexEngine {
     /// Gives up once `cancelled` returns true, so that a waiting build is not
     /// held up.
     pub fn export(&self, cancelled: &dyn Fn() -> bool) -> Option<Analysis> {
-        self.interrupt.store(false, Ordering::Relaxed);
+        self.requests.stop.store(false, Ordering::Relaxed);
         self.wanted.store(true, Ordering::Relaxed);
         let (reply, answer) = crossbeam_channel::bounded(1);
         self.jobs.send(Message::Export(reply)).ok()?;
@@ -275,7 +282,7 @@ impl FastexEngine {
                 }
                 Err(RecvTimeoutError::Timeout) => {
                     if cancelled() {
-                        self.interrupt.store(true, Ordering::Relaxed);
+                        self.requests.stop.store(true, Ordering::Relaxed);
                     }
                 }
                 Err(RecvTimeoutError::Disconnected) => return None,
@@ -424,7 +431,7 @@ pub(crate) fn errors_in(log: &str) -> Vec<String> {
 }
 
 impl Worker {
-    fn build(&mut self, mut job: Job, interrupt: &Arc<AtomicBool>) -> Done {
+    fn build(&mut self, mut job: Job, requests: &Requests) -> Done {
         let format_started = Instant::now();
         let mut format_load = None;
         if !self.formats.contains_key(&job.format) {
@@ -440,7 +447,7 @@ impl Worker {
                 return done;
             }
         };
-        self.sessions.build(&job, format, sites, interrupt, &mut done);
+        self.sessions.build(&job, format, sites, requests, &mut done);
         done
     }
 }

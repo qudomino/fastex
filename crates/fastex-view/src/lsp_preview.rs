@@ -9,7 +9,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow};
 use fastex_lsp::format::Format;
 use fastex_lsp::shadow::{Overlay, ShadowTree};
-use fastex_lsp::{BuildOutcome, Builder, Host, Options, Project, Revealed, Settings};
+use fastex_lsp::{BuildOutcome, Builder, Cancel, Host, Options, Project, Revealed, Settings};
 use tokio::sync::watch;
 
 use crate::bibliography::background::Background;
@@ -52,7 +52,7 @@ impl TexLive {
         project: &Project,
         settings: &Settings,
         format: Format,
-        cancelled: &dyn Fn() -> bool,
+        cancelled: &dyn Fn() -> Cancel,
     ) -> Result<Option<(Result<RunResult>, Overlay)>> {
         let dir = project.dir();
         let next = self.jobs.len();
@@ -71,7 +71,7 @@ impl TexLive {
         let aux = job.out_dir.join(format!("{}.aux", engine.jobname()));
         let aux_before = job.out_dir.join(format!("{}.aux-before-run", engine.jobname()));
         let had_aux = std::fs::copy(&aux, &aux_before).is_ok();
-        match engine.run_cancellable(Output::Dvi, cancelled) {
+        match engine.run_cancellable(Output::Dvi, &|| cancelled() != Cancel::No) {
             Ok(Some(run)) => Ok(Some((Ok(run), overlay))),
             Ok(None) => {
                 restore(&aux_before, &aux, had_aux);
@@ -186,7 +186,7 @@ impl PreviewBuilder {
         project: &Project,
         settings: &Settings,
         format: Format,
-        cancelled: &dyn Fn() -> bool,
+        cancelled: &dyn Fn() -> Cancel,
     ) -> Attempt {
         let Some(fastex) = &self.fastex else {
             return Attempt::Failed("fastex is not running".to_string());
@@ -285,7 +285,7 @@ impl PreviewBuilder {
         project: &Project,
         settings: &Settings,
         format: Format,
-        cancelled: &dyn Fn() -> bool,
+        cancelled: &dyn Fn() -> Cancel,
     ) -> Result<Option<String>> {
         let Some((run, overlay)) = self.texlive.run(project, settings, format, cancelled)? else {
             return Ok(None);
@@ -367,7 +367,7 @@ impl Builder for PreviewBuilder {
         Some(analysis)
     }
 
-    fn build(&mut self, project: &Project, cancelled: &dyn Fn() -> bool) -> BuildOutcome {
+    fn build(&mut self, project: &Project, cancelled: &dyn Fn() -> Cancel) -> BuildOutcome {
         let settings = match &project.settings {
             Ok(settings) => settings,
             Err(error) => {

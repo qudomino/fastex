@@ -37,7 +37,7 @@ use crate::pdf::{PDF_REQUEST, PdfMaker, PdfRuns};
 use crate::root::{normalise, read_from_disk, root_of};
 use crate::source::{Doc, Text, byte_column, unit_column};
 use crate::trials::NotYet;
-use crate::{BuildOutcome, Builder, Host, Project, Settings, SourceLocation};
+use crate::{BuildOutcome, Builder, Cancel, Host, Project, Settings, SourceLocation};
 
 /// The request that answers with the preview's address, as `{"url": …}`.
 pub const PREVIEW_REQUEST: &str = "fastex/preview";
@@ -860,7 +860,7 @@ impl Shared {
 }
 
 /// Runs builds on a thread of their own: each waits until the buffers have been
-/// quiet for the debounce interval, and is cancelled once a newer project has.
+/// quiet for the debounce interval, and is told once a newer project has.
 struct Scheduler {
     shared: Arc<Shared>,
     thread: std::thread::JoinHandle<()>,
@@ -1056,10 +1056,14 @@ fn build_loop_with(
         }
         let cancelled = || {
             let pending = shared.lock();
-            pending.stopping
-                || again && pending.woken
-                || pending.project.as_ref().is_some_and(|p| p.generation > project.generation)
-                    && shared.settled(&pending)
+            let newer_project = pending.project.as_ref().is_some_and(|p| p.generation > project.generation);
+            if pending.stopping {
+                Cancel::AtOnce
+            } else if again && pending.woken || newer_project && shared.settled(&pending) {
+                Cancel::ForNewer
+            } else {
+                Cancel::No
+            }
         };
         let started = Instant::now();
         let outcome = builder.build(&project, &cancelled);

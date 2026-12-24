@@ -204,7 +204,7 @@ async fn chapters_left_out_keep_their_labels() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn typing_supersedes_the_builds_that_follow_an_edit() {
+async fn the_builds_that_follow_an_edit_finish_while_someone_types() {
     let slow =
         "\\count255=0\n\\loop\\ifnum\\count255<40000 Filler text for a slow build. \\advance\\count255 by 1 \\repeat\n";
     let source = REFERENCES.replace("The end.", &format!("{slow}The end."));
@@ -220,8 +220,7 @@ async fn typing_supersedes_the_builds_that_follow_an_edit() {
     server.change(&main, 3, insert(LINE_IN_ALPHA, 0, "\\section{New}"));
     until(&mut preview, &["NewTyped."]).await;
     server.change(&main, 4, insert(LINE_IN_ALPHA, 0, "Again. "));
-    until(&mut preview, &["Again."]).await;
-    server.drain_for(QUIET);
-    assert!(server.logs.iter().any(|l| l.starts_with("fastex: superseded a build")), "{:#?}", server.logs);
+    until(&mut preview, &["NewTyped.See3onpage3"]).await;
+    until(&mut preview, &["Again.2NewTyped.See3onpage3"]).await;
     server.shutdown();
 }

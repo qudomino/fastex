@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 use fastex_display::Page;
 use fastex_dvi::Converter;
 use fastex_font::FontStore;
-use fastex_lsp::Settings;
+use fastex_lsp::{Cancel, Settings};
 use fastex_render::{RasterOptions, Rasterizer, to_gray};
 
 use crate::bibliography::{Maker, build_until_settled};
@@ -275,7 +275,7 @@ fn fastex_pages(
             store: std::mem::take(store),
             language: false,
         };
-        let mut done = engine.build(job, &|| false)?;
+        let mut done = engine.build(job, &|| Cancel::No)?;
         *store = std::mem::take(&mut done.store);
         let traces = done.traces.take();
         Ok((done, traces))

@@ -317,6 +317,26 @@ struct SettlingRun {
     disk: Disk,
 }
 
+/// What the host may ask of a build.
+#[derive(Clone, Default)]
+pub struct Requests {
+    /// A newer edit waits to be built.
+    pub newer_edit: Arc<AtomicBool>,
+    /// The build is to stop at once. A run looks at this only once a newer edit waits.
+    pub stop: Arc<AtomicBool>,
+}
+
+impl Requests {
+    /// Has `engine` heed the requests. Once a newer edit waits, a run may do as much more
+    /// work as `last`, the last complete one, took, so that it ends unless it is much longer.
+    fn apply_to(&self, engine: &mut Tex, last: Option<u64>) {
+        engine.set_interrupt(self.newer_edit.clone());
+        if let Some(work) = last {
+            engine.set_reprieve(work, self.stop.clone());
+        }
+    }
+}
+
 /// The engines for one format.
 struct Engines {
     /// Holds the run whose pages were built last.
@@ -325,6 +345,8 @@ struct Engines {
     settling: Option<SettlingRun>,
     /// An engine whose run is of no more use, but still takes up memory.
     done_with: Option<Session>,
+    /// The work of the last run that reached the end of its document.
+    work_of_last_run: Option<u64>,
 }
 
 enum Built {
@@ -452,14 +474,7 @@ impl Sessions {
         })
     }
 
-    pub fn build(
-        &mut self,
-        job: &Job,
-        format: &Dumped,
-        sites: &FormatSites,
-        interrupt: &Arc<AtomicBool>,
-        done: &mut Done,
-    ) {
+    pub fn build(&mut self, job: &Job, format: &Dumped, sites: &FormatSites, requests: &Requests, done: &mut Done) {
         let started = Instant::now();
         let main_path = job.dir.join(&job.main);
         if self.engines.get(&job.format).is_some_and(|e| e.shown.exporter.is_some() != job.language) {
@@ -472,10 +487,11 @@ impl Sessions {
             shown: Session::new(format, scratch, job.format, sites),
             settling: None,
             done_with: None,
+            work_of_last_run: None,
         });
         let latest = self.carried.entry(main_path.clone()).or_default();
         let another = |session: &Session| session.another(format, scratch, job.format, sites);
-        let built = catch_unwind(AssertUnwindSafe(|| engines.build(job, latest, another, interrupt, &mut done.store)));
+        let built = catch_unwind(AssertUnwindSafe(|| engines.build(job, latest, another, requests, &mut done.store)));
         done.start = started.elapsed();
         let built = match built {
             Ok(built) => built,
@@ -491,6 +507,9 @@ impl Sessions {
         }
         let session = &mut engines.shown;
         let document = session.document.as_ref().expect("a recorded document");
+        if !document.recorded.out.fatal {
+            engines.work_of_last_run = Some(document.recorded.work);
+        }
         done.run = match &built {
             Built::Edited(report) => report.rerun + report.marking + report.compare + report.splice,
             _ => done.start,
@@ -561,31 +580,32 @@ impl Engines {
         job: &Job,
         latest: &CarriedFiles,
         another: impl FnOnce(&Session) -> Session,
-        interrupt: &Arc<AtomicBool>,
+        requests: &Requests,
         store: &mut FontStore,
     ) -> Built {
-        self.shown.engine.set_interrupt(interrupt.clone());
+        requests.apply_to(&mut self.shown.engine, self.work_of_last_run);
         let Session { engine, document, .. } = &mut self.shown;
         let last = document.as_mut().filter(|d| d.is_of(job) && d.disk.unchanged());
-        let Some(document) = last else { return self.start(job, latest, store) };
+        let Some(document) = last else { return self.start(job, latest, requests, store) };
         let mut inputs = Inputs::of(job, &document.given);
         let edited = !document.has_texts_of(&inputs) || !document.changed(&inputs).is_empty();
         if document.unsettled && !edited {
             inputs = Inputs::of(job, latest);
             if !document.can_be_rerun_with(engine, &inputs) {
-                return self.settle(job, latest, another, interrupt, store);
+                return self.settle(job, latest, another, requests, store);
             }
             document.given = latest.clone();
         }
         match self.shown.with_store(store, |shown| rebuild(shown, job, &inputs)) {
             Rebuilt::Done(report) => Built::Edited(report),
             Rebuilt::Interrupted => Built::Interrupted,
-            Rebuilt::NeedsRunFromStart => self.start(job, latest, store),
+            Rebuilt::NeedsRunFromStart => self.start(job, latest, requests, store),
         }
     }
 
-    fn start(&mut self, job: &Job, given: &CarriedFiles, store: &mut FontStore) -> Built {
+    fn start(&mut self, job: &Job, given: &CarriedFiles, requests: &Requests, store: &mut FontStore) -> Built {
         self.settling = None;
+        requests.apply_to(&mut self.shown.engine, self.work_of_last_run);
         let Session { engine, start, document, .. } = &mut self.shown;
         *document = None;
         let inputs = Inputs::of(job, given);
@@ -605,12 +625,12 @@ impl Engines {
         job: &Job,
         latest: &CarriedFiles,
         another: impl FnOnce(&Session) -> Session,
-        interrupt: &Arc<AtomicBool>,
+        requests: &Requests,
         store: &mut FontStore,
     ) -> Built {
         let (mut session, given, inputs, mut disk, recording) = match self.settling.take() {
             Some(SettlingRun { mut session, given, inputs, held_up, disk }) if disk.unchanged() => {
-                session.engine.set_pause_request(Some(interrupt.clone().into()));
+                session.engine.set_pause_request(Some(requests.newer_edit.clone().into()));
                 let recording = session.with_store(store, |s| s.engine.go_on_recording(held_up));
                 (session, given, inputs, disk, recording)
             }
@@ -619,7 +639,7 @@ impl Engines {
                 let mut session = free.unwrap_or_else(|| another(&self.shown));
                 session.document = None;
                 session.engine.interrupt = None;
-                session.engine.set_pause_request(Some(interrupt.clone().into()));
+                session.engine.set_pause_request(Some(requests.newer_edit.clone().into()));
                 let inputs = Inputs::of(job, latest);
                 session.engine.restart_with(&session.start, inputs.file_system(job)).expect(NO_FILES_OPEN);
                 let recording = session.with_store(store, |s| s.engine.start_recording(&job.main));
@@ -637,14 +657,14 @@ impl Engines {
         };
         disk.update(job, &session.engine.fs, &recorded.reads, &inputs.texts);
         session.engine.set_pause_request(None);
-        session.engine.set_interrupt(interrupt.clone());
+        requests.apply_to(&mut session.engine, self.work_of_last_run);
         let now = Inputs::of(job, &given);
         session.document = Some(Document::of(job, given, inputs, recorded, disk));
         self.done_with = Some(std::mem::replace(&mut self.shown, session));
         match self.shown.with_store(store, |shown| rebuild(shown, job, &now)) {
             Rebuilt::Done(report) => Built::Settled(report.restored.is_some().then_some(report)),
             Rebuilt::Interrupted => Built::Interrupted,
-            Rebuilt::NeedsRunFromStart => self.start(job, latest, store),
+            Rebuilt::NeedsRunFromStart => self.start(job, latest, requests, store),
         }
     }
 }
@@ -824,8 +844,7 @@ mod tests {
         format: Box<Dumped>,
         sites: Arc<FormatSites>,
         store: Option<FontStore>,
-        /// Whether something else waits to be built.
-        wanted: Arc<AtomicBool>,
+        requests: Requests,
         dir: tempfile::TempDir,
     }
 
@@ -837,7 +856,7 @@ mod tests {
             };
             let sessions = Sessions { verify: true, ..Sessions::new(dir.path().to_path_buf()) };
             let store = Some(FontStore::default());
-            Preview { sessions, format, sites, store, wanted: Arc::default(), dir }
+            Preview { sessions, format, sites, store, requests: Requests::default(), dir }
         }
 
         fn build(&mut self, text: &str) -> Done {
@@ -852,7 +871,7 @@ mod tests {
                 language: true,
             };
             let mut done = Done::with_store(self.store.take().unwrap());
-            self.sessions.build(&job, &self.format, &self.sites, &self.wanted, &mut done);
+            self.sessions.build(&job, &self.format, &self.sites, &self.requests, &mut done);
             self.store = Some(std::mem::take(&mut done.store));
             assert_eq!(done.errors, [""; 0]);
             done
@@ -895,10 +914,10 @@ mod tests {
         let first = preview.build(&document("one"));
         assert_eq!((shown(&first), settled(&first)), ("Shown: one of ?? pages.", false));
 
-        preview.wanted.store(true, Ordering::Relaxed);
+        preview.requests.newer_edit.store(true, Ordering::Relaxed);
         assert!(matches!(preview.build(&document("one")).outcome, Outcome::Interrupted));
         assert!(preview.commands_settled().is_some());
-        preview.wanted.store(false, Ordering::Relaxed);
+        preview.requests.newer_edit.store(false, Ordering::Relaxed);
 
         let edited = preview.build(&document("two"));
         assert_eq!((shown(&edited), settled(&edited)), ("Shown: two of ?? pages.", false));
@@ -919,14 +938,14 @@ mod tests {
         let mut settled_so_far = 0;
         for edit in 1..64 {
             let text = document(&format!("edit {edit}"));
-            preview.wanted.store(false, Ordering::Relaxed);
+            preview.requests.newer_edit.store(false, Ordering::Relaxed);
             let edited = preview.build(&text);
             assert!(how(&edited).starts_with("re-ran from paragraph end "), "{}", how(&edited));
             assert_eq!(shown(&edited), format!("Shown: edit {edit} of ?? pages."));
 
             let pauses_at_once = edit % 2 == 1;
-            preview.wanted.store(pauses_at_once, Ordering::Relaxed);
-            let wanted = preview.wanted.clone();
+            preview.requests.newer_edit.store(pauses_at_once, Ordering::Relaxed);
+            let wanted = preview.requests.newer_edit.clone();
             let at = std::thread::spawn(move || {
                 (0..1u64 << edit).for_each(|_| std::thread::yield_now());
                 wanted.store(true, Ordering::Relaxed);
@@ -940,7 +959,7 @@ mod tests {
                 settled_so_far = commands;
                 continue;
             }
-            preview.wanted.store(false, Ordering::Relaxed);
+            preview.requests.newer_edit.store(false, Ordering::Relaxed);
             let built = if matches!(built.outcome, Outcome::Interrupted) {
                 let built = preview.build(&text);
                 assert!(how(&built).starts_with("re-ran from paragraph end "), "the run is lost: {}", how(&built));
@@ -955,10 +974,15 @@ mod tests {
         panic!("the document does not settle");
     }
 
+    /// A document that reads what the last run wrote after a paragraph, from whose end it
+    /// can be run again.
+    fn after_a_paragraph(words: &str) -> String {
+        format!("A title.\n\n{}", document(words))
+    }
+
     #[test]
     fn a_changed_file_that_was_read_before_is_settled_by_a_rerun() {
         let mut preview = Preview::new();
-        let after_a_paragraph = |words: &str| format!("A title.\n\n{}", document(words));
         let long = after_a_paragraph("one").replace("\\eject\n", "\\eject\\null\\vfill\\eject\n");
         preview.build(&after_a_paragraph("one"));
         assert!(settled(&preview.build(&after_a_paragraph("one"))));
@@ -973,6 +997,57 @@ mod tests {
         assert!(settled(&last));
     }
 
+    /// A preview of `after_a_paragraph("one")` that has settled.
+    fn settled_preview() -> Preview {
+        let mut preview = Preview::new();
+        preview.build(&after_a_paragraph("one"));
+        assert!(settled(&preview.build(&after_a_paragraph("one"))));
+        preview.rest();
+        preview
+    }
+
+    #[test]
+    fn edits_are_shown_although_newer_ones_always_wait() {
+        let mut preview = settled_preview();
+        preview.requests.newer_edit.store(true, Ordering::Relaxed);
+        let longer = after_a_paragraph("two\\vfill\\eject\\null\\vfill\\eject");
+        let edited = preview.build(&longer);
+        assert!(how(&edited).starts_with("re-ran from paragraph end "), "{}", how(&edited));
+        assert!(!settled(&edited));
+        assert!(settled(&preview.build(&longer)), "the pages with the new number");
+        assert!(shown(&preview.build(&after_a_paragraph("three"))).starts_with("Shown: three of "));
+    }
+
+    #[test]
+    fn an_endless_loop_gives_way_to_a_newer_edit_after_the_work_of_a_run() {
+        for endless in ["\\def\\x{\\x}\\x", "\\def\\x{\\relax\\x}\\x"] {
+            let mut preview = settled_preview();
+            let work_of_a_run = preview.sessions.engines[&Format::Plain].shown.document.as_ref().unwrap().recorded.work;
+            preview.requests.newer_edit.store(true, Ordering::Relaxed);
+            let words = "Some words that end in a loop. ";
+            assert!(matches!(
+                preview.build(&after_a_paragraph(&format!("{words}{endless}"))).outcome,
+                Outcome::Interrupted
+            ));
+            let work = preview.sessions.engines[&Format::Plain].shown.engine.work();
+            assert!((work_of_a_run..=2 * work_of_a_run).contains(&work), "{work}, a whole run {work_of_a_run}");
+            let corrected = preview.build(&after_a_paragraph(words));
+            assert_eq!(shown(&corrected), format!("Shown: {words} of {} pages.", corrected.pages.len()));
+        }
+    }
+
+    #[test]
+    fn a_build_stops_at_once_if_there_is_no_complete_run_or_the_host_says_so() {
+        let mut preview = Preview::new();
+        preview.requests.newer_edit.store(true, Ordering::Relaxed);
+        assert!(matches!(preview.build(&document("one")).outcome, Outcome::Interrupted));
+
+        let mut preview = settled_preview();
+        preview.requests.newer_edit.store(true, Ordering::Relaxed);
+        preview.requests.stop.store(true, Ordering::Relaxed);
+        assert!(matches!(preview.build(&after_a_paragraph("two")).outcome, Outcome::Interrupted));
+    }
+
     #[test]
     fn an_edit_that_brings_back_what_was_settled_ends_the_settling_run() {
         let mut preview = Preview::new();
@@ -981,9 +1056,9 @@ mod tests {
         preview.build(&short);
         assert!(settled(&preview.build(&short)));
         assert!(!settled(&preview.build(&long)));
-        preview.wanted.store(true, Ordering::Relaxed);
+        preview.requests.newer_edit.store(true, Ordering::Relaxed);
         assert!(matches!(preview.build(&long).outcome, Outcome::Interrupted));
-        preview.wanted.store(false, Ordering::Relaxed);
+        preview.requests.newer_edit.store(false, Ordering::Relaxed);
         assert!(settled(&preview.build(&short)));
         assert_eq!(preview.commands_settled(), None);
     }

@@ -74,7 +74,7 @@ async fn unsaved_edits_reach_the_preview() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn newer_edits_supersede_a_running_build() {
+async fn newer_edits_wait_for_a_running_build_and_are_built_together() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let main = root.join("slow.tex");
@@ -98,15 +98,15 @@ VERSION
     server.change(&main, 2, insert(4, 0, "first "));
     tokio::time::sleep(Duration::from_millis(60)).await;
     server.change(&main, 3, insert(4, 0, "second "));
-    preview.next_build().await;
+    server.change(&main, 4, insert(4, 0, "third "));
+    for shown in ["firstVERSION", "thirdsecondfirstVERSION"] {
+        preview.next_build().await;
+        assert!(common::text(&preview).contains(shown), "no {shown}");
+    }
+    until_quiet(&mut preview).await;
     server.drain_logs();
-    assert!(
-        server.logs.iter().any(|l| l.starts_with("fastex: superseded a build")),
-        "the first edit's build was cancelled: {:?}",
-        server.logs
-    );
-    let built = server.logs.iter().filter(|l| l.starts_with("fastex: built ")).count();
-    assert_eq!(built, 1, "only the latest edit finishes building");
+    let builds = server.logs.iter().filter(|l| l.starts_with("fastex: built ") || l.contains("superseded"));
+    assert_eq!(builds.count(), 2, "{:?}", server.logs);
     server.shutdown();
 }
 
