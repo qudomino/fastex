@@ -217,7 +217,7 @@ pub fn try_out(
         let is_wanted = |engine: &mut Tex, m: &Meaning| exporter.spells_out_as(engine, m, meaning);
         known.place_with(engine, (command, cs), &places, is_wanted)
     });
-    let interrupt = engine.interrupt.replace(stop.clone());
+    let interrupt = engine.interrupt.replace(stop.clone().into());
     let reply = match place {
         None => Reply::Nowhere,
         Some(place) => match result_at(engine, known, place, command, stop) {

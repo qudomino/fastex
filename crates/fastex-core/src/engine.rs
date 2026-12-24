@@ -5,6 +5,7 @@ use crate::expand::CondEntry;
 use crate::font::Font;
 use crate::group::SaveStack;
 use crate::input::{FileSystem, InputLevel};
+use crate::interrupt::StopRequest;
 use crate::primitives::{ETEX_PRIMITIVES, PRIMITIVES};
 use crate::print::{Out, Selector};
 use crate::state::{Glue, LEVEL_ONE, Level, Loc, Meaning, State};
@@ -162,8 +163,8 @@ pub struct Engine {
     pub dvi_size_printed: Option<crate::incremental::PrintedNumber>,
     pub display: Option<Box<crate::display::DisplayOutput>>,
     pub math: crate::math::MathState,
-    pub interrupt: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
-    pub pause_request: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    pub interrupt: Option<StopRequest>,
+    pub pause_request: Option<StopRequest>,
     pub steps: u64,
     pub line_numbers_read: u64,
     /// How many times `\inputlineno` was read. An `\edef` whose body these reads went

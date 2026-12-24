@@ -610,7 +610,7 @@ impl Engines {
     ) -> Built {
         let (mut session, given, inputs, mut disk, recording) = match self.settling.take() {
             Some(SettlingRun { mut session, given, inputs, held_up, disk }) if disk.unchanged() => {
-                session.engine.set_pause_request(Some(interrupt.clone()));
+                session.engine.set_pause_request(Some(interrupt.clone().into()));
                 let recording = session.with_store(store, |s| s.engine.go_on_recording(held_up));
                 (session, given, inputs, disk, recording)
             }
@@ -619,7 +619,7 @@ impl Engines {
                 let mut session = free.unwrap_or_else(|| another(&self.shown));
                 session.document = None;
                 session.engine.interrupt = None;
-                session.engine.set_pause_request(Some(interrupt.clone()));
+                session.engine.set_pause_request(Some(interrupt.clone().into()));
                 let inputs = Inputs::of(job, latest);
                 session.engine.restart_with(&session.start, inputs.file_system(job)).expect(NO_FILES_OPEN);
                 let recording = session.with_store(store, |s| s.engine.start_recording(&job.main));

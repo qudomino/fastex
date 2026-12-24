@@ -10,6 +10,7 @@ use fastex_core::files::DateTime;
 use fastex_core::format::Format;
 use fastex_core::incremental::{CatchUp, Recorded, Recording, RerunReport, RunOutputs, first_differing_page};
 use fastex_core::input::FileSystem;
+use fastex_core::interrupt::StopRequest;
 use fastex_core::provenance::Event;
 use fastex_core::token::CsId;
 use fastex_core::trial::TrialLimits;
@@ -1155,35 +1156,24 @@ fn a_recording_held_up_between_commands_is_that_of_a_run_in_one_go() {
         let expected = in_one_go.run_recorded("held").unwrap();
 
         let mut e = engine();
-        let flag = Arc::new(AtomicBool::new(true));
-        e.set_pause_request(Some(flag.clone()));
-        let done = AtomicBool::new(false);
+        e.set_pause_request(Some(StopRequest::AfterCommands(0)));
         let mut commands_run = Vec::new();
-        let rec = std::thread::scope(|s| {
-            s.spawn(|| {
-                while !done.load(Ordering::Relaxed) {
-                    std::thread::yield_now();
-                    flag.store(true, Ordering::Relaxed);
+        let mut recording = e.start_recording("held");
+        let rec = loop {
+            recording = match recording {
+                Recording::HeldUp(held_up) => {
+                    commands_run.push(e.steps);
+                    e.set_pause_request(Some(StopRequest::AfterCommands(e.steps + 7)));
+                    e.go_on_recording(held_up)
                 }
-            });
-            let mut recording = e.start_recording("held");
-            let rec = loop {
-                recording = match recording {
-                    Recording::HeldUp(held_up) => {
-                        commands_run.push(e.steps);
-                        flag.store(false, Ordering::Relaxed);
-                        e.go_on_recording(held_up)
-                    }
-                    Recording::Finished(rec) => break rec,
-                    Recording::Interrupted => panic!("nobody interrupted the run"),
-                };
+                Recording::Finished(rec) => break rec,
+                Recording::Interrupted => panic!("nobody interrupted the run"),
             };
-            done.store(true, Ordering::Relaxed);
-            rec
-        });
+        };
         assert_eq!(commands_run[0], 0, "it stops before the first command");
-        assert!(commands_run.is_sorted());
+        assert!(commands_run.windows(2).all(|w| w[1] == w[0] + 7), "{commands_run:?}");
         assert_eq!(e.steps, in_one_go.steps);
+        assert_eq!(commands_run.len() as u64, e.steps.div_ceil(7));
         assert_eq!(rec.marks.len(), expected.marks.len());
         assert!(rec.marks.iter().zip(&expected.marks).all(|(a, b)| a.state == b.state && a.position == b.position));
         let (fresh, store) = fresh_outputs(&case, store_of(&mut e));
@@ -1204,35 +1194,29 @@ fn a_rerun_goes_on_from_one_interrupted_after_it_read_a_replaced_file() {
         let edit_at = text[case.paragraphs[100]..].find("\n\n").unwrap() + case.paragraphs[100] + 2;
         case.files.insert("last.tex".into(), "\\def\\pages{2}".into());
         let changed = ["last.tex".to_string(), "reads.tex".to_string()];
-        let mut went_on = false;
-        for yields in (0..24).map(|i| 1u64 << i) {
+        let interrupted_after = |commands: Option<u64>| {
             let mut e = case.engine();
             e.enable_display(FontStore::new());
-            let flag = Arc::new(AtomicBool::new(false));
-            e.set_interrupt(flag.clone());
+            e.max_paragraph_pause_spacing = 1;
             let mut rec = e.run_recorded("reads").unwrap();
             e.fs.replace_base("last.tex", b"\\def\\pages{3}".as_slice().into());
-            let setter = std::thread::spawn({
-                let flag = flag.clone();
-                move || {
-                    (0..yields).for_each(|_| std::thread::yield_now());
-                    flag.store(true, Ordering::Relaxed);
-                }
-            });
-            let first = e.rerun_recorded(&mut rec, &changed[..1]);
-            setter.join().unwrap();
-            flag.store(false, Ordering::Relaxed);
-            assert!(first.restored.is_some(), "{first:?}");
-            if !first.interrupted {
-                break;
+            if let Some(commands) = commands {
+                e.set_interrupt(StopRequest::AfterCommands(commands));
             }
+            let report = e.rerun_recorded(&mut rec, &changed[..1]);
+            e.interrupt = None;
+            (e, rec, report)
+        };
+        let (e, _, whole) = interrupted_after(None);
+        let commands = whole.steps_run + whole.steps_taken_over;
+        for tenths in 1..10 {
+            let (mut e, mut rec, first) = interrupted_after(Some(e.steps - commands * tenths / 10));
+            assert!(first.restored.is_some() && first.interrupted, "{first:?}");
             e.fs.apply_edit("reads.tex", edit_at..edit_at, b"An edit. ").unwrap();
             let marks = rec.interrupted.as_ref().map_or(0, |earlier| earlier.marks.len());
             let second = e.rerun_recorded(&mut rec, &changed);
-            if marks > 2 {
-                assert!(second.restored > first.restored, "{marks} marks were taken, but {second:?} uses none");
-                went_on = true;
-            }
+            assert!(marks > 2, "{first:?}");
+            assert!(second.restored > first.restored, "{marks} marks were taken, but {second:?} uses none");
             let mut files = case.files.clone();
             files.insert("last.tex".into(), "\\def\\pages{3}".into());
             files.get_mut("reads.tex").unwrap().insert_str(edit_at, "An edit. ");
@@ -1244,7 +1228,6 @@ fn a_rerun_goes_on_from_one_interrupted_after_it_read_a_replaced_file() {
             let problems = differences(&expected, &rec.out, &e.span_table(), &record);
             assert!(problems.is_empty(), "{problems:?}");
         }
-        assert!(went_on, "no re-run was interrupted after it had taken marks");
     });
 }
 
