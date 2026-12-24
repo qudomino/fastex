@@ -104,6 +104,9 @@ pub struct Recorded {
     /// How many source positions the engine held after the last run from the start.
     spans_at_start: usize,
     pub edits_seen: usize,
+    /// How many of the edits to the texts the engine's source positions have been moved
+    /// through. Interrupted re-runs move them, but leave `edits_seen` as it is.
+    edits_followed_by_spans: usize,
     /// After a cut-off, the mark the engine is paused at, from which
     /// [`Engine::catch_up`] can run on to give the adopted marks checkpoints.
     pub catch_up: Option<usize>,
@@ -374,6 +377,7 @@ impl Engine {
             segments: std::mem::take(&mut self.segments.done),
             spans_at_start: self.spans.len(),
             edits_seen: self.fs.edits().len(),
+            edits_followed_by_spans: self.fs.edits().len(),
             catch_up: None,
             abandoned: Vec::new(),
         }
@@ -453,7 +457,8 @@ impl Engine {
             (RestoredFrom::Recorded(k) | RestoredFrom::Interrupted(k), _) => (k, Vec::new(), Vec::new(), Vec::new()),
         };
         let segments_kept = rec.marks[k].segments;
-        self.spans.follow_edits(self.fs.edits());
+        self.spans.follow_edits(&self.fs.edits()[rec.edits_followed_by_spans..]);
+        rec.edits_followed_by_spans = self.fs.edits().len();
         self.segments.done = done;
         self.segments.earlier_in_run = segments_kept;
         self.segments.changes_entry_before_run = false;
@@ -811,6 +816,7 @@ impl Engine {
             segments,
             spans_at_start: rec.spans_at_start,
             edits_seen: self.fs.edits().len(),
+            edits_followed_by_spans: self.fs.edits().len(),
             catch_up: Some(caught_up_to),
             abandoned: std::mem::take(&mut rec.abandoned),
         };

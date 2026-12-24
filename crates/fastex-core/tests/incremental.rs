@@ -35,11 +35,16 @@ struct Case {
 }
 
 impl Case {
-    fn engine(&self) -> Engine {
+    fn file_system(&self) -> FileSystem {
         let mut fs = FileSystem::new(work_dir());
         for (name, text) in &self.files {
             fs.add_overlay(name.clone(), Rc::from(text.as_bytes()));
         }
+        fs
+    }
+
+    fn engine(&self) -> Engine {
+        let fs = self.file_system();
         let mut e = match &self.format {
             Some(format) => Engine::from_format(format, fs),
             None => Engine::new(fs),
@@ -461,6 +466,7 @@ fn check_edit_sequence(
     e.enable_display(FontStore::new());
     e.paragraph_pause_spacing = 1 << (seed % 3);
     e.takes_over_segments = takes_over;
+    let start = e.checkpoint();
     let mut rec: Recorded = e.run_recorded(&case.first_line()).expect("not interrupted");
     let (expected, store) = fresh_outputs(case, store_of(&mut e));
     put_store(&mut e, store);
@@ -510,12 +516,8 @@ fn check_edit_sequence(
         if let Some(problem) = marks_out_of_order(&rec) {
             return Err(format!("{} (seed {seed:#x}), re-running edit {} {report:?}: {problem}", case.name, i + 1));
         }
-        if report.restored.is_none() {
-            let store = store_of(&mut e);
-            e = case.engine();
-            e.enable_display(store);
-            e.paragraph_pause_spacing = 1 << (seed % 3);
-            e.takes_over_segments = takes_over;
+        if report.restored.is_none() || rng.below(8) == 0 {
+            e.restart_with(&start, case.file_system()).expect("no file is open before the job");
             rec = e.run_recorded(&case.first_line()).expect("not interrupted");
         }
         let (expected, store) = fresh_outputs(case, store_of(&mut e));
@@ -805,6 +807,34 @@ fn an_edit_before_an_earlier_one_cuts_off_within_a_few_marks() {
              paragraphs later: {report:?}"
         );
     }
+}
+
+#[test]
+fn source_positions_follow_an_edit_after_a_restart_that_came_after_other_edits() {
+    with_deep_stack(|| {
+        let mut case = generated("restarted", docs::plain_document(60, 5), PLAIN_SECTION, None);
+        let mut e = case.engine();
+        e.enable_display(FontStore::new());
+        let start = e.checkpoint();
+        let mut rec = e.run_recorded("restarted").unwrap();
+        let at = case.paragraphs[10];
+        for edit in 0..4 {
+            if edit == 2 {
+                e.restart_with(&start, case.file_system()).unwrap();
+                rec = e.run_recorded("restarted").unwrap();
+            }
+            let inserted = "An inserted line\n";
+            e.fs.apply_edit("restarted.tex", at..at, inserted.as_bytes()).unwrap();
+            case.files.get_mut("restarted.tex").unwrap().insert_str(at, inserted);
+            let report = e.rerun_recorded(&mut rec, &["restarted.tex".to_string()]);
+            assert!(report.restored.is_some(), "{report:?}");
+            let (expected, store) = fresh_outputs(&case, store_of(&mut e));
+            put_store(&mut e, store);
+            let problems =
+                differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+            assert!(problems.is_empty(), "after edit {edit}: {problems:?}");
+        }
+    });
 }
 
 #[test]
