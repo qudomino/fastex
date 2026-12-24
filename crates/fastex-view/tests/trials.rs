@@ -80,13 +80,26 @@ impl Fixture {
         let position = json!({"line": line, "character": typed.len()});
         let params = json!({"textDocument": {"uri": uri(&self.main)}, "position": position});
         let items = self.server.request("textDocument/completion", params);
+        let offered = labels(&items);
         let end = json!({"line": line + 1, "character": 0});
         self.change(json!([{"range": {"start": {"line": line, "character": 0}, "end": end}, "text": ""}]));
-        if items["isIncomplete"] == true {
-            assert_eq!(items["items"], json!([]));
-            return None;
+        offered
+    }
+
+    /// What is offered behind the first `before` in the document as it was last built, asked
+    /// for again while it is incomplete.
+    fn offered_behind(&mut self, before: &str) -> Vec<String> {
+        let line = line_of(&self.text, before);
+        let text = self.text.lines().nth(line as usize).unwrap();
+        let position = json!({"line": line, "character": text.find(before).unwrap() + before.len()});
+        let params = json!({"textDocument": {"uri": uri(&self.main)}, "position": position});
+        let asked = Instant::now();
+        loop {
+            if let Some(offered) = labels(&self.server.request("textDocument/completion", params.clone())) {
+                return offered;
+            }
+            assert!(asked.elapsed() < Duration::from_secs(60), "what is behind {before} is never complete");
         }
-        Some(items.as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap().to_string()).collect())
     }
 
     /// The headings among the symbols, indented by their depth.
@@ -115,6 +128,15 @@ impl Fixture {
         self.server.shutdown();
         drop(self.dir);
     }
+}
+
+/// The labels of a completion, or `None` when the server says that it is incomplete.
+fn labels(items: &Value) -> Option<Vec<String>> {
+    if items["isIncomplete"] == true {
+        assert_eq!(items["items"], json!([]));
+        return None;
+    }
+    Some(items.as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap().to_string()).collect())
 }
 
 fn wait_for_trials(server: &mut Server) {
@@ -165,6 +187,17 @@ fn the_first_use_of_a_command_completes_its_argument() {
         assert!(!packages.iter().any(|l| l == "chapter"), "a package is no .tex file");
         f.finish();
     }
+}
+
+#[test]
+fn a_call_whose_argument_is_part_of_a_name_by_chance_does_not_hide_what_a_trial_shows() {
+    let mut f = Fixture::new(ARTICLE, None);
+    for (call, expected) in [("\\ref{s}", &["sec:start"][..]), ("\\cite{s}", &["knuth84"]), ("\\textbf{s}", &[])] {
+        f.replace_line("Here.", &format!("Here. {call}"));
+        assert_eq!(f.offered_behind(call.trim_end_matches('}')), expected, "{call}");
+        f.replace_line("Here.", "Here.");
+    }
+    f.finish();
 }
 
 #[test]

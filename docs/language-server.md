@@ -66,7 +66,7 @@ After a backslash the server offers every control sequence that is defined at th
 
 In an argument, the server looks at the names that earlier calls of the same command built. For `\ref` they have the form `r@` followed by the argument, so every defined name of this form is a candidate. Three rules refine this:
 
-- If a command has not been called yet, or its calls built no such names, the form is taken from [a trial of it](#commands-the-document-has-not-used). If the command cannot be tried, or its trial was cut short and showed nothing, it is taken from a `\csname` in the command's definition, or in that of a macro it uses.
+- If a command has not been called yet, or its calls built no such names, the form is taken from [a trial of it](#commands-the-document-has-not-used). The trial also decides if all calls had the same argument and the document defined no name of their form, since a short argument can be part of a name by chance, as the `s` of `\ref{s}` is of `bfseries`. If the command cannot be tried, or its trial was cut short and showed nothing, it is taken from a `\csname` in the command's definition, or in that of a macro it uses.
 - Names that other commands build from the same arguments narrow the candidates. `\begin{proof}` builds `\proof`, and `\end{proof}` builds `\endproof`, so only names with both forms are offered as environments.
 - If the document itself defined all the names seen so far, only names it defined are offered.
 
