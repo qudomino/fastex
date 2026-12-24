@@ -15,6 +15,8 @@ fastex is a TeX engine with a live preview. It shows your document as you type, 
 
 fastex is young. Of the 396 public LaTeX documents we test with, 395 come out identical to pdfLaTeX's output. See the [limitations](#limitations) before you rely on it.
 
+The [timings](docs/timings.md) compare fastex with pdfLaTeX, and show how soon the preview follows an edit.
+
 ## Installation
 
 You need macOS or Linux, a recent stable [Rust](https://rustup.rs) toolchain, and [TeX Live](https://tug.org/texlive/) with its programs on the `PATH`. fastex uses TeX Live's packages and fonts, and its `biber` for documents with `biblatex`.
