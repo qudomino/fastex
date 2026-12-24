@@ -576,6 +576,7 @@ impl Engine {
     pub fn start_recording(&mut self, first_line: &str) -> Recording {
         self.pause_at_paragraph_ends = true;
         *self.segments = Segments::recording();
+        self.pdf.objs.record_uses();
         self.dvi.relocatable = true;
         self.paragraph_ends_seen = 0;
         self.places_to_visit.clear();

@@ -262,8 +262,9 @@ impl Differing {
 #[derive(Clone, Default)]
 pub struct PdfObjects {
     table: Table,
-    /// What has been used since [`PdfObjects::take_uses`] was last called.
-    uses: RefCell<Vec<ObjectUse>>,
+    /// What has been used since [`PdfObjects::take_uses`] was last called, in a run that
+    /// records it.
+    uses: Option<RefCell<Vec<ObjectUse>>>,
     uses_ever: Cell<usize>,
     lists: Rc<FxHashMap<ObjType, Vec<i32>>>,
     index: Rc<FxHashMap<(ObjType, Ident), i32>>,
@@ -285,8 +286,14 @@ impl PdfObjects {
     }
 
     fn note(&self, used: ObjectUse) {
-        self.uses.borrow_mut().push(used);
+        if let Some(uses) = &self.uses {
+            uses.borrow_mut().push(used);
+        }
         self.uses_ever.set(self.uses_ever.get() + 1);
+    }
+
+    pub fn record_uses(&mut self) {
+        self.uses.get_or_insert_default();
     }
 
     /// How often objects have been used in the whole run.
@@ -296,7 +303,7 @@ impl PdfObjects {
 
     /// What has been used since the last call, without repetitions.
     pub fn take_uses(&mut self) -> Vec<ObjectUse> {
-        let mut uses = std::mem::take(self.uses.get_mut());
+        let mut uses = self.uses.as_mut().map(|uses| std::mem::take(uses.get_mut())).unwrap_or_default();
         let mut seen = FxHashSet::default();
         uses.retain(|used| seen.insert(used.clone()));
         uses
