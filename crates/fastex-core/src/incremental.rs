@@ -124,6 +124,21 @@ impl Recorded {
     }
 }
 
+/// How far a run from the start has come.
+pub enum Recording {
+    Finished(Box<Recorded>),
+    HeldUp(HeldUp),
+    Interrupted,
+}
+
+/// A recording that waits to go on.
+#[derive(Default)]
+pub struct HeldUp {
+    marks: Vec<Mark>,
+    marking: Duration,
+    ran: Duration,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum CatchUp {
     /// One more paragraph end has its checkpoint.
@@ -468,37 +483,63 @@ impl Engine {
     }
 
     /// Runs the job from the start, checkpointing at every paragraph end. Returns
-    /// `None` when the host interrupted the run.
+    /// `None` when the host interrupted the run or asked it to pause.
+    pub fn run_recorded(&mut self, first_line: &str) -> Option<Recorded> {
+        match self.start_recording(first_line) {
+            Recording::Finished(recorded) => Some(*recorded),
+            Recording::HeldUp(_) | Recording::Interrupted => None,
+        }
+    }
+
+    /// Starts to run the job as [`Engine::run_recorded`] does, up to its end or until the
+    /// host interrupts it or asks it to pause.
     ///
     /// A checkpoint costs about as much as a short paragraph, so the run spaces them
     /// out: after each it raises `paragraph_pause_spacing` to the power of two that
     /// keeps checkpoints within `MARKING_BUDGET` of the run, at the cost per
     /// checkpoint and the time per paragraph end measured so far. The first
     /// checkpoint, which hashes all of eqtb, is left out of the cost.
-    pub fn run_recorded(&mut self, first_line: &str) -> Option<Recorded> {
+    pub fn start_recording(&mut self, first_line: &str) -> Recording {
         self.pause_at_paragraph_ends = true;
         *self.segments = Segments::recording();
         self.dvi.relocatable = true;
-        let started = Instant::now();
-        let mut marking = Duration::ZERO;
-        let mut marks = Vec::new();
         self.paragraph_ends_seen = 0;
         self.places_to_visit.clear();
         self.keeps_places = self.prov.enabled;
+        let started = Instant::now();
         let r = self.start_run(first_line);
-        let mut r = self.run_on_to_mark(r);
+        let r = self.run_on_to_mark(r);
+        self.record_on(HeldUp::default(), started, r)
+    }
+
+    /// Goes on with a recording where the host's request to pause stopped it. Nothing else
+    /// may have been done with the engine in the meantime.
+    pub fn go_on_recording(&mut self, held_up: HeldUp) -> Recording {
+        let started = Instant::now();
+        let r = self.resume_to_mark();
+        self.record_on(held_up, started, r)
+    }
+
+    fn record_on(&mut self, mut so_far: HeldUp, started: Instant, mut r: R<RunState>) -> Recording {
+        let ran_before = so_far.ran;
         while r == Ok(RunState::Paused) {
             let t = Instant::now();
-            marks.push(self.mark());
-            if marks.len() == 1 {
-                r = self.resume_to_mark();
-                continue;
+            so_far.marks.push(self.mark());
+            if so_far.marks.len() > 1 {
+                so_far.marking += t.elapsed();
+                let (marking, ran) = (so_far.marking, ran_before + started.elapsed());
+                self.widen_pause_spacing(marking, so_far.marks.len() - 1, ran, self.paragraph_ends_seen);
             }
-            marking += t.elapsed();
-            self.widen_pause_spacing(marking, marks.len() - 1, started.elapsed(), self.paragraph_ends_seen);
             r = self.resume_to_mark();
         }
-        (r != Err(Stop::Interrupted)).then(|| self.recorded(marks, &r))
+        match r {
+            Ok(RunState::HeldUp) => {
+                so_far.ran = ran_before + started.elapsed();
+                Recording::HeldUp(so_far)
+            }
+            Err(Stop::Interrupted) => Recording::Interrupted,
+            r => Recording::Finished(Box::new(self.recorded(so_far.marks, &r))),
+        }
     }
 
     /// Brings `rec` up to date with files the host has changed since it was recorded:
@@ -511,6 +552,7 @@ impl Engine {
     /// interruption `rec` keeps its outputs and the checkpoints the interrupted run took,
     /// for the next re-run to restore.
     pub fn rerun_recorded(&mut self, rec: &mut Recorded, changed: &[String]) -> RerunReport {
+        debug_assert!(self.pause_request.is_none(), "only a run from the start can be held up");
         let changed = ChangedNames(changed);
         rec.catch_up = None;
         let mut report = RerunReport::default();

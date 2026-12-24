@@ -163,6 +163,7 @@ pub struct Engine {
     pub display: Option<Box<crate::display::DisplayOutput>>,
     pub math: crate::math::MathState,
     pub interrupt: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    pub pause_request: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub steps: u64,
     pub line_numbers_read: u64,
     /// How many times `\inputlineno` was read. An `\edef` whose body these reads went
@@ -185,6 +186,8 @@ pub struct Engine {
     /// Whether a re-run takes over the segments that a change does not affect.
     pub takes_over_segments: bool,
     pub paused: bool,
+    /// The command loop stopped because the host asked it to.
+    pub(crate) held_up: bool,
     pub lineage: crate::checkpoint::Lineage,
     pub pdf: Box<crate::pdfmode::PdfState>,
     pub spans: Box<crate::spans::Spans>,
@@ -342,6 +345,7 @@ impl Engine {
             display: None,
             math: crate::math::MathState::default(),
             interrupt: None,
+            pause_request: None,
             steps: 0,
             line_numbers_read: 0,
             input_line_numbers_scanned: 0,
@@ -356,6 +360,7 @@ impl Engine {
             segments: Box::default(),
             takes_over_segments: true,
             paused: false,
+            held_up: false,
             lineage: crate::checkpoint::Lineage::default(),
             pdf: Box::default(),
             spans: Box::default(),

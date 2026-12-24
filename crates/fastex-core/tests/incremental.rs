@@ -8,7 +8,7 @@ use common::docs::{self, EDIT_KINDS, EditKind, Generated};
 use fastex_core::engine::{Engine, Interaction, Stop};
 use fastex_core::files::DateTime;
 use fastex_core::format::Format;
-use fastex_core::incremental::{CatchUp, Recorded, RerunReport, RunOutputs, first_differing_page};
+use fastex_core::incremental::{CatchUp, Recorded, Recording, RerunReport, RunOutputs, first_differing_page};
 use fastex_core::input::FileSystem;
 use fastex_core::trial::TrialLimits;
 use fastex_display::spans::SpanTable;
@@ -1015,6 +1015,58 @@ fn an_interrupted_catch_up_leaves_the_record_for_the_next_edit() {
         let (expected, store) = fresh_outputs(&case, store_of(&mut e));
         put_store(&mut e, store);
         let problems = differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+        assert!(problems.is_empty(), "{problems:?}");
+    });
+}
+
+#[test]
+fn a_recording_held_up_between_commands_is_that_of_a_run_in_one_go() {
+    with_deep_stack(|| {
+        let case = generated("held", docs::plain_document(60, 5), PLAIN_SECTION, None);
+        let engine = || {
+            let mut e = case.engine();
+            e.enable_display(FontStore::new());
+            e.max_paragraph_pause_spacing = 1;
+            e
+        };
+        let mut in_one_go = engine();
+        let expected = in_one_go.run_recorded("held").unwrap();
+
+        let mut e = engine();
+        let flag = Arc::new(AtomicBool::new(true));
+        e.set_pause_request(Some(flag.clone()));
+        let done = AtomicBool::new(false);
+        let mut commands_run = Vec::new();
+        let rec = std::thread::scope(|s| {
+            s.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    std::thread::yield_now();
+                    flag.store(true, Ordering::Relaxed);
+                }
+            });
+            let mut recording = e.start_recording("held");
+            let rec = loop {
+                recording = match recording {
+                    Recording::HeldUp(held_up) => {
+                        commands_run.push(e.steps);
+                        flag.store(false, Ordering::Relaxed);
+                        e.go_on_recording(held_up)
+                    }
+                    Recording::Finished(rec) => break rec,
+                    Recording::Interrupted => panic!("nobody interrupted the run"),
+                };
+            };
+            done.store(true, Ordering::Relaxed);
+            rec
+        });
+        assert_eq!(commands_run[0], 0, "it stops before the first command");
+        assert!(commands_run.is_sorted());
+        assert_eq!(e.steps, in_one_go.steps);
+        assert_eq!(rec.marks.len(), expected.marks.len());
+        assert!(rec.marks.iter().zip(&expected.marks).all(|(a, b)| a.state == b.state && a.position == b.position));
+        let (fresh, store) = fresh_outputs(&case, store_of(&mut e));
+        put_store(&mut e, store);
+        let problems = differences(&fresh, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
         assert!(problems.is_empty(), "{problems:?}");
     });
 }
