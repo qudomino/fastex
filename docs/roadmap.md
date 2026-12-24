@@ -26,7 +26,6 @@ For a LaTeX book of 300 pages on an Apple M1:
 ## In progress
 
 - **Formatting `.bib` files.** `.tex` files can be [formatted](formatting.md) already.
-- **Performance tests.** A test that fails when a change makes fastex do noticeably more work is to be added to the normal tests.
 
 ## Planned work
 

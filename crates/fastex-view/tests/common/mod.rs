@@ -61,43 +61,49 @@ impl Server {
 
     pub fn start_with(root: &Path, initialization_options: Value, args: &[&str]) -> (Server, String) {
         let verify = std::env::var("FASTEX_VERIFY_INCREMENTAL").unwrap_or_else(|_| "1".into());
-        Server::start_in(root, initialization_options, args, &verify, false, None)
+        Server::start_in(root, initialization_options, args, &[("FASTEX_VERIFY_INCREMENTAL", &verify)], false)
     }
 
     /// Starts the server with `path` as its `PATH`.
     pub fn start_with_path(root: &Path, initialization_options: Value, path: &str) -> (Server, String) {
-        Server::start_in(root, initialization_options, &[], "1", false, Some(path))
+        Server::start_in(root, initialization_options, &[], &[("PATH", path)], false)
     }
 
     /// Starts the server for an editor that takes `window/showDocument` requests.
     pub fn start_showing_documents(root: &Path, initialization_options: Value, args: &[&str]) -> (Server, String) {
-        Server::start_in(root, initialization_options, args, "1", true, None)
+        Server::start_in(root, initialization_options, args, &[], true)
     }
 
     /// Starts the server without checking incremental builds against builds from
     /// scratch, for measuring how long builds take.
     pub fn start_unverified(root: &Path, initialization_options: Value) -> (Server, String) {
-        Server::start_in(root, initialization_options, &[], "0", false, None)
+        Server::start_in(root, initialization_options, &[], &[("FASTEX_VERIFY_INCREMENTAL", "0")], false)
+    }
+
+    /// As [`Server::start_unverified`], for counting work: how much there is does not
+    /// depend on how long anything takes. Without `catch_up`, the engine stops once the
+    /// pages are ready.
+    pub fn start_counted(root: &Path, initialization_options: Value, catch_up: bool) -> (Server, String) {
+        let catch_up = if catch_up { "1" } else { "0" };
+        let variables =
+            [("FASTEX_VERIFY_INCREMENTAL", "0"), ("FASTEX_MARK_SPACING", "2"), ("FASTEX_CATCH_UP", catch_up)];
+        Server::start_in(root, initialization_options, &[], &variables, false)
     }
 
     fn start_in(
         root: &Path,
         initialization_options: Value,
         args: &[&str],
-        verify: &str,
+        variables: &[(&str, &str)],
         shows_documents: bool,
-        path: Option<&str>,
     ) -> (Server, String) {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_fastex"));
-        if let Some(path) = path {
-            command.env("PATH", path);
-        }
-        let mut child = command
+        let mut child = Command::new(env!("CARGO_BIN_EXE_fastex"))
             .arg("lsp")
             .arg("--stdio")
             .args(args)
-            .env("FASTEX_VERIFY_INCREMENTAL", verify)
+            .env("FASTEX_VERIFY_INCREMENTAL", "1")
             .env("FASTEX_FORMAT_CACHE", Path::new(env!("CARGO_TARGET_TMPDIR")).join("formats"))
+            .envs(variables.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -331,6 +337,10 @@ impl Server {
             "textDocument/didChange",
             json!({"textDocument": {"uri": uri(path), "version": version}, "contentChanges": changes}),
         );
+    }
+
+    pub fn process_id(&self) -> u32 {
+        self.child.id()
     }
 
     pub fn shutdown(mut self) {

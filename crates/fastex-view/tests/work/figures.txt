@@ -1,0 +1,26 @@
+# Millions of instructions of each case of the test `work`, in a release build.
+#
+# To renew the figures of the platform this runs on:
+#     cargo test --release -p fastex-view --test work -- --renew
+#
+# Linux counts instructions in user mode, macOS those in the kernel as well.
+#
+# x86_64-linux   aarch64-macos  case
+       1590.22         1783.01  short: the first builds
+         33.44           34.34  short: a letter at the end
+         21.38           21.84  short: a letter in the middle
+         37.97           40.44  short: a letter at the beginning
+        283.65          288.86  short: a line in the middle
+        115.24          119.37  short: the costliest of 24 letters at the beginning, with the work after the update
+        235.14          216.73  short: a letter in the middle, with the work after the update and the language index
+          1.73            2.72  short: completion of a label
+         10.09            8.61  short: completion of a command
+       6694.62         6866.97  long: the first builds
+         54.48           50.02  long: a letter at the end
+         36.42           34.52  long: a letter in the middle
+         43.00           43.54  long: a letter at the beginning
+        524.06          524.12  long: a line in the middle
+       1224.48         1249.35  long: the costliest of 24 letters at the beginning, with the work after the update
+       1398.49         1333.79  long: a letter in the middle, with the work after the update and the language index
+          8.72           10.93  long: completion of a label
+         10.71            8.85  long: completion of a command
