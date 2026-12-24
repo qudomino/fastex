@@ -1,6 +1,6 @@
 # Profile-guided optimisation
 
-`tools/pgo.sh` builds `fastex` and `fastex-tex` twice. The first build records how often each part of the code runs while it typesets and edits a set of documents. The compiler uses that record in the second build to decide what to inline and how to arrange the code. In November 2026, the optimised build took 16–22% less time than an ordinary one for the same work.
+`tools/pgo.sh` builds `fastex` and `fastex-tex` twice. The first build records how often each part of the code runs while it typesets and edits a set of documents. The compiler uses that record in the second build to decide what to inline and how to arrange the code. In November 2026, the optimised build took 16–19% less time than an ordinary one for the same work.
 
 ```sh
 rustup component add llvm-tools   # once
