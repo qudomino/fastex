@@ -11,9 +11,8 @@ use std::rc::Rc;
 pub(crate) struct Held {
     unshipped: Rc<Unshipped>,
     /// The boxes that groups put back when they end. Those in registers are followed with
-    /// the other locations of the state.
+    /// the other locations of the state, and those in forms with the PDF objects.
     saved_boxes: Vec<Rc<BoxNode>>,
-    forms: Rc<Vec<Rc<BoxNode>>>,
     /// Of the engine, then of each file that is open.
     call_sites: Vec<Span>,
 }
@@ -22,15 +21,13 @@ impl Held {
     /// Whether what two equal states hold also comes from the same places.
     pub fn is_from_same_places(&self, o: &Held, spans: &Spans) -> bool {
         let same_place = |a: Span, b: Span| spans.same_place(a, b);
-        let same_boxes = |a: &[Rc<BoxNode>], b: &[Rc<BoxNode>]| {
-            let same = |a: &Rc<BoxNode>, b| Rc::ptr_eq(a, b) || from_same_places(&a.list, &b.list, &same_place);
-            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b))
-        };
+        let same_box =
+            |(a, b): (&Rc<BoxNode>, &Rc<BoxNode>)| Rc::ptr_eq(a, b) || from_same_places(&a.list, &b.list, &same_place);
         self.call_sites.len() == o.call_sites.len()
             && self.call_sites.iter().zip(&o.call_sites).all(|(&a, &b)| same_place(a, b))
             && self.unshipped.lists().zip(o.unshipped.lists()).all(|(a, b)| from_same_places(a, b, &same_place))
-            && same_boxes(&self.saved_boxes, &o.saved_boxes)
-            && (Rc::ptr_eq(&self.forms, &o.forms) || same_boxes(&self.forms, &o.forms))
+            && self.saved_boxes.len() == o.saved_boxes.len()
+            && self.saved_boxes.iter().zip(&o.saved_boxes).all(same_box)
     }
 }
 
@@ -44,7 +41,6 @@ impl Engine {
         Held {
             unshipped,
             saved_boxes: self.save.saved_boxes().map(|(_, b)| b.clone()).collect(),
-            forms: self.pdf.objs.forms.clone(),
             call_sites: sites.map(|site| self.spans.intern(site, Side::End)).collect(),
         }
     }

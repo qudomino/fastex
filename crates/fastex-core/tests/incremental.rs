@@ -10,6 +10,7 @@ use fastex_core::files::DateTime;
 use fastex_core::format::Format;
 use fastex_core::incremental::{CatchUp, Recorded, Recording, RerunReport, RunOutputs, first_differing_page};
 use fastex_core::input::FileSystem;
+use fastex_core::interrupt::StopRequest;
 use fastex_core::provenance::Event;
 use fastex_core::token::CsId;
 use fastex_core::trial::TrialLimits;
@@ -298,6 +299,40 @@ fn latex_features(format: Rc<Format>) -> Case {
         edited: "features.tex".into(),
         paragraphs,
         section: LATEX_SECTION,
+        format: Some(format),
+    }
+}
+
+/// How many paragraphs a chapter of `linked_chapters` has.
+const LINKED_PARAGRAPHS: usize = 41;
+
+/// Chapters of two pages with links to one another. A line more moves links to the second
+/// page and so changes the order in which objects are numbered, although the next chapter is
+/// set as before.
+fn linked_chapters(format: Rc<Format>) -> Case {
+    let mut text = String::from(
+        "\\pdfoutput=1 \\def\\link#1{\\pdfstartlink goto name{#1}linked words\\pdfendlink}\n\
+         \\def\\target#1{\\pdfdest name{#1} xyz }\n\n",
+    );
+    let body = text.len();
+    for c in 0..10 {
+        text.push_str(&format!("\\vfill\\eject\\noindent\\target{{c{c}}}Chapter {c} begins.\n\n"));
+        for p in 1..LINKED_PARAGRAPHS {
+            let (near, far) = (format!("p{c}.{p}"), format!("c{}", (c + p) % 10));
+            text.push_str(&format!(
+                "Paragraph {p}, \\target{{{near}}}with \\link{{{near}}} and \\link{{{far}}}, goes on for so long that its \
+                 lines fill a part of the page, which others then share with it, as they do in books.\n\n"
+            ));
+        }
+    }
+    text.push_str("\\bye\n");
+    let paragraphs = paragraph_starts_after(&text, body);
+    Case {
+        name: "links",
+        files: BTreeMap::from([("links.tex".into(), text)]),
+        edited: "links.tex".into(),
+        paragraphs,
+        section: "TITLE\n\n",
         format: Some(format),
     }
 }
@@ -649,11 +684,13 @@ fn plain_cases() -> Vec<Case> {
 
 fn pdf_mode_cases() -> Vec<Case> {
     let latex = format("pdflatex.ini", "pdflatex");
+    let plain = format("pdfetex.ini", "pdftex");
     vec![
         generated("article", docs::latex_document(40, 9), LATEX_SECTION, Some(latex.clone())),
         latex_corpus(latex.clone()),
         latex_features(latex),
-        pdf_plain(format("pdfetex.ini", "pdftex")),
+        pdf_plain(plain.clone()),
+        linked_chapters(plain),
     ]
 }
 
@@ -902,6 +939,37 @@ fn a_shifted_line_number_cuts_off_only_when_nothing_later_reads_one() {
 }
 
 #[test]
+fn a_stored_line_number_is_not_taken_over_after_a_cut_off_that_moved_its_line() {
+    with_deep_stack(|| {
+        let mut document = docs::plain_document(60, 5);
+        let starts = document.paragraph_starts.clone();
+        document.text.insert_str(starts[20], "\\edef\\where{\\the\\inputlineno}");
+        let mut case = generated("stored", document, PLAIN_SECTION, None);
+        let mut e = case.engine();
+        e.enable_display(FontStore::new());
+        e.max_paragraph_pause_spacing = 1;
+        let mut rec = e.run_recorded(&case.first_line()).unwrap();
+        let mut edit = |at: usize, inserted: &str| {
+            case.files.get_mut(&case.edited).unwrap().insert_str(at, inserted);
+            e.fs.apply_edit(&case.edited, at..at, inserted.as_bytes()).unwrap();
+            let report = e.rerun_recorded(&mut rec, std::slice::from_ref(&case.edited));
+            let (expected, store) = fresh_outputs(&case, store_of(&mut e));
+            put_store(&mut e, store);
+            let problems =
+                differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+            assert!(problems.is_empty(), "inserted {inserted:?}: {}", problems.join("\n"));
+            report
+        };
+        let shown = starts[30] + "\\edef\\where{\\the\\inputlineno}".len();
+        let (line, change) = ("%\n", "\\count77=1 ");
+        assert!(edit(starts[5], line).cut_off.is_some());
+        let report = edit(starts[10] + line.len(), change);
+        assert!(report.cut_off.is_none() && report.segments_taken_over > 0, "{report:?}");
+        edit(shown + line.len() + change.len(), "\\message{\\where}\\where\\par ");
+    });
+}
+
+#[test]
 fn an_edit_before_an_earlier_one_cuts_off_within_a_few_marks() {
     let reports = with_deep_stack(|| {
         let mut case = generated("earlier", docs::plain_document(90, 7), PLAIN_SECTION, None);
@@ -1119,35 +1187,24 @@ fn a_recording_held_up_between_commands_is_that_of_a_run_in_one_go() {
         let expected = in_one_go.run_recorded("held").unwrap();
 
         let mut e = engine();
-        let flag = Arc::new(AtomicBool::new(true));
-        e.set_pause_request(Some(flag.clone()));
-        let done = AtomicBool::new(false);
+        e.set_pause_request(Some(StopRequest::AfterCommands(0)));
         let mut commands_run = Vec::new();
-        let rec = std::thread::scope(|s| {
-            s.spawn(|| {
-                while !done.load(Ordering::Relaxed) {
-                    std::thread::yield_now();
-                    flag.store(true, Ordering::Relaxed);
+        let mut recording = e.start_recording("held");
+        let rec = loop {
+            recording = match recording {
+                Recording::HeldUp(held_up) => {
+                    commands_run.push(e.steps);
+                    e.set_pause_request(Some(StopRequest::AfterCommands(e.steps + 7)));
+                    e.go_on_recording(held_up)
                 }
-            });
-            let mut recording = e.start_recording("held");
-            let rec = loop {
-                recording = match recording {
-                    Recording::HeldUp(held_up) => {
-                        commands_run.push(e.steps);
-                        flag.store(false, Ordering::Relaxed);
-                        e.go_on_recording(held_up)
-                    }
-                    Recording::Finished(rec) => break rec,
-                    Recording::Interrupted => panic!("nobody interrupted the run"),
-                };
+                Recording::Finished(rec) => break rec,
+                Recording::Interrupted => panic!("nobody interrupted the run"),
             };
-            done.store(true, Ordering::Relaxed);
-            rec
-        });
+        };
         assert_eq!(commands_run[0], 0, "it stops before the first command");
-        assert!(commands_run.is_sorted());
+        assert!(commands_run.windows(2).all(|w| w[1] == w[0] + 7), "{commands_run:?}");
         assert_eq!(e.steps, in_one_go.steps);
+        assert_eq!(commands_run.len() as u64, e.steps.div_ceil(7));
         assert_eq!(rec.marks.len(), expected.marks.len());
         assert!(rec.marks.iter().zip(&expected.marks).all(|(a, b)| a.state == b.state && a.position == b.position));
         let (fresh, store) = fresh_outputs(&case, store_of(&mut e));
@@ -1168,35 +1225,29 @@ fn a_rerun_goes_on_from_one_interrupted_after_it_read_a_replaced_file() {
         let edit_at = text[case.paragraphs[100]..].find("\n\n").unwrap() + case.paragraphs[100] + 2;
         case.files.insert("last.tex".into(), "\\def\\pages{2}".into());
         let changed = ["last.tex".to_string(), "reads.tex".to_string()];
-        let mut went_on = false;
-        for yields in (0..24).map(|i| 1u64 << i) {
+        let interrupted_after = |commands: Option<u64>| {
             let mut e = case.engine();
             e.enable_display(FontStore::new());
-            let flag = Arc::new(AtomicBool::new(false));
-            e.set_interrupt(flag.clone());
+            e.max_paragraph_pause_spacing = 1;
             let mut rec = e.run_recorded("reads").unwrap();
             e.fs.replace_base("last.tex", b"\\def\\pages{3}".as_slice().into());
-            let setter = std::thread::spawn({
-                let flag = flag.clone();
-                move || {
-                    (0..yields).for_each(|_| std::thread::yield_now());
-                    flag.store(true, Ordering::Relaxed);
-                }
-            });
-            let first = e.rerun_recorded(&mut rec, &changed[..1]);
-            setter.join().unwrap();
-            flag.store(false, Ordering::Relaxed);
-            assert!(first.restored.is_some(), "{first:?}");
-            if !first.interrupted {
-                break;
+            if let Some(commands) = commands {
+                e.set_interrupt(StopRequest::AfterCommands(commands));
             }
+            let report = e.rerun_recorded(&mut rec, &changed[..1]);
+            e.interrupt = None;
+            (e, rec, report)
+        };
+        let (e, _, whole) = interrupted_after(None);
+        let commands = whole.steps_run + whole.steps_taken_over;
+        for tenths in 1..10 {
+            let (mut e, mut rec, first) = interrupted_after(Some(e.steps - commands * tenths / 10));
+            assert!(first.restored.is_some() && first.interrupted, "{first:?}");
             e.fs.apply_edit("reads.tex", edit_at..edit_at, b"An edit. ").unwrap();
             let marks = rec.interrupted.as_ref().map_or(0, |earlier| earlier.marks.len());
             let second = e.rerun_recorded(&mut rec, &changed);
-            if marks > 2 {
-                assert!(second.restored > first.restored, "{marks} marks were taken, but {second:?} uses none");
-                went_on = true;
-            }
+            assert!(marks > 2, "{first:?}");
+            assert!(second.restored > first.restored, "{marks} marks were taken, but {second:?} uses none");
             let mut files = case.files.clone();
             files.insert("last.tex".into(), "\\def\\pages{3}".into());
             files.get_mut("reads.tex").unwrap().insert_str(edit_at, "An edit. ");
@@ -1208,7 +1259,6 @@ fn a_rerun_goes_on_from_one_interrupted_after_it_read_a_replaced_file() {
             let problems = differences(&expected, &rec.out, &e.span_table(), &record);
             assert!(problems.is_empty(), "{problems:?}");
         }
-        assert!(went_on, "no re-run was interrupted after it had taken marks");
     });
 }
 
@@ -1273,30 +1323,82 @@ fn a_line_number_a_latex_environment_stores_is_read_only_when_used() {
     );
 }
 
+/// Lengthens a paragraph in the third chapter of `linked_chapters`, whose last words are
+/// `ending`, so that a later one with two links goes to the next page.
+fn report_after_links_move_to_another_page(ending: &'static str) -> RerunReport {
+    let line = "Paragraph 4 goes on for so long that its lines fill a part of the page, which others share. ".repeat(4);
+    report_after_words_more(line, ending)
+}
+
+/// Adds `line` to a paragraph in the third chapter of `linked_chapters`, whose last words
+/// are `ending`, and checks the re-run against a run from scratch.
+fn report_after_words_more(line: String, ending: &'static str) -> RerunReport {
+    with_deep_stack(move || {
+        let mut case = linked_chapters(format("pdfetex.ini", "pdftex"));
+        let text = case.files.get_mut("links.tex").unwrap();
+        text.insert_str(text.rfind("\\bye").unwrap(), ending);
+        let mut e = case.engine();
+        e.enable_display(FontStore::new());
+        (e.paragraph_pause_spacing, e.max_paragraph_pause_spacing) = (1, 1);
+        let mut rec = e.run_recorded("links").unwrap();
+        let at = case.paragraphs[2 * LINKED_PARAGRAPHS + 5];
+        e.fs.apply_edit("links.tex", at..at, line.as_bytes()).unwrap();
+        case.files.get_mut("links.tex").unwrap().insert_str(at, &line);
+        let report = e.rerun_recorded(&mut rec, &["links.tex".to_string()]);
+        let (expected, store) = fresh_outputs(&case, store_of(&mut e));
+        put_store(&mut e, store);
+        let problems = differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+        assert!(problems.is_empty(), "{report:?}: {problems:?}");
+        let end = std::iter::repeat_with(|| e.catch_up(&mut rec)).find(|step| *step != CatchUp::Advanced);
+        assert!(matches!(end, Some(CatchUp::Finished { agrees: true } | CatchUp::Idle)), "{end:?}");
+        report
+    })
+}
+
+#[test]
+fn links_that_move_to_another_page_do_not_keep_a_rerun_from_stopping_at_the_next_chapter() {
+    let report = report_after_links_move_to_another_page("");
+    assert!(report.cut_off.is_some(), "{report:?}");
+    assert!(report.marks_taken < 2 * LINKED_PARAGRAPHS, "it went through more than two chapters: {report:?}");
+}
+
+#[test]
+fn a_character_that_is_new_to_its_font_does_not_keep_a_rerun_from_stopping() {
+    let report = report_after_words_more("What? ".to_string(), "");
+    assert!(report.cut_off.is_some(), "{report:?}");
+    assert!(report.marks_taken < 2 * LINKED_PARAGRAPHS, "it went through more than two chapters: {report:?}");
+}
+
+#[test]
+fn an_object_number_that_is_shown_later_is_that_of_a_run_from_scratch() {
+    let unseen = report_after_links_move_to_another_page("\\immediate\\write16{Page 3 is object \\pdfpageref3.}");
+    assert!(unseen.cut_off.is_some(), "the number of page 3 is the same: {unseen:?}");
+    let ending = "\\count1=1 \\loop\\immediate\\write16{Page \\the\\count1\\space is object \\pdfpageref\\count1.}\
+                  \\ifnum\\count1<20 \\advance\\count1 by 1 \\repeat";
+    let seen = report_after_links_move_to_another_page(ending);
+    assert!(seen.cut_off.is_none() && seen.blocked.pdf_objects_used_later > 0, "{seen:?}");
+}
+
 fn check_interrupted_reruns(make: fn() -> Case) {
     const FIRST: &str = "\\section{Typed while the build ran}\n\n";
-    let (failures, resumed) = with_deep_stack(move || {
+    let failures = with_deep_stack(move || {
         let mut failures = Vec::new();
-        let mut resumed = 0;
         let mut taken_over = 0;
-        let uninterrupted = {
+        let (start, commands) = {
             let case = make();
             let mut e = case.engine();
             e.enable_display(FontStore::new());
             let mut rec = e.run_recorded("interrupted").unwrap();
             let at = case.paragraphs[60];
             e.fs.apply_edit("interrupted.tex", at..at, FIRST.as_bytes()).unwrap();
-            let started = std::time::Instant::now();
-            e.rerun_recorded(&mut rec, &["interrupted.tex".to_string()]);
-            started.elapsed()
+            let whole = e.rerun_recorded(&mut rec, &["interrupted.tex".to_string()]);
+            let commands = whole.steps_run + whole.steps_taken_over;
+            (e.steps - commands, commands)
         };
-        for fraction in [0.1, 0.3, 0.5, 0.7, 0.9] {
-            let delay = uninterrupted.mul_f64(fraction);
+        for tenths in [1, 3, 5, 7, 9] {
             let mut case = make();
             let mut e = case.engine();
             e.enable_display(FontStore::new());
-            let flag = Arc::new(AtomicBool::new(false));
-            e.set_interrupt(flag.clone());
             let mut rec = e.run_recorded("interrupted").unwrap();
             let mut text = case.files["interrupted.tex"].clone();
             let edit = |e: &mut Engine, text: &mut String, paragraph: usize, words: &str| {
@@ -1305,16 +1407,10 @@ fn check_interrupted_reruns(make: fn() -> Case) {
                 text.insert_str(at, words);
             };
             edit(&mut e, &mut text, 60, FIRST);
-            let setter = {
-                let flag = flag.clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(delay);
-                    flag.store(true, Ordering::Relaxed);
-                })
-            };
+            e.set_interrupt(StopRequest::AfterCommands(start + commands * tenths / 10));
             let first = e.rerun_recorded(&mut rec, &["interrupted.tex".to_string()]);
-            setter.join().unwrap();
-            flag.store(false, Ordering::Relaxed);
+            e.interrupt = None;
+            assert!(first.interrupted, "{first:?}");
             try_out_between_edits(&mut e, &rec, &mut SplitMix::new(7), 20).unwrap();
             edit(&mut e, &mut text, 90, "And then some more. ");
             let second = e.rerun_recorded(&mut rec, &["interrupted.tex".to_string()]);
@@ -1324,16 +1420,15 @@ fn check_interrupted_reruns(make: fn() -> Case) {
             let problems =
                 differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
             taken_over += second.segments_taken_over;
-            resumed += (first.interrupted && second.restored > first.restored) as usize;
-            if !problems.is_empty() || second.restored.is_none() {
-                failures.push(format!("interrupted after {delay:?} ({first:?}), then ({second:?}): {problems:?}"));
+            if !problems.is_empty() || second.restored <= first.restored {
+                failures
+                    .push(format!("interrupted after {tenths} tenths ({first:?}), then ({second:?}): {problems:?}"));
             }
         }
         assert!(taken_over > 0, "re-runs after an interruption take segments over");
-        (failures, resumed)
+        failures
     });
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert!(resumed > 0, "some re-run restores a checkpoint an interrupted one took");
 }
 
 #[test]
@@ -1463,7 +1558,7 @@ fn a_re_run_is_not_cut_off_while_it_holds_equal_material_from_another_place() {
             "1",
             "2",
             either("\\setbox1\\hbox{boxed}\\pdfxform1 ") + &few + "\\pdfrefxform\\pdflastxform " + &many,
-            false,
+            true,
         ),
         (
             "the call that reads a file",
