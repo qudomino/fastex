@@ -2,7 +2,7 @@
 """Formats real LaTeX documents and requires that nothing but the source changes.
 
     tools/format-sweep.py FASTEX WORKER [-j N] [--work DIR] [--every N] [--only TEXT,...] [--skip TEXT,...]
-            [--extra]
+            [--extra] [--width N]
         Opens each document of tools/latex-sweep-corpus.txt (with --extra also the multi-file
         and long ones of tools/lsp-sweep.py) in `fastex lsp` and formats every file of it.
         Then it requires that
@@ -11,6 +11,7 @@
           - no panic and no wrong incremental build was reported on standard error;
           - WORKER, the example latex-sweep-worker of fastex-core, makes the same DVI file
             from the formatted copy as from the original.
+        With --width the lines get as long as `line-width = N` in fastex.toml says.
 
 Each document is copied to DIR/<id>/original and DIR/<id>/formatted. Failures are printed and
 written to DIR/failures.jsonl; `diff -r` of the two copies shows what formatting did.
@@ -130,6 +131,8 @@ class Formatting:
         if text is None:
             self.problem("skipped", "the main file is not UTF-8")
             return
+        if self.args.width:
+            (main.parent / "fastex.toml").write_text(f"line-width = {self.args.width}\n")
         with (directory / "stderr.txt").open("w") as stderr:
             server = Server("fastex", [self.args.fastex, "lsp", "--main", str(main)], main.parent,
                             {"debounceMs": 10}, SWEEP.ENV, stderr)
@@ -173,6 +176,7 @@ def main():
     parser.add_argument("--only", type=lambda s: s.split(","))
     parser.add_argument("--skip", type=lambda s: s.split(","), default=[], help="as --only, such as documents that need much memory")
     parser.add_argument("--extra", action="store_true")
+    parser.add_argument("--width", type=int, help="the longest lines, 80 columns by default")
     args = parser.parse_args()
     args.fastex, args.worker = (str(Path(p).resolve()) for p in (args.fastex, args.worker))
     args.work.mkdir(parents=True, exist_ok=True)
