@@ -344,6 +344,109 @@ Last.
 }
 
 #[test]
+fn a_heading_command_without_a_counter_is_known_by_the_entries_it_makes() {
+    let body = r"\documentclass{scrartcl}
+\usepackage{hyperref}
+\newcommand{\boxed}[1]{#1}
+\newcommand{\framed}[1]{\section{#1}}
+\begin{document}
+\section{One}
+\addsec{Added \emph{here}}
+\addsec*{Added \emph{there}}
+\boxed{\section{Two}}
+\boxed{Words}
+\framed{Three}
+\addcontentsline{toc}{section}{By hand}
+\addcontentsline{lof}{figure}{A figure}
+Last.
+\end{document}
+";
+    let expected = ["One", "Added here", "Added \\emph{there}", "Two", "Three", "By hand"];
+    assert_eq!(headings_of(body), expected);
+}
+
+#[test]
+fn a_heading_command_can_make_its_entries_when_the_page_is_shipped_out_or_itself() {
+    let shipped = r"\documentclass{article}
+\usepackage{hyperref}
+\setcounter{secnumdepth}{0}
+\begin{document}
+\section{Listed}
+\section*{Starred}
+Last.
+\end{document}
+";
+    assert_eq!(headings_of(shipped), ["Listed", "Starred"]);
+    let itself = r"\documentclass{article}
+\makeatletter
+\newcommand{\listed}[1]{\pdfoutline goto page 1 {/Fit} {#1}\textbf{#1}\par}
+\newcommand{\topic}{\@ifstar\textbf\listed}
+\makeatother
+\begin{document}
+\topic{One}
+\topic*{Two}
+
+\textbf{Three}
+Last.
+\end{document}
+";
+    assert_eq!(headings_of(itself), ["One", "Two"]);
+}
+
+#[test]
+fn an_entry_made_by_hand_stands_for_the_heading_it_leads_to() {
+    let body = r"\documentclass{CLASS}
+\usepackage{hyperref}
+\begin{document}
+\section{One}
+\section*{Notes}
+\addcontentsline{toc}{section}{Notes}
+Text.
+\section*{Notes}
+Text.
+\section*{Short}
+\label{short}
+% A remark
+% on several lines
+% before the entry.
+
+\addcontentsline{toc}{section}{A longer title}
+Text.
+\section*{With $x$ and \emph{more}}\addcontentsline{toc}{section}{With \texorpdfstring{$x$}{x} and \emph{more}}
+\section*{Thanks}
+Text.
+
+\addcontentsline{toc}{section}{Thanks}
+\subsection*{Apart}
+\rule{1cm}{1cm}
+
+\addcontentsline{toc}{subsection}{Another}
+\section*{Above}
+\phantomsection\addcontentsline{toc}{section}{Below}
+\section*{Below}
+Last.
+\end{document}
+";
+    let expected = [
+        "One",
+        "Notes",
+        "Notes",
+        "A longer title",
+        "With x and more",
+        "Thanks",
+        "Thanks",
+        "  Apart",
+        "  Another",
+        "Above",
+        "Below",
+        "Below",
+    ];
+    for class in ["article", "scrartcl"] {
+        assert_eq!(headings_of(&body.replace("CLASS", class)), expected, "{class}");
+    }
+}
+
+#[test]
 fn what_is_numbered_but_no_heading_stays_out_of_the_outline() {
     let body = r"\documentclass{CLASS}
 \usepackage{PACKAGE}

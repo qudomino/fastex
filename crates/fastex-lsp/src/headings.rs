@@ -1,6 +1,6 @@
-//! The headings of a document. A command is a heading command when a call or a
-//! trial of it makes an entry of the outline; every call of it is then a heading,
-//! also one that steps no counter.
+//! The headings of a document. A command is a heading command when a trial of it
+//! steps a counter as headings do or makes an entry of the outline; every call of
+//! it is then a heading, also one that does neither.
 
 use std::collections::{HashMap, HashSet};
 
@@ -46,6 +46,21 @@ pub struct Call {
     /// Where the group ends, and its text.
     end: Pos,
     argument: String,
+}
+
+impl Call {
+    fn holds(&self, site: Pos) -> bool {
+        site.file == self.site.file && self.site <= site && site <= self.end
+    }
+}
+
+/// What the trials showed of the commands a document calls.
+#[derive(Default)]
+pub struct Known {
+    /// Those that number their argument as a heading.
+    pub numbering: HashMap<(NameId, Origin), Heading>,
+    /// Those that make an entry of the declared outline.
+    pub declaring: HashSet<(NameId, Origin)>,
 }
 
 /// The first brace group after `text`'s start with only spaces, bracketed runs and
@@ -99,15 +114,6 @@ fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The letters and digits of a title, by which the forms it has in the source and in
-/// a PDF string are compared.
-fn title_key(text: &str) -> String {
-    text.chars().filter(|c| c.is_alphanumeric()).collect()
-}
-
-/// How far below a heading the command may be that lists it in the outline.
-const LISTING_LINES: u32 = 3;
-
 /// The commands in `known` of which a call stepped the counter of the heading: had it
 /// been one, a declared outline would list it.
 fn omitted_from_declared(
@@ -130,17 +136,15 @@ fn omitted_from_declared(
 }
 
 /// The outline of the document's structure and, as entries without a number, the
-/// others of its `calls` that are of heading commands: those in `known`, and those
-/// whose own argument is the title of an entry that the document declared.
-pub fn outline(index: &Index, calls: &[Call], known: &HashMap<(NameId, Origin), Heading>) -> Vec<OutlineEntry> {
+/// others of its `calls` that are of the heading commands in `known`. A call is left out
+/// when an entry made after it leads to it.
+pub fn outline(index: &Index, calls: &[Call], known: &Known) -> Vec<OutlineEntry> {
+    let Known { numbering, declaring } = known;
     let mut outline = index.structure().outline.clone();
     let declared = outline.iter().any(|e| !e.title.is_empty());
-    let entry_of = |call: &Call| {
-        let inside = |e: &&OutlineEntry| e.site.file == call.site.file && call.site <= e.site && e.site <= call.end;
-        outline.iter().find(inside)
-    };
+    let entry_of = |call: &Call| outline.iter().find(|e| call.holds(e.site));
     let mut parents: HashMap<u16, HashSet<u16>> = HashMap::new();
-    for heading in known.values() {
+    for heading in numbering.values() {
         for &r in &heading.reset {
             parents.entry(r).or_default().extend(&heading.stepped);
         }
@@ -152,16 +156,16 @@ pub fn outline(index: &Index, calls: &[Call], known: &HashMap<(NameId, Origin), 
     for call in calls {
         let Some(entry) = entry_of(call) else { continue };
         let command = (call.name, call.origin);
-        let heading = known.get(&command);
+        let heading = numbering.get(&command);
         if !declared {
             renested.extend(heading.map(|h| (entry.site, nesting(h))));
-        } else if heading.is_some() || title_key(&entry.title) == title_key(&call.argument) {
+        } else if heading.is_some() || declaring.contains(&command) {
             let depth = declared_at.entry(command).or_insert(entry.depth);
             *depth = entry.depth.min(*depth);
             listed.extend(heading.map(|h| (nesting(h), entry.depth)));
         }
     }
-    let omitted = if declared { omitted_from_declared(index, calls, known) } else { HashSet::new() };
+    let omitted = if declared { omitted_from_declared(index, calls, numbering) } else { HashSet::new() };
     let depth_of = |command: &(NameId, Origin)| {
         if let Some(&depth) = declared_at.get(command) {
             return Some(depth);
@@ -169,23 +173,26 @@ pub fn outline(index: &Index, calls: &[Call], known: &HashMap<(NameId, Origin), 
         if omitted.contains(command) {
             return None;
         }
-        let nested = nesting(known.get(command)?);
+        let nested = nesting(numbering.get(command)?);
         let nearest = listed.iter().min_by_key(|(n, _)| n.abs_diff(nested));
         Some(nearest.map_or(nested, |&(n, depth)| (depth + nested).saturating_sub(n)))
     };
-    let listed_below = |call: &Call| {
-        outline.iter().any(|e| {
-            e.site.file == call.site.file
-                && (call.site.line..=call.end.line + LISTING_LINES).contains(&e.site.line)
-                && !e.title.is_empty()
-                && title_key(&e.title) == title_key(&call.argument)
-        })
+    let declared_after = |call: &Call| {
+        let mut leading_here = outline.iter().filter_map(|e| e.leads_to).filter(|to| call.holds(to.site));
+        leading_here.any(|to| index.material_in(to.made..to.declared).all(|site| call.holds(site)))
     };
     let mut others = Vec::new();
-    for call in calls.iter().filter(|call| entry_of(call).is_none() && !listed_below(call)) {
+    for call in calls.iter().filter(|call| entry_of(call).is_none() && !declared_after(call)) {
         let Some(depth) = depth_of(&(call.name, call.origin)) else { continue };
         let title = one_line(&call.argument);
-        others.push(OutlineEntry { site: call.site, end: call.end, depth, number: String::new(), title });
+        others.push(OutlineEntry {
+            site: call.site,
+            end: call.end,
+            depth,
+            number: String::new(),
+            title,
+            leads_to: None,
+        });
     }
     for entry in &mut outline {
         entry.depth = renested.get(&entry.site).copied().unwrap_or(entry.depth);

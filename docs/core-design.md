@@ -151,7 +151,7 @@ The language server can ask what a command does if the document's own calls do n
 
 - A build or an export that is asked for ends it at once, but still waits for the engine to come back. Going to a distant place and back took up to 26 ms in a book of 301 pages, and up to 52 ms in one of 302 pages with 300 drawings.
 - It also ends after 200,000 macro calls and commands, after 50 ms, or when the arguments and the macro being called hold more than 500,000 tokens.
-- It writes to memory only and opens no file. Files are looked up as usual, but read as if they were empty. A font that is not loaded yet is replaced by the current one.
+- It writes to memory only and opens no file. The record of the trial has the control sequences outside braces in the text of each `\write`, also of one that waits for its page to be shipped out. Files are looked up as usual, but read as if they were empty. A font that is not loaded yet is replaced by the current one.
 - Errors are skipped as in `\nonstopmode`, and `\shipout` drops the page.
 
 **Where to try a command.** The command must have the meaning asked about at the place. The engine finds this out without going there: the meaning at a checkpoint is the one that the first later change of it in the journal replaced, or the present one if there was no such change. A meaning at a checkpoint never changes, so it is kept as long as the checkpoint is. A command whose meaning is at none of the places is not tried.

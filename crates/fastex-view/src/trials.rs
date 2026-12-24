@@ -319,6 +319,7 @@ fn tried(engine: &Tex, text: String, trial: Trial) -> Tried {
     let mut names: Vec<Arc<str>> = Vec::new();
     let mut ids: HashMap<u32, Option<u32>> = HashMap::new();
     let mut events = Vec::new();
+    let mut outlines = false;
     for mut event in trial.prov.record.entries() {
         let name = match &mut event {
             Event::Define { name, meaning, implicit, .. } => {
@@ -328,6 +329,10 @@ fn tried(engine: &Tex, text: String, trial: Trial) -> Tried {
             }
             Event::Call { name, .. } | Event::Lookup { name, .. } => Some(name),
             Event::Count { .. } => None,
+            Event::Outline { .. } => {
+                outlines = true;
+                continue;
+            }
             _ => continue,
         };
         if let Some(name) = name {
@@ -349,6 +354,8 @@ fn tried(engine: &Tex, text: String, trial: Trial) -> Tried {
         sought: trial.sought,
         citations: asked.citations,
         naming: asked.naming,
+        named_in_writes: trial.named_in_writes.iter().filter_map(|&cs| name_of(engine, cs)).collect(),
+        outlines,
         counts_before: trial.counts_before,
         level: trial.level,
         ended: matches!(trial.end, TrialEnd::TextEnded | TrialEnd::Stopped),

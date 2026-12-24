@@ -817,6 +817,7 @@ impl Engine {
                 let stream = self.scan_write_stream_number()?;
                 self.cur_cs = k;
                 let (toks, _) = self.scan_toks(false, false)?;
+                self.note_write_in_trial(stream, &toks);
                 self.set_tail_whatsit(Whatsit::Write { stream, toks: TokList::new(toks), span });
             }
             codes::CLOSE_NODE => {

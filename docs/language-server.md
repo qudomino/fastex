@@ -46,7 +46,7 @@ If the document's own calls do not show what a command does with its argument, t
 - part of a name, if the trial built a name from it and did not define that name, as `\ref` does
 - a file, if the trial looked for files of that name. The extensions it tried say which kind
 - a key of a `.bib` file, or the name of a database, if the trial wrote it on a line that asks BibTeX or biber for one
-- the title of a heading, if the trial added one to a counter and set others to zero
+- the title of a heading, if the trial added one to a counter and set others to zero, or made an entry of the PDF outline ([Outline and symbols](#outline-and-symbols))
 
 A completion waits up to 40 ms for its trial. If the engine is busy for longer, the answer is an empty list marked as incomplete, which tells the editor to ask again when more is typed. After each build, the commands to which the document gives an argument are tried as well, for the outline. A result is kept as long as [everything the trial read](core-design.md#trials) is unchanged.
 
@@ -87,7 +87,17 @@ Renaming changes these places, and only in source files. It is refused where it 
 
 If the document declares a PDF outline, as it does with `hyperref`, that is its outline. Otherwise the outline comes from the counters. The server looks for count registers that only ever go up by one or back to zero, and that reset one another: a chapter resets the section counter, so sections belong under chapters. Each step of such a register is an entry, named by the last argument of the call that made it.
 
-Making headings is a property of the command. If a trial of a command steps such a counter, or an entry of the declared outline has the title of one of its calls, its other calls with an argument are entries too, without a number. This is how `\section*` comes to be in the outline: it is a call of `\section`.
+Making headings is a property of the command. If a trial shows that a command makes headings, its other calls with an argument are entries too, without a number. This is how `\section*` comes to be in the outline: it is a call of `\section`. A trial shows this in one of two ways:
+
+- The command steps such a counter.
+- The command makes an entry of the declared outline. It does so with `\pdfoutline`, or with a `\write` that names a macro which made entries when the document's own files were read back, such as `\BOOKMARK` with `hyperref`. The depth is that of the entries that other calls of the command made.
+
+An entry can also be made by hand, as in `\section*{Preface}` followed by `\addcontentsline{toc}{section}{Preface}`. It then stands for the heading, which gets no entry of its own, if
+
+- the entry leads to a destination in the PDF that the call of the heading command made, and
+- nothing was added to a vertical list between the two: no paragraph, box, rule, image or alignment.
+
+The titles are not compared, so they may differ.
 
 The other symbols are environments, or groups of several lines in a document without environments, and the control sequences that the document defines.
 
@@ -169,8 +179,9 @@ What BibTeX and biber report is shown where the user can correct it (`bibliograp
 
 - Nothing is known before the first build has finished, nor about text after the point where a document that has never been built to its end stops.
 - A trial shows only what a command does at once with its first brace group. The first `\addbibresource{` or `\bibliographystyle{` of a document therefore offers nothing, and nothing is learnt about `\caption` outside a float or `\item` outside a list.
-- A heading command that steps no counter, such as `\paragraph` in the standard classes or KOMA-Script's `\addsec`, is in the outline only if the document declares a PDF outline that lists it.
+- A heading command that steps no counter, such as `\paragraph` in the standard classes or KOMA-Script's `\addsec`, is in the outline only if the document declares a PDF outline that lists it. The unnumbered `\paragraph*` is missing even then, since `\paragraph` makes its entry only when the text after it begins.
 - Neovim's own completion asks again for an incomplete list only while its menu is open, so not after an empty one. Completion plugins such as blink.cmp and nvim-cmp do ask again.
+- If `\phantomsection` stands between a heading and its `\addcontentsline`, or the `\addcontentsline` comes before the heading, both are in the outline.
 - After a build, headings without a number can be missing from the outline until the trials are done.
 - Most documents need 0.2 to 0.5 GB of memory. The record grows with everything that TeX does, so a manual that draws for minutes, such as that of `circuitikz`, needs 5 to 7 GB, and that of `datatool` needs 10 GB. The setting `languageFeatures` turns off the language features and the record.
 - biber reads databases that are named by a pattern from the disk, without unsaved changes, and a change to them does not start a new run.
