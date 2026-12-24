@@ -51,7 +51,7 @@ impl Variant {
 fn env_path(var: &str) -> PathBuf {
     let p = std::env::var_os(var)
         .map(PathBuf::from)
-        .unwrap_or_else(|| panic!("set {var} (tools/bench-m3.sh builds the fastex-tex variants and sets it)"));
+        .unwrap_or_else(|| panic!("set {var} (tools/bench-caching.sh builds the fastex-tex variants and sets it)"));
     assert!(p.exists(), "{var}={} does not exist", p.display());
     p
 }
