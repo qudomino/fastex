@@ -5,7 +5,7 @@ mod common;
 
 use common::SplitMix;
 use common::docs::{self, EDIT_KINDS, EditKind, Generated};
-use fastex_core::engine::{Engine, Interaction};
+use fastex_core::engine::{Engine, Interaction, Stop};
 use fastex_core::files::DateTime;
 use fastex_core::format::Format;
 use fastex_core::incremental::{CatchUp, Recorded, RerunReport, RunOutputs, first_differing_page};
@@ -16,6 +16,8 @@ use fastex_kpse::Kpse;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 fn work_dir() -> PathBuf {
     let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("incremental-empty-cwd");
@@ -716,7 +718,7 @@ fn a_segment_that_shows_state_an_edit_changed_runs_again() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-fn last_page_lines(pages: &[std::sync::Arc<fastex_display::Page>], spans: &SpanTable) -> Vec<u32> {
+fn last_page_lines(pages: &[Arc<fastex_display::Page>], spans: &SpanTable) -> Vec<u32> {
     let last = pages.last().expect("pages");
     last.items.iter().filter_map(|i| spans.get(i.span?)).map(|s| s.line).collect()
 }
@@ -805,6 +807,51 @@ fn an_edit_before_an_earlier_one_cuts_off_within_a_few_marks() {
     }
 }
 
+#[test]
+fn an_interrupted_catch_up_leaves_the_record_for_the_next_edit() {
+    with_deep_stack(|| {
+        let mut case = generated("idle", docs::plain_document(60, 5), PLAIN_SECTION, None);
+        let mut e = case.engine();
+        e.enable_display(FontStore::new());
+        let flag = Arc::new(AtomicBool::new(false));
+        e.set_interrupt(flag.clone());
+        let mut rec = e.run_recorded("idle").unwrap();
+        let at = case.paragraphs[10];
+        let mut insert = |e: &mut Engine, rec: &mut Recorded, inserted: &str| {
+            e.fs.apply_edit("idle.tex", at..at, inserted.as_bytes()).unwrap();
+            case.files.get_mut("idle.tex").unwrap().insert_str(at, inserted);
+            e.rerun_recorded(rec, &["idle.tex".to_string()])
+        };
+        let first = insert(&mut e, &mut rec, "% a comment\n");
+        assert!(first.cut_off.is_some(), "{first:?}");
+        flag.store(true, Ordering::Relaxed);
+        while rec.has_idle_work() {
+            let step = e.catch_up(&mut rec);
+            assert!(matches!(step, CatchUp::Advanced | CatchUp::Idle), "{step:?}");
+        }
+        flag.store(false, Ordering::Relaxed);
+        let second = insert(&mut e, &mut rec, "An inserted line\n");
+        assert!(second.restored.is_some(), "{second:?}");
+        let (expected, store) = fresh_outputs(&case, store_of(&mut e));
+        put_store(&mut e, store);
+        let problems = differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+        assert!(problems.is_empty(), "{problems:?}");
+    });
+}
+
+#[test]
+fn an_interrupted_run_says_so_after_the_flag_is_cleared() {
+    let stopped = with_deep_stack(|| {
+        let mut e = generated("stopped", docs::plain_document(5, 5), PLAIN_SECTION, None).engine();
+        let flag = Arc::new(AtomicBool::new(true));
+        e.set_interrupt(flag.clone());
+        let stopped = e.start_run("stopped");
+        flag.store(false, Ordering::Relaxed);
+        stopped
+    });
+    assert_eq!(stopped, Err(Stop::Interrupted));
+}
+
 fn insert_a_comment_line_before_an_environment(closing: &str) -> RerunReport {
     let closing = closing.to_string();
     with_deep_stack(move || {
@@ -854,8 +901,6 @@ fn a_line_number_a_latex_environment_stores_is_read_only_when_used() {
 }
 
 fn check_interrupted_reruns(make: fn() -> Case) {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
     const FIRST: &str = "\\section{Typed while the build ran}\n\n";
     let (failures, resumed) = with_deep_stack(move || {
         let mut failures = Vec::new();

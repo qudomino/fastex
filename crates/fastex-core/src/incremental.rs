@@ -1,6 +1,6 @@
 use crate::checkpoint::{EngineCheckpoint, position_key};
 use crate::codes;
-use crate::engine::{Engine, History, R, Unsupported};
+use crate::engine::{Engine, History, R, Stop, Unsupported};
 use crate::hash::H128;
 use crate::input::{FileName, FileRead, InputLevel, Source};
 use crate::maincontrol::RunState;
@@ -15,7 +15,6 @@ use rustc_hash::FxHashMap;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -330,10 +329,6 @@ impl Engine {
         }
     }
 
-    fn interrupted(&self) -> bool {
-        self.history == History::FatalErrorStop && self.interrupt.as_ref().is_some_and(|f| f.load(Ordering::Relaxed))
-    }
-
     fn written_files(&self) -> Vec<WrittenFile> {
         let stream_of = |i: usize| self.written_streams.iter().find(|w| w.0 == i).map(|w| w.1);
         let files = self.written.iter().enumerate();
@@ -423,7 +418,7 @@ impl Engine {
             self.widen_pause_spacing(marking, marks.len() - 1, started.elapsed(), self.paragraph_ends_seen);
             r = self.resume();
         }
-        (!self.interrupted()).then(|| self.recorded(marks, &r))
+        (r != Err(Stop::Interrupted)).then(|| self.recorded(marks, &r))
     }
 
     /// Brings `rec` up to date with files the host has changed since it was recorded:
@@ -527,7 +522,7 @@ impl Engine {
         }
         report.rerun = rerun_started.elapsed() - report.marking - report.compare;
         self.count_steps(&mut report, steps_before);
-        if self.interrupted() {
+        if r == Err(Stop::Interrupted) {
             report.interrupted = true;
             rec.interrupted = Some(InterruptedRerun {
                 after: k,
@@ -580,7 +575,7 @@ impl Engine {
         let r = self.resume();
         if r != Ok(RunState::Paused) {
             rec.catch_up = None;
-            if self.interrupted() {
+            if r == Err(Stop::Interrupted) {
                 return CatchUp::Idle;
             }
             let own = self.run_outputs(r.is_err());
