@@ -9,7 +9,7 @@ fastex formats `.tex` files. Formatting `.bib` files is still to be built. Where
 - **Only on request.** The editor asks with `textDocument/formatting` or `textDocument/rangeFormatting`. fastex does not format on save by itself.
 - **Paragraphs are refilled to 80 columns.** A project can turn this off with `refill-paragraphs = false` in `fastex.toml`.
 - **Indentation** is two spaces per level, for the contents of every environment except `document`. The lines of an `\item` after its first are indented by two more.
-- **Columns.** The `&` signs of a table or an aligned equation are lined up if every row then stands on one line and fits in 80 columns. Otherwise only the indentation changes.
+- **Columns.** The `&` signs of a table or an aligned equation are lined up if every row then stands on one line and fits in 80 columns. Otherwise only the indentation changes. A `&` without a space beside it gets none, so `1&2` stays, since TeX's record does not show whether a new space there would be harmless.
 - **Displayed equations** keep their line breaks. One in the middle of a paragraph is put on lines of its own.
 - **Blank lines** are neither added nor removed.
 - **Comments** keep their text and are never joined with the text around them.
