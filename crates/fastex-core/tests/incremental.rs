@@ -961,6 +961,19 @@ fn a_run_can_pause_after_each_paragraph_of_latex() {
 }
 
 #[test]
+fn marks_are_spread_over_paragraphs_of_equal_length() {
+    with_deep_stack(|| {
+        for length in 1..40 {
+            let paragraph = format!("{}\n\n", "a".repeat(length));
+            let text = format!("\\input plain\n{}\\bye\n", paragraph.repeat(1000));
+            let (marks, _) = marked_paragraph_ends(text, None, 8);
+            let gap = marks.windows(2).map(|m| m[1] - m[0]).max().unwrap();
+            assert!(gap < 100, "{gap} paragraphs of {length} letters without a mark");
+        }
+    });
+}
+
+#[test]
 fn reading_a_document_again_after_each_edit_adds_no_source_positions_it_had() {
     with_deep_stack(|| {
         let mut case = generated("reread", docs::plain_document(100, 5), PLAIN_SECTION, None);

@@ -274,7 +274,7 @@ impl Engine {
     pub(crate) fn chosen_paragraph_end(&self) -> bool {
         let spacing = self.paragraph_pause_spacing.max(1) as u64;
         let left = self.text_left_in_the_file_read_next().unwrap_or(0) as u64;
-        (left.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 40).is_multiple_of(spacing)
+        xxhash_rust::xxh3::xxh3_64(&left.to_le_bytes()).is_multiple_of(spacing)
     }
 
     /// Asks for a pause at the next command when a file the root file read has ended

@@ -65,7 +65,7 @@ The third step is called a *cut-off*. The host, `incremental.rs` in `fastex-view
 
 Marks are taken after a paragraph in outer vertical mode, when the next token comes from a file. LaTeX's `\par` leaves hooks behind to be expanded, which are often empty. The engine therefore first expands what is left after a paragraph, and pauses if that leads back to the file without a command (`get_x_token_unless_quiescent`). A mark costs 10 to 20 µs in plain TeX and up to 70 µs in LaTeX, about as much as typesetting a short paragraph. A run therefore marks only some paragraph ends, one in 1, 2, 4 and so on up to 32, to keep the cost within 3% of its time. That number depends on measured time, so a busy machine can change it. `FASTEX_MARK_SPACING=2` fixes it, here to one in 2, for tests that count work.
 
-Which ones it marks depends only on how much text is left to read, and on how many it leaves out between two marks. A re-run thus chooses the same places as the recorded run once it is past the edit.
+Which ones it marks depends only on a hash of how much text is left to read, and on how many it leaves out between two marks. A re-run thus chooses the same places as the recorded run once it is past the edit.
 
 ### Starting point of a re-run
 
