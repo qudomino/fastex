@@ -252,6 +252,15 @@ nothing is left.\end{proof}
 Balanced columns hold this text, which is somewhat longer, so that there is something to balance.
 \end{multicols}
 
+\begin{center}A centred line\\ and another, of part NUMBER, \\[2pt] and a third\end{center}
+Before a formula \[ E_{NUMBER} = m \text{ for $m$ of part NUMBER} \] and after it.
+
+{\endlinechar=32
+Words whose line ends are spaces,
+\endlinechar=32 in part NUMBER,
+and an \parbox{3cm}{argument that
+is a paragraph} of its own.\par}
+
 {\small\renewcommand\shade[1]{\textit{#1}}A smaller paragraph with \shade{its own meaning} of a command, \verb|\verbatim| words.\par}
 
 \begin{longtable}{l|r}\hline Name & Value\\\hline\endhead one & NUMBER\\ two & 2\\ three & 3\\\hline\end{longtable}
@@ -674,6 +683,7 @@ const SHOWN_STATE: &[(&str, &str, &str)] = &[
     ("a line number stored in a macro", "%\n", "\\xdef\\probe{\\the\\inputlineno}\\message{\\probe}"),
     ("a file opened", "\\immediate\\openout6=opened.tmp ", "\\immediate\\write6{shown}"),
     ("a file being written", "\\immediate\\openout5=shown.tmp ", "\\immediate\\write5{shown}"),
+    ("\\endlinechar", "\\global\\endlinechar=32", "\\endlinechar=32 \\endlinechar=13 "),
     ("column of the terminal", "\\message{a rather long message, which moves the column}", "\\message{x}"),
 ];
 
