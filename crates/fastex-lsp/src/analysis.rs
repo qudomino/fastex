@@ -393,6 +393,9 @@ pub struct Index {
     /// written whose reading assigned it; without the `\relax` that `\csname` gives.
     first_assignments: Vec<Option<(u32, Pos)>>,
     written_assignments: HashMap<NameId, Vec<Pos>>,
+    /// The names that reading a line the build wrote assigned, with the run time, by the
+    /// argument in that line which their name holds.
+    assigned_from_argument: HashMap<Arc<str>, Vec<(NameId, u32)>>,
     /// Every name, sorted, for finding the names with a prefix.
     pub sorted_names: Vec<(Arc<str>, NameId)>,
     /// The indices into [`Index::argument_uses`] of each call's uses, by its site.
@@ -519,8 +522,14 @@ impl Index {
             }
         }
         let mut written_assignments: HashMap<NameId, Vec<Pos>> = HashMap::new();
-        for (_, name, writer) in assigned.by_reading {
+        let mut assigned_from_argument: HashMap<Arc<str>, Vec<(NameId, u32)>> = HashMap::new();
+        for AssignedByReading { time, name, site, writer } in assigned.by_reading {
             written_assignments.entry(name).or_default().push(writer);
+            let line_end = Pos { column: u32::MAX, ..site };
+            let line = texts.get(&site.file).map(|text| CallArguments::of(text, site, line_end));
+            if let Some(argument) = line.as_ref().and_then(|line| line.within(analysis.name(name)).next()) {
+                assigned_from_argument.entry(argument.clone()).or_default().push((name, time));
+            }
         }
         let mut sorted_names: Vec<(Arc<str>, NameId)> =
             analysis.names.iter().enumerate().map(|(i, n)| (n.clone(), i as NameId)).collect();
@@ -547,6 +556,7 @@ impl Index {
             lookups,
             first_assignments: assigned.first,
             written_assignments,
+            assigned_from_argument,
             sorted_names,
             uses_of_call,
             uses_of_argument,
@@ -648,6 +658,12 @@ impl Index {
     /// The sites of the `\write`s that wrote the lines whose reading assigned `name`.
     pub fn written_assignments(&self, name: NameId) -> &[Pos] {
         self.written_assignments.get(&name).map_or(&[], |w| &w[..])
+    }
+
+    /// The names that reading a line with the argument `argument` assigned, where the build
+    /// wrote the line, each with the run time.
+    pub fn assigned_from_argument(&self, argument: &str) -> &[(NameId, u32)] {
+        self.assigned_from_argument.get(argument).map_or(&[], |names| &names[..])
     }
 
     /// Where math mode was entered (true) or left, in order.
@@ -1067,13 +1083,20 @@ fn written_from(texts: &HashMap<u32, Text>, writes: &HashMap<(u32, u64), Pos>, s
     Some(origin)
 }
 
+/// The first assignment to `name` made by reading a line that the `\write` at `writer` wrote.
+struct AssignedByReading {
+    time: u32,
+    name: NameId,
+    site: Pos,
+    writer: Pos,
+}
+
 /// What the assignments other than the `\relax` of `\csname` say about the names.
 struct Assigned {
     /// By name, the run time and the site of the first one.
     first: Vec<Option<(u32, Pos)>>,
-    /// The first assignment to each name made by reading a line that each `\write` wrote:
-    /// the run time, the name and the site of the `\write`, in order.
-    by_reading: Vec<(u32, NameId, Pos)>,
+    /// Those made by reading lines the build wrote, in order.
+    by_reading: Vec<AssignedByReading>,
     /// The names that a file outside the document's directory assigned.
     in_library: HashSet<NameId>,
     /// The names that reading a line which the build wrote assigned.
@@ -1105,7 +1128,7 @@ impl Assigned {
             if let Some(writer) = writer
                 && read.insert((name, writer))
             {
-                by_reading.push((time, name, writer));
+                by_reading.push(AssignedByReading { time, name, site, writer });
             }
             if document.get(site.file as usize) != Some(&true) {
                 in_library[name as usize] = true;
@@ -1169,7 +1192,7 @@ impl Arguments {
     fn of(
         analysis: &Analysis,
         texts: &HashMap<u32, Text>,
-        by_reading: &[(u32, NameId, Pos)],
+        by_reading: &[AssignedByReading],
         sources: &HashSet<u32>,
     ) -> Arguments {
         let mut out: Vec<ArgumentUse> = Vec::new();
@@ -1259,7 +1282,7 @@ impl Arguments {
             }
         }
         let mut written: Option<CallArguments> = None;
-        for &(time, name, origin) in by_reading {
+        for &AssignedByReading { time, name, writer: origin, .. } in by_reading {
             let Some(&command) = calls.get(&origin) else { continue };
             if !written.as_ref().is_some_and(|a| a.from == origin) {
                 let Some(text) = texts.get(&origin.file) else { continue };

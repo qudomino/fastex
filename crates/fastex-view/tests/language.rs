@@ -323,6 +323,58 @@ fn references_and_rename_cover_written_and_built_names() {
     server.shutdown();
 }
 
+const LABELLED: &str = r"\documentclass{article}
+\usepackage{amsmath}
+\usepackage{hyperref}
+\usepackage[capitalise]{cleveref}
+\newtheorem{theorem}{Theorem}
+\begin{document}
+\section{One}\label{sec:one}
+See \ref{sec:one} and \autoref{sec:one}.
+\begin{theorem}\label{thm}
+Text.
+\end{theorem}
+By \cref{thm,eq:sum} and \eqref{eq:sum2}.
+\begin{align}
+a &= b \label{eq:sum} \\
+c &= d \label{eq:sum2}
+\end{align}
+\end{document}
+";
+
+fn lines_of(references: &Value) -> Vec<u64> {
+    let mut lines: Vec<u64> =
+        references.as_array().unwrap().iter().map(|l| l["range"]["start"]["line"].as_u64().unwrap()).collect();
+    lines.sort_unstable();
+    lines
+}
+
+#[test]
+fn a_label_and_its_references_find_each_other() {
+    for options in [json!({"debounceMs": 10}), json!({"debounceMs": 10, "outputDirectory": "out"})] {
+        let Fixture { _dir, main, mut server, .. } = fixture_with(LABELLED, &[], options);
+        let label = |key: &str| find(LABELLED, &format!("\\label{{{key}}}"), 0, 8);
+        for (key, reference, expected) in [
+            ("sec:one", find(LABELLED, "\\autoref{sec:one}", 0, 10), vec![6, 7, 7]),
+            ("thm", find(LABELLED, "\\cref{thm", 0, 7), vec![8, 11]),
+            ("thm", find(LABELLED, "\\cref{thm", 0, 9), vec![8, 11]),
+            ("eq:sum", find(LABELLED, "eq:sum}", 0, 0), vec![11, 13]),
+            ("eq:sum", find(LABELLED, "eq:sum}", 0, 5), vec![11, 13]),
+            ("eq:sum2", find(LABELLED, "\\eqref{eq:sum2}", 0, 8), vec![11, 14]),
+        ] {
+            assert_eq!(lines_of(&references(&mut server, &main, reference)), expected, "from a reference to {key}");
+            assert_eq!(lines_of(&references(&mut server, &main, label(key))), expected, "from the label {key}");
+            let mut params = at(&main, label(key));
+            params["context"] = json!({"includeDeclaration": false});
+            let only_uses = server.request("textDocument/references", params);
+            assert_eq!(lines_of(&only_uses).len(), expected.len() - 1, "without the label {key}: {only_uses}");
+        }
+        let edit = rename(&mut server, &main, label("eq:sum"), "eq:total");
+        assert_eq!(edit["changes"][uri(&main)].as_array().unwrap().len(), 2, "the label and its \\cref: {edit}");
+        server.shutdown();
+    }
+}
+
 #[test]
 fn signature_help_counts_arguments_from_the_parameter_text() {
     let Fixture { _dir, main, mut server, .. } = fixture();

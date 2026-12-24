@@ -28,6 +28,8 @@ use crate::syntax::{self, Group, LineTok, Tok, TokKind};
 #[derive(Default)]
 struct Occurrences {
     written: Vec<Location>,
+    /// Those in the calls that wrote the lines which defined the name.
+    definitions: Vec<Location>,
     /// The first call that builds the same name from other text.
     elsewhere: Option<Pos>,
 }
@@ -400,6 +402,9 @@ impl<'a> Context<'a> {
             .filter(|u| &*u.argument == text)
             .map(|u| (u.prefix.len() + u.suffix.len(), u.name, u.event))
             .collect();
+        if found.is_empty() {
+            found = self.names_written_with(doc, group);
+        }
         if found.is_empty()
             && !text.is_empty()
             && let Some(command) = token_name(&command.tok).and_then(|c| index.name_id(&c))
@@ -414,6 +419,22 @@ impl<'a> Context<'a> {
         let mut seen = HashSet::new();
         found.retain(|&(_, name, _)| seen.insert(name));
         found.into_iter().map(|(_, name, event)| (name, event)).collect()
+    }
+
+    /// The names assigned by reading a line that was written with the text of `group`, and
+    /// taken from there: the converse of finding the argument of the call that wrote it.
+    fn names_written_with(&self, doc: &Doc, group: &Group) -> Vec<(usize, NameId, u32)> {
+        let Some(index) = self.index else { return Vec::new() };
+        let group = trimmed(doc, group);
+        let written_here = |name: NameId| {
+            let writers = index.written_assignments(name).iter().filter(|w| Some(w.file) == doc.file);
+            writers.filter_map(|&writer| doc.current(writer)).any(|from| {
+                self.argument_of_writer(doc, from, &group.text)
+                    .is_some_and(|g| (g.open, g.close) == (group.open, group.close))
+            })
+        };
+        let names = index.assigned_from_argument(&group.text).iter().filter(|&&(name, _)| written_here(name));
+        names.map(|&(name, time)| (index.analysis.name(name).len() - group.text.len(), name, time)).collect()
     }
 
     /// The part of the brace group at the cursor that names something: all of
@@ -1238,7 +1259,7 @@ impl<'a> Context<'a> {
                         other => *other,
                     })
                 }
-                (TokKind::Cs(_) | TokKind::Active(_), None) => return Some((*t).clone()),
+                (TokKind::Cs(_) | TokKind::Active(_), None) => return Some(t.clone()),
                 _ => return None,
             }
         }
@@ -1264,8 +1285,11 @@ impl<'a> Context<'a> {
             }
             Target::Argument { group } => {
                 let (group, names) = self.argument_at(&doc, group, line, column);
-                let mut out = self.argument_occurrences(&self.closest_names(&names), &group.text).written;
-                if include_declaration && out.is_empty() {
+                let found = self.argument_occurrences(&self.closest_names(&names), &group.text);
+                let mut out = found.written;
+                if !include_declaration {
+                    out.retain(|l| !found.definitions.contains(l));
+                } else if out.is_empty() {
                     out.extend(self.definition(path, position));
                 }
                 dedup_locations(out)
@@ -1329,7 +1353,9 @@ impl<'a> Context<'a> {
         let mut out = Occurrences::default();
         let Some(index) = self.index else { return out };
         let mut calls: BTreeMap<Pos, Option<Pos>> = BTreeMap::new();
+        let mut writers: HashSet<Pos> = HashSet::new();
         for &name in names {
+            writers.extend(index.written_assignments(name));
             let built = index.lookups_of(name).iter().map(|l| (l.site, Some(l.end)));
             let written = index.written_assignments(name).iter().map(|&writer| (writer, None));
             for (site, end) in built.chain(written).filter(|(site, _)| index.analysis.is_document(site.file)) {
@@ -1351,7 +1377,13 @@ impl<'a> Context<'a> {
                 None => self.argument_of_writer(&doc, from, text),
             };
             match holding.zip(url(path)) {
-                Some((g, u)) => out.written.push(Location::new(u, doc.range(g.open, g.close))),
+                Some((g, u)) => {
+                    let location = Location::new(u, doc.range(g.open, g.close));
+                    if writers.contains(&site) {
+                        out.definitions.push(location.clone());
+                    }
+                    out.written.push(location);
+                }
                 None => out.elsewhere = out.elsewhere.or(Some(site)),
             }
         }
