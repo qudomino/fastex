@@ -25,7 +25,7 @@ For a LaTeX book of 300 pages on an Apple M1:
 
 ## In progress
 
-- **The formatter**, designed in [formatting.md](formatting.md): `.tex` files first, then `.bib` files.
+- **Formatting `.bib` files.** `.tex` files can be [formatted](formatting.md) already.
 
 ## Planned work
 

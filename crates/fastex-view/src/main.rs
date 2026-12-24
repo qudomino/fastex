@@ -6,6 +6,7 @@ mod incremental;
 mod language;
 mod lsp_preview;
 mod pdf;
+mod reformatted;
 mod server;
 mod settling;
 mod sourcemap;
@@ -199,11 +200,12 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
         Command::Lsp { main, format, output_directory, engine, port, debounce_ms, stdio: _ } => {
-            let settings = Settings { main, format, output_directory };
+            let settings = Settings { main, format, output_directory, ..Settings::default() };
             lsp_preview::run(settings, engine, port, std::time::Duration::from_millis(debounce_ms))
         }
         Command::Pdf { file, main, format, output_directory } => {
-            let pdf = pdf::make_from_command_line(&file, Settings { main, format, output_directory })?;
+            let pdf =
+                pdf::make_from_command_line(&file, Settings { main, format, output_directory, ..Settings::default() })?;
             for error in &pdf.errors {
                 eprintln!("{error}");
             }

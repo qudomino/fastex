@@ -84,7 +84,7 @@ pub struct Done {
     pub run: Duration,
     /// The source positions behind the pages' span ids, when the engine records them;
     /// relative paths are relative to the job's `dir`.
-    pub spans: Option<SpanTable>,
+    pub spans: Option<Arc<SpanTable>>,
     /// How much of the document the build re-ran, and where its time went.
     pub incremental: Option<String>,
     /// What the build leaves for the bibliography and the next build, unless it ended early.

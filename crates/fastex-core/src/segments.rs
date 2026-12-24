@@ -9,8 +9,7 @@ use crate::engine::{Engine, ScannerStatus};
 use crate::hash::H128;
 use crate::input::{InputLevel, Source};
 use crate::nest::ListState;
-use crate::node::{InsNode, Node, list_hash};
-use crate::print::Selector;
+use crate::node::{BoxNode, InsNode, Node, list_hash};
 use crate::provenance::ProvenanceMark;
 use crate::reads::ReadSet;
 use crate::reuse::{EarlierRun, Trial};
@@ -64,6 +63,7 @@ pub(crate) struct Surroundings {
     pub level: ListState,
     pub in_paragraph: bool,
     pub reswitch: bool,
+    pub error_count: i32,
 }
 
 /// What a segment may read of the page builder and the printer, as it found them.
@@ -120,6 +120,8 @@ pub struct Effect {
     pub uses: Uses,
     pub reads: ReadSet,
     pub writes: Box<[Written]>,
+    /// The boxes it put back by ending groups that began before it.
+    pub(crate) boxes_put_back: Box<[(Loc, Rc<BoxNode>)]>,
     /// The surroundings it started from, as a hash without positions and line numbers.
     pub(crate) surroundings: H128,
     /// The nodes that waited for the page builder when it started.
@@ -200,6 +202,7 @@ pub struct Segments {
     due: bool,
     output: bool,
     contributions: Vec<Box<[Node]>>,
+    boxes_put_back: Vec<(Loc, Rc<BoxNode>)>,
     waiting: usize,
     loaded: Option<H128>,
     conditionals_kept: usize,
@@ -278,6 +281,12 @@ impl Segments {
         self.uses.add(u);
     }
 
+    pub(crate) fn puts_box_back(&mut self, loc: Loc, b: &Rc<BoxNode>) {
+        if self.recording {
+            self.boxes_put_back.push((loc, b.clone()));
+        }
+    }
+
     #[inline]
     pub fn packaged(&mut self) {
         self.uses.add(Uses::SETS_BADNESS);
@@ -322,7 +331,6 @@ impl Engine {
         self.lists.main_loop_flags = Default::default();
         self.lists.auto_kern_tail = false;
         self.out.tally = 0;
-        self.diag_old_selector = Selector::TERM_ONLY;
         if self.interaction != crate::engine::Interaction::ErrorStop || self.error_count == 0 {
             self.help_lines.clear();
         }
@@ -391,6 +399,7 @@ impl Engine {
             level: self.main_list_state(),
             in_paragraph: self.in_paragraph,
             reswitch: self.lists.reswitch,
+            error_count: self.error_count,
         }
     }
 
@@ -447,6 +456,7 @@ impl Engine {
         r.due = false;
         r.output = false;
         r.contributions.clear();
+        r.boxes_put_back.clear();
         r.waiting = self.cur_list.len();
     }
 
@@ -525,6 +535,7 @@ impl Engine {
             uses,
             reads: record.reads,
             writes: record.writes,
+            boxes_put_back: std::mem::take(&mut self.segments.boxes_put_back).into(),
             surroundings: start.surroundings,
             waiting: start.waiting,
             loaded: start.loaded,

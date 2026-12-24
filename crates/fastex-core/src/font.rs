@@ -228,7 +228,7 @@ impl Engine {
 
     pub fn font_id_text_of_cs(&self, cs: CsId) -> Option<Rc<str>> {
         match self.cs.name(cs) {
-            CsName::FontId(f, _) => Some(self.font_id_text(*f as usize)),
+            CsName::FontId(f, _) if (*f as usize) < self.st.font_count() => Some(self.font_id_text(*f as usize)),
             CsName::Frozen(Frozen::NullFont, _) => Some(self.font_id_text(0)),
             _ => None,
         }

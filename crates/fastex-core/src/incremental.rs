@@ -2,6 +2,7 @@ use crate::checkpoint::{EngineCheckpoint, position_key};
 use crate::codes;
 use crate::engine::{Engine, History, R, Stop, Unsupported};
 use crate::hash::H128;
+use crate::held::Held;
 use crate::input::{FileName, FileRead, InputLevel, Source, TokenType};
 use crate::maincontrol::RunState;
 use crate::page::EMPTY;
@@ -63,6 +64,7 @@ pub struct Mark {
     pub checkpoint: Option<EngineCheckpoint>,
     /// How many segments of the run come before the mark.
     pub segments: usize,
+    held: Held,
     input: H128,
     texts: Vec<(Rc<[u8]>, usize)>,
     pdf_objects: Table,
@@ -217,6 +219,8 @@ pub struct Blocked {
     pub pdf_objects_used_later: usize,
     /// The states were equal, but not which names had the very same macro.
     pub sharing_of_macros: usize,
+    /// The states were equal, but held material from other places in the source.
+    pub places_of_material: usize,
 }
 
 struct ChangedNames<'a>(&'a [String]);
@@ -406,6 +410,7 @@ impl Engine {
         }
         let pdf_objects_used = self.pdf.objs.take_uses();
         let checkpoint = self.checkpoint();
+        let held = self.held(checkpoint.unshipped.clone());
         let hashes = self.state_hashes();
         Mark {
             position: position_key(hashes.input, hashes.positions),
@@ -416,6 +421,7 @@ impl Engine {
             out: self.output_lengths(),
             checkpoint: Some(checkpoint),
             segments: self.segments.count(),
+            held,
             input: hashes.input,
             texts: self.open_texts(),
             pdf_objects: self.pdf.objs.table().clone(),
@@ -600,13 +606,12 @@ impl Engine {
         self.segments.done = done;
         self.segments.earlier_in_run = segments_kept;
         self.segments.changes_entry_before_run = false;
-        self.segments.earlier = self.takes_over_segments.then(|| {
-            let progress = progress.last().cloned().unwrap_or_else(|| Progress::starting(self.st.epoch()));
-            let edits = rec.edits_seen..self.fs.edits().len();
-            let segments = &rec.segments[segments_kept..];
-            let files = self.spans.file_names();
-            Box::new(EarlierRun::new(&self.fs, segments, edits, &rec.out.provenance, &files, progress))
-        });
+        let so_far = progress.last().cloned().unwrap_or_else(|| Progress::starting(self.st.epoch()));
+        let edits = rec.edits_seen..self.fs.edits().len();
+        let segments = &rec.segments[segments_kept..];
+        let files = self.spans.file_names();
+        let earlier = EarlierRun::new(&self.fs, segments, edits, &rec.out.provenance, &files, so_far);
+        self.segments.earlier = Some(Box::new(earlier));
         report.restored = Some(k + fresh.len());
         let abandoned = rec.marks[k + 1..].iter_mut().filter_map(|m| m.checkpoint.take());
         rec.abandoned.extend(abandoned);
@@ -650,6 +655,11 @@ impl Engine {
                 let agrees = self.segments.earlier.as_mut().is_none_or(|e| e.agrees_at(&self.st, &self.spans, to));
                 report.blocked.sharing_of_macros += usize::from(!agrees);
                 agrees
+            });
+            let matched = matched.filter(|&o| {
+                let same = n.held.is_from_same_places(&rec.marks[o].held, &self.spans);
+                report.blocked.places_of_material += usize::from(!same);
+                same
             });
             report.compare += comparing.elapsed();
             if let Some(o) = matched {
@@ -745,7 +755,7 @@ impl Engine {
             Some(m) if m.paragraph_end == n.paragraph_end => {
                 if m.position != n.position
                     || m.state != n.state
-                    || !m.pdf_objects.differing(&n.pdf_objects).is_empty()
+                    || m.pdf_objects.hash() != n.pdf_objects.hash()
                     || m.out.log != n.out.log
                     || m.out.pages != n.out.pages
                 {
@@ -872,7 +882,7 @@ impl Engine {
             blocked.dvi_size_digits += 1;
             return false;
         }
-        let differing = old.pdf_objects.differing(&n.pdf_objects);
+        let differing = old.pdf_objects.differing(&n.pdf_objects, &|a, b| self.spans.same_place(a, b));
         if differing.is_empty() {
             return true;
         }
@@ -948,7 +958,8 @@ impl Engine {
             s.follow_cut_off(&moves, &old.provenance, &new.provenance);
         }
         segments.append(&mut later_segments);
-        let differing_objects = old_marks[o].pdf_objects.differing(&n.pdf_objects);
+        let same_place = |a, b| self.spans.same_place(a, b);
+        let differing_objects = old_marks[o].pdf_objects.differing(&n.pdf_objects, &same_place);
         let segments_before = old_marks[o].segments;
         let segments_now = n.segments;
 
@@ -1047,7 +1058,7 @@ impl Engine {
 }
 
 /// The first page that differs between two runs' pages, comparing each item's
-/// source position through its run's span table rather than by span id.
+/// source position, also in groups, through its run's span table rather than by span id.
 pub fn first_differing_page(
     a: &[Arc<Page>],
     a_spans: &SpanTable,
@@ -1060,11 +1071,15 @@ pub fn first_differing_page(
     let same_page = |p: &Page, q: &Page| {
         let unspanned = |page: &Page| {
             let mut page = page.clone();
-            page.items.iter_mut().for_each(|item| item.span = None);
+            let in_groups = page.groups.iter_mut().flat_map(|group| &mut group.items);
+            page.items.iter_mut().chain(in_groups).for_each(|item| item.span = None);
             page
         };
-        unspanned(p) == unspanned(q)
-            && p.items.iter().zip(&q.items).all(|(x, y)| source(a_spans, x) == source(b_spans, y))
+        let sources = |page: &Page, spans| {
+            let in_groups = page.groups.iter().flat_map(|group| &group.items);
+            page.items.iter().chain(in_groups).map(|item| source(spans, item)).collect::<Vec<_>>()
+        };
+        unspanned(p) == unspanned(q) && sources(p, a_spans) == sources(q, b_spans)
     };
     (0..a.len().max(b.len())).find(|&i| match (a.get(i), b.get(i)) {
         (Some(p), Some(q)) => !same_page(p, q),

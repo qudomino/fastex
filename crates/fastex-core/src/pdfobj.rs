@@ -3,7 +3,7 @@
 //! report the same numbers.
 
 use crate::hash::{Domain, H128, Stream};
-use crate::node::BoxNode;
+use crate::node::{BoxNode, Span, from_same_places};
 use crate::pdfwhatsit::Dims;
 use crate::token::TokList;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -89,6 +89,14 @@ struct Entry {
     aux: Aux,
 }
 
+impl Entry {
+    /// Whether two objects of equal hashes, if they are forms, show the same places.
+    fn shows_same_places(&self, other: &Entry, same_place: &impl Fn(Span, Span) -> bool) -> bool {
+        let (Aux::XForm(a), Aux::XForm(b)) = (&self.aux, &other.aux) else { return true };
+        Rc::ptr_eq(&a.content, &b.content) || from_same_places(&a.content.list, &b.content.list, same_place)
+    }
+}
+
 const BLOCK: usize = 64;
 
 #[derive(Clone, Default)]
@@ -147,16 +155,22 @@ impl Table {
         s.finish()
     }
 
-    /// The objects that this table and `other`, which has as many, do not agree about.
-    pub fn differing(&self, other: &Table) -> Differing {
+    /// The objects that this table and `other`, which has as many, do not agree about. The
+    /// hash of a form leaves out where in the source its content comes from, which
+    /// `same_place` compares.
+    pub fn differing(&self, other: &Table, same_place: &impl Fn(Span, Span) -> bool) -> Differing {
         let mut found = Differing::default();
         for (i, (a, b)) in self.blocks.iter().zip(&other.blocks).enumerate() {
-            if Rc::ptr_eq(a, b) || a.hash() == b.hash() {
+            if Rc::ptr_eq(a, b) {
                 continue;
             }
+            let same = a.hash() == b.hash();
             for (j, (a, b)) in a.entries.iter().zip(&b.entries).enumerate() {
-                if a.hash() != b.hash() {
-                    found.add((i * BLOCK + j + 1) as i32, a, b);
+                let n = (i * BLOCK + j + 1) as i32;
+                if !same && a.hash() != b.hash() {
+                    found.add(n, a, b);
+                } else if !a.shows_same_places(b, same_place) {
+                    found.numbers.push(n);
                 }
             }
         }

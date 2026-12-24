@@ -180,6 +180,20 @@ struct Files {
     reads: usize,
 }
 
+/// The material that waits to be shipped, or to be put back on the page.
+pub(crate) struct Unshipped {
+    page: Vec<Node>,
+    contributions: Vec<Node>,
+    page_discards: Vec<Node>,
+    split_discards: Vec<Node>,
+}
+
+impl Unshipped {
+    pub fn lists(&self) -> impl Iterator<Item = &[Node]> {
+        [&self.page, &self.contributions, &self.page_discards, &self.split_discards].into_iter().map(Vec::as_slice)
+    }
+}
+
 struct ListsSnapshot {
     nest: NestSnapshot,
     cancel_boundary: bool,
@@ -188,8 +202,6 @@ struct ListsSnapshot {
     pack_begin_line: i32,
     font_in_short_display: u32,
     reswitch: bool,
-    page_discards: Vec<Node>,
-    split_discards: Vec<Node>,
     main_loop_flags: [bool; 4],
     auto_kern_tail: bool,
     set_box_forbidden: bool,
@@ -199,6 +211,7 @@ struct ListsSnapshot {
 }
 
 struct Page {
+    /// Without its list, which is in [`Unshipped`].
     builder: PageBuilder,
     cur_mark: [Option<TokList>; 5],
     dead_cycles: i32,
@@ -282,6 +295,7 @@ pub struct EngineCheckpoint {
     printer: Printer,
     files: Files,
     lists: ListsSnapshot,
+    pub(crate) unshipped: Rc<Unshipped>,
     page: Page,
     shipping: Shipping,
     random: Random,
@@ -460,9 +474,9 @@ impl Engine {
             write_generations,
             written_streams: _,
             randoms,
-            cur_list: _,
+            cur_list,
             node_prefix: _,
-            lists: _,
+            lists: list_state,
             page,
             dvi,
             dvi_file,
@@ -507,6 +521,14 @@ impl Engine {
                 _ => None,
             })
             .collect();
+        let unshipped = Unshipped {
+            page: std::mem::take(&mut page.list),
+            contributions: cur_list.clone(),
+            page_discards: list_state.page_discards.clone(),
+            split_discards: list_state.split_discards.clone(),
+        };
+        let builder = page.clone();
+        page.list = unshipped.page.clone();
         let bytes = std::mem::take(&mut dvi.bytes);
         let dvi_snapshot = dvi.clone();
         dvi.bytes = bytes;
@@ -545,8 +567,9 @@ impl Engine {
                 reads: fs.reads_mark(),
             },
             lists,
+            unshipped: Rc::new(unshipped),
             page: Page {
-                builder: page.clone(),
+                builder,
                 cur_mark: cur_mark.clone(),
                 dead_cycles: *dead_cycles,
                 insert_penalties: *insert_penalties,
@@ -663,8 +686,6 @@ impl Engine {
             pack_begin_line: self.lists.pack_begin_line,
             font_in_short_display: self.lists.font_in_short_display,
             reswitch: self.lists.reswitch,
-            page_discards: self.lists.page_discards.clone(),
-            split_discards: self.lists.split_discards.clone(),
             main_loop_flags: self.lists.main_loop_flags,
             auto_kern_tail: self.lists.auto_kern_tail,
             set_box_forbidden: self.lists.set_box_forbidden,
@@ -765,7 +786,9 @@ impl Engine {
         self.restore_lists(&cp.lists);
 
         let pg = &cp.page;
-        self.page = pg.builder.clone();
+        self.page = PageBuilder { list: cp.unshipped.page.clone(), ..pg.builder.clone() };
+        self.lists.page_discards = cp.unshipped.page_discards.clone();
+        self.lists.split_discards = cp.unshipped.split_discards.clone();
         self.cur_mark = pg.cur_mark.clone();
         self.dead_cycles = pg.dead_cycles;
         self.insert_penalties = pg.insert_penalties;
@@ -1018,8 +1041,6 @@ impl Engine {
         self.lists.pack_begin_line = l.pack_begin_line;
         self.lists.font_in_short_display = l.font_in_short_display;
         self.lists.reswitch = l.reswitch;
-        self.lists.page_discards = l.page_discards.clone();
-        self.lists.split_discards = l.split_discards.clone();
         self.lists.main_loop_flags = l.main_loop_flags;
         self.lists.auto_kern_tail = l.auto_kern_tail;
         self.lists.set_box_forbidden = l.set_box_forbidden;
@@ -1413,7 +1434,6 @@ impl Engine {
         }
         s.bool(self.use_err_help);
         s.bool(self.deletions_allowed);
-        s.u32(self.diag_old_selector.0 as u32);
         s.bool(self.long_help_seen);
         s.finish()
     }
@@ -1439,7 +1459,10 @@ impl Engine {
         for r in &self.read_files {
             match r {
                 None => s.u32(0),
-                Some(_) => s.u32(1),
+                Some(file) => {
+                    s.u32(1);
+                    s.str(&file.path);
+                }
             }
         }
         for (w, name) in self.out.writes.iter().zip(&self.write_names) {

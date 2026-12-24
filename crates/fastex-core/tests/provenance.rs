@@ -126,7 +126,7 @@ fn the_record_says_where_meanings_catcodes_files_and_messages_came_from() {
         .record
         .entries()
         .filter_map(|ev| match ev {
-            Event::Math { at, entering } => Some((entering, at.column)),
+            Event::Math { at, entering, .. } => Some((entering, at.column)),
             _ => None,
         })
         .collect();
@@ -248,6 +248,85 @@ fn catcode_tables_and_texts_are_kept_once() {
         .collect();
     assert_eq!(texts.len(), 3);
     assert!(texts[0] == texts[1] && texts[1] != texts[2]);
+}
+
+const PLAIN_CATCODES: &str = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\$=3 \catcode`\&=4 ";
+
+fn paragraphs(main: &str) -> Vec<String> {
+    let (_, log) = run(&format!("{PLAIN_CATCODES}\n{main}"), &[]);
+    let events = log.record.entries().filter_map(|ev| match ev {
+        Event::Line { line, paragraph, .. } => Some(format!("line {line} {paragraph}")),
+        Event::Paragraph { open, direct, at } => Some(format!("paragraph {open} {direct} {}:{}", at.line, at.column)),
+        Event::Math { at, entering: false, display } => Some(format!("display {display} {}:{}", at.line, at.column)),
+        Event::LineBreak => Some("break".to_string()),
+        Event::LineEnd { value } => Some(format!("line end {value}")),
+        _ => None,
+    });
+    events.skip_while(|e| e != "line 3 false").collect()
+}
+
+#[test]
+fn lines_and_paragraphs_say_where_text_can_be_filled() {
+    let main = r"\font\tenrm=cmr10 \tenrm \hsize=100pt \def\break{\penalty-10000 }\def\stop{\par}
+
+a
+$x$ b\break
+c
+
+d\stop
+\setbox0=\vbox{e
+f}
+";
+    let expected = [
+        "line 3 false",
+        "line 4 false",
+        "paragraph true true 4:1",
+        "line 5 true",
+        "display false 5:3",
+        "break",
+        "line 6 true",
+        "line 7 true",
+        "paragraph false true 7:1",
+        "line 8 false",
+        "paragraph true true 8:1",
+        "paragraph false false 8:6",
+        "line 9 false",
+        "paragraph true true 9:16",
+        "line 10 true",
+        "paragraph false true 10:2",
+    ];
+    assert_eq!(paragraphs(main), expected);
+}
+
+#[test]
+fn an_alignment_has_no_paragraphs_and_a_line_end_character_is_recorded() {
+    let main = r"
+\halign{#&#\cr \vbox{\hsize=10pt \noindent
+}&\cr}
+{\endlinechar=-1
+\global\setbox1=\hbox{}}
+\end
+";
+    let expected =
+        ["line 3 false", "line 4 false", "line 5 false", "line end -1", "line 6 false", "line end 13", "line 7 false"];
+    assert_eq!(paragraphs(main), expected);
+}
+
+#[test]
+fn a_file_is_said_to_be_read_as_text_once_a_line_of_it_is_taken() {
+    let main = r"\openin1=sub \closein1 \openin2=sub \read2 to\x \read2 to\x \end
+";
+    let (e, log) = run(&format!("{PLAIN_CATCODES}\n{main}"), &[("sub.tex", "a\nb\n")]);
+    let opened: Vec<(OpenKind, &str, u32)> = log
+        .record
+        .entries()
+        .filter_map(|ev| match ev {
+            Event::Open { path, kind, site, .. } if site.line == 2 => Some((kind, e.prov.text_of(path), site.column)),
+            _ => None,
+        })
+        .collect();
+    let expected = [(OpenKind::Read, 13), (OpenKind::Read, 36), (OpenKind::Lines, 47)];
+    assert_eq!(opened, expected.map(|(kind, column)| (kind, "sub.tex", column)));
 }
 
 #[test]

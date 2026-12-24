@@ -315,7 +315,7 @@ pub struct Report {
     pub success: bool,
     /// The positions behind the span ids on the pages' items, and the directory their
     /// relative paths start from.
-    pub sources: Option<(SpanTable, PathBuf)>,
+    pub sources: Option<(Arc<SpanTable>, PathBuf)>,
 }
 
 /// What is made from a page for the preview.
@@ -861,7 +861,7 @@ mod tests {
             log: String::new(),
             bibliography_log: String::new(),
             success: true,
-            sources: Some((spans.clone(), PathBuf::from("/doc"))),
+            sources: Some((Arc::new(spans.clone()), PathBuf::from("/doc"))),
         };
         let line = |s: &Snapshot, page| s.source_map.inverse(page, 0, 0).map(|source| source.line);
         let mut spans = SpanTable::default();
