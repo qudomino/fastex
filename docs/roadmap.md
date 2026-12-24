@@ -28,6 +28,7 @@ For a LaTeX book of 300 pages on an Apple M1:
 
 - **The formatter**, designed in [formatting.md](formatting.md): `.tex` files first, then `.bib` files.
 - **Trying commands out**, so that completion and the outline know commands which the document has not called yet.
+- **Performance tests.** A benchmark suite is being built. A test that fails when a change makes fastex do noticeably more work is to be added to the normal tests.
 
 ## Planned work
 
@@ -36,7 +37,7 @@ For a LaTeX book of 300 pages on an Apple M1:
    - *Memoised paragraphs.* When page breaks move, paragraphs should be reused as they are, and only the page builder and the output routine should run again. For an edit in the middle of a 404-page article, the estimate is about 80 ms. It took about 250 ms before parts of the last run were reused.
    - *Tracked counters.* A changed counter or reference should affect only the paragraphs that use it, instead of the document being built again until its `.aux` file no longer changes.
 2. **biber in Rust.** BibTeX is part of fastex already. Documents that need biber run the installed program, which takes a second or more.
-3. **Caching across runs.** Results should be kept on disk, so that a document built before opens at once, and documents with the same packages share the work of the preamble. Only formats are saved now. The cache needs hashes of names, since the engine's present hashes depend on the order in which it met them.
+3. **Caching across runs.** Results should be kept on disk, so that a document built before opens at once, and documents with the same packages share the work of the preamble. Only formats are saved now. The cache needs hashes of names, since the engine's present hashes depend on the order in which it met them. It should also have a size limit, keep the tokens of files that have not changed, and not check TeX Live's files again after every edit.
 4. **PDF output of fastex's own**, with the same text and appearance as pdfTeX's.
 
 ## Unscheduled ideas
@@ -47,7 +48,7 @@ For a LaTeX book of 300 pages on an Apple M1:
 - Comparing only the state that is still in use when deciding whether a re-run may stop, so that leftover scratch values do not keep it going.
 - Doing nothing after an edit that leaves the tokens of its lines unchanged.
 - Dropping older checkpoints when memory runs short.
-- Producing output on several threads.
-- More work on the interpreter: macro arguments that allocate nothing, and faster building of formats.
+- Producing output on several threads. Typesetting later parts in advance, from predicted states, is worth trying only if measurements show that the predictions are usually right.
+- More work on the interpreter: macro arguments that allocate nothing, faster building of formats, and cheaper checkpoints, so that more paragraph ends can have one.
 - Compiling macros while a document runs (a tracing JIT). This is a research question, since any token can change the meaning of the ones after it.
 
