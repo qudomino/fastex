@@ -55,7 +55,8 @@ pub struct Learnt {
     /// How the command built names from its argument, in order, apart from names it
     /// gave a meaning itself.
     pub patterns: Vec<NamePattern>,
-    /// The kinds of file it looked for by its argument.
+    /// The kinds of file it looked for by its argument. A command that takes images is
+    /// not given files of TeX's library.
     pub files: HashSet<OpenedFile>,
     /// It wrote its argument as a key for BibTeX or biber.
     pub cites: bool,
@@ -113,11 +114,11 @@ impl Learnt {
             }
         }
         let opened = arguments.opened_files.get(&name).cloned().unwrap_or_default();
-        let of_library = |f: OpenedFile| OpenedFile { library: f.kind == OpenKind::Input, ..f };
+        let library = opened.iter().all(|f| f.kind == OpenKind::Input);
         let given = |lines: &[WrittenCommand]| lines.iter().any(|c| c.arguments.iter().any(|a| a == DUMMY));
         Learnt {
             patterns,
-            files: opened.into_iter().map(of_library).collect(),
+            files: opened.into_iter().map(|f| OpenedFile { library, ..f }).collect(),
             cites: given(&citations),
             names_databases: given(&naming),
             heading,
@@ -311,8 +312,8 @@ mod tests {
         };
         assert_eq!(kinds(&["qzxdummy"]), [("tex".to_string(), OpenKind::Input, true)]);
         assert_eq!(kinds(&["article.cls", "qzxdummy.sty"]), [("sty".to_string(), OpenKind::Input, true)]);
-        let images = [("pdf".to_string(), OpenKind::Image, false), ("png".to_string(), OpenKind::Image, false)];
-        assert_eq!(kinds(&["qzxdummy", "qzxdummy.pdf", "qzxdummy.png"]), images);
+        let images = [("mps".to_string(), OpenKind::Input, false), ("png".to_string(), OpenKind::Image, false)];
+        assert_eq!(kinds(&["qzxdummy", "qzxdummy.png", "qzxdummy.mps"]), images);
         assert_eq!(kinds(&["cmr10.tfm"]), []);
     }
 
