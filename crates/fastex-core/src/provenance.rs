@@ -318,18 +318,18 @@ impl Provenance {
 impl Engine {
     /// The site of the command being executed.
     pub(crate) fn prov_site(&self) -> SourcePos {
-        let file_position = |l: &InputLevel| match l {
+        self.site_in_file().unwrap_or(self.spans.call_site)
+    }
+
+    /// The site of the command being executed, if it was read straight from a file.
+    #[inline]
+    pub(crate) fn site_in_file(&self) -> Option<SourcePos> {
+        let level = if self.cur.is_backed_up() { self.input_stack.last()? } else { &self.cur };
+        match level {
             InputLevel::File(f) if f.span_file != 0 => {
                 Some(SourcePos { file: f.span_file, line: f.line as u32, column: f.loc as u32 })
             }
             _ => None,
-        };
-        if let Some(p) = file_position(&self.cur) {
-            return p;
-        }
-        match (&self.cur, self.input_stack.last()) {
-            (InputLevel::Backed { .. }, Some(below)) => file_position(below).unwrap_or(self.spans.call_site),
-            _ => self.spans.call_site,
         }
     }
 

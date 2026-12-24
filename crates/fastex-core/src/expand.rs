@@ -287,13 +287,11 @@ impl Engine {
     pub fn macro_call(&mut self) -> R<()> {
         self.check_interrupt()?;
         crate::stats::bump(crate::stats::Counter::MacroCall);
-        self.note_call_site();
+        let site = self.note_call_site();
         let save_scanner_status = self.scanner_status;
         let save_warning_index = self.warning_index;
         let cs = self.cur_cs.expect("macros are reached through a control sequence");
-        let from_file = |l: &InputLevel| matches!(l, InputLevel::File(f) if f.span_file != 0);
-        let read_from_file = from_file(&self.cur)
-            || matches!(self.cur, InputLevel::Backed { .. }) && self.input_stack.last().is_some_and(from_file);
+        let read_from_file = site.is_some() && !matches!(self.cur, InputLevel::Tokens(_));
         if self.prov.enabled {
             self.note_call(cs, read_from_file);
         }

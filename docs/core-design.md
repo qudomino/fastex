@@ -127,7 +127,7 @@ A segment that uses or stores a line number also runs again if it now starts on 
 The preview relates pages to the source through a number on each displayed item, its *span*. A span stands for a file, a line and a column in a table that the engine fills as it typesets (`spans.rs`).
 
 - **Text read directly from a file** has the position of its first character. A word is one span.
-- **Text made by a macro** has the position of the outermost call, the *call site*. Everything a macro typesets therefore leads to the place where the user called it.
+- **Text made by a macro** has the position of the outermost call, the *call site*. Everything a macro typesets therefore leads to the place where the user called it, also after the macro has looked at the token behind its call.
 - **Some material has no span**, such as fraction bars, radical signs and the mark for an overfull box.
 
 Positions are tracked for each level of the input stack, not for each token, which keeps the cost at one comparison per word and per character on a page. A file opened by a macro has call sites of its own, and when it ends, the call site of that macro is put back.
