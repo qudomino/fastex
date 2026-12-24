@@ -39,6 +39,17 @@ The index drops every assignment that no source position can observe. Most of th
 
 The text layer tokenises each line as TeX would, with the category codes in force where the engine read it, including changes part-way through the line. Text that TeX has not read takes the category codes in force after the nearest line before it that TeX did read.
 
+## Commands the document has not used
+
+If the document's own calls do not show what a command does with its argument, the engine tries the command out. It runs it on a dummy argument, as in `\cite{qzxdummy}`, at a place of the last run where the command has the meaning in question, and discards the result ([how this works](core-design.md#trials)). The server reads the record of the trial by the same rules as the document's own calls. The argument is
+
+- part of a name, if the trial built a name from it and did not define that name, as `\ref` does
+- a file, if the trial looked for files of that name. The extensions it tried say which kind
+- a key of a `.bib` file, or the name of a database, if the trial wrote it on a line that asks BibTeX or biber for one
+- the title of a heading, if the trial added one to a counter and set others to zero
+
+A completion waits up to 40 ms for its trial. If the engine is busy for longer, a later completion has the result. After each build, the commands to which the document gives an argument are tried as well, for the outline. Results are kept until the command or a macro it uses is redefined.
+
 ## Language features
 
 ### Definitions and hover
@@ -55,11 +66,11 @@ After a backslash the server offers every control sequence that is defined at th
 
 In an argument, the server looks at the names that earlier calls of the same command built. For `\ref` they have the form `r@` followed by the argument, so every defined name of this form is a candidate. Three rules refine this:
 
-- If a command has not been called yet, or its calls built no such names, the form is taken from a `\csname` in its definition, or in that of a macro it uses.
+- If a command has not been called yet, or its calls built no such names, the form is taken from [a trial of it](#commands-the-document-has-not-used). Only if no trial ran to its end is it taken from a `\csname` in the command's definition, or in that of a macro it uses.
 - Names that other commands build from the same arguments narrow the candidates. `\begin{proof}` builds `\proof`, and `\end{proof}` builds `\endproof`, so only names with both forms are offered as environments.
 - If the document itself defined all the names seen so far, only names it defined are offered.
 
-If one of a command's arguments was a key of a `.bib` file, the server offers such keys. If its calls opened files, it offers files of the same kind. A `\label` typed since the last build is offered as well, since calls of `\label` are known to write the lines that define such names.
+If one of a command's arguments was a key of a `.bib` file, the server offers such keys. If its calls opened files, it offers files of the same kind. A trial can show both as well. A `\label` typed since the last build is offered as well, since calls of `\label` are known to write the lines that define such names.
 
 ### References and renaming
 
@@ -75,6 +86,8 @@ Renaming changes these places, and only in source files. It is refused where it 
 ### Outline and symbols
 
 If the document declares a PDF outline, as it does with `hyperref`, that is its outline. Otherwise the outline comes from the counters. The server looks for count registers that only ever go up by one or back to zero, and that reset one another: a chapter resets the section counter, so sections belong under chapters. Each step of such a register is an entry, named by the last argument of the call that made it.
+
+Making headings is a property of the command. If a trial of a command steps such a counter, or an entry of the declared outline has the title of one of its calls, its other calls with an argument are entries too, without a number. This is how `\section*` comes to be in the outline: it is a call of `\section`.
 
 The other symbols are environments, or groups of several lines in a document without environments, and the control sequences that the document defines.
 
@@ -155,8 +168,9 @@ What BibTeX and biber report is shown where the user can correct it (`bibliograp
 ## Limitations
 
 - Nothing is known before the first build has finished, nor about text after the point where a document that has never been built to its end stops.
-- What a command does with its argument is known only once it has been called, or if its definition or a similar command shows it. The first `\input{` of a document therefore offers no files, and the first `\cite{` usually no keys.
-- A section without a number, such as `\section*`, is in the outline only if the document declares a PDF outline that lists it.
+- A trial shows only what a command does at once with its first brace group. The first `\addbibresource{` or `\bibliographystyle{` of a document therefore offers nothing, and nothing is learnt about `\caption` outside a float or `\item` outside a list.
+- A heading command that steps no counter, such as `\paragraph` in the standard classes or KOMA-Script's `\addsec`, is in the outline only if the document declares a PDF outline that lists it.
+- After a build, headings without a number can be missing from the outline until the trials are done.
 - Most documents need 0.2 to 0.5 GB of memory. The record grows with everything that TeX does, so a manual that draws for minutes, such as that of `circuitikz`, needs 5 to 7 GB, and that of `datatool` needs 10 GB. The setting `languageFeatures` turns off the language features and the record.
 - biber reads databases that are named by a pattern from the disk, without unsaved changes, and a change to them does not start a new run.
 - The server does not format documents.
