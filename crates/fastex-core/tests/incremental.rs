@@ -208,6 +208,37 @@ fn chapters(edited: usize) -> Case {
     }
 }
 
+/// Paragraphs that write to a file, which one of them ends and begins again.
+fn writing_notes() -> Case {
+    let mut text = String::from("\\input plain\n\\newcount\\notes \\immediate\\openout3=notes\n\n");
+    let body = text.len();
+    for i in 0..90 {
+        let command = match i % 6 {
+            _ if i == 45 => "\\immediate\\closeout3 \\immediate\\openout3=further ",
+            0 => "\\global\\advance\\notes by 1 \\immediate\\write3{Note \\the\\notes}",
+            1 => "\\immediate\\write3{A line^^Jand another}\\immediate\\write3{}",
+            2 => "\\immediate\\write4{To the log and the terminal}",
+            3 => "\\immediate\\write-1{To the log}",
+            4 => "\\write3{On page \\the\\pageno}",
+            _ => "\\newlinechar=`\\/ \\immediate\\write3{One/two}",
+        };
+        text.push_str(&format!(
+            "Paragraph {i} {command}goes on for so long that its lines fill a part of the page, which others then \
+             share with it, as they do in books.\n\n"
+        ));
+    }
+    text.push_str("\\bye\n");
+    let paragraphs = paragraph_starts_after(&text, body);
+    Case {
+        name: "writing",
+        files: BTreeMap::from([("writing.tex".into(), text)]),
+        edited: "writing.tex".into(),
+        paragraphs,
+        section: PLAIN_SECTION,
+        format: None,
+    }
+}
+
 fn format(ini: &str, progname: &str) -> Rc<Format> {
     let mut maker = Engine::new(FileSystem::with_progname(work_dir(), progname));
     maker.interaction = Interaction::Nonstop;
@@ -706,6 +737,7 @@ fn plain_cases() -> Vec<Case> {
         story(),
         observing_line_numbers(),
         sharing_macros(),
+        writing_notes(),
         chapters(1),
         chapters(2),
         reported_chapters("chap1.tex"),
@@ -913,6 +945,57 @@ fn a_file_opened_for_read_is_known_by_its_name_and_not_only_its_text() {
     let (report, problems) =
         with_deep_stack(|| edit_before_reader("\\openin4=one.tmp ", "\\openin4=other.tmp ", "\\read4 to\\probe "));
     assert!(problems.is_empty(), "{report:?}: {problems:?}");
+}
+
+const SIMILAR_PARAGRAPHS: usize = 60;
+
+/// Edits a document that begins with `setup` and goes on with paragraphs that `command` is
+/// in, checks the re-run against a run from scratch and returns its report. `edit` gives
+/// what to replace in `setup`, and by what.
+fn edit_before_similar_paragraphs(
+    setup: &str,
+    edit: (&str, &str),
+    command: &str,
+    format: Option<Rc<Format>>,
+) -> RerunReport {
+    let words = "Some words that fill a paragraph of this document. ".repeat(6);
+    let paragraph = format!("Before it {command}and after it. {words}\n\n");
+    let text = format!("{setup}\n\n{words}\n\n{}\\bye\n", paragraph.repeat(SIMILAR_PARAGRAPHS));
+    let mut case = Case {
+        name: "similar",
+        files: BTreeMap::from([("similar.tex".into(), text.clone())]),
+        edited: "similar.tex".into(),
+        paragraphs: Vec::new(),
+        section: PLAIN_SECTION,
+        format,
+    };
+    let mut e = case.engine();
+    e.enable_display(FontStore::new());
+    e.fix_mark_spacing(1);
+    let mut rec = e.run_recorded("similar").unwrap();
+    let at = text.find(edit.0).unwrap();
+    e.fs.apply_edit("similar.tex", at..at + edit.0.len(), edit.1.as_bytes()).unwrap();
+    case.files.insert("similar.tex".into(), text.replacen(edit.0, edit.1, 1));
+    let report = e.rerun_recorded(&mut rec, &["similar.tex".to_string()]);
+    let (expected, _) = fresh_outputs(&case, store_of(&mut e));
+    let problems = differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+    assert!(problems.is_empty(), "{command} after {edit:?} ({report:?}): {problems:?}");
+    report
+}
+
+#[test]
+fn paragraphs_that_write_to_a_file_are_taken_over() {
+    const SETUP: &str = "\\input plain\n\nFirst words.\n\n\\immediate\\openout3=notes \\count200=1 \\count201=1 ";
+    let after = |edit, command| with_deep_stack(move || edit_before_similar_paragraphs(SETUP, edit, command, None));
+    let unrelated = ("\\count201=1", "\\count201=2");
+    let report = after(unrelated, "\\immediate\\write3{A note, \\the\\count200.}");
+    assert!(report.segments_taken_over > SIMILAR_PARAGRAPHS / 2, "{report:?}");
+    let report = after(unrelated, "\\immediate\\write3{A note, \\the\\count201.}");
+    assert!(report.segments_taken_over < SIMILAR_PARAGRAPHS / 2, "what they write has changed: {report:?}");
+    let report = after(("notes", "other"), "\\immediate\\write3{A note.}");
+    assert!(report.segments_taken_over < SIMILAR_PARAGRAPHS / 2, "they write to another file: {report:?}");
+    after(("\\immediate\\openout3=notes", ""), "\\immediate\\write3{A note.}");
+    after(("First words.", "\\immediate\\openout4=other "), "\\immediate\\write4{A note.}");
 }
 
 fn last_page_lines(pages: &[Arc<fastex_display::Page>], spans: &SpanTable) -> Vec<u32> {

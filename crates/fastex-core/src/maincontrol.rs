@@ -1216,8 +1216,6 @@ impl Engine {
         let open = (0..16).contains(&j) && self.out.writes[j as usize].is_some();
         if j == 18 {
             self.segments.uses(Uses::OUTSIDE);
-        } else if open {
-            self.uses_files();
         }
         let old = self.out.selector;
         let mut to_file = None;

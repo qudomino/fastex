@@ -610,6 +610,9 @@ impl Engine {
             self.out.term_offset = printed.term_offset;
             self.out.file_offset = printed.file_offset;
         }
+        for w in &effect.written {
+            self.out.writes[w.stream].as_mut().expect("a stream that was open then").extend_from_slice(&w.text);
+        }
         self.steps += effect.steps;
         self.line_numbers_read += effect.line_numbers_read;
         self.paragraph_ends_seen += effect.paragraph_ends;
