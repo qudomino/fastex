@@ -1,5 +1,5 @@
-//! M10's exit condition: on a 300-page book, completion and hover answer within
-//! 50 ms; and the record the language server needs does not slow the preview.
+//! On a 300-page book, completion and hover answer within 50 ms, and the record
+//! the language server needs does not slow the preview.
 
 mod common;
 
