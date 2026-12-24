@@ -1350,28 +1350,24 @@ fn an_object_number_that_is_shown_later_is_that_of_a_run_from_scratch() {
 
 fn check_interrupted_reruns(make: fn() -> Case) {
     const FIRST: &str = "\\section{Typed while the build ran}\n\n";
-    let (failures, resumed) = with_deep_stack(move || {
+    let failures = with_deep_stack(move || {
         let mut failures = Vec::new();
-        let mut resumed = 0;
         let mut taken_over = 0;
-        let uninterrupted = {
+        let (start, commands) = {
             let case = make();
             let mut e = case.engine();
             e.enable_display(FontStore::new());
             let mut rec = e.run_recorded("interrupted").unwrap();
             let at = case.paragraphs[60];
             e.fs.apply_edit("interrupted.tex", at..at, FIRST.as_bytes()).unwrap();
-            let started = std::time::Instant::now();
-            e.rerun_recorded(&mut rec, &["interrupted.tex".to_string()]);
-            started.elapsed()
+            let whole = e.rerun_recorded(&mut rec, &["interrupted.tex".to_string()]);
+            let commands = whole.steps_run + whole.steps_taken_over;
+            (e.steps - commands, commands)
         };
-        for fraction in [0.1, 0.3, 0.5, 0.7, 0.9] {
-            let delay = uninterrupted.mul_f64(fraction);
+        for tenths in [1, 3, 5, 7, 9] {
             let mut case = make();
             let mut e = case.engine();
             e.enable_display(FontStore::new());
-            let flag = Arc::new(AtomicBool::new(false));
-            e.set_interrupt(flag.clone());
             let mut rec = e.run_recorded("interrupted").unwrap();
             let mut text = case.files["interrupted.tex"].clone();
             let edit = |e: &mut Engine, text: &mut String, paragraph: usize, words: &str| {
@@ -1380,16 +1376,10 @@ fn check_interrupted_reruns(make: fn() -> Case) {
                 text.insert_str(at, words);
             };
             edit(&mut e, &mut text, 60, FIRST);
-            let setter = {
-                let flag = flag.clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(delay);
-                    flag.store(true, Ordering::Relaxed);
-                })
-            };
+            e.set_interrupt(StopRequest::AfterCommands(start + commands * tenths / 10));
             let first = e.rerun_recorded(&mut rec, &["interrupted.tex".to_string()]);
-            setter.join().unwrap();
-            flag.store(false, Ordering::Relaxed);
+            e.interrupt = None;
+            assert!(first.interrupted, "{first:?}");
             try_out_between_edits(&mut e, &rec, &mut SplitMix::new(7), 20).unwrap();
             edit(&mut e, &mut text, 90, "And then some more. ");
             let second = e.rerun_recorded(&mut rec, &["interrupted.tex".to_string()]);
@@ -1399,16 +1389,15 @@ fn check_interrupted_reruns(make: fn() -> Case) {
             let problems =
                 differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
             taken_over += second.segments_taken_over;
-            resumed += (first.interrupted && second.restored > first.restored) as usize;
-            if !problems.is_empty() || second.restored.is_none() {
-                failures.push(format!("interrupted after {delay:?} ({first:?}), then ({second:?}): {problems:?}"));
+            if !problems.is_empty() || second.restored <= first.restored {
+                failures
+                    .push(format!("interrupted after {tenths} tenths ({first:?}), then ({second:?}): {problems:?}"));
             }
         }
         assert!(taken_over > 0, "re-runs after an interruption take segments over");
-        (failures, resumed)
+        failures
     });
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert!(resumed > 0, "some re-run restores a checkpoint an interrupted one took");
 }
 
 #[test]
