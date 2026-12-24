@@ -27,14 +27,16 @@ impl Span {
 
 pub use fastex_record::Pos as SourcePos;
 
-/// The engine's append-only table of source positions. Consecutive equal
-/// positions share one entry, so a word read straight from a file costs one
-/// entry and a macro's whole expansion one more.
+/// The engine's table of source positions. Equal positions share one entry, also
+/// between a run and a later one that reads the same text again: an edit moves
+/// equal positions to the same place, so they stay equal.
 pub struct Spans {
     pub enabled: bool,
     files: Vec<Rc<str>>,
     file_index: FxHashMap<Rc<str>, u32>,
     positions: Vec<SourcePos>,
+    places: Places,
+    latest: Span,
     pub(crate) call_site: SourcePos,
     pub(crate) shipped: Vec<(usize, Span)>,
 }
@@ -46,8 +48,88 @@ impl Default for Spans {
             files: Vec::new(),
             file_index: FxHashMap::default(),
             positions: Vec::new(),
+            places: Places::default(),
+            latest: Span::NONE,
             call_site: SourcePos::default(),
             shipped: Vec::new(),
+        }
+    }
+}
+
+/// The spans of a table by file, line and column.
+#[derive(Default)]
+struct Places {
+    /// For each file, for each line, the columns with their spans, in order.
+    files: Vec<Vec<Vec<(u32, Span)>>>,
+}
+
+impl Places {
+    /// The span at `pos`, which becomes `new` when there is none.
+    fn find_or_insert(&mut self, pos: SourcePos, new: Span) -> Span {
+        let (file, line) = (pos.file as usize - 1, pos.line as usize);
+        if self.files.len() <= file {
+            self.files.resize_with(file + 1, Vec::new);
+        }
+        let lines = &mut self.files[file];
+        if lines.len() <= line {
+            lines.resize_with(line + 1, Vec::new);
+        }
+        let columns = &mut lines[line];
+        let at = match columns.last() {
+            Some(&(last, _)) if last >= pos.column => columns.partition_point(|&(column, _)| column < pos.column),
+            _ => columns.len(),
+        };
+        match columns.get(at) {
+            Some(&(column, span)) if column == pos.column => span,
+            _ => {
+                columns.insert(at, (pos.column, new));
+                new
+            }
+        }
+    }
+
+    fn remove(&mut self, pos: SourcePos, span: Span) {
+        let columns = &mut self.files[pos.file as usize - 1][pos.line as usize];
+        let from = columns.partition_point(|&(column, _)| column < pos.column);
+        let at = columns[from..].iter().position(|&(_, s)| s == span).expect("every position has its place");
+        columns.remove(from + at);
+    }
+
+    /// Moves the places in `file` through an edit of it, and calls `moved` with each that
+    /// changes.
+    fn follow(&mut self, file: usize, edit: &LineShift, mut moved: impl FnMut(Span, SourcePos)) {
+        let Some(lines) = self.files.get_mut(file) else { return };
+        let number = file as u32 + 1;
+        let last = edit.end.0 as usize;
+        let after: Vec<Vec<(u32, Span)>> = lines.split_off(lines.len().min(last + 1));
+        let rest = lines.get_mut(last).map(|columns| {
+            let from = columns.partition_point(|&(column, _)| column < edit.end.1);
+            columns.split_off(from)
+        });
+        let mut put = |line: usize, mut columns: Vec<(u32, Span)>| {
+            if lines.len() <= line {
+                lines.resize_with(line + 1, Vec::new);
+            }
+            if lines[line].is_empty() {
+                lines[line] = columns;
+            } else if !columns.is_empty() {
+                lines[line].append(&mut columns);
+                lines[line].sort_by_key(|&(column, _)| column);
+            }
+        };
+        let mut rest = rest.unwrap_or_default();
+        for (column, span) in &mut rest {
+            let to = edit.moved(SourcePos { file: number, line: edit.end.0, column: *column });
+            *column = to.column;
+            moved(*span, to);
+        }
+        put(edit.new_end.0 as usize, rest);
+        for (line, columns) in after.into_iter().enumerate() {
+            let line = edit.new_end.0 + 1 + line as u32;
+            if edit.changes_lines() {
+                columns.iter().for_each(|&(column, span)| moved(span, SourcePos { file: number, line, column }));
+            }
+            put(line as usize, columns);
         }
     }
 }
@@ -63,6 +145,7 @@ pub struct SpansMark {
 /// The positions of a table set aside while its file names stay in use.
 pub(crate) struct SpansAside {
     positions: Vec<SourcePos>,
+    places: Places,
     shipped: Vec<(usize, Span)>,
 }
 
@@ -82,10 +165,14 @@ impl Spans {
         if pos.file == 0 {
             return Span::NONE;
         }
-        if self.positions.last() != Some(&pos) {
-            self.positions.push(pos);
+        if self.get(self.latest) != Some(pos) {
+            let next = u32::try_from(self.positions.len() + 1).expect("fewer than 2^32 source positions");
+            self.latest = self.places.find_or_insert(pos, Span(next));
+            if self.latest == Span(next) {
+                self.positions.push(pos);
+            }
         }
-        Span(u32::try_from(self.positions.len()).expect("fewer than 2^32 source positions"))
+        self.latest
     }
 
     pub fn get(&self, span: Span) -> Option<SourcePos> {
@@ -113,7 +200,11 @@ impl Spans {
     }
 
     pub fn truncate(&mut self, mark: &SpansMark) {
-        self.positions.truncate(mark.positions);
+        while self.positions.len() > mark.positions {
+            let span = Span(self.positions.len() as u32);
+            let pos = self.positions.pop().expect("the table is longer than the mark");
+            self.places.remove(pos, span);
+        }
         if self.files.len() > mark.files {
             for name in self.files.drain(mark.files..) {
                 self.file_index.remove(&name);
@@ -123,12 +214,17 @@ impl Spans {
     }
 
     pub(crate) fn set_aside(&mut self) -> SpansAside {
-        SpansAside { positions: std::mem::take(&mut self.positions), shipped: std::mem::take(&mut self.shipped) }
+        SpansAside {
+            positions: std::mem::take(&mut self.positions),
+            places: std::mem::take(&mut self.places),
+            shipped: std::mem::take(&mut self.shipped),
+        }
     }
 
     /// Puts back what [`Spans::set_aside`] took when the table was as long as `mark`.
     pub(crate) fn take_back(&mut self, aside: SpansAside, mark: &SpansMark) {
         self.positions = aside.positions;
+        self.places = aside.places;
         self.shipped = aside.shipped;
         self.truncate(mark);
     }
@@ -147,10 +243,9 @@ impl Spans {
     pub(crate) fn follow_edits(&mut self, edits: &[TextEdit]) {
         for edit in edits {
             let moved = LineShift::new(edit);
-            let concerned: Vec<bool> = self.files.iter().map(|name| moved.concerns(name)).collect();
-            for pos in &mut self.positions {
-                if concerned[pos.file as usize - 1] {
-                    *pos = moved.moved(*pos);
+            for (file, name) in self.files.iter().enumerate() {
+                if moved.concerns(name) {
+                    self.places.follow(file, &moved, |span, pos| self.positions[span.0 as usize - 1] = pos);
                 }
             }
         }
@@ -298,6 +393,43 @@ mod tests {
     }
 
     #[test]
+    fn text_read_again_after_edits_gets_the_spans_it_had() {
+        let mut spans = Spans::default();
+        let main = spans.file(&Rc::from("main.tex"));
+        let mut places = [(1, 0), (2, 0), (2, 4), (3, 0), (3, 6), (5, 2)].map(|(l, c)| pos(main, l, c));
+        let ids = places.map(|p| spans.intern(p));
+        assert_eq!(places.map(|p| spans.intern(p)), ids);
+        let edit = |from: &str, range: std::ops::Range<usize>, new: &str| {
+            let mut to = from.to_string();
+            to.replace_range(range.clone(), new);
+            let edit = TextEdit {
+                file: "main.tex".to_string(),
+                from: Rc::from(from.as_bytes()),
+                to: Rc::from(to.as_bytes()),
+                range,
+                new_len: new.len(),
+            };
+            (edit, to)
+        };
+        let text = "a\nbcd ef\nghijk lm\n\n  n\n";
+        let mut current = text.to_string();
+        for (range, new) in
+            [(4..4, "x"), (4..5, ""), (2..2, "o\np\n"), (2..6, ""), (5..16, " "), (5..6, "d\nq\nrst uv")]
+        {
+            let (edit, to) = edit(&current, range, new);
+            current = to;
+            places = places.map(|place| LineShift::new(&edit).apply("main.tex", place));
+            spans.follow_edits(&[edit]);
+            for (id, place) in ids.into_iter().zip(places) {
+                assert_eq!(spans.get(id), Some(place), "after an edit to {current:?}");
+                let again = spans.intern(place);
+                assert_eq!(spans.get(again), Some(place), "after an edit to {current:?}");
+            }
+            assert_eq!(spans.len(), ids.len(), "after an edit to {current:?}");
+        }
+    }
+
+    #[test]
     fn truncating_to_a_mark_forgets_later_positions_and_files() {
         let mut spans = Spans::default();
         let main = spans.file(&Rc::from("main.tex"));
@@ -305,9 +437,11 @@ mod tests {
         let mark = spans.mark();
         let chapter = spans.file(&Rc::from("chapter.tex"));
         spans.intern(pos(chapter, 1, 0));
+        spans.intern(pos(main, 1, 4));
         spans.truncate(&mark);
         assert_eq!(spans.len(), 1);
         assert_eq!(spans.file(&Rc::from("other.tex")), 2);
+        assert_eq!(spans.intern(pos(main, 1, 4)), Span(2));
     }
 
     #[test]
