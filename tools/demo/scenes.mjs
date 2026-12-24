@@ -87,11 +87,12 @@ export const scenes = {
     file: "formatting.tex",
     rows: 21,
     async prepare(tools) {
+      await tools.type(":set scrolloff=0\r7Gzt");
       await openPreview(tools, "Three means");
     },
     async play({ type, shows, sleep }) {
       await sleep(reading);
-      await type(":lua vim.lsp.buf.format()\r", 60);
+      await type(":Fastex format\r", 60);
       await shows("  \\item");
       await sleep(2 * reading);
     },

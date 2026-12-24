@@ -6,6 +6,9 @@ function M.preview() require("fastex.preview").open() end
 
 function M.follow() require("fastex.preview").toggle_following() end
 
+--- Formats the buffer, or its lines from `lines.first` to `lines.last`.
+function M.format(lines) require("fastex.format").run(lines) end
+
 function M.pdf() require("fastex.pdf").make() end
 
 function M.log() require("fastex.log").open() end
