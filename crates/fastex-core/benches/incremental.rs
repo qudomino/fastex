@@ -149,6 +149,7 @@ fn bench_document(label: &str, g: Generated, format: &Format, section: &str, sto
             *blocked.entry("changed file read later").or_default() += b.changed_file_read_later;
             *blocked.entry("written file read back").or_default() += b.written_file_read_back;
             *blocked.entry("DVI size digits").or_default() += b.dvi_size_digits;
+            *blocked.entry("replaced text used later").or_default() += b.replaced_text_used_later;
         }
         blocked.retain(|_, n| *n > 0);
         if cut < samples.len() && !blocked.is_empty() {

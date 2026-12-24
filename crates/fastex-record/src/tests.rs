@@ -197,6 +197,25 @@ fn blocks_are_shared_until_a_place_in_them_moves() {
 }
 
 #[test]
+fn the_last_entry_with_a_place_is_found() {
+    let mut random = Random(17);
+    for len in [0, 1, 200, 700] {
+        let (mut record, mut expected) = random_record(&mut random, len);
+        for _ in 0..=random.below(300) {
+            record.push(Event::LineBreak);
+            expected.push(Event::LineBreak);
+        }
+        for wanted in [Pos { file: 1, line: 2, column: 1 }, Pos { file: 7, line: 1, column: 0 }] {
+            for start in [0, len / 2, len] {
+                let has = |e: &Event| e.has_place(&mut |p| p == wanted);
+                let last = (start..expected.len()).rev().find(|&i| has(&expected[i]));
+                assert_eq!(record.last_with_place(start, &mut |p| p == wanted), last, "{wanted:?} from {start}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_rewrite_reaches_the_stacks() {
     let place = Pos { file: 1, line: 1, column: 1 };
     let mut record = Record::default();

@@ -367,7 +367,7 @@ struct Tally {
     from_scratch: usize,
     taken_over: usize,
     by_kind: BTreeMap<String, (usize, usize)>,
-    blocked: BTreeMap<String, [usize; 5]>,
+    blocked: BTreeMap<String, [usize; 6]>,
 }
 
 fn record(tally: &mut Tally, kind: EditKind, report: &RerunReport) {
@@ -391,6 +391,7 @@ fn record(tally: &mut Tally, kind: EditKind, report: &RerunReport) {
         b.changed_file_read_later,
         b.written_file_read_back,
         b.dvi_size_digits,
+        b.replaced_text_used_later,
     ]) {
         *c += n;
     }
@@ -574,7 +575,7 @@ fn run_cases(
         let summary = format!(
             "{} segments taken over; {} incremental builds: {} restored a checkpoint, {} from scratch, {} cut off early; by edit (builds, cut off): {:?}; \
              paragraph ends at a recorded position kept from cutting off by (state, line numbers read later, changed file \
-             read later, written file read back, DVI size digits): {:?}",
+             read later, written file read back, DVI size digits, replaced text used later): {:?}",
             tally.taken_over,
             tally.builds,
             tally.restored,

@@ -6,7 +6,7 @@ use crate::engine::Engine;
 use crate::input::{InputLevel, TextEdit};
 use fastex_display::SpanId;
 use fastex_display::spans::{FileIndex, SourceSpan, SpanTable};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::num::NonZeroU32;
 use std::path::Path;
 use std::rc::Rc;
@@ -39,6 +39,9 @@ pub struct Spans {
     pub(crate) shipped: Vec<(usize, Span)>,
     /// How many of the edits to the texts the positions have been moved through.
     edits_followed: usize,
+    /// The spans whose text the edits followed since [`Spans::forget_replaced`] replaced, so
+    /// that where it is now is not known.
+    replaced: FxHashSet<Span>,
 }
 
 impl Default for Spans {
@@ -51,6 +54,7 @@ impl Default for Spans {
             call_site: SourcePos::default(),
             shipped: Vec::new(),
             edits_followed: 0,
+            replaced: FxHashSet::default(),
         }
     }
 }
@@ -111,6 +115,7 @@ impl Spans {
 
     pub fn truncate(&mut self, mark: &SpansMark) {
         self.positions.truncate(mark.positions);
+        self.replaced.retain(|span| span.0 as usize <= mark.positions);
         if self.files.len() > mark.files {
             for name in self.files.drain(mark.files..) {
                 self.file_index.remove(&name);
@@ -134,13 +139,25 @@ impl Spans {
         for edit in &edits[self.edits_followed.min(edits.len())..] {
             let moved = LineShift::new(edit);
             let concerned: Vec<bool> = self.files.iter().map(|name| moved.concerns(name)).collect();
-            for pos in &mut self.positions {
+            for (i, pos) in self.positions.iter_mut().enumerate() {
                 if concerned[pos.file as usize - 1] {
+                    if moved.replaces(*pos) {
+                        self.replaced.insert(Span(i as u32 + 1));
+                    }
                     *pos = moved.moved(*pos);
                 }
             }
         }
         self.edits_followed = edits.len();
+    }
+
+    pub(crate) fn is_replaced(&self, span: SpanId) -> bool {
+        self.replaced.contains(&Span(span.0.get()))
+    }
+
+    /// Called once nothing the host keeps refers to text that edits have replaced.
+    pub(crate) fn forget_replaced(&mut self) {
+        self.replaced.clear();
     }
 
     /// The table in the display list's terms, with ids unchanged.
@@ -170,6 +187,7 @@ fn same_file(a: &str, b: &str) -> bool {
 #[derive(Clone)]
 pub struct LineShift {
     file: String,
+    start: (u32, u32),
     end: (u32, u32),
     new_end: (u32, u32),
 }
@@ -178,6 +196,7 @@ impl LineShift {
     pub fn new(edit: &TextEdit) -> LineShift {
         LineShift {
             file: edit.file.clone(),
+            start: line_and_column(&edit.from, edit.range.start),
             end: line_and_column(&edit.from, edit.range.end),
             new_end: line_and_column(&edit.to, edit.range.start + edit.new_len),
         }
@@ -194,6 +213,13 @@ impl LineShift {
     /// Whether the edit was made in `file`.
     pub fn concerns(&self, file: &str) -> bool {
         same_file(&self.file, file)
+    }
+
+    /// Whether what is at `pos`, in the edited file, is or touches the text the edit replaced.
+    /// The edit does not say where that is afterwards: a position is a character's or the end
+    /// of a command's name, and at either end of the text it depends on which.
+    fn replaces(&self, pos: SourcePos) -> bool {
+        (self.start..=self.end).contains(&(pos.line, pos.column))
     }
 
     /// `pos`, in the edited file, moved through the edit.
@@ -218,6 +244,18 @@ pub(crate) fn moves_by_file(files: &[Rc<str>], edits: &[TextEdit]) -> Vec<Vec<Li
 pub(crate) fn moved_through(moves: &[Vec<LineShift>], pos: SourcePos) -> SourcePos {
     let moves = (pos.file as usize).checked_sub(1).and_then(|i| moves.get(i));
     moves.map_or(pos, |moves| moves.iter().fold(pos, |p, m| m.moved(p)))
+}
+
+/// Whether an edit replaced what was at `pos`.
+pub(crate) fn replaced_by(moves: &[Vec<LineShift>], mut pos: SourcePos) -> bool {
+    let moves = (pos.file as usize).checked_sub(1).and_then(|i| moves.get(i));
+    moves.is_some_and(|moves| {
+        moves.iter().any(|m| {
+            let replaced = m.replaces(pos);
+            pos = m.moved(pos);
+            replaced
+        })
+    })
 }
 
 impl Engine {
@@ -317,5 +355,27 @@ mod tests {
         spans.follow_edits(&edits);
         assert_eq!(spans.get(first), Some(pos(main, 1, 0)));
         assert_eq!(spans.get(later), Some(pos(main, 4, 2)));
+    }
+
+    #[test]
+    fn what_an_edit_replaces_or_touches_has_no_known_place_afterwards() {
+        let mut spans = Spans::default();
+        let main = spans.file(&Rc::from("main.tex"));
+        let at = |column| pos(main, 1, column);
+        let made = [3, 4, 5, 7, 8].map(|column| spans.intern(at(column)));
+        let edit = TextEdit {
+            file: "main.tex".to_string(),
+            from: Rc::from(&b"one two three\n"[..]),
+            to: Rc::from(&b"one 2 three\n"[..]),
+            range: 4..7,
+            new_len: 1,
+        };
+        let moves = moves_by_file(&spans.file_names(), std::slice::from_ref(&edit));
+        let expected = [false, true, true, true, false];
+        assert_eq!([3, 4, 5, 7, 8].map(|column| replaced_by(&moves, at(column))), expected);
+        spans.follow_edits(&[edit]);
+        assert_eq!(made.map(|span| spans.is_replaced(span.id().unwrap())), expected);
+        spans.forget_replaced();
+        assert!(!spans.is_replaced(made[2].id().unwrap()));
     }
 }

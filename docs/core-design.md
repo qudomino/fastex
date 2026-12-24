@@ -165,8 +165,9 @@ The re-run pauses at the same kind of paragraph ends. Each whose input hash (its
 1. the state hashes without line numbers are equal;
 2. the line-number hashes are equal, or the recorded run read no line number after that mark (see "Line numbers");
 3. the recorded run opened none of the changed files after that mark, since a later `\input` of an edited file would read the new text;
-4. every `\openout` stream open there whose file the recorded run read back later holds the same bytes in both runs; and
-5. in DVI mode, the spliced DVI file's size has as many digits as the recorded one (see below).
+4. every `\openout` stream open there whose file the recorded run read back later holds the same bytes in both runs;
+5. in DVI mode, the spliced DVI file's size has as many digits as the recorded one (see below); and
+6. nothing that the recorded run shipped or noted in its provenance record after that mark comes from text that an edit replaced (see "Source spans" below).
 
 Equal hashes imply an equal future (apart from the exceptions in "What the hash covers"), and conditions 3 and 4 and the suffix identities make that future read the same text, so the rest of the recorded run's output is the rest of this run's. The result is this run's terminal and log followed by the recorded run's after the mark; this run's pages, page errors and PDF link marks followed by the recorded ones; written files, where a stream open at the mark becomes this run's buffer followed by the rest of the recorded file; the read log and line-number count likewise. The recorded marks after the matched one are kept, their output lengths shifted (stream lengths too while the stream stays open), so the next edit can cut off against them. They hold no checkpoint; only the marks before the restored one and those this run took do.
 
@@ -174,7 +175,7 @@ Equal hashes imply an equal future (apart from the exceptions in "What the hash 
 
 **DVI.** pdfTeX writes DVI through a buffer of two halves and cannot turn a movement already flushed with the first half into `w`, `x`, `y` or `z`, so its encoding of a page depends on the page's offset. Recorded runs set `DviWriter::relocatable`, which never flushes and so encodes each page from its content alone: valid DVI with the same meaning, possibly smaller than pdfTeX's. A splice moves the recorded pages' bytes and corrects their `bop` back pointers, the postamble's pointers and the trailer's padding. The size in `Output written on … bytes).` is the only part of the transcript that depends on absolute offsets: its place is recorded (`dvi_size_printed`) and the splice rewrites its digits, and refuses to cut off where the number of digits would change, which could move a line break. PDF mode writes no file here and prints no size.
 
-**Source spans.** The span table is kept across the restore and its positions follow the edits, so reused pages keep their span ids (see "Source spans").
+**Source spans.** The span table is kept across the restore and its positions follow the edits, so reused pages keep their span ids (see "Source spans"). Where the text that an edit replaced is afterwards is not known. After an edit that leaves the typeset material as it was, such as breaking lines elsewhere, two states can be equal while the page, or a box, still holds material of the replaced text, whose recorded positions are wrong. The spans of such text are marked when the positions are moved, and the first time a cut-off is otherwise possible the later recorded pages and provenance entries are searched for the last use of it; the run is cut off only after that.
 
 **Shared macros.** Where segments are taken over (see "Segments"), a cut-off also needs the two runs to agree on which names have the very same macro, since a later re-run would otherwise mix the macros of both.
 

@@ -8,7 +8,7 @@ use crate::pdfmode::PageMarks;
 use crate::provenance::{ProvenanceLog, ProvenanceMark};
 use crate::reuse::{EarlierRun, Progress, share_identities};
 use crate::segments::{Segment, Segments};
-use crate::spans::moves_by_file;
+use crate::spans::{moves_by_file, replaced_by};
 use fastex_display::Page;
 use fastex_display::spans::SpanTable;
 use rustc_hash::FxHashMap;
@@ -183,6 +183,15 @@ pub struct Blocked {
     pub dvi_size_digits: usize,
     /// The states were equal, but not which names had the very same macro.
     pub sharing_of_macros: usize,
+    /// What the recorded run did later still shows or names text that an edit replaced.
+    pub replaced_text_used_later: usize,
+}
+
+/// How far into a recorded run's outputs there is something that comes from text an edit has
+/// replaced since.
+struct UsesOfReplacedText {
+    pages: usize,
+    provenance: usize,
 }
 
 struct ChangedNames<'a>(&'a [String]);
@@ -480,6 +489,7 @@ impl Engine {
         let paragraph_ends_before = self.paragraph_ends_seen;
         let steps_before = self.steps;
         let rerun_started = Instant::now();
+        let mut uses_of_replaced_text = None;
         let r = loop {
             let r = self.resume();
             if r != Ok(RunState::Paused) {
@@ -509,6 +519,13 @@ impl Engine {
                 let agrees = self.segments.earlier.as_mut().is_none_or(|e| e.agrees_at(&self.st, &self.spans, to));
                 report.blocked.sharing_of_macros += usize::from(!agrees);
                 agrees
+            });
+            let matched = matched.filter(|&o| {
+                let uses = uses_of_replaced_text.get_or_insert_with(|| self.uses_of_replaced_text(rec, k));
+                let out = &rec.marks[o].out;
+                let used_later = out.pages < uses.pages || out.provenance.0 < uses.provenance;
+                report.blocked.replaced_text_used_later += usize::from(used_later);
+                !used_later
             });
             report.compare += comparing.elapsed();
             if let Some(o) = matched {
@@ -546,6 +563,7 @@ impl Engine {
         let run = self.recorded(marks, &r);
         segments.extend(run.segments);
         *rec = Recorded { abandoned, segments, spans_at_start, ..run };
+        self.spans.forget_replaced();
         self.follow_edits(rec);
         report
     }
@@ -711,6 +729,20 @@ impl Engine {
         true
     }
 
+    /// The hash of a state leaves out where its material comes from, so equal states may hold
+    /// material of the replaced text, on the page or in boxes, that is shipped later.
+    fn uses_of_replaced_text(&self, rec: &Recorded, k: usize) -> UsesOfReplacedText {
+        let kept = &rec.marks[k].out;
+        let shows_replaced_text =
+            |page: &Arc<Page>| page.items.iter().any(|item| item.span.is_some_and(|span| self.spans.is_replaced(span)));
+        let later_pages = &rec.out.pages[kept.pages..];
+        let pages = later_pages.iter().rposition(shows_replaced_text).map_or(0, |i| kept.pages + i + 1);
+        let moves = moves_by_file(&self.spans.file_names(), &self.fs.edits()[rec.edits_seen..]);
+        let record = &rec.out.provenance.record;
+        let provenance = record.last_with_place(kept.provenance.0, &mut |p| replaced_by(&moves, p));
+        UsesOfReplacedText { pages, provenance: provenance.map_or(0, |i| i + 1) }
+    }
+
     fn stream_matches_old(&self, rec: &Recorded, old: &OutputLengths, j: usize) -> bool {
         let (Some(now), Some(then)) = (&self.out.writes[j], &old.streams[j]) else { return false };
         let closing = rec.out.written[old.written..].iter().find(|w| w.stream == Some(j));
@@ -819,6 +851,7 @@ impl Engine {
             catch_up: Some(caught_up_to),
             abandoned: std::mem::take(&mut rec.abandoned),
         };
+        self.spans.forget_replaced();
         self.follow_edits(rec);
     }
 
