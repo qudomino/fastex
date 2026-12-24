@@ -173,6 +173,10 @@ pub trait Trials: Send + Sync {
     fn try_out(&self, command: &str, meaning: &Arc<MeaningInfo>, give_up: &dyn Fn() -> bool) -> Reply;
 }
 
+/// A trial was wanted but has not ended yet, so that it is worth asking again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotYet;
+
 type Known = HashMap<(NameId, MeaningId), Option<Arc<Learnt>>>;
 
 /// What trials have shown since a build, by command and meaning.
@@ -192,24 +196,27 @@ impl Findings {
 const COMMANDS_TRIED: usize = 300;
 
 impl Index {
-    /// What a trial of `name` with the meaning `origin` gives it shows. `None` when
-    /// there is no trial of it before `give_up` returns true.
-    pub fn learnt(&self, name: NameId, origin: Origin, give_up: &dyn Fn() -> bool) -> Option<Arc<Learnt>> {
-        let id = self.meaning_id(name, origin)?;
+    /// What a trial of `name` with the meaning `origin` gives it shows, or `None` when
+    /// it cannot be tried. [`NotYet`] when `give_up` returned true before the trial ended.
+    pub fn learnt(
+        &self,
+        name: NameId,
+        origin: Origin,
+        give_up: &dyn Fn() -> bool,
+    ) -> Result<Option<Arc<Learnt>>, NotYet> {
+        let Some(id) = self.meaning_id(name, origin) else { return Ok(None) };
         if let Some(known) = self.findings.known().get(&(name, id)) {
-            return known.clone();
+            return Ok(known.clone());
         }
-        let meaning = self.analysis.meanings[id as usize].as_ref()?;
-        if meaning.kind != MeaningKind::Macro {
-            return None;
-        }
-        let found = match self.analysis.trials.as_ref()?.try_out(self.analysis.name(name), meaning, give_up) {
+        let macros = self.analysis.meanings[id as usize].as_ref().filter(|m| m.kind == MeaningKind::Macro);
+        let (Some(meaning), Some(trials)) = (macros, &self.analysis.trials) else { return Ok(None) };
+        let found = match trials.try_out(self.analysis.name(name), meaning, give_up) {
             Reply::Learnt(learnt) => Some(learnt),
             Reply::Nowhere => None,
-            Reply::NotNow => return None,
+            Reply::NotNow => return Err(NotYet),
         };
         self.findings.known().insert((name, id), found.clone());
-        found
+        Ok(found)
     }
 
     fn meaning_id(&self, name: NameId, origin: Origin) -> Option<MeaningId> {

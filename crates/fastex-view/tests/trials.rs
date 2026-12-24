@@ -59,22 +59,22 @@ impl Fixture {
         wait_for_trials(&mut self.server);
     }
 
-    /// What [`Fixture::typing_once`] gives, asked again while that is nothing: the
-    /// engine may be too busy to try the command out in time.
+    /// What [`Fixture::typing_once`] gives, asked for again while it is incomplete, as
+    /// an editor does.
     fn typing(&mut self, needle: &str, typed: &str) -> Vec<String> {
-        for _ in 0..10 {
-            let offered = self.typing_once(needle, typed);
-            if !offered.is_empty() {
+        let asked = Instant::now();
+        loop {
+            if let Some(offered) = self.typing_once(needle, typed) {
                 return offered;
             }
-            std::thread::sleep(Duration::from_millis(100));
+            assert!(asked.elapsed() < Duration::from_secs(60), "{typed} is never complete");
         }
-        Vec::new()
     }
 
     /// What is offered at the end of `typed`, typed on a line of its own before the
-    /// line `needle` is on and taken away again, before any build sees it.
-    fn typing_once(&mut self, needle: &str, typed: &str) -> Vec<String> {
+    /// line `needle` is on and taken away again, before any build sees it. `None` when
+    /// the server says that the list is incomplete.
+    fn typing_once(&mut self, needle: &str, typed: &str) -> Option<Vec<String>> {
         let line = line_of(&self.text, needle);
         self.change(insert(line, 0, &format!("{typed}\n")));
         let position = json!({"line": line, "character": typed.len()});
@@ -82,7 +82,11 @@ impl Fixture {
         let items = self.server.request("textDocument/completion", params);
         let end = json!({"line": line + 1, "character": 0});
         self.change(json!([{"range": {"start": {"line": line, "character": 0}, "end": end}, "text": ""}]));
-        items.as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap().to_string()).collect()
+        if items["isIncomplete"] == true {
+            assert_eq!(items["items"], json!([]));
+            return None;
+        }
+        Some(items.as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap().to_string()).collect())
     }
 
     /// The headings among the symbols, indented by their depth.
@@ -257,7 +261,7 @@ fn commands_that_loop_fail_or_write_do_no_harm() {
         let limit = Duration::from_secs(if cfg!(debug_assertions) { 30 } else { 1 });
         for typed in ["\\forever{", "\\grows{", "\\fails{", "\\dumps{", "\\finishes{"] {
             let asked = Instant::now();
-            assert_eq!(f.typing_once("Here.", typed), [""; 0], "{typed}");
+            assert_eq!(f.typing_once("Here.", typed).unwrap_or_default(), [""; 0], "{typed}");
             assert!(asked.elapsed() < limit, "{typed} took {:?}", asked.elapsed());
         }
         f.replace_line("Some text.", "Some more text.");

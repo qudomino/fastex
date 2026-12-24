@@ -24,7 +24,7 @@ use crate::documents::Encoding;
 use crate::source::{Doc, Text};
 use crate::structure::{NamedAt, OutlineEntry, Step};
 use crate::syntax::{self, Group, LineTok, Tok, TokKind};
-use crate::trials::{IMAGE_EXTENSIONS, Learnt};
+use crate::trials::{IMAGE_EXTENSIONS, Learnt, NotYet};
 
 /// Where the text of an argument is written.
 #[derive(Default)]
@@ -415,8 +415,8 @@ impl<'a> Context<'a> {
             && !text.is_empty()
             && let Some(command) = token_name(&command.tok).and_then(|c| index.name_id(&c))
             && let Some(time) = doc.time(index, group.open.0, group.open.1)
-            && let Some((prefix, suffix)) =
-                self.name_pattern(command, time, self.learnt(command, time, doc, group).as_deref())
+            && let Ok(learnt) = self.learnt(command, time, doc, group)
+            && let Some((prefix, suffix)) = self.name_pattern(command, time, learnt.as_deref())
             && let Some(name) = index.name_id(&format!("{prefix}{text}{suffix}"))
             && index.is_defined_for(name, time)
         {
@@ -818,8 +818,10 @@ impl<'a> Context<'a> {
         })
     }
 
-    pub fn completion(&self, path: &Path, position: Position) -> Vec<CompletionItem> {
-        let Some(doc) = self.doc(path) else { return Vec::new() };
+    /// What to offer at `position`. [`NotYet`] when that depends on a trial that has not
+    /// ended.
+    pub fn completion(&self, path: &Path, position: Position) -> Result<Vec<CompletionItem>, NotYet> {
+        let Some(doc) = self.doc(path) else { return Ok(Vec::new()) };
         let (line, column) = doc.at(position);
         let toks = doc.tokens(self.index, line);
         let at_cs = toks.iter().find(|t| t.start < column && column <= t.end && matches!(t.kind, TokKind::Cs(_)));
@@ -834,11 +836,11 @@ impl<'a> Context<'a> {
             let is_word = matches!(&tok.kind, TokKind::Cs(name) if name.chars().all(char::is_alphanumeric));
             let end = if is_word { tok.end } else { column };
             let replace = doc.range((line, tok.start), (line, end));
-            return self.complete_names(&doc, line, tok.start, &prefix, replace);
+            return Ok(self.complete_names(&doc, line, tok.start, &prefix, replace));
         }
         match self.target(&doc, line, column) {
             Target::Argument { group } => self.complete_argument(&doc, &group, line, column),
-            _ => Vec::new(),
+            _ => Ok(Vec::new()),
         }
     }
 
@@ -965,15 +967,21 @@ impl<'a> Context<'a> {
         })
     }
 
-    fn complete_argument(&self, doc: &Doc, group: &Group, line: u32, column: u32) -> Vec<CompletionItem> {
-        let Some(index) = self.index else { return Vec::new() };
-        let Some(command) = self.command_before(doc, group) else { return Vec::new() };
-        let Some(command) = index.name_id(&command) else { return Vec::new() };
-        let Some(time) = doc.time(index, line, column) else { return Vec::new() };
-        let Some(typed) = TypedItem::at(doc, group, line, column) else { return Vec::new() };
+    fn complete_argument(
+        &self,
+        doc: &Doc,
+        group: &Group,
+        line: u32,
+        column: u32,
+    ) -> Result<Vec<CompletionItem>, NotYet> {
+        let Some(index) = self.index else { return Ok(Vec::new()) };
+        let Some(command) = self.command_before(doc, group) else { return Ok(Vec::new()) };
+        let Some(command) = index.name_id(&command) else { return Ok(Vec::new()) };
+        let Some(time) = doc.time(index, line, column) else { return Ok(Vec::new()) };
+        let Some(typed) = TypedItem::at(doc, group, line, column) else { return Ok(Vec::new()) };
         let arguments: Vec<&str> = index.arguments_seen(command);
         let mut out: Vec<CompletionItem> = Vec::new();
-        let learnt = self.learnt(command, time, doc, group);
+        let learnt = self.learnt(command, time, doc, group)?;
         let opens = |l: &Arc<Learnt>| !l.files.is_empty() || l.names_databases;
         if !index.opened_files.contains_key(&command)
             && !learnt.as_ref().is_some_and(opens)
@@ -1036,17 +1044,17 @@ impl<'a> Context<'a> {
             }
         }
         out.extend(self.complete_files(command, doc, &typed, learnt.as_deref()));
-        out
+        Ok(out)
     }
 
-    /// What a trial shows of `command`, when `group` is its first argument and its
-    /// calls do not say what kind of argument that is.
-    fn learnt(&self, command: NameId, time: u32, doc: &Doc, group: &Group) -> Option<Arc<Learnt>> {
-        let index = self.index?;
+    /// What a trial shows of `command`, or `None` unless `group` is its first argument
+    /// and its calls do not say what kind of argument that is.
+    fn learnt(&self, command: NameId, time: u32, doc: &Doc, group: &Group) -> Result<Option<Arc<Learnt>>, NotYet> {
+        let Some(index) = self.index else { return Ok(None) };
         if index.opened_files.contains_key(&command) || self.pattern_of_calls(command).is_some() {
-            return None;
+            return Ok(None);
         }
-        let token = self.command_token_before(doc, group)?;
+        let Some(token) = self.command_token_before(doc, group) else { return Ok(None) };
         let between = doc.tokens_between(self.index, token.line, group.open.0);
         let earlier = between.iter().any(|t| {
             t.tok.is_char(syntax::BEGIN_GROUP)
@@ -1054,7 +1062,7 @@ impl<'a> Context<'a> {
                 && (t.line, t.tok.end) < group.open
         });
         if earlier {
-            return None;
+            return Ok(None);
         }
         let asked = Instant::now();
         index.learnt(command, index.origin_at(command, time), &|| asked.elapsed() > TRIAL_WAIT)
@@ -2171,6 +2179,10 @@ fn base64(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::analysis::{Analysis, Event};
+    use crate::trials::{Reply, Trials};
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
 
     #[test]
     fn base64_matches_the_standard_alphabet() {
@@ -2184,5 +2196,78 @@ mod tests {
         assert_eq!(name_span("\\def\\foo#1{}", 8, "foo"), (4, 8));
         assert_eq!(name_span("\\newcommand{\\foo}{x}", 11, "foo"), (12, 16));
         assert_eq!(name_span("\\newcommand{\\foobar}{\\foo}", 11, "foo"), (21, 25));
+    }
+
+    struct Replies(Mutex<VecDeque<Reply>>);
+
+    impl Trials for Replies {
+        fn try_out(&self, _: &str, _: &Arc<MeaningInfo>, _: &dyn Fn() -> bool) -> Reply {
+            self.0.lock().unwrap().pop_front().expect("no more trials than these")
+        }
+    }
+
+    /// What is offered after `\cmd{`, whose definition builds names `r@...`, each time it is
+    /// asked for while the trials end with `replies`.
+    fn offered(replies: &[Reply]) -> Vec<Result<Vec<String>, NotYet>> {
+        let info = |kind, csname_patterns| {
+            let text = "".into();
+            Some(Arc::new(MeaningInfo {
+                text,
+                kind,
+                math_only: false,
+                params: None,
+                register: None,
+                refs: Vec::new(),
+                csname_patterns,
+            }))
+        };
+        let at = |line| Pos { file: 1, line, column: 4 };
+        let text: Arc<str> = "\\def\\r@one{}\n\\cmd{".into();
+        let main = PathBuf::from("/d/main.tex");
+        let analysis = Analysis {
+            main: main.clone(),
+            dir: "/d".into(),
+            files: vec![main.clone()],
+            sources: [(main.clone(), text.clone())].into(),
+            record: [
+                Event::Line { file: 1, line: 1 },
+                Event::Define { name: 1, site: at(1), level: 1, meaning: 1, implicit: false },
+                Event::Line { file: 1, line: 2 },
+            ]
+            .into_iter()
+            .collect(),
+            names: ["cmd", "r@one"].map(Arc::from).to_vec(),
+            names_of: vec![0, 1],
+            meanings: vec![
+                info(MeaningKind::Macro, vec![("r@".into(), "".into())]),
+                info(MeaningKind::Macro, Vec::new()),
+            ],
+            initial: vec![(0, 0)],
+            trials: Some(Arc::new(Replies(Mutex::new(replies.iter().cloned().collect())))),
+            ..Analysis::default()
+        };
+        let index = Index::new(analysis);
+        let context = Context {
+            index: Some(&index),
+            open: &HashMap::from([(main.clone(), text)]),
+            client: Client { encoding: Encoding::Utf16, snippets: false, images: false },
+            bibs: &[],
+            docs: &DocCache::default(),
+        };
+        let labels = |items: Vec<CompletionItem>| items.into_iter().map(|i| i.label).collect();
+        replies.iter().map(|_| context.completion(&main, Position::new(1, 5)).map(labels)).collect()
+    }
+
+    #[test]
+    fn an_argument_waits_for_the_trial_and_the_definition_is_used_only_after_it() {
+        let nothing_learnt = Reply::Learnt(Arc::default());
+        let conclusive = Reply::Learnt(Arc::new(Learnt { conclusive: true, ..Learnt::default() }));
+        let from_definition = Ok(vec!["one".to_string()]);
+        assert_eq!(
+            offered(&[Reply::NotNow, Reply::NotNow, nothing_learnt]),
+            [Err(NotYet), Err(NotYet), from_definition.clone(),]
+        );
+        assert_eq!(offered(&[Reply::NotNow, conclusive]), [Err(NotYet), Ok(Vec::new())]);
+        assert_eq!(offered(&[Reply::Nowhere]), [from_definition]);
     }
 }

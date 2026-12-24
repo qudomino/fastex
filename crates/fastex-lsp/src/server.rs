@@ -12,16 +12,16 @@ use lsp_types::notification::{
 };
 use lsp_types::request::{Request as _, ShowDocument, Shutdown};
 use lsp_types::{
-    ClientCapabilities, CompletionOptions, CompletionParams, CompletionResponse, Diagnostic,
-    DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams, DocumentHighlightParams,
-    DocumentLinkOptions, DocumentLinkParams, DocumentSymbolParams, DocumentSymbolResponse, FoldingRangeParams,
-    FoldingRangeProviderCapability, GotoDefinitionParams, HoverParams, HoverProviderCapability, InitializeParams,
-    InitializeResult, InlayHintParams, LogMessageParams, MessageType, OneOf, Position, PublishDiagnosticsParams, Range,
-    ReferenceParams, RenameOptions, RenameParams, SemanticTokenType, SemanticTokens, SemanticTokensFullOptions,
-    SemanticTokensLegend, SemanticTokensOptions, SemanticTokensParams, SemanticTokensServerCapabilities,
-    ServerCapabilities, ServerInfo, ShowDocumentParams, SignatureHelpOptions, SignatureHelpParams,
-    TextDocumentIdentifier, TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind,
-    TextDocumentSyncOptions, Url, WorkspaceSymbolParams,
+    ClientCapabilities, CompletionItem, CompletionList, CompletionOptions, CompletionParams, CompletionResponse,
+    Diagnostic, DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
+    DocumentHighlightParams, DocumentLinkOptions, DocumentLinkParams, DocumentSymbolParams, DocumentSymbolResponse,
+    FoldingRangeParams, FoldingRangeProviderCapability, GotoDefinitionParams, HoverParams, HoverProviderCapability,
+    InitializeParams, InitializeResult, InlayHintParams, LogMessageParams, MessageType, OneOf, Position,
+    PublishDiagnosticsParams, Range, ReferenceParams, RenameOptions, RenameParams, SemanticTokenType, SemanticTokens,
+    SemanticTokensFullOptions, SemanticTokensLegend, SemanticTokensOptions, SemanticTokensParams,
+    SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo, ShowDocumentParams, SignatureHelpOptions,
+    SignatureHelpParams, TextDocumentIdentifier, TextDocumentPositionParams, TextDocumentSyncCapability,
+    TextDocumentSyncKind, TextDocumentSyncOptions, Url, WorkspaceSymbolParams,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -33,6 +33,7 @@ use crate::format::Format;
 use crate::pdf::{PDF_REQUEST, PdfMaker, PdfRuns};
 use crate::root::{normalise, read_from_disk, root_of};
 use crate::source::{Text, byte_column, unit_column};
+use crate::trials::NotYet;
 use crate::{BuildOutcome, Builder, Host, Project, Settings, SourceLocation};
 
 /// The request that answers with the preview's address, as `{"url": …}`.
@@ -492,7 +493,8 @@ fn answer(request: &Request, cx: &features::Context) -> Result<serde_json::Value
         "textDocument/completion" => {
             let p: CompletionParams = parse(request)?;
             let tp = p.text_document_position;
-            ok(json!(CompletionResponse::Array(cx.completion(&path_of(&tp.text_document.uri)?, tp.position))))
+            let offered = cx.completion(&path_of(&tp.text_document.uri)?, tp.position);
+            ok(json!(completion_response(offered)))
         }
         "textDocument/signatureHelp" => {
             let p: SignatureHelpParams = parse(request)?;
@@ -760,6 +762,14 @@ impl Scheduler {
     }
 }
 
+/// While the items depend on a trial that goes on, the editor gets a list to ask for again.
+fn completion_response(offered: Result<Vec<CompletionItem>, NotYet>) -> CompletionResponse {
+    match offered {
+        Ok(items) => CompletionResponse::Array(items),
+        Err(NotYet) => CompletionResponse::List(CompletionList { is_incomplete: true, items: Vec::new() }),
+    }
+}
+
 /// How long the first answers from a build may wait for trials of its commands.
 const TRIALS_BEFORE_ANSWERS: Duration = Duration::from_millis(20);
 
@@ -782,7 +792,7 @@ impl Trying<'_> {
         while let Some(&(name, origin)) = self.commands.get(self.tried)
             && !stop()
         {
-            self.index.learnt(name, origin, stop);
+            let _ = self.index.learnt(name, origin, stop);
             if stop() {
                 break;
             }
@@ -952,5 +962,11 @@ mod tests {
         let client = client_of(&full, Encoding::Utf16);
         assert!(client.snippets && client.images);
         assert_eq!(refreshes_of(&full), [true, true]);
+    }
+
+    #[test]
+    fn a_completion_that_waits_for_a_trial_is_to_be_asked_for_again() {
+        assert_eq!(json!(completion_response(Err(NotYet))), json!({"isIncomplete": true, "items": []}));
+        assert_eq!(json!(completion_response(Ok(Vec::new()))), json!([]));
     }
 }
