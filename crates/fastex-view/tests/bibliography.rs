@@ -342,14 +342,18 @@ async fn a_missing_biber_is_reported_once() {
     let mut preview = Preview::connect(&url).await;
     let main = root.join("main.tex");
     server.open(&main, BIBLATEX);
-    until(&mut preview, &["word"]).await;
-    until_quiet(&mut preview).await;
-    server.change(&main, 2, insert(BIBLATEX_LINE_WITH_CITATION, 0, "First \\cite{turing}. "));
-    until_quiet(&mut preview).await;
-    server.drain_logs();
-    let about: Vec<&String> = server.logs.iter().filter(|l| l.contains("tlmgr install biber")).collect();
-    assert_eq!(about.len(), 1, "{:#?}", server.logs);
+    server.wait_for_log(&format!("fastex: {} needs biber", main.display()));
+
+    let another_for_bibtex = "\\newwrite\\other \\immediate\\openout\\other=other.aux \
+        \\immediate\\write\\other{\\string\\citation{knuth}}\\immediate\\write\\other{\\string\\bibstyle{plain}}\
+        \\immediate\\write\\other{\\string\\bibdata{refs}}\\immediate\\closeout\\other ";
+    let edit = format!("First \\cite{{turing}}. {another_for_bibtex}");
+    server.change(&main, 2, insert(BIBLATEX_LINE_WITH_CITATION, 0, &edit));
+    until(&mut preview, &["First"]).await;
     assert!(log_page(&url).await.contains("tlmgr install biber"));
+    server.wait_for_log("fastex: BibTeX made the bibliography of ");
+    let about: Vec<&String> = server.logs.iter().filter(|l| l.contains("tlmgr install biber")).collect();
+    assert_eq!(about.len(), 1, "biber was missed again before BibTeX ran: {:#?}", server.logs);
     server.shutdown();
 }
 
