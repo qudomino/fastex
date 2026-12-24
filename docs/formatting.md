@@ -1,26 +1,26 @@
 # Formatting
 
-Status: being built.
-
-fastex formats LaTeX source on request. `.tex` files come first, then `.bib` files. Where this page decides nothing, Typst's formatter, typstyle, is the guide.
+fastex is getting a formatter for LaTeX source. It is being built, for `.tex` files first and then for `.bib` files. Where the rules on this page say nothing, typstyle, the formatter for Typst, is the guide.
 
 ## Rules
 
 - **The pages do not change.** They are the same before and after, byte for byte in the display list. Formatting a formatted file changes nothing.
-- **Only on request.** `textDocument/formatting` and `textDocument/rangeFormatting`; fastex never formats on save by its own doing.
-- **Paragraphs are refilled to 80 columns.** `fastex.toml` can turn this off for a project.
+- **Only on request.** The editor asks with `textDocument/formatting` or `textDocument/rangeFormatting`. fastex never formats on save of its own accord.
+- **Paragraphs are refilled to 80 columns.** A project can turn this off in `fastex.toml`.
 - **Indentation** is two spaces per level, for the contents of every environment except `document`. The lines of an `\item` after its first are indented by two more.
-- **Columns.** The `&` signs of a table or aligned equation are lined up when every row then fits in 80 columns and stands on one line. Otherwise only the indentation changes.
+- **Columns.** The `&` signs of a table or an aligned equation are lined up if every row then stands on one line and fits in 80 columns. Otherwise only the indentation changes.
 - **Displayed equations** keep their line breaks. One in the middle of a paragraph is put on lines of its own.
 - **Blank lines** are neither added nor removed.
 - **Comments** keep their text and are never joined with the text around them.
-- **Commands are never rewritten**: `$$…$$` stays `$$…$$`.
+- **Commands are never rewritten.** `$$…$$` stays `$$…$$`.
 - **`% fastex: format off`** leaves the next paragraph or environment as it is.
 
 ## What may move
 
-Which spaces and line ends are harmless is learnt from the engine's record of the run, never from a list of commands, environments or packages. A line end or space may be changed only where the run shows that the engine read it under ordinary category codes and used it as an ordinary space, or ignored it. Text the engine read in any other way, such as `verbatim`, listings and text under `\obeylines`, and text the run never reached, stays as it is.
+The formatter does not guess which spaces and line ends are harmless, and it has no list of commands, environments or packages. It learns this from the engine's record of the run. A space or line end may change only if the engine read it under ordinary category codes and either used it as an ordinary space or ignored it.
+
+Everything else stays as it is. This includes `verbatim`, listings, text under `\obeylines` and text that the run never reached.
 
 ## The check
 
-The edit is applied at once. The preview's next build is compared with the one before the edit; if any page differs, the editor shows a warning that names the first place, and the user can undo. The two builds are compared only when no other edit has come between them.
+The edit is applied at once, and the preview's next build is compared with the one before it. If a page differs, the editor shows a warning that names the first place, and the user can undo the edit. The builds are compared only if no other edit has come between them.
