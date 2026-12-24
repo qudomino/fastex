@@ -15,6 +15,20 @@ fastex is a TeX engine with a live preview. It shows your document as you type, 
 
 fastex is young. Of the 396 public LaTeX documents we test with, 395 come out identical to pdfLaTeX's output. See the [limitations](#limitations) before you rely on it.
 
+## Speed
+
+The table shows how long it takes until the preview has the new pages after an edit, next to one run of pdfLaTeX on the same text. These are medians in milliseconds, measured on an Apple M1 in December 2026:
+
+| Document | A letter | A line | A section | References after a new section | pdfLaTeX, one run |
+|---|---:|---:|---:|---:|---:|
+| Manual of `enumitem`, 24 pages | 7 | 59 | 69 | 410 | 700 |
+| Generated article, 112 pages | 6 | 54 | 92 | 230 | 510 |
+| Generated book, 341 pages | 14 | 480 | 520 | 1240 | 1370 |
+
+A line or a section takes longer because it moves the page breaks after it. In the book, one such edit in ten took 0.8 seconds or more. After a new section, pdfLaTeX needs at least two runs to get the references right.
+
+The times leave out the pause before each build, which is 80 ms unless you change it in your editor's settings, and the drawing on the screen. `tools/timings.py` repeats the measurement and says how it is done.
+
 ## Installation
 
 You need macOS or Linux, a recent stable [Rust](https://rustup.rs) toolchain, and [TeX Live](https://tug.org/texlive/) with its programs on the `PATH`. fastex uses TeX Live's packages and fonts, and its `biber` for documents with `biblatex`.
