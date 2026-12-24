@@ -30,6 +30,7 @@ function M.open(url)
     "--user-data-dir=" .. vim.fs.joinpath(vim.fn.stdpath("cache"), "fastex-preview-chrome"),
     "--no-first-run",
     "--no-default-browser-check",
+    "--disable-gpu-rasterization",
     "--app=" .. url,
   }, { detach = true, stdout = false, stderr = false }, vim.schedule_wrap(function(result)
     if result.code ~= 0 and result.signal == 0 then
