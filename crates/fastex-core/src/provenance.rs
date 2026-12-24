@@ -12,6 +12,7 @@ use crate::cs::CsName;
 use crate::engine::Engine;
 use crate::input::{InputLevel, TokenType};
 use crate::mathmode::math_class;
+use crate::node::first_span;
 use crate::pdfobj::Ident as ObjKey;
 use crate::spans::{LineShift, SourcePos, moved_through};
 use crate::state::{LEVEL_ONE, Level, Loc, Meaning};
@@ -481,6 +482,17 @@ impl Engine {
         }
     }
 
+    /// Records where the first material in the paragraph being read comes from.
+    pub(crate) fn note_beginning(&mut self) {
+        if !self.output_active
+            && !self.in_alignment()
+            && self.reads_document()
+            && let Some(site) = first_span(&self.cur_list).and_then(|span| self.spans.get(span))
+        {
+            self.note(Event::Beginning { site });
+        }
+    }
+
     /// Called at the places where a run can be taken up, which must not depend on what was
     /// noted before them.
     pub(crate) fn forget_noted_argument(&mut self) {
@@ -942,6 +954,7 @@ impl Engine {
                 }
                 Event::Destination { target, site } => format!("destination {target:x} at {}", at(site)),
                 Event::Material { site } => format!("material at {}", at(site)),
+                Event::Beginning { site } => format!("beginning from {}", at(site)),
             };
             lines.push(line);
         }

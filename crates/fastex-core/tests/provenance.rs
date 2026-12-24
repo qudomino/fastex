@@ -299,6 +299,25 @@ f}
 }
 
 #[test]
+fn the_origin_of_the_beginning_of_a_paragraph_is_noted() {
+    let main = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\$=3
+\font\tenrm=cmr10 \tenrm \hsize=100pt \parindent=0pt
+\def\item{\setbox1\hbox{*}\everypar{\everypar{}\unhbox1 }}\def\word{word}
+\item One\par
+\item\word\par
+Two \word\par
+\word\par
+\end
+";
+    let (_, log) = run(main, &[]);
+    let made = log.record.entries().filter_map(|event| match event {
+        Event::Beginning { site } => Some((site.line, site.column)),
+        _ => None,
+    });
+    assert_eq!(made.collect::<Vec<_>>(), [(4, 5), (5, 5), (6, 1), (7, 5)]);
+}
+
+#[test]
 fn an_alignment_has_no_paragraphs_and_a_line_end_character_is_recorded() {
     let main = r"
 \halign{#&#\cr \vbox{\hsize=10pt \noindent

@@ -1046,6 +1046,7 @@ pub fn position_of(e: &Event) -> Option<Pos> {
         Event::Restore { .. }
         | Event::Line { .. }
         | Event::LineBreak
+        | Event::Beginning { .. }
         | Event::Atom { .. }
         | Event::WideSpace { .. }
         | Event::MathArgument

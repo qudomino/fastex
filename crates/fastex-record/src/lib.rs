@@ -106,6 +106,8 @@ pub enum Event {
     /// while a document file was the innermost one read. `direct` says that a token read
     /// straight from the file did it, rather than one from an expansion.
     Paragraph { open: bool, direct: bool, at: Pos },
+    /// The paragraph that ends, or that a display interrupts, begins with material from `site`.
+    Beginning { site: Pos },
     /// The last macro called made the line of its paragraph end there.
     LineBreak,
     /// The first atom that a macro called in a formula made itself, rather than one from
@@ -141,6 +143,7 @@ impl Event {
             | Event::Outline { site, .. }
             | Event::Destination { site, .. }
             | Event::Material { site }
+            | Event::Beginning { site }
             | Event::Span { site } => (Some(site), None),
             Event::Lookup { site, end, .. }
             | Event::Open { site, end, .. }

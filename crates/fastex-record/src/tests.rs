@@ -81,6 +81,7 @@ fn random_record(random: &mut Random, len: usize) -> (Record, Vec<Event>) {
             23 => Event::WideSpace { name },
             19 => Event::Span { site },
             20 => Event::Argument { at: end },
+            24 => Event::Beginning { site },
             _ => Event::Material { site },
         };
         record.push(event);

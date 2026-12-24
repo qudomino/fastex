@@ -36,6 +36,7 @@ const ARGUMENT: u8 = 21;
 const ROW: u8 = 22;
 const NO_ALIGN: u8 = 23;
 const WIDE_SPACE: u8 = 24;
+const BEGINNING: u8 = 25;
 
 const KIND: u8 = 0b1111;
 /// Kinds from this one on are rare. The first byte holds this number and the next one the kind.
@@ -310,6 +311,10 @@ impl Packer {
                 let places = self.site(site);
                 self.head(MATERIAL, false, places);
             }
+            Event::Beginning { site } => {
+                let places = self.site(site);
+                self.head(BEGINNING, false, places);
+            }
             Event::Paragraph { open, direct, at } => {
                 let places = self.end(at);
                 self.head(PARAGRAPH, open, places);
@@ -452,6 +457,7 @@ impl Iterator for Entries<'_> {
             GROUP => Event::Group { open: flag, level: self.number() as u16, site, at: end },
             PARAGRAPH => Event::Paragraph { open: flag, direct: self.byte() != 0, at: end },
             MATERIAL => Event::Material { site },
+            BEGINNING => Event::Beginning { site },
             DESTINATION => Event::Destination { target: self.hash(), site },
             LINE_BREAK => Event::LineBreak,
             ATOM => {
