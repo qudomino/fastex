@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use crossbeam_channel::{RecvTimeoutError, Sender};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use fastex_core::checkpoint::EngineCheckpoint;
 use fastex_core::cmd::Cmd;
 use fastex_core::engine::Engine as Tex;
@@ -34,39 +34,33 @@ const MEANINGS_KEPT: usize = 8;
 pub struct Request {
     command: String,
     meaning: Arc<MeaningInfo>,
-    reply: Sender<Reply>,
-    interruptions: usize,
+    replies: Vec<Sender<Reply>>,
 }
-
-/// How often a trial that a build interrupted is taken up again.
-const MOST_INTERRUPTIONS: usize = 3;
 
 /// Requests that wait until nothing else does.
 #[derive(Default)]
 pub struct Waiting(VecDeque<Request>);
 
 impl Waiting {
-    /// Adds a request, in place of an earlier one for the same trial.
+    /// Adds a request, to be answered together with an earlier one for the same trial.
     pub fn push(&mut self, request: Request) {
-        self.0.retain(|r| r.command != request.command || !Arc::ptr_eq(&r.meaning, &request.meaning));
-        self.0.push_back(request);
+        let same = |r: &&mut Request| r.command == request.command && Arc::ptr_eq(&r.meaning, &request.meaning);
+        match self.0.iter_mut().find(same) {
+            Some(earlier) => earlier.replies.extend(request.replies),
+            None => self.0.push_back(request),
+        }
     }
 
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
-    /// Answers the first request with `run`, unless the trial was interrupted.
+    /// Answers the first request with `run`.
     pub fn answer_next(&mut self, run: impl FnOnce(&str, &Arc<MeaningInfo>) -> Reply) {
-        let Some(mut request) = self.0.pop_front() else { return };
-        match run(&request.command, &request.meaning) {
-            Reply::NotNow if request.interruptions < MOST_INTERRUPTIONS => {
-                request.interruptions += 1;
-                self.0.push_front(request);
-            }
-            reply => {
-                let _ = request.reply.send(reply);
-            }
+        let Some(request) = self.0.pop_front() else { return };
+        let answer = run(&request.command, &request.meaning);
+        for reply in request.replies {
+            let _ = reply.send(answer.clone());
         }
     }
 }
@@ -76,20 +70,31 @@ pub struct EngineTrials {
     pub jobs: Sender<Message>,
 }
 
+impl EngineTrials {
+    /// Sends a request for a trial. `None` when the engine thread has stopped.
+    fn ask(&self, command: &str, meaning: &Arc<MeaningInfo>) -> Option<Receiver<Reply>> {
+        let (reply, answer) = crossbeam_channel::bounded(1);
+        let request = Request { command: command.to_string(), meaning: meaning.clone(), replies: vec![reply] };
+        self.jobs.send(Message::Try(request)).ok()?;
+        Some(answer)
+    }
+}
+
 impl Trials for EngineTrials {
     fn try_out(&self, command: &str, meaning: &Arc<MeaningInfo>, give_up: &dyn Fn() -> bool) -> Reply {
-        let (reply, answer) = crossbeam_channel::bounded(1);
-        let request = Request { command: command.to_string(), meaning: meaning.clone(), reply, interruptions: 0 };
-        if self.jobs.send(Message::Try(request)).is_err() {
-            return Reply::NotNow;
-        }
-        loop {
-            match answer.recv_timeout(Duration::from_millis(1)) {
-                Ok(reply) => return reply,
-                Err(RecvTimeoutError::Timeout) if !give_up() => {}
-                Err(_) => return Reply::NotNow,
+        while let Some(answer) = self.ask(command, meaning) {
+            let reply = loop {
+                match answer.recv_timeout(Duration::from_millis(1)) {
+                    Ok(reply) => break reply,
+                    Err(RecvTimeoutError::Timeout) if !give_up() => {}
+                    Err(_) => return Reply::NotNow,
+                }
+            };
+            if give_up() || !matches!(reply, Reply::NotNow) {
+                return reply;
             }
         }
+        Reply::NotNow
     }
 }
 
@@ -282,5 +287,57 @@ pub fn guarded(engine: &mut Tex, verify: bool, trial: impl FnOnce(&mut Tex) -> R
             eprintln!("fastex: trying a command out panicked: {}", panic_message(payload.as_ref()));
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastex_lsp::analysis::MeaningKind;
+
+    fn meaning() -> Arc<MeaningInfo> {
+        Arc::new(MeaningInfo {
+            text: "macro:#1->".into(),
+            kind: MeaningKind::Macro,
+            math_only: false,
+            params: None,
+            register: None,
+            refs: Vec::new(),
+            csname_patterns: Vec::new(),
+        })
+    }
+
+    fn learnt() -> Reply {
+        Reply::Learnt(Arc::default())
+    }
+
+    #[test]
+    fn all_who_ask_for_the_same_trial_get_its_result() {
+        let meaning = meaning();
+        let mut waiting = Waiting::default();
+        let answers = [(); 2].map(|()| {
+            let (reply, answer) = crossbeam_channel::bounded(1);
+            waiting.push(Request { command: "cmd".into(), meaning: meaning.clone(), replies: vec![reply] });
+            answer
+        });
+        waiting.answer_next(|_, _| learnt());
+        assert!(waiting.is_empty(), "the trial is run once");
+        assert!(answers.iter().all(|a| matches!(a.try_recv(), Ok(Reply::Learnt(_)))));
+    }
+
+    #[test]
+    fn an_interrupted_trial_is_asked_for_until_it_is_run() {
+        let (jobs, incoming) = crossbeam_channel::unbounded();
+        let engine = std::thread::spawn(move || {
+            for reply in std::iter::repeat_n(Reply::NotNow, 5).chain([learnt()]) {
+                let Ok(Message::Try(request)) = incoming.recv() else { panic!("a request for a trial") };
+                request.replies[0].send(reply).unwrap();
+            }
+        });
+        let trials = EngineTrials { jobs };
+        let meaning = meaning();
+        assert!(matches!(trials.try_out("cmd", &meaning, &|| false), Reply::Learnt(_)));
+        engine.join().unwrap();
+        assert!(matches!(trials.try_out("cmd", &meaning, &|| false), Reply::NotNow), "the engine is gone");
     }
 }

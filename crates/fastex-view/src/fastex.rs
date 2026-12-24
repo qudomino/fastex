@@ -127,7 +127,7 @@ pub struct FastexEngine {
     jobs: Sender<Message>,
     done: Receiver<Done>,
     interrupt: Arc<AtomicBool>,
-    /// Set while a build or an export waits for the engine thread, which ends a trial.
+    /// Set before a build or an export is sent to the engine thread, which ends a trial.
     wanted: Arc<AtomicBool>,
 }
 
@@ -151,9 +151,10 @@ impl FastexEngine {
                 let mut idle_store = None;
                 let mut trials = Waiting::default();
                 loop {
+                    let wanted = stop_trial.load(Ordering::Relaxed);
+                    let has_idle_work = !trials.is_empty() || worker.sessions.catching_up();
                     let message = match &mut idle_store {
-                        Some(store) if !trials.is_empty() || worker.sessions.catching_up() => match incoming.try_recv()
-                        {
+                        Some(store) if has_idle_work && !wanted => match incoming.try_recv() {
                             Ok(message) => message,
                             Err(TryRecvError::Empty) => {
                                 if trials.is_empty() {
