@@ -336,6 +336,15 @@ fn a_project_can_keep_its_line_breaks() {
 }
 
 #[test]
+fn a_project_can_set_the_width_of_lines() {
+    let text = with_body("one two three four five six seven eight nine ten\n");
+    let settings = ("fastex.toml", "line-width = 24\n");
+    let mut fixture = Fixture::new(&[settings, ("main.tex", &text)]);
+    let expected = with_body("one two three four five\nsix seven eight nine ten\n");
+    assert_eq!(fixture.format("main.tex", &text), expected);
+}
+
+#[test]
 fn a_range_formats_the_paragraph_it_touches() {
     let text = with_body("a\nb\n\nc\nd\n");
     let mut fixture = Fixture::new(&[("main.tex", &text)]);

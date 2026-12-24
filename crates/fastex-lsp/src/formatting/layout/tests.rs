@@ -234,8 +234,13 @@ fn apply(text: &str, changes: &[Change]) -> String {
 }
 
 fn formatted(text: &str) -> String {
-    let once = apply(text, &changes(text, &Reader::read(text), Style { refill: true }, None));
-    let again = changes(&once, &Reader::read(&once), Style { refill: true }, None);
+    formatted_to(80, text)
+}
+
+fn formatted_to(width: usize, text: &str) -> String {
+    let style = Style { width, ..Style::default() };
+    let once = apply(text, &changes(text, &Reader::read(text), style, None));
+    let again = changes(&once, &Reader::read(&once), style, None);
     assert_eq!(apply(&once, &again), once, "formatting twice changes something, from\n{once}");
     once
 }
@@ -531,6 +536,16 @@ ccc &= d
 }
 
 #[test]
+fn lines_are_as_long_as_the_style_says() {
+    let text = "\\begin{align}\nf(x) &= a_0 + a_1 x + a_2 x^2 + a_3 x^3 \\\\\ng &= 1\n\\end{align}\nsome words in a line that is long enough\n";
+    let narrow = "\\begin{align}\n  f(x) &= a_0 + a_1 x + a_2 x^2\n          + a_3 x^3 \\\\\n  g    &= 1\n\\end{align}\nsome words in a line that is\nlong enough\n";
+    assert_eq!(formatted_to(32, text), narrow);
+    let words = "word ".repeat(30);
+    let filled = formatted_to(120, &format!("{words}\n"));
+    assert_eq!(filled.lines().map(str::len).collect::<Vec<_>>(), [119, 29]);
+}
+
+#[test]
 fn a_display_that_does_not_fit_on_its_line_takes_several() {
     let (a, b) =
         ("aaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbb + ccccccccccccccccc", "+ ddddddddddddddddd + eeeeeeeeeeeeeeee");
@@ -548,7 +563,7 @@ fn a_display_that_does_not_fit_on_its_line_takes_several() {
 fn rows_are_only_lined_up_if_nothing_is_refilled() {
     let long = "b".repeat(90);
     let text = format!("\\begin{{align}}\na &= {long} + c \\\\ d &= e \\\\\nff &= g\n\\end{{align}}\n");
-    let got = apply(&text, &changes(&text, &Reader::read(&text), Style { refill: false }, None));
+    let got = apply(&text, &changes(&text, &Reader::read(&text), Style { refill: false, ..Style::default() }, None));
     let expected = format!("\\begin{{align}}\n  a  &= {long} + c \\\\ d &= e \\\\\n  ff &= g\n\\end{{align}}\n");
     assert_eq!(got, expected);
 }
@@ -597,7 +612,7 @@ fn formulas_and_names_are_kept_on_a_line() {
     check(&format!("{start} \\cite{{a, b, c}} and\n"), &format!("{start}\n\\cite{{a, b, c}} and\n"));
     let long = ["a +"; 30].join(" ");
     let filled = formatted(&format!("Then ${long} b$.\n"));
-    assert!(filled.lines().all(|l| l.len() <= WIDTH) && filled.starts_with("Then $a + a"), "{filled}");
+    assert!(filled.lines().all(|l| l.len() <= 80) && filled.starts_with("Then $a + a"), "{filled}");
 }
 
 #[test]
@@ -641,14 +656,14 @@ fn a_comment_switches_formatting_off() {
 #[test]
 fn refilling_can_be_turned_off() {
     let text = "short\nlines\n\\begin{figure}\n\\centering\n\\end{figure}\n";
-    let got = apply(text, &changes(text, &Reader::read(text), Style { refill: false }, None));
+    let got = apply(text, &changes(text, &Reader::read(text), Style { refill: false, ..Style::default() }, None));
     assert_eq!(got, "short\nlines\n\\begin{figure}\n  \\centering\n\\end{figure}\n");
 }
 
 #[test]
 fn a_range_formats_only_what_it_touches() {
     let text = "a\nb\n\nc\nd\n\n\\begin{tabular}{l}\na & b \\\\\nlong & c \\\\\n\\end{tabular}\n";
-    let format = |from, to| apply(text, &changes(text, &Reader::read(text), Style { refill: true }, Some((from, to))));
+    let format = |from, to| apply(text, &changes(text, &Reader::read(text), Style::default(), Some((from, to))));
     assert_eq!(format(1, 1), text.replace("a\nb\n\nc", "a b\n\nc"));
     assert_eq!(format(3, 3), text.replace("c\nd\n", "c d\n"));
     assert_eq!(format(8, 8), "a\nb\n\nc\nd\n\n\\begin{tabular}{l}\n  a    & b \\\\\n  long & c \\\\\n\\end{tabular}\n");

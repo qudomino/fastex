@@ -20,9 +20,6 @@ use rows::Placed;
 use structure::{FrameKind, Structure};
 use words::{Filler, Source, White};
 
-/// The column that lines are to end before.
-pub const WIDTH: usize = 80;
-
 /// The indentation of a level, and the width of a tab at the start of a line.
 const STEP: usize = 2;
 
@@ -186,6 +183,14 @@ pub type Place = (usize, usize);
 pub struct Style {
     /// Whether paragraphs are refilled.
     pub refill: bool,
+    /// The column that lines are to end before.
+    pub width: usize,
+}
+
+impl Default for Style {
+    fn default() -> Style {
+        Style { refill: true, width: 80 }
+    }
 }
 
 /// The changes that format `lines`, or with `range` the paragraphs and environments that
@@ -399,7 +404,7 @@ impl<'a> Layout<'a> {
             let outer = if fills { self.indent_within(self.block_of(i), open) } else { self.indents[i].first };
             let from = if fills { open } else { (i, 0) };
             if !self.structure.frames[f].spread {
-                let fits = outer + self.width_of(from, self.structure.frames[f].close) <= WIDTH;
+                let fits = outer + self.width_of(from, self.structure.frames[f].close) <= self.style.width;
                 if fits || !self.style.refill || self.off[i] {
                     continue;
                 }
@@ -524,7 +529,7 @@ impl<'a> Layout<'a> {
     /// Fills lines with the words of lines `start` to `end`.
     fn fill(&self, start: usize, end: usize, change: &mut impl FnMut(Range<usize>, String)) {
         let words = words::words(self, (start, 0), (end - 1, usize::MAX), Source::Paragraph(start));
-        let mut filler = Filler::new(&words, WIDTH, self.indents[start].first, self.indents[start].first);
+        let mut filler = Filler::new(&words, self.style.width, self.indents[start].first, self.indents[start].first);
         filler.follow(0, 0);
         filler.fill(0..words.len(), true).expect("environments written on one line are kept whole here");
         for (k, word) in words.iter().enumerate().skip(1) {

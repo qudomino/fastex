@@ -4,9 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::STEP;
 
-/// The least room, in columns, that a table which does not fit on its lines leaves to the
-/// text of its last column.
-const LEAST_ROOM: usize = 20;
+/// The part of a line that a table which does not fit leaves at least to its last column.
+const LAST_COLUMN: usize = 4;
 
 /// A cell as it would stand on one line.
 #[derive(Clone, Copy, Debug)]
@@ -95,7 +94,7 @@ fn fewest_lines(cells: &[Cell], start: usize, limit: usize, count: usize) -> Vec
     let widest = cells.iter().filter(|c| c.is_last && c.column == count).map(|c| c.width).max().unwrap_or(0);
     let last = best[count].iter().map(|(&place, &(cost, _))| {
         let text = place + usize::from(count > 0);
-        let excess = (text + widest.min(LEAST_ROOM)).saturating_sub(limit);
+        let excess = (text + widest.min(limit / LAST_COLUMN)).saturating_sub(limit);
         (Cost { excess, lines: cost.lines + continued(count, text), ..cost }, place)
     });
     let mut places = vec![last.min().map_or(start, |(_, place)| place)];
@@ -161,6 +160,6 @@ mod tests {
         let mut cells: Vec<Cell> = (0..6).map(|column| cell(column, 15, false)).collect();
         cells.push(cell(6, 30, true));
         let places = places(&cells, 2, 80);
-        assert!(places[6] + 1 + LEAST_ROOM <= 80, "{places:?}");
+        assert!(places[6] + 1 + 80 / LAST_COLUMN <= 80, "{places:?}");
     }
 }

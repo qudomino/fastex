@@ -560,7 +560,10 @@ fn answer_formatting(
     }
     let text = session.documents.get(&path).ok_or_else(|| failed(format!("{} is not open", path.display())))?;
     let settings = session.settings_for(&path).map_err(failed)?;
-    let style = formatting::Style { refill: settings.refill_paragraphs.unwrap_or(true) };
+    let style = formatting::Style {
+        refill: settings.refill_paragraphs.unwrap_or(true),
+        width: settings.line_width.map_or(formatting::Style::default().width, |width| width.get() as usize),
+    };
     let file = index.file_id(&path);
     let doc = Doc::new(&path, text.clone(), file.and_then(|f| index.text(f)), file, session.encoding);
     let edits = formatting::edits(index, &doc, style, range).map_err(failed)?;

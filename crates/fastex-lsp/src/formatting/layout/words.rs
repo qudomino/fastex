@@ -9,7 +9,7 @@ use unicode_width::UnicodeWidthStr;
 use crate::analysis::MathClass;
 
 use super::structure::FrameKind;
-use super::{Kind, Layout, Line, Meant, Place, STEP, Token, WIDTH};
+use super::{Kind, Layout, Line, Meant, Place, STEP, Token};
 
 /// How well a line can end at some white space. The least is the best.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -631,7 +631,7 @@ pub struct Filler<'w> {
 }
 
 /// The column behind an environment whose last line is not laid out here.
-const UNKNOWN: usize = WIDTH * 1000;
+const UNKNOWN: usize = 1 << 40;
 
 impl<'w> Filler<'w> {
     /// Goes on at `column` of a line indented by `line`.

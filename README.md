@@ -78,6 +78,7 @@ main = "main.tex"         # the root document, relative to this file
 format = "latex"          # or "plain"
 output-directory = "out"  # where the PDF goes, relative to the root document
 refill-paragraphs = false # keep the line breaks of paragraphs when formatting
+line-width = 100          # how long lines may be when formatting, 80 if not set
 ```
 
 If you also use latexmk with an `$out_dir`, set `output-directory` to the same directory: fastex then reads the `.aux` and `.bbl` files there until it has made its own. The preview itself writes nothing into your project.

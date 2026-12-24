@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use super::columns::{self, Cell};
 use super::words::{Break, Filler, Indent, Part, Source, White, Word, words};
-use super::{Kind, Layout, Place, STEP, WIDTH};
+use super::{Kind, Layout, Place, STEP};
 
 /// Where the tokens of displays and tables go.
 #[derive(Default)]
@@ -80,7 +80,7 @@ impl Layout<'_> {
         let rows = || items.iter().filter_map(|item| if let Item::Row(row) = item { Some(row) } else { None });
         let has_own_lines =
             self.style.refill && (rows().count() > 1 || frame.has_cells || frame.open.0 == frame.close.0);
-        let limit = if self.style.refill { WIDTH } else { usize::MAX / 2 };
+        let limit = if self.style.refill { self.style.width } else { usize::MAX / 2 };
         let cells = measured(&words, rows().filter(|row| !row.is_partial));
         let places = columns::places(&cells, contents, limit);
         let mut filler = Filler::new(&words, limit, outer, column);

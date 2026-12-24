@@ -29,11 +29,12 @@ becomes
 
 ## Rules
 
-- **Paragraphs** are refilled to 80 columns. To keep their line breaks, set `refill-paragraphs = false` in the project's [`fastex.toml`](../README.md#project-settings).
+- **Lines** have at most 80 columns, or as many as `line-width` says in the project's [`fastex.toml`](../README.md#project-settings).
+- **Paragraphs** are refilled. To keep their line breaks, set `refill-paragraphs = false` in the same file.
 - **Environments** have their contents indented by two spaces. In a list, the further lines of an `\item` are indented by two more.
 - **Tables and aligned equations** have one row on a line and their `&` signs lined up. A `&` with no space beside it gets none, so `1&2` stays.
 - **Rows that are too long** are split. A long last cell goes on below its beginning, two spaces further in. A cell wider than its column has a line of its own, and its `&` begins the next one.
-- **Columns** are as wide as their widest cell if all rows then fit. Otherwise their widths are chosen so that few cells are wider than their column and the table takes few lines, with at least 20 columns for the last cell.
+- **Columns** are as wide as their widest cell if all rows then fit. Otherwise their widths are chosen so that few cells are wider than their column and the table takes few lines, with at least a quarter of the line for the last cell.
 - **Displayed equations** go on lines of their own and keep their line breaks.
 - **Formulas**, also those in paragraphs, are split before a relation or an operator, and inside brackets only if there is no other way. Your own macros and `\mathrel` count as well.
 - **Arguments** such as those of `\frac` begin lines of their own if the command does not fit on one.
