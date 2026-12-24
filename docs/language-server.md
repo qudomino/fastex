@@ -178,6 +178,7 @@ What BibTeX and biber report is shown where the user can correct it (`bibliograp
 ## Limitations
 
 - Nothing is known before the first build has finished, nor about text after the point where a document that has never been built to its end stops.
+- Labels are known once TeX has written them to the `.aux` file, which it does when it ships out their page. If a document is opened with an unclosed argument in it, as in `\cite{`, the argument can take in the rest of the text, and TeX stops before the first page. `\ref{` then offers nothing until the document has been built.
 - A trial shows only what a command does at once with its first brace group. The first `\addbibresource{` or `\bibliographystyle{` of a document therefore offers nothing, and nothing is learnt about `\caption` outside a float or `\item` outside a list.
 - A heading command that steps no counter, such as `\paragraph` in the standard classes or KOMA-Script's `\addsec`, is in the outline only if the document declares a PDF outline that lists it. The unnumbered `\paragraph*` is missing even then, since `\paragraph` makes its entry only when the text after it begins.
 - Neovim's own completion asks again for an incomplete list only while its menu is open, so not after an empty one. Completion plugins such as blink.cmp and nvim-cmp do ask again.
