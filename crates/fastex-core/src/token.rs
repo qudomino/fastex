@@ -160,8 +160,6 @@ impl Identity {
 pub struct IdentityNumbers {
     next: u64,
     end: u64,
-    /// The macros of the run given a number during a trial, each with the one it had.
-    shared: Option<Vec<(Rc<Macro>, u64)>>,
 }
 
 impl Clone for IdentityNumbers {
@@ -172,23 +170,6 @@ impl Clone for IdentityNumbers {
 
 impl IdentityNumbers {
     pub const BLOCK: u64 = 1 << 20;
-
-    pub fn for_trials() -> IdentityNumbers {
-        IdentityNumbers { shared: Some(Vec::new()), ..IdentityNumbers::default() }
-    }
-
-    #[cold]
-    pub fn note_shared(&mut self, mac: &Rc<Macro>) {
-        if let Some(shared) = &mut self.shared {
-            shared.push((mac.clone(), mac.identity.0.get()));
-        }
-    }
-
-    pub fn put_shared_back(self) {
-        for (mac, number) in self.shared.into_iter().flatten().rev() {
-            mac.identity.set(number);
-        }
-    }
 
     #[inline]
     pub fn fresh(&mut self) -> u64 {

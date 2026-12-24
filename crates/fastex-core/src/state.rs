@@ -243,9 +243,6 @@ impl Val for Meaning {
             && m.born == 0
         {
             m.born = epoch + 1;
-            if Rc::strong_count(&m.mac) > 1 {
-                numbers.note_shared(&m.mac);
-            }
             m.identity.set(numbers.fresh());
         }
     }
@@ -1756,7 +1753,7 @@ impl State {
             open_since_start: self.open_since_start,
             reads: self.eqtb.reads.split_off(0),
             next_spec: self.next_spec,
-            identity_numbers: std::mem::replace(&mut self.identity_numbers, IdentityNumbers::for_trials()),
+            identity_numbers: std::mem::take(&mut self.identity_numbers),
         };
         self.eqtb.take_reads();
         self.start_segment();
@@ -1770,7 +1767,7 @@ impl State {
         self.segment = aside.segment;
         self.open_since_start = aside.open_since_start;
         self.next_spec = aside.next_spec;
-        std::mem::replace(&mut self.identity_numbers, aside.identity_numbers).put_shared_back();
+        self.identity_numbers = aside.identity_numbers;
         let stamp = self.eqtb.reads.stamp();
         for &loc in &aside.reads {
             self.eqtb.set_stamp(loc, stamp);
