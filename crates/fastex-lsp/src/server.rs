@@ -398,7 +398,8 @@ fn language_capabilities(sync: ServerCapabilities) -> ServerCapabilities {
             ..CompletionOptions::default()
         }),
         signature_help_provider: Some(SignatureHelpOptions {
-            trigger_characters: Some(vec!["{".to_string(), "}".to_string()]),
+            trigger_characters: Some(["{", "}", "["].map(String::from).to_vec()),
+            retrigger_characters: Some(vec!["]".to_string()]),
             ..SignatureHelpOptions::default()
         }),
         semantic_tokens_provider: Some(SemanticTokensServerCapabilities::SemanticTokensOptions(

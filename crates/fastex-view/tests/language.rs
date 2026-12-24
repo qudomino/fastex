@@ -384,6 +384,51 @@ fn signature_help_counts_arguments_from_the_parameter_text() {
     server.shutdown();
 }
 
+const CALLS: &str = r"\documentclass{article}
+\newcommand{\pair}[2]{(#1, #2)}
+\newcommand{\optional}[2][x]{(#1, #2)}
+\def\bracketed[#1]#2{(#1, #2)}
+\begin{document}
+%
+\end{document}
+";
+
+/// The macro whose parameters are shown at each `|` in `line`, a line of a document that was
+/// built with it, and the number of the parameter in force.
+fn signatures(line: &str) -> Vec<String> {
+    let text = CALLS.replace("%", &line.replace('|', ""));
+    let Fixture { _dir, main, mut server, .. } = fixture_of(&text, &[]);
+    let cursors = line.match_indices('|').enumerate().map(|(n, (at, _))| (at - n) as u32);
+    let shown = cursors
+        .map(|column| {
+            let help = server.request("textDocument/signatureHelp", at(&main, (5, column)));
+            let Some(label) = help["signatures"][0]["label"].as_str() else {
+                assert_eq!(help, Value::Null);
+                return String::new();
+            };
+            assert_eq!(help["activeParameter"], help["signatures"][0]["activeParameter"], "{help}");
+            format!("{} {}", label.split(['#', '[']).next().unwrap(), help["activeParameter"].as_u64().unwrap() + 1)
+        })
+        .collect();
+    server.shutdown();
+    shown
+}
+
+#[test]
+fn signature_help_ends_with_the_last_argument() {
+    for (line, expected) in [
+        (
+            "\\pair|{|a|}|{|b|}| and| {more|}",
+            &["", "\\pair 1", "\\pair 1", "\\pair 2", "\\pair 2", "\\pair 2", "", "", ""][..],
+        ),
+        ("\\pair{\\pair{a}|{b|}|}|{\\relax{c}|}|", &["\\pair 2", "\\pair 2", "\\pair 1", "\\pair 2", "\\pair 2", ""]),
+        ("\\bracketed[|a|]|{b|}|", &["\\bracketed 1", "\\bracketed 1", "\\bracketed 2", "\\bracketed 2", ""]),
+        ("\\pair{\\optional[a|]{b|}|}|{c}|", &["\\pair 1", "\\pair 1", "\\pair 1", "\\pair 2", ""]),
+    ] {
+        assert_eq!(signatures(line), expected, "{line}");
+    }
+}
+
 #[test]
 fn turning_the_language_features_off_leaves_document_sync_alone() {
     let dir = tempfile::tempdir().unwrap();

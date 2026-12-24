@@ -20,6 +20,7 @@ use lsp_types::{
 use crate::analysis::{
     Event, Index, MeaningInfo, MeaningKind, MessageKind, NameId, OpenKind, OpenedFile, Origin, Pos, is_tex, names_file,
 };
+use crate::arguments::{self, Argument, Params};
 use crate::documents::Encoding;
 use crate::source::{Doc, Text};
 use crate::structure::{NamedAt, OutlineEntry, Step};
@@ -766,56 +767,40 @@ impl<'a> Context<'a> {
         let index = self.index?;
         let doc = self.doc(path)?;
         let (line, column) = doc.at(position);
-        let (toks, _) = self.context(&doc, line);
-        let here = (line, column);
-        let before: Vec<&LineTok> = toks.iter().filter(|t| (t.line, t.tok.start) < here).collect();
-        let mut depth = 0i32;
-        let mut argument = 0usize;
-        let mut command = None;
-        for t in before.iter().rev() {
-            if t.tok.is_char(syntax::END_GROUP) {
-                depth += 1;
-            } else if t.tok.is_char(syntax::BEGIN_GROUP) {
-                if depth == 0 {
-                    argument += 1;
-                } else {
-                    depth -= 1;
-                    if depth == 0 {
-                        argument += 1;
-                    }
-                }
-            } else if depth == 0
-                && let Some(name) = token_name(&t.tok)
-            {
-                command = Some((t.line, t.tok.start, name));
-                break;
-            }
+        let lines: Vec<(u32, Rc<[Tok]>)> =
+            (line.saturating_sub(CONTEXT_LINES).max(1)..=line).map(|n| (n, doc.tokens(self.index, n))).collect();
+        let time = doc.time(index, line, column);
+        let table = time.and_then(|t| index.catcodes_at(t)).copied().unwrap_or_else(syntax::plain_catcodes);
+        let is_letter = |c: char| u8::try_from(c).is_ok_and(|c| table[c as usize] == syntax::LETTER);
+        for items in arguments::before(&lines, column, is_letter).iter().rev() {
+            let Some(argument) = arguments::argument_at_end(items, |call| self.params_of(&doc, call)) else {
+                continue;
+            };
+            let Argument { call, params, index } = argument;
+            let label = format!("{}{}", display_name(&token_name(&call.tok)?), params.text);
+            let parameters = (1..=params.delimiters.len())
+                .map(|n| ParameterInformation { label: ParameterLabel::Simple(format!("#{n}")), documentation: None })
+                .collect();
+            return Some(SignatureHelp {
+                signatures: vec![SignatureInformation {
+                    label,
+                    documentation: None,
+                    parameters: Some(parameters),
+                    active_parameter: Some(index as u32),
+                }],
+                active_signature: Some(0),
+                active_parameter: Some(index as u32),
+            });
         }
-        let (cline, ccol, name) = command?;
-        if argument == 0 {
-            return None;
-        }
-        let id = index.name_id(&name)?;
-        let time = doc.time(index, cline, ccol)?;
-        let (_, meaning) = self.meaning_at(id, time)?;
-        let params = meaning.params.as_ref()?;
-        if params.undelimited.is_empty() {
-            return None;
-        }
-        let label = format!("{}{}", display_name(&name), params.text);
-        let parameters = (1..=params.undelimited.len())
-            .map(|n| ParameterInformation { label: ParameterLabel::Simple(format!("#{n}")), documentation: None })
-            .collect();
-        Some(SignatureHelp {
-            signatures: vec![SignatureInformation {
-                label,
-                documentation: None,
-                parameters: Some(parameters),
-                active_parameter: Some((argument - 1) as u32),
-            }],
-            active_signature: Some(0),
-            active_parameter: Some((argument - 1) as u32),
-        })
+        None
+    }
+
+    /// The parameter text of the macro that `call` is there, if it has parameters.
+    fn params_of(&self, doc: &Doc, call: &LineTok) -> Option<&Params> {
+        let index = self.index?;
+        let name = index.name_id(&token_name(&call.tok)?)?;
+        let time = doc.time(index, call.line, call.tok.start)?;
+        self.meaning_at(name, time)?.1.params.as_ref().filter(|p| !p.delimiters.is_empty())
     }
 
     /// What to offer at `position`. [`NotYet`] when that depends on a trial that has not
@@ -863,13 +848,10 @@ impl<'a> Context<'a> {
             let Some(meaning) = index.meaning_of(name, origin) else { continue };
             let only_math = meaning.math_only || calls.get(&name).is_some_and(|&(m, n)| m > 0 && n == 0);
             let label = format!("\\{text}");
-            let snippet = meaning
-                .params
-                .as_ref()
-                .filter(|p| self.client.snippets && !p.undelimited.is_empty() && p.undelimited.iter().all(|&u| u));
+            let snippet = meaning.params.as_ref().filter(|p| self.client.snippets && p.are_undelimited());
             let (insert, format) = match snippet {
                 Some(p) => {
-                    let args: String = (1..=p.undelimited.len()).map(|n| format!("{{${n}}}")).collect();
+                    let args: String = (1..=p.delimiters.len()).map(|n| format!("{{${n}}}")).collect();
                     (format!("\\{text}{args}"), InsertTextFormat::SNIPPET)
                 }
                 None => (label.clone(), InsertTextFormat::PLAIN_TEXT),

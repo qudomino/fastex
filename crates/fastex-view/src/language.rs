@@ -18,9 +18,9 @@ use fastex_display::spans::{FileIndex, SpanTable};
 use fastex_display::{FaceId, FontId, FontInstance, GlyphId, GlyphSource, ItemKind, Outline, Page, SP_PER_BP};
 use fastex_font::FontStore;
 use fastex_kpse::{self as kpse, Kpse};
-use fastex_lsp::analysis::{
-    Analysis, Library, MeaningId, MeaningInfo, MeaningKind, NameId, NamePattern, Params, Typeset,
-};
+use fastex_lsp::analysis::{Analysis, Library, MeaningId, MeaningInfo, MeaningKind, NameId, NamePattern, Typeset};
+use fastex_lsp::arguments::Params;
+use fastex_lsp::syntax::TokKind;
 
 /// How much of a macro's text a meaning keeps.
 const MEANING_LIMIT: usize = 2000;
@@ -87,19 +87,24 @@ fn register_of(text: &str) -> Option<(Arc<str>, u32)> {
         .then(|| (Arc::from(kind), number.parse().unwrap_or(0)))
 }
 
-fn params_of(mac: &Macro, text: &str) -> Params {
-    let body = mac.body_start as usize;
-    let toks = &mac.toks[..body.min(mac.toks.len())];
-    let mut undelimited = Vec::new();
-    for (i, t) in toks.iter().enumerate() {
-        if !t.is_cs() && t.cmd() == Cmd::MATCH {
-            let next = toks.get(i + 1);
-            undelimited.push(next.is_none_or(|n| !n.is_cs() && (n.cmd() == Cmd::MATCH || n.cmd() == Cmd::END_MATCH)));
-        }
+fn params_of(engine: &Tex, mac: &Macro, text: &str) -> Params {
+    let mut params = Params { long: mac.flags.long(), ..Params::default() };
+    for &t in &mac.toks[..(mac.body_start as usize).min(mac.toks.len())] {
+        let token = match t.as_cs().map(|cs| (cs, engine.cs.name(cs))) {
+            Some((_, CsName::Active(c))) => TokKind::Active(*c as u8),
+            Some((cs, _)) => TokKind::Cs(engine.cs_text(cs)),
+            None if t.cmd() == Cmd::MATCH => {
+                params.delimiters.push(Vec::new());
+                continue;
+            }
+            None if t.cmd() == Cmd::END_MATCH => break,
+            None => TokKind::Char { cat: t.cmd().0, ch: t.chr() as u8 },
+        };
+        params.delimiters.last_mut().unwrap_or(&mut params.before).push(token);
     }
     let after = text.find("macro:").map_or(0, |i| i + "macro:".len());
-    let params = text[after..].split("->").next().unwrap_or_default().to_string();
-    Params { text: params, undelimited }
+    params.text = text[after..].split("->").next().unwrap_or_default().to_string();
+    params
 }
 
 /// The files on TeX's search path, by extension, listed when first asked for.
@@ -228,7 +233,7 @@ impl Exporter {
             _ => MeaningKind::Primitive,
         };
         let params = match &m.meaning {
-            Meaning::Macro(mac) => Some(params_of(mac, &text)),
+            Meaning::Macro(mac) => Some(params_of(engine, mac, &text)),
             _ => None,
         };
         let (refs, csname_patterns) = match &m.meaning {

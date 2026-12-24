@@ -11,6 +11,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 pub use fastex_record::{Event, MessageKind, OpenKind, Pos, Record};
 
+use crate::arguments::Params;
 use crate::source::Text;
 use crate::structure::Structure;
 use crate::syntax::{brace_texts, following_groups, list_items};
@@ -34,14 +35,6 @@ pub enum MeaningKind {
     Font,
     /// A character token given by `\let`.
     Character,
-}
-
-/// A macro's parameter text: for each parameter, whether it is undelimited (the
-/// next parameter or the body follows it directly).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Params {
-    pub text: String,
-    pub undelimited: Vec<bool>,
 }
 
 #[derive(Clone, Debug)]
