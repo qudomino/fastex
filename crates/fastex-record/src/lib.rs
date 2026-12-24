@@ -111,6 +111,9 @@ pub enum Event {
     /// The first atom that a macro called in a formula made itself, rather than one from
     /// its arguments. Calls from the bodies of other macros are left out.
     Atom { name: u32, class: MathClass },
+    /// A macro called in a formula made white space at least an em wide there,
+    /// found in the same way.
+    WideSpace { name: u32 },
     /// A formula begun by a macro or in the template of an alignment got an atom from an
     /// argument. Mostly that is the argument of the last macro called from a file.
     MathArgument,
@@ -152,6 +155,7 @@ impl Event {
             | Event::Line { .. }
             | Event::LineBreak
             | Event::Atom { .. }
+            | Event::WideSpace { .. }
             | Event::MathArgument
             | Event::Row { .. }
             | Event::NoAlign { .. }

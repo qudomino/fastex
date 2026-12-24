@@ -210,6 +210,7 @@ impl Analysis {
             | Event::Restore { name, .. }
             | Event::Call { name, .. }
             | Event::Atom { name, .. }
+            | Event::WideSpace { name }
             | Event::Row { name }
             | Event::NoAlign { name }
             | Event::Lookup { name, .. } => *name = self.names_of[*name as usize],
@@ -1046,6 +1047,7 @@ pub fn position_of(e: &Event) -> Option<Pos> {
         | Event::Line { .. }
         | Event::LineBreak
         | Event::Atom { .. }
+        | Event::WideSpace { .. }
         | Event::MathArgument
         | Event::Row { .. }
         | Event::NoAlign { .. }

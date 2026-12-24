@@ -317,6 +317,7 @@ fn formula_entries(main: &str) -> Vec<String> {
     let events = log.record.entries().filter_map(|ev| match ev {
         Event::Line { line, .. } => Some(format!("line {line}")),
         Event::Atom { name, class } => Some(format!("{} {class:?}", e.cs_text(CsId(name)))),
+        Event::WideSpace { name } => Some(format!("wide space {}", e.cs_text(CsId(name)))),
         Event::MathArgument => Some("math argument".to_string()),
         Event::Span { site } => Some(format!("span {}:{}", site.line, site.column)),
         Event::Argument { at } => Some(format!("argument {}:{}", at.line, at.column)),
@@ -354,6 +355,17 @@ $\both{{$\gets$}}\id{{\gets}}$
             "gets Relation"
         ]
     );
+}
+
+#[test]
+fn macros_that_make_wide_spaces_in_formulas_are_noted() {
+    let main = format!(
+        r"{FORMULAS}\fontdimen6\font=10pt \def\quad{{\hskip1em\relax}}\let\apart\quad\def\mod{{\mskip18mu\to}}\def\near{{\hskip9pt}}
+$\apart\near\,\mod$\apart
+\end
+"
+    );
+    assert_eq!(formula_entries(&main), ["line 3", "wide space apart", "wide space mod", "mod Relation", "line 4"]);
 }
 
 #[test]

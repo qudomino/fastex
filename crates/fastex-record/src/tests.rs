@@ -78,6 +78,7 @@ fn random_record(random: &mut Random, len: usize) -> (Record, Vec<Event>) {
             18 => Event::MathArgument,
             21 => Event::Row { name },
             22 => Event::NoAlign { name },
+            23 => Event::WideSpace { name },
             19 => Event::Span { site },
             20 => Event::Argument { at: end },
             _ => Event::Material { site },

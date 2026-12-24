@@ -6,6 +6,7 @@
 //! registers were stepped, and where destinations and vertical material were
 //! made. The rules are in `docs/core-design.md` ("Provenance record").
 
+use crate::arith::UNITY;
 use crate::codes;
 use crate::cs::CsName;
 use crate::engine::Engine;
@@ -213,10 +214,6 @@ struct MathCall {
     level: usize,
     body: Rc<[Token]>,
 }
-
-/// How many calls in a formula are followed at a time. More of them, one in another, come
-/// from loops.
-const MOST_MATH_CALLS: usize = 16;
 
 impl Provenance {
     pub fn mark(&self) -> ProvenanceMark {
@@ -479,6 +476,15 @@ impl Engine {
             let (direct, at) = (self.reads_file_directly(), self.read_position());
             self.note(Event::Paragraph { open, direct, at });
         }
+        if !open && self.lists.nest.len() <= 1 {
+            self.forget_noted_argument();
+        }
+    }
+
+    /// Called at the places where a run can be taken up, which must not depend on what was
+    /// noted before them.
+    pub(crate) fn forget_noted_argument(&mut self) {
+        self.prov.argument_noted = false;
     }
 
     /// Records that a penalty of `penalty` ends the line of a paragraph.
@@ -607,7 +613,8 @@ impl Engine {
         self.list_being_read() == Some(TokenType::MACRO)
     }
 
-    /// Follows a macro whose body is about to be read in a formula.
+    /// Follows a macro whose body is about to be read in a formula. One that leads to itself is
+    /// followed already.
     pub(crate) fn note_math_call(&mut self, name: CsId, from_macro: bool) {
         if from_macro && self.prov.math_calls.is_empty() {
             return;
@@ -618,10 +625,30 @@ impl Engine {
         for call in calls.iter_mut().filter(|call| !self.is_read(call)) {
             (call.level, call.body) = (level, body.clone());
         }
-        if !from_macro && calls.len() < MOST_MATH_CALLS {
+        let is_followed = calls.iter().any(|call| call.name == name);
+        if !from_macro && !is_followed {
             calls.push(MathCall { name, nest: self.lists.nest.len(), level, body });
         }
         self.prov.math_calls = calls;
+    }
+
+    /// The macros called in the formula being made that the token being carried out is from.
+    pub(crate) fn math_calls_read(&self) -> Vec<CsId> {
+        let nest = self.lists.nest.len();
+        let calls = self.prov.math_calls.iter().filter(|call| call.nest == nest && self.is_read(call));
+        calls.filter(|call| !self.is_from_argument(call.level)).map(|call| call.name).collect()
+    }
+
+    /// Records that `macros` made white space in a formula, if it is at least an em wide. Its
+    /// width counts in math units if it is `mu` glue.
+    pub(crate) fn note_math_space(&mut self, macros: &[CsId], width: i32, mu: bool) {
+        let em = match mu {
+            true => 18 * UNITY,
+            false => self.font_param(self.cur_font() as usize, codes::QUAD_CODE),
+        };
+        if em > 0 && width >= em {
+            macros.iter().for_each(|name| self.note(Event::WideSpace { name: name.0 }));
+        }
     }
 
     /// Records the class of an atom of kind `noad` for the macros that it is the first of.
@@ -897,6 +924,7 @@ impl Engine {
                 }
                 Event::LineBreak => "line break".to_string(),
                 Event::Atom { name, class } => format!("atom {class:?} of {}", named(name)),
+                Event::WideSpace { name } => format!("wide space from {}", named(name)),
                 Event::MathArgument => "math argument".to_string(),
                 Event::Row { name } => format!("row ended by {}", named(name)),
                 Event::NoAlign { name } => format!("material between rows from {}", named(name)),

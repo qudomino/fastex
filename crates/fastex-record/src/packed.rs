@@ -35,6 +35,7 @@ const SPAN: u8 = 20;
 const ARGUMENT: u8 = 21;
 const ROW: u8 = 22;
 const NO_ALIGN: u8 = 23;
+const WIDE_SPACE: u8 = 24;
 
 const KIND: u8 = 0b1111;
 /// Kinds from this one on are rare. The first byte holds this number and the next one the kind.
@@ -320,6 +321,10 @@ impl Packer {
                 self.code.push(class as u8);
                 self.number(name);
             }
+            Event::WideSpace { name } => {
+                self.head(WIDE_SPACE, false, 0);
+                self.number(name);
+            }
             Event::MathArgument => self.head(MATH_ARGUMENT, false, 0),
             Event::Row { name } => {
                 self.head(ROW, false, 0);
@@ -453,6 +458,7 @@ impl Iterator for Entries<'_> {
                 let class = MATH_CLASSES[self.byte() as usize];
                 Event::Atom { name: self.number(), class }
             }
+            WIDE_SPACE => Event::WideSpace { name: self.number() },
             MATH_ARGUMENT => Event::MathArgument,
             ROW => Event::Row { name: self.number() },
             NO_ALIGN => Event::NoAlign { name: self.number() },
