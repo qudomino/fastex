@@ -111,7 +111,7 @@ Diagnostics are TeX's errors, its box warnings, and messages on the terminal tha
 
 | Feature | Derived from |
 |---|---|
-| Signature help | the parameter text of the macro in force, matched against the text before the cursor as TeX does |
+| Signature help | the parameter text of the macro in force, matched against the text before the cursor as TeX does. For a robust command such as `\frac`, that of the macro behind it |
 | Semantic tokens | the tokens of the line, with each control sequence coloured by its meaning |
 | Folding | groups of several lines, outline entries, comments and `.bib` entries |
 | Links | the files TeX opened, at the arguments that name them |

@@ -814,12 +814,29 @@ impl<'a> Context<'a> {
         (1..=count).map(place).collect()
     }
 
-    /// The parameter text of the macro that `call` is there, if it has parameters.
+    /// The parameter text of the macro that `call` is there, if it has parameters. A macro
+    /// whose body is another one with nothing but `\relax` before it has the parameters of
+    /// that. `\DeclareRobustCommand` makes such macros, from `\protect` and the command proper.
     fn params_of(&self, doc: &Doc, call: &LineTok) -> Option<&Params> {
         let index = self.index?;
-        let name = index.name_id(&token_name(&call.tok)?)?;
+        let mut name = index.name_id(&token_name(&call.tok)?)?;
         let time = doc.time(index, call.line, call.tok.start)?;
-        self.meaning_at(name, time)?.1.params.as_ref().filter(|p| !p.delimiters.is_empty())
+        let does_nothing = |&n: &NameId| self.meaning_at(n, time).is_some_and(|(_, m)| m.kind == MeaningKind::Relax);
+        let mut passed = Vec::new();
+        while !passed.contains(&name) {
+            passed.push(name);
+            let (_, meaning) = self.meaning_at(name, time)?;
+            let params = meaning.params.as_ref()?;
+            if !params.delimiters.is_empty() {
+                return Some(params);
+            }
+            let (&last, before) = meaning.refs.split_last()?;
+            if !meaning.only_refs || !before.iter().all(does_nothing) {
+                return None;
+            }
+            name = last;
+        }
+        None
     }
 
     /// What to offer at `position`. [`NotYet`] when that depends on a trial that has not
@@ -2235,6 +2252,7 @@ mod tests {
                 params: None,
                 register: None,
                 refs: Vec::new(),
+                only_refs: false,
                 csname_patterns,
             }))
         };

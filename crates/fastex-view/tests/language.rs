@@ -388,6 +388,7 @@ const CALLS: &str = r"\documentclass{article}
 \newcommand{\pair}[2]{(#1, #2)}
 \newcommand{\optional}[2][x]{(#1, #2)}
 \def\bracketed[#1]#2{(#1, #2)}
+\DeclareRobustCommand{\robust}[2]{(#1, #2)}
 \begin{document}
 %
 \end{document}
@@ -401,7 +402,7 @@ fn signatures(line: &str) -> Vec<String> {
     let cursors = line.match_indices('|').enumerate().map(|(n, (at, _))| (at - n) as u32);
     let shown = cursors
         .map(|column| {
-            let help = server.request("textDocument/signatureHelp", at(&main, (5, column)));
+            let help = server.request("textDocument/signatureHelp", at(&main, (6, column)));
             let Some(label) = help["signatures"][0]["label"].as_str() else {
                 assert_eq!(help, Value::Null);
                 return String::new();
@@ -427,6 +428,8 @@ fn signature_help_ends_with_the_last_argument() {
         ),
         ("\\pair{\\pair{a}|{b|}|}|{\\relax{c}|}|", &["\\pair 2", "\\pair 2", "\\pair 1", "\\pair 2", "\\pair 2", ""]),
         ("\\bracketed[|a|]|{b|}|", &["\\bracketed 1", "\\bracketed 1", "\\bracketed 2", "\\bracketed 2", ""]),
+        ("\\robust{a|}|{b}|", &["\\robust 1", "\\robust 2", ""]),
+        ("$\\frac{a|}|{\\pair{b}|{c}|}|$", &["\\frac 1", "\\frac 2", "\\pair 2", "\\frac 2", ""]),
         ("\\pair{\\optional[a|]{b|}|}|{c}|", &["\\pair 1", "\\pair 1", "\\pair 1", "\\pair 2", ""]),
     ] {
         assert_eq!(signatures(line), expected, "{line}");

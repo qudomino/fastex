@@ -49,6 +49,8 @@ pub struct MeaningInfo {
     pub register: Option<(Arc<str>, u32)>,
     /// For macros: the control sequences the body names, in order.
     pub refs: Vec<NameId>,
+    /// For macros: the body is nothing but the names in `refs`, each once.
+    pub only_refs: bool,
     /// For macros: the names the body builds with `\csname` around one of its
     /// parameters, as (prefix, suffix).
     pub csname_patterns: Vec<NamePattern>,
@@ -1572,6 +1574,7 @@ mod tests {
                 params: None,
                 register: None,
                 refs: Vec::new(),
+                only_refs: false,
                 csname_patterns: Vec::new(),
             }))
         };

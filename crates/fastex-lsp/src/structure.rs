@@ -321,6 +321,7 @@ mod tests {
             params: None,
             register: None,
             refs: Vec::new(),
+            only_refs: false,
             csname_patterns: Vec::new(),
         };
         let events = [

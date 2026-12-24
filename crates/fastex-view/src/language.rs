@@ -240,9 +240,11 @@ impl Exporter {
             Meaning::Macro(mac) => self.body_names(engine, mac),
             _ => (Vec::new(), Vec::new()),
         };
+        let only_refs = matches!(&m.meaning, Meaning::Macro(mac)
+            if mac.toks.len() - (mac.body_start as usize).min(mac.toks.len()) == refs.len());
         let math_only = !matches!(m.meaning, Meaning::Macro(_)) && MATH_ONLY.contains(&cmd);
         let text = text.into();
-        MeaningInfo { text, kind, math_only, params, register, refs, csname_patterns }
+        MeaningInfo { text, kind, math_only, params, register, refs, only_refs, csname_patterns }
     }
 
     /// The control sequences a macro's body names, and the names it builds with
