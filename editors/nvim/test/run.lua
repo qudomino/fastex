@@ -635,7 +635,7 @@ test("the preview opens in a Chrome app window with a profile of its own", funct
     child:keys(",p")
     child:wait("Chrome", "return vim.uv.fs_stat('programs/google-chrome.arguments') and vim.fn.readfile('programs/google-chrome.arguments')[1]")
     equal(
-      ("--user-data-dir=%s --no-first-run --no-default-browser-check --app=http://127.0.0.1:4001/"):format(
+      ("--user-data-dir=%s --no-first-run --no-default-browser-check --disable-gpu-rasterization --app=http://127.0.0.1:4001/"):format(
         child:lua([[return vim.fn.stdpath("cache") .. "/fastex-preview-chrome"]])
       ),
       child:lua("return vim.fn.readfile('programs/google-chrome.arguments')[1]")
