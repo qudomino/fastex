@@ -9,6 +9,7 @@ use crate::input::{FileSystem, InputLevel, Source};
 use crate::nest::ListState;
 use crate::node::{BoxNode, Node, Span, from_same_places, list_hash};
 use crate::page::PageBuilder;
+use crate::print::PrintedUpTo;
 use crate::provenance::{ProvenanceLog, ProvenanceMark};
 use crate::reads::{self, ReadSet};
 use crate::segments::{Effect, Place, Segment, Uses};
@@ -600,7 +601,10 @@ impl Engine {
         if effect.uses.has(Uses::WARNS) {
             self.warning_issued();
         }
+        let entries = self.prov.mark().0 + provenance.len();
         if let Some(printed) = &effect.printed {
+            let to = PrintedUpTo { term: self.out.term.len(), log: self.out.log.len(), entries };
+            self.out.printed_lines.extend(printed.lines.iter().map(|n| n.rebased(PrintedUpTo::default(), to)));
             self.out.term.extend_from_slice(&printed.term);
             self.out.log.extend_from_slice(&printed.log);
             self.out.term_offset = printed.term_offset;
@@ -624,9 +628,19 @@ impl Engine {
     }
 
     fn append_provenance(&mut self, run: &EarlierRun, range: Range<usize>) {
-        if !range.is_empty() {
-            self.prov.append(&run.provenance.record, range, &mut |p| moved_through(&run.moves, p));
+        if range.is_empty() {
+            return;
         }
+        let start = self.prov.mark().0;
+        self.prov.append(&run.provenance.record, range, &mut |p| moved_through(&run.moves, p));
+        let appended = start..self.prov.mark().0;
+        let mut record = std::mem::take(&mut self.prov.record);
+        let lines = self.out.printed_lines.iter().rev().filter_map(|p| Some((p.message.as_ref()?, p.line)));
+        let after_start = lines.take_while(|((entry, _), _)| *entry >= start);
+        for ((entry, at), line) in after_start.filter(|((entry, _), _)| appended.contains(entry)) {
+            self.prov.correct_message(&mut record, *entry, at.clone(), line);
+        }
+        self.prov.record = record;
     }
 
     fn put_surroundings(&mut self, segment: &Segment) {
@@ -665,8 +679,9 @@ impl Engine {
         self.line += segment.end.len().checked_sub(1).map_or(0, |i| lines[i]);
 
         self.restore_scanner(&after.scanner);
-        let (list, mode_line) = (std::mem::take(&mut self.cur_list), self.lists.mode_line);
-        self.install_list_state(ListState { list, mode_line, ..after.level.clone() });
+        let list = std::mem::take(&mut self.cur_list);
+        let (mode_line, mode_line_file) = (self.lists.mode_line, self.lists.mode_line_file);
+        self.install_list_state(ListState { list, mode_line, mode_line_file, ..after.level.clone() });
         self.in_paragraph = after.in_paragraph;
         self.lists.reswitch = after.reswitch;
         self.error_count = after.error_count;

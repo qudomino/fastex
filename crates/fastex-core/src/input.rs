@@ -77,6 +77,7 @@ pub struct FileLevel {
     pub index: usize,
     pub line: i32,
     pub saved_line: i32,
+    pub saved_line_file: Option<u32>,
     pub eof_seen: bool,
     pub source: Source,
     pub span_file: u32,
@@ -88,6 +89,17 @@ pub struct FileLevel {
 }
 
 impl FileLevel {
+    /// The file whose lines `line` numbers, as [`crate::print::PrintedLine`] names it, or
+    /// `None` within if it has no number. A level that numbers no lines leaves TeX's line
+    /// number as it is.
+    pub(crate) fn numbers_lines_of(&self) -> Option<Option<u32>> {
+        match self.name {
+            FileName::File(_) => Some((self.span_file != 0).then_some(self.span_file)),
+            FileName::Pseudo { .. } => Some(Some(0)),
+            FileName::Terminal | FileName::Read(_) => None,
+        }
+    }
+
     #[inline]
     fn has_more(&self) -> bool {
         (self.loc as isize) <= self.limit
@@ -121,6 +133,7 @@ impl InputLevel {
             index: 0,
             line: 0,
             saved_line: 0,
+            saved_line_file: None,
             eof_seen: false,
             source: Source::None,
             span_file: 0,
@@ -866,10 +879,12 @@ impl Engine {
             index: self.in_open,
             line: 0,
             saved_line: self.line,
+            saved_line_file: self.line_file,
             eof_seen: false,
             source,
             span_file,
         };
+        self.line_file = level.numbers_lines_of().unwrap_or(self.line_file);
         self.push_input(InputLevel::File(Box::new(level)))
     }
 
@@ -877,6 +892,7 @@ impl Engine {
         let mut read_a_file = false;
         if let InputLevel::File(f) = &self.cur {
             self.line = f.saved_line;
+            self.line_file = f.saved_line_file;
             self.spans.call_site = f.outer_call_site;
             read_a_file = matches!(f.name, FileName::File(_));
         }

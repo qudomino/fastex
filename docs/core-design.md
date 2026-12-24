@@ -80,7 +80,7 @@ If there is no such mark, as when the first build has just written the `.aux` fi
 A re-run may stop at a mark if all of the following hold:
 
 - The state is equal, apart from line numbers, and so is the text left to read.
-- The line numbers are equal, or the recorded run used none after this mark.
+- The line numbers are equal, or the recorded run used none after this mark other than by printing one in a box warning, and each of these keeps its number of digits.
 - The recorded run opened no changed file after this mark.
 - If a file that is still being written is read back later, both runs have written the same to it so far.
 - The two runs agree on which names have the very same macro (see [Reuse of unaffected segments](#reuse-of-unaffected-segments)).
@@ -93,7 +93,9 @@ pdfTeX's encoding of a DVI page depends on where the page lies in its output buf
 
 ### Line numbers
 
-An inserted line changes every later line number, although hardly any output depends on them. Line numbers are therefore hashed apart from the rest of the state, and the engine counts each use of one (`Engine::line_number_read`): `\inputlineno`, error messages, box warnings and some traces. Everywhere else they are only copied or incremented. Two runs that differ only in line numbers take the same steps until one is used, which is why a cut-off is sound if the recorded run used none later.
+An inserted line changes every later line number, although hardly any output depends on them. Line numbers are therefore hashed apart from the rest of the state, and the engine counts each use of one (`Engine::line_number_read`): `\inputlineno`, error messages and some traces. Everywhere else they are only copied or incremented. Two runs that differ only in line numbers take the same steps until one is used, which is why a cut-off is sound if the recorded run used none later.
+
+Box warnings also name lines, and most documents have a few, so they do not count as uses. The engine records instead where in the log and on the terminal it prints such a number, which file's line it is, and which message of the provenance record repeats it (`PrintedLine`). A cut-off writes the new number over the old one in all three places. All edits lie before the mark, so the numbers of lines read after it move by as much as those being read at the mark. TeX breaks long lines of the log after a fixed number of characters, so the new number must have as many digits as the old one. Otherwise the re-run goes on.
 
 LaTeX's `\begin` stores the line number in a macro, with `\edef`. Such a macro is marked, its text is hashed with the line numbers, and only using it counts as using one. A line number stored in any other way, as by `\count1=\inputlineno`, is an ordinary value. It keeps the states apart while it is stored.
 
