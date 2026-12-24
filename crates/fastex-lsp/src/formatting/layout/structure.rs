@@ -284,7 +284,7 @@ impl Structure {
             *all += 1;
             *last += usize::from(self.ends_text(lines, call.place));
         }
-        for f in 0..self.frames.len() {
+        for (f, called) in called.iter().enumerate() {
             if !self.frames[f].has_cells {
                 continue;
             }
@@ -294,7 +294,7 @@ impl Structure {
                     let (all, last_ones) = uses[&c.name];
                     c.place.0 == i && c.place.1 > last && 2 * last_ones > all && self.ends_text(lines, c.place)
                 };
-                called[f].iter().filter(ends).map(|c| c.name).collect()
+                called.iter().filter(ends).map(|c| c.name).collect()
             };
             let Some((_, others)) = rows.split_last() else { continue };
             let Some((first, more)) = others.split_first() else { continue };
@@ -302,10 +302,11 @@ impl Structure {
             let row_end = behind(first).into_iter().find(ends);
             self.frames[f].row_end = row_end;
             let Some(row_end) = row_end else { continue };
-            let ending: HashSet<usize> = called[f].iter().filter(|c| c.name == row_end).map(|c| c.place.0).collect();
+            let ending: HashSet<usize> = called.iter().filter(|c| c.name == row_end).map(|c| c.place.0).collect();
             let mut ended = false;
-            for i in self.frames[f].open.0 + 1..=self.frames[f].close.0 {
-                if !lines[i].is_code() {
+            let inside = self.frames[f].open.0 + 1..=self.frames[f].close.0;
+            for (i, line) in inside.clone().zip(&lines[inside]) {
+                if !line.is_code() {
                     continue;
                 }
                 if ended && self.at_line[i] == Some(f) {
