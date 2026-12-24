@@ -209,6 +209,8 @@ fn a_segment_that_depends_on_state_outside_the_locations_is_marked() {
         }
         let write_when = |setup: &str| run(setup, "A \\immediate\\write3{x} paragraph.\\par").1;
         assert_eq!(count(&write_when(""), Uses::OUTSIDE), baseline, "a \\write to a stream not open only prints");
-        assert!(count(&write_when("\\immediate\\openout3=x.tmp "), Uses::OUTSIDE) > baseline, "a \\write to a file");
+        let to_a_file = write_when("\\immediate\\openout3=x.tmp ");
+        assert_eq!(count(&to_a_file, Uses::OUTSIDE), baseline, "what a \\write adds to an open file is on record");
+        assert_eq!(count(&to_a_file, Uses::PRINTER), count(&plain, Uses::PRINTER), "it prints nothing");
     });
 }

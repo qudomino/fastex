@@ -10,6 +10,7 @@ use crate::hash::H128;
 use crate::input::{InputLevel, Source};
 use crate::nest::ListState;
 use crate::node::{BoxNode, InsNode, Node, list_hash};
+use crate::pdfobj::{LinkObjects, ObjectsBefore};
 use crate::print::{PrintedLine, PrintedUpTo};
 use crate::provenance::ProvenanceMark;
 use crate::reads::ReadSet;
@@ -99,6 +100,12 @@ pub(crate) struct Printed {
     pub file_offset: usize,
 }
 
+/// What a segment added to a file that was open for `\write`.
+pub(crate) struct WrittenToStream {
+    pub stream: usize,
+    pub text: Box<[u8]>,
+}
+
 /// A read position in a version of a text.
 #[derive(Clone)]
 pub(crate) struct Place {
@@ -129,8 +136,8 @@ pub struct Effect {
     pub(crate) surroundings: H128,
     /// The nodes that waited for the page builder when it started.
     pub(crate) waiting: H128,
-    /// The hyphenation patterns, fonts, colour stacks and open output files there were,
-    /// which nothing records reading.
+    /// The hyphenation patterns, fonts, colour stacks and names of open output files there
+    /// were, which nothing records reading.
     pub(crate) loaded: H128,
     pub(crate) before: Before,
     /// The line being read of each open text when it started.
@@ -144,6 +151,9 @@ pub struct Effect {
     pub(crate) after: Surroundings,
     pub(crate) badness: i32,
     pub(crate) printed: Option<Printed>,
+    pub(crate) written: Box<[WrittenToStream]>,
+    /// What it did with objects of the PDF file.
+    pub(crate) objects: Option<Box<LinkObjects>>,
     /// The epochs of the state in which it ran.
     pub(crate) epochs: RangeInclusive<u32>,
     pub steps: u64,
@@ -182,10 +192,11 @@ struct Start {
     steps: u64,
     line_numbers_read: u64,
     printed_lines: usize,
+    written: [usize; 16],
     line_numbers_scanned: u64,
     paragraph_ends: u64,
     group_level: crate::state::Level,
-    pdf_objects_used: usize,
+    objects: ObjectsBefore,
 }
 
 /// The record of the run in progress.
@@ -417,12 +428,16 @@ impl Engine {
             s.h(*f);
         }
         s.usize(self.pdf.colorstacks.len());
-        for w in &self.out.writes {
-            s.bool(w.is_some());
+        for (open, name) in self.out.writes.iter().zip(&self.write_names) {
+            s.opt_str(if open.is_some() { name } else { &None });
         }
         let h = s.finish();
         self.segments.loaded = Some(h);
         h
+    }
+
+    fn written_to_streams(&self) -> [usize; 16] {
+        std::array::from_fn(|j| self.out.writes[j].as_ref().map_or(0, Vec::len))
     }
 
     /// Begins recording at the state the engine is in, which must be the top of the
@@ -445,10 +460,11 @@ impl Engine {
             steps: self.steps,
             line_numbers_read: self.line_numbers_read,
             printed_lines: self.out.printed_lines.len(),
+            written: self.written_to_streams(),
             line_numbers_scanned: self.input_line_numbers_scanned,
             paragraph_ends: self.paragraph_ends_seen,
             group_level: self.cur_level,
-            pdf_objects_used: self.pdf.objs.uses_ever(),
+            objects: self.pdf.objs.before(),
         };
         self.save.watch_floor();
         let scanned_tokens = self.reads_scanned_tokens();
@@ -525,9 +541,13 @@ impl Engine {
         if places.len() != start.places.len() || self.reads_scanned_tokens() || self.lists.pack_begin_line != 0 {
             uses.add(Uses::OUTSIDE);
         }
-        if self.pdf.objs.uses_ever() > start.pdf_objects_used {
-            uses.add(Uses::OUTSIDE);
-        }
+        let objects = match self.pdf.objs.link_objects_since(&start.objects) {
+            Some(objects) => (!objects.is_empty()).then(|| Box::new(objects)),
+            None => {
+                uses.add(Uses::OUTSIDE);
+                None
+            }
+        };
         if uses.has(Uses::OUTSIDE) {
             self.segments.loaded = None;
         }
@@ -544,6 +564,17 @@ impl Engine {
         if printed.is_some() {
             uses.add(Uses::PRINTER);
         }
+        let written = if uses.has(Uses::OUTSIDE) {
+            Box::default()
+        } else {
+            let files = self.out.writes.iter().zip(start.written).enumerate();
+            files
+                .filter_map(|(stream, (file, from))| {
+                    let text = file.as_ref()?.get(from..).filter(|t| !t.is_empty())?.into();
+                    Some(WrittenToStream { stream, text })
+                })
+                .collect()
+        };
         let waiting = self.segments.waiting.min(self.cur_list.len());
         let effect = Effect {
             output: self.segments.output,
@@ -563,6 +594,8 @@ impl Engine {
             after: self.surroundings(),
             badness: self.last_badness,
             printed,
+            written,
+            objects,
             epochs: start.epoch..=epoch,
             steps: self.steps - start.steps,
             line_numbers_read: self.line_numbers_read - start.line_numbers_read,
