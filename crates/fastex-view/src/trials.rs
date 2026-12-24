@@ -258,7 +258,7 @@ fn tried(engine: &Tex, text: String, trial: Trial) -> Tried {
         text,
         names,
         events,
-        sought: trial.sought.into_iter().map(|(name, _)| name).collect(),
+        sought: trial.sought,
         citations: asked.citations,
         naming: asked.naming,
         counts_before: trial.counts_before,

@@ -21,9 +21,6 @@ pub const DUMMY: &str = "qzxdummy";
 /// The most brace groups a trial gives a command that reads on for more.
 pub const MOST_GROUPS: usize = 3;
 
-/// The name of the file that a trial's text counts as.
-pub const TRIAL_FILE: &str = "trial.tex";
-
 /// What a trial reads: `command` with the dummy in each of `groups` brace groups.
 pub fn trial_text(command: &str, groups: usize) -> String {
     format!("\\{command}{}.\n", format!("{{{DUMMY}}}").repeat(groups))

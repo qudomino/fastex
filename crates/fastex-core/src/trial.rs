@@ -67,8 +67,8 @@ pub struct Trial {
     pub prov: Provenance,
     /// The names behind the `file` of every position, by span file index.
     pub files: Vec<Rc<str>>,
-    /// The names of the TeX files looked for, with whether they were found.
-    pub sought: Vec<(String, bool)>,
+    /// The names of the TeX files looked for.
+    pub sought: Vec<String>,
     /// What was written to each file at once. A `\write` that waits for its page to be
     /// shipped out is not carried out.
     pub written: Vec<(String, Vec<u8>)>,
@@ -81,7 +81,6 @@ pub struct Trial {
     /// they stay.
     pub called: Vec<(CsId, u64)>,
     pub calls: u32,
-    pub elapsed: Duration,
 }
 
 /// The trial being run.
@@ -199,13 +198,12 @@ impl Engine {
                 .fs
                 .lookups_since(lookups)
                 .into_iter()
-                .filter_map(|l| Some((l.key.strip_prefix("tex:")?.to_string(), l.found.is_some())))
+                .filter_map(|l| Some(l.key.strip_prefix("tex:")?.to_string()))
                 .collect(),
             written: files,
             counts_before,
             level,
             calls: running.calls,
-            elapsed: running.started.elapsed(),
         }
     }
 

@@ -127,8 +127,7 @@ fn a_trial_records_what_the_command_does_with_its_argument() {
     assert_eq!(written, [("notes.txt", &b"key qzx\n"[..])]);
 
     let trial = try_at(&mut e, last, "\\show{qzx}.\n");
-    let sought: Vec<&str> = trial.sought.iter().map(|(n, _)| n.as_str()).collect();
-    assert_eq!(sought, ["qzx.png", "qzx.fig"]);
+    assert_eq!(trial.sought, ["qzx.png", "qzx.fig"]);
 }
 
 #[test]
