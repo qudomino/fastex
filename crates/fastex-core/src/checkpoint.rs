@@ -774,6 +774,7 @@ impl Engine {
         }
         self.restore(start)?;
         self.fs = fs;
+        self.spans.forget_edits();
         Ok(())
     }
 

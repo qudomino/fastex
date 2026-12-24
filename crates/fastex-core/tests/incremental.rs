@@ -33,11 +33,16 @@ struct Case {
 }
 
 impl Case {
-    fn engine(&self) -> Engine {
+    fn file_system(&self) -> FileSystem {
         let mut fs = FileSystem::new(work_dir());
         for (name, text) in &self.files {
             fs.add_overlay(name.clone(), Rc::from(text.as_bytes()));
         }
+        fs
+    }
+
+    fn engine(&self) -> Engine {
+        let fs = self.file_system();
         let mut e = match &self.format {
             Some(format) => Engine::from_format(format, fs),
             None => Engine::new(fs),
@@ -942,6 +947,35 @@ fn check_interrupted_reruns(make: fn() -> Case) {
     });
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert!(resumed > 0, "some re-run restores a checkpoint an interrupted one took");
+}
+
+#[test]
+fn an_engine_started_again_follows_the_edits_of_its_new_texts() {
+    let problems = with_deep_stack(|| {
+        let mut case = generated("again", docs::plain_document(60, 5), PLAIN_SECTION, None);
+        let mut e = case.engine();
+        e.enable_display(FontStore::new());
+        e.max_paragraph_pause_spacing = 1;
+        let start = e.checkpoint();
+        let mut problems = Vec::new();
+        for run in 1..=2 {
+            let mut rec = e.run_recorded(&case.first_line()).unwrap();
+            let text = case.files.get_mut(&case.edited).unwrap();
+            let at = case.paragraphs[20] + text[case.paragraphs[20]..].find('\n').unwrap();
+            let inserted = "\nan inserted source line";
+            text.insert_str(at, inserted);
+            e.fs.apply_edit(&case.edited, at..at, inserted.as_bytes()).unwrap();
+            let report = e.rerun_recorded(&mut rec, std::slice::from_ref(&case.edited));
+            assert!(report.cut_off.is_some(), "run {run}: {report:?}");
+            let (expected, store) = fresh_outputs(&case, store_of(&mut e));
+            put_store(&mut e, store);
+            let record = e.describe_provenance(&rec.out.provenance);
+            problems.push(differences(&expected, &rec.out, &e.span_table(), &record));
+            e.restart_with(&start, case.file_system()).unwrap();
+        }
+        problems
+    });
+    assert_eq!(problems, [Vec::<String>::new(), Vec::new()]);
 }
 
 #[test]

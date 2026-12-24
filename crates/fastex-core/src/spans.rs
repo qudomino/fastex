@@ -155,6 +155,12 @@ impl Spans {
         self.replaced.contains(&Span(span.0.get()))
     }
 
+    /// Called when the engine is given other texts, which have edits of their own.
+    pub(crate) fn forget_edits(&mut self) {
+        self.edits_followed = 0;
+        self.replaced.clear();
+    }
+
     /// Called once nothing the host keeps refers to text that edits have replaced.
     pub(crate) fn forget_replaced(&mut self) {
         self.replaced.clear();
