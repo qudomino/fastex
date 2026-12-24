@@ -111,7 +111,7 @@ Diagnostics are TeX's errors, its box warnings, and messages on the terminal tha
 
 | Feature | Derived from |
 |---|---|
-| Signature help | the parameter text of the macro in force |
+| Signature help | the parameter text of the macro in force, matched against the text before the cursor as TeX does. For a robust command such as `\frac`, that of the macro behind it |
 | Semantic tokens | the tokens of the line, with each control sequence coloured by its meaning |
 | Folding | groups of several lines, outline entries, comments and `.bib` entries |
 | Links | the files TeX opened, at the arguments that name them |
@@ -181,6 +181,7 @@ What BibTeX and biber report is shown where the user can correct it (`bibliograp
 - Labels are known once TeX has written them to the `.aux` file, which it does when it ships out their page. If a document is opened with an unclosed argument in it, as in `\cite{`, the argument can take in the rest of the text, and TeX stops before the first page. `\ref{` then offers nothing until the document has been built.
 - A trial shows only what a command does at once with its first brace group. The first `\addbibresource{` or `\bibliographystyle{` of a document therefore offers nothing, and nothing is learnt about `\caption` outside a float or `\item` outside a list.
 - A heading command that steps no counter, such as `\paragraph` in the standard classes or KOMA-Script's `\addsec`, is in the outline only if the document declares a PDF outline that lists it. The unnumbered `\paragraph*` is missing even then, since `\paragraph` makes its entry only when the text after it begins.
+- There is no signature help for a macro that looks ahead for an optional argument or a star, such as `\section` or one that `\newcommand` gives an optional argument. Its parameter text does not show its arguments.
 - Neovim's own completion asks again for an incomplete list only while its menu is open, so not after an empty one. Completion plugins such as blink.cmp and nvim-cmp do ask again.
 - If `\phantomsection` stands between a heading and its `\addcontentsline`, or the `\addcontentsline` comes before the heading, both are in the outline.
 - After a build, headings without a number can be missing from the outline until the trials are done.

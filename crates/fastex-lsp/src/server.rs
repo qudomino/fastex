@@ -239,10 +239,17 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
 fn client_of(capabilities: &ClientCapabilities, encoding: Encoding) -> Client {
     let completion = capabilities.text_document.as_ref().and_then(|t| t.completion.as_ref());
     let item = completion.and_then(|c| c.completion_item.as_ref());
+    let signature = capabilities
+        .text_document
+        .as_ref()
+        .and_then(|t| t.signature_help.as_ref())
+        .and_then(|s| s.signature_information.as_ref());
+    let parameter = signature.and_then(|s| s.parameter_information.as_ref());
     Client {
         encoding,
         snippets: item.and_then(|i| i.snippet_support).unwrap_or(false),
         images: capabilities.general.as_ref().is_some_and(|g| g.markdown.is_some()),
+        label_offsets: parameter.and_then(|p| p.label_offset_support).unwrap_or(false),
     }
 }
 
@@ -398,7 +405,8 @@ fn language_capabilities(sync: ServerCapabilities) -> ServerCapabilities {
             ..CompletionOptions::default()
         }),
         signature_help_provider: Some(SignatureHelpOptions {
-            trigger_characters: Some(vec!["{".to_string(), "}".to_string()]),
+            trigger_characters: Some(["{", "}", "["].map(String::from).to_vec()),
+            retrigger_characters: Some(vec!["]".to_string()]),
             ..SignatureHelpOptions::default()
         }),
         semantic_tokens_provider: Some(SemanticTokensServerCapabilities::SemanticTokensOptions(

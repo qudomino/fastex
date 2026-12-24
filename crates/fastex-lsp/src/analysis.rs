@@ -11,6 +11,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 pub use fastex_record::{Event, MessageKind, OpenKind, Pos, Record};
 
+use crate::arguments::Params;
 use crate::source::Text;
 use crate::structure::Structure;
 use crate::syntax::{brace_texts, following_groups, list_items};
@@ -36,14 +37,6 @@ pub enum MeaningKind {
     Character,
 }
 
-/// A macro's parameter text: for each parameter, whether it is undelimited (the
-/// next parameter or the body follows it directly).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Params {
-    pub text: String,
-    pub undelimited: Vec<bool>,
-}
-
 #[derive(Clone, Debug)]
 pub struct MeaningInfo {
     /// What `\meaning` gives, shortened for long macros.
@@ -56,6 +49,8 @@ pub struct MeaningInfo {
     pub register: Option<(Arc<str>, u32)>,
     /// For macros: the control sequences the body names, in order.
     pub refs: Vec<NameId>,
+    /// For macros: the body is nothing but the names in `refs`, each once.
+    pub only_refs: bool,
     /// For macros: the names the body builds with `\csname` around one of its
     /// parameters, as (prefix, suffix).
     pub csname_patterns: Vec<NamePattern>,
@@ -1579,6 +1574,7 @@ mod tests {
                 params: None,
                 register: None,
                 refs: Vec::new(),
+                only_refs: false,
                 csname_patterns: Vec::new(),
             }))
         };
