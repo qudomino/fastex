@@ -4,7 +4,7 @@
   "description": "Live preview of unsaved LaTeX and plain TeX buffers, and language features from the run that builds it, by fastex.",
   "version": "0.1.0",
   "publisher": "fastex",
-  "license": "MIT OR Apache-2.0",
+  "license": "GPL-3.0-or-later",
   "private": true,
   "engines": {
     "vscode": "^1.91.0"

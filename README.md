@@ -1,21 +1,23 @@
 # fastex
 
-fastex is a TeX engine with a live preview. While you type, it typesets again only what your edit affects, and shows the result from the editor's unsaved text. It is written in Rust and meant to replace pdfLaTeX, with pages identical to pdfTeX's.
+fastex is a TeX engine with a live preview. It shows your document as you type, from the editor's unsaved text, and after an edit it reuses what the edit does not affect. It is written in Rust and meant to replace pdfLaTeX, with pages identical to pdfTeX's.
+
+<img src="docs/images/preview.gif" width="938" alt="A formula and a sentence typed in Neovim appear letter by letter in the preview beside it">
 
 - **Live preview** in Neovim and VS Code. A click in the preview jumps to the source, and the preview follows the cursor.
-- **Language features** (completion, errors, go to definition, hover, references, rename and more) taken from what TeX did with your document, not from a list of known commands, so they also work for your own macros.
-- **Bibliographies** updated while you type, also from an unsaved `.bib` file.
+- **Language features** such as completion, errors, go to definition, references and rename. fastex takes them from what TeX did with your document, not from a list of known commands, so they work for your own macros too.
 
-fastex is young. Of 396 public LaTeX documents, 395 come out identical to pdfLaTeX's output. It does not write PDFs itself yet, and does not support LuaLaTeX or XeLaTeX.
+  <img src="docs/images/references.gif" width="938" alt="Completing a label inside \thmref, a command that the document defines itself, and listing the label's references">
 
-## Getting started
+- **Bibliographies** that update while you type, also from an unsaved `.bib` file.
 
-You need:
+  <img src="docs/images/bibliography.gif" width="938" alt="Correcting the title and the year of an entry in refs.bib changes the bibliography in the preview, without saving">
 
-- macOS or Linux
-- a recent stable [Rust](https://rustup.rs) toolchain
-- [TeX Live](https://tug.org/texlive/), with its programs on the `PATH`: fastex uses its packages, its fonts and, for documents with `biblatex`, its `biber`
-- Neovim 0.12 or later, or VS Code
+fastex is young. Of the 396 public LaTeX documents we test with, 395 come out identical to pdfLaTeX's output. See the [limitations](#limitations) before you rely on it.
+
+## Installation
+
+You need macOS or Linux, a recent stable [Rust](https://rustup.rs) toolchain, and [TeX Live](https://tug.org/texlive/) with its programs on the `PATH`. fastex uses TeX Live's packages and fonts, and its `biber` for documents with `biblatex`.
 
 Clone this repository, and in it run:
 
@@ -23,11 +25,11 @@ Clone this repository, and in it run:
 cargo install --locked --path crates/fastex-view
 ```
 
-This installs the program `fastex`. The first preview after installing takes several seconds, because fastex prepares LaTeX once and keeps the result.
+This installs the program `fastex`. Then set up your editor.
 
 ### Neovim
 
-With [lazy.nvim](https://lazy.folke.io), where `dir` is the path of your clone:
+This needs Neovim 0.12 or later. With [lazy.nvim](https://lazy.folke.io), where `dir` is the path of your clone:
 
 ```lua
 {
@@ -39,13 +41,13 @@ With [lazy.nvim](https://lazy.folke.io), where `dir` is the path of your clone:
 }
 ```
 
-Open a `.tex` file and press `<localleader>p`, or run `:Fastex preview`. The preview opens in a window of Google Chrome or Chromium if one of them is installed, and otherwise in the default browser. `:Fastex pdf` makes a PDF, and `:Fastex log` shows what went wrong in the last build.
+Turn off texlab, or any other LaTeX language server, or every answer appears twice. To keep the other server, leave out `language_features`, and fastex provides only the preview.
 
-With `language_features = true`, turn off texlab or any other LaTeX language server, or every answer appears twice. To keep the other server, leave the option out: fastex then provides only the preview. All options are in the [plugin's README](editors/nvim/README.md).
+Open a `.tex` file and press `<localleader>p`. The [plugin's README](editors/nvim/README.md) lists the other commands and the options.
 
 ### VS Code
 
-This needs [Node.js](https://nodejs.org) to build the extension:
+Building the extension needs [Node.js](https://nodejs.org):
 
 ```sh
 cd editors/vscode
@@ -55,57 +57,48 @@ npm run package
 code --install-extension fastex-preview-0.1.0.vsix
 ```
 
-Open a `.tex` file and run **fastex: Open Preview to the Side**. **fastex: Make PDF** makes a PDF. The settings are in the [extension's README](editors/vscode/README.md).
+Open a `.tex` file and run **fastex: Open Preview to the Side**. See also the [extension's README](editors/vscode/README.md).
+
+The first preview after installing takes several seconds, because fastex loads LaTeX once and keeps the result.
+
+## Making a PDF
+
+Run `fastex pdf main.tex`, `:Fastex pdf` in Neovim, or **fastex: Make PDF** in VS Code. fastex does not write PDFs itself yet, so this runs TeX Live's `pdflatex` or `pdftex` as often as the document needs. Saving a file never makes a PDF.
 
 ## Project settings
 
-A `fastex.toml` in the project's directory, or in one above it, fixes how the project is built. Every key is optional:
+fastex usually finds the root document and the format by itself. To set them, put a `fastex.toml` in the project's directory. Every key is optional:
 
 ```toml
 main = "main.tex"         # the root document, relative to this file
 format = "latex"          # or "plain"
-output-directory = "out"  # relative to the root document's directory
+output-directory = "out"  # where the PDF goes, relative to the root document
 ```
 
-- `main`: without it, the root document is the one a `% !TEX root = …` line names, or the open file that is a complete document.
-- `format`: without it, the format is the one a `%&pdflatex` or `%&pdftex` first line names, and otherwise LaTeX if the document or a file it reads with `\input` has `\documentclass`.
-- `output-directory`: where `fastex pdf` puts the PDF and its SyncTeX file, and where other runs of TeX, such as latexmk with `$out_dir`, write their files. fastex looks there first for the files the document reads, as pdfTeX does with `-output-directory`. The preview writes nothing there. Without it, the PDF is put beside the root document.
+If you also use latexmk with an `$out_dir`, set `output-directory` to the same directory: fastex then reads the `.aux` and `.bbl` files there until it has made its own. The preview itself writes nothing into your project.
 
-Options of `fastex lsp` and `fastex pdf` take precedence over `fastex.toml`, which takes precedence over the settings an editor sends.
+## Limitations
 
-## Making a PDF
-
-`fastex pdf main.tex`, `:Fastex pdf` in Neovim or **fastex: Make PDF** in VS Code, makes a PDF of the saved files. Until fastex writes PDFs itself, it runs TeX Live's `pdflatex` or `pdftex` as often as the document needs ([details](docs/language-server.md#a-pdf-on-request)).
-
-## Known limits
-
-- The language features keep a record of everything TeX does. Most documents need 0.2 to 0.5 GB of memory; a manual that draws for minutes can need several.
-- The language features start once the first build has finished.
+- LuaLaTeX and XeLaTeX are not supported.
 - There is no formatter.
+- An edit that changes the numbering, such as a new section, takes longer to appear than one inside a paragraph.
+- The language features start once the first build has finished. They need 0.2 to 0.5 GB of memory for most documents, but 5 to 10 GB for some large manuals.
+- `\today` keeps the date of the first build until you restart the server.
 
-## Features
+The [roadmap](docs/roadmap.md) says what comes next.
 
-- [x] pdfTeX-compatible engine
-- [x] Incremental preview in VS Code and Neovim, from unsaved buffers
-- [x] Two-way sync between source and preview
-- [x] Diagnostics, go to definition, hover and completion in fastex's language server
-- [x] BibTeX built in
-- [ ] biber built in
-- [ ] Counters and cross-references updated without rerunning the document
-- [ ] Caching across runs and documents
-- [ ] PDF output of its own
-- [ ] LuaLaTeX compatibility
+## Development
 
-## Documentation
+Start with the [engine design](docs/core-design.md) and the [language server](docs/language-server.md). The [research notes](docs/research.md) describe earlier systems and what fastex takes from them. A [build with profile-guided optimisation](docs/pgo.md) makes the engine about a sixth faster.
 
-- [Roadmap](docs/roadmap.md)
-- [Engine design](docs/core-design.md)
-- [Language server](docs/language-server.md)
-- [Research](docs/research.md)
-- [Builds with profile-guided optimisation](docs/pgo.md), which make the engine about a sixth faster
+`tools/check.sh` checks the formatting, runs the lints and runs all tests. Many of them compare fastex with TeX Live's own programs, so TeX Live must be installed.
 
-`tools/check.sh` runs the formatter's check, the lints and all tests. The tests compare fastex with TeX Live's own programs.
+## Use of AI
+
+This project was designed and directed by a software engineer with a formal education in computer science and extensive experience of building software without AI. The code was written largely by AI agents, under their direction.
 
 ## Licence
 
-[MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
+fastex is free software under the [GNU General Public License](LICENSE), version 3 or later. pdfTeX is under the GPL too, and fastex's engine follows its source closely.
+
+Two benchmark programs come from [Texcraft](https://github.com/jamespfennell/texcraft) and keep its [MIT licence](crates/fastex-core/benches/tex/LICENCE-texcraft).
