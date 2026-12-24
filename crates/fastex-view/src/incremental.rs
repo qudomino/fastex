@@ -260,17 +260,17 @@ struct Session {
 impl Session {
     fn new(format: &Dumped, scratch: &Path, job_format: Format, sites: Option<&FormatSites>) -> Session {
         let engine = Tex::from_format(format, FileSystem::with_progname(scratch, job_format.progname()));
-        Session::around(engine, sites)
+        Session::around(engine, sites, None)
     }
 
     /// A session with an engine of its own whose runs give what those of this one do.
     fn another(&self, format: &Dumped, scratch: &Path, job_format: Format, sites: Option<&FormatSites>) -> Session {
         let mut engine = Tex::from_format(format, FileSystem::with_progname(scratch, job_format.progname()));
         engine.set_clock_and_seed(self.date, self.seed);
-        Session::around(engine, sites)
+        Session::around(engine, sites, Some(&self.start))
     }
 
-    fn around(mut engine: Tex, sites: Option<&FormatSites>) -> Session {
+    fn around(mut engine: Tex, sites: Option<&FormatSites>, same_start: Option<&EngineCheckpoint>) -> Session {
         if let Some(spacing) = std::env::var("FASTEX_MARK_SPACING").ok().and_then(|v| v.parse().ok()) {
             (engine.paragraph_pause_spacing, engine.max_paragraph_pause_spacing) = (spacing, spacing);
         }
@@ -281,6 +281,9 @@ impl Session {
             Exporter::start(&mut engine, sites)
         });
         let (date, seed) = (engine.date, engine.random_seed);
+        if let Some(same) = same_start {
+            engine.start_with_hash_of(same);
+        }
         let start = engine.checkpoint();
         Session { engine, start, date, seed, document: None, exporter, known_trials: KnownTrials::default() }
     }

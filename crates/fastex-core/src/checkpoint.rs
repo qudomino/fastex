@@ -674,6 +674,11 @@ impl Engine {
         }
     }
 
+    /// See [`State::start_with_hash_of`].
+    pub fn start_with_hash_of(&mut self, cp: &EngineCheckpoint) {
+        self.st.start_with_hash_of(&cp.st);
+    }
+
     pub fn restore(&mut self, cp: &EngineCheckpoint) -> Result<(), RestoreError> {
         if self.lineage.is_abandoned(cp.serial) {
             return Err(RestoreError::Abandoned);
