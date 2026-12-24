@@ -242,9 +242,7 @@ impl Engine {
         if append_nl {
             self.print_ln();
         }
-        if self.history == crate::engine::History::Spotless {
-            self.history = crate::engine::History::WarningIssued;
-        }
+        self.warning_issued();
     }
 
     /// The warning format of pdfTeX's C code, `pdftex_warn`.
@@ -782,7 +780,7 @@ impl Engine {
         let resources = if self.scan_keyword("resources")? { Some(self.scan_pdf_toks()?) } else { None };
         self.scan_register_num()?;
         let n = self.cur_val;
-        let Some(b) = self.st.eqtb.boxes[n as usize].v.clone() else {
+        let Some(b) = self.st.eqtb.box_register(n).clone() else {
             return Err(self.pdf_error("ext1", "\\pdfxform cannot be used with a void box"));
         };
         self.change_box(n, None);
@@ -865,7 +863,7 @@ impl Engine {
     }
 
     fn set_int_par_global(&mut self, code: u32, v: i32) {
-        let level = self.st.eqtb.int_pars[code as usize].level;
+        let level = self.st.eqtb.int_level(code);
         self.st.write(crate::state::Loc::IntPar(code as u16), v, level);
     }
 

@@ -4,6 +4,7 @@ use crate::codes::{self, DIMEN_VAL, GLUE_VAL, IDENT_VAL, INT_VAL, MU_VAL, TOK_VA
 use crate::cs::Frozen;
 use crate::engine::{Engine, R, ScannerStatus};
 use crate::print::{REGISTER_FLAG, Selector};
+use crate::segments::Uses;
 use crate::state::{Glue, Meaning};
 use crate::token::{TokList, Token};
 
@@ -481,7 +482,7 @@ impl Engine {
                         if mu {
                             break 'not_found;
                         }
-                        let font = self.st.eqtb.cur_font.v as usize;
+                        let font = self.st.eqtb.cur_font() as usize;
                         let unit = if self.scan_keyword("em")? {
                             Some(self.font_param(font, codes::QUAD_CODE))
                         } else if self.scan_keyword("ex")? {
@@ -665,13 +666,13 @@ impl Engine {
             || self.cur_cmd == Cmd::LETTERSPACE_FONT
             || self.cur_cmd == Cmd::PDF_COPY_FONT
         {
-            self.st.eqtb.cur_font.v
+            self.st.eqtb.cur_font()
         } else if self.cur_cmd == Cmd::SET_FONT {
             self.cur_chr as i32
         } else if self.cur_cmd == Cmd::DEF_FAMILY {
             let size = self.cur_chr - codes::MATH_FONT_BASE_REAL;
             self.scan_four_bit_int()?;
-            self.st.eqtb.math_fonts[(size + self.cur_val as u32) as usize].v
+            self.st.eqtb.math_font(size + self.cur_val as u32)
         } else {
             self.print_err("Missing font identifier");
             self.help(&["I was looking for a control sequence whose", "current meaning has been defined by \\font."]);
@@ -691,12 +692,12 @@ impl Engine {
                     let c = self.cur_val as u32;
                     let e = &self.st.eqtb;
                     self.cur_val = match m {
-                        codes::CAT_CODE_BASE_REAL => e.cat.get(c),
-                        codes::LC_CODE_BASE_REAL => e.lc.get(c),
-                        codes::UC_CODE_BASE_REAL => e.uc.get(c),
-                        codes::SF_CODE_BASE_REAL => e.sf.get(c),
-                        codes::MATH_CODE_BASE_REAL => e.math.get(c),
-                        _ => e.del.get(c),
+                        codes::CAT_CODE_BASE_REAL => e.cat(c),
+                        codes::LC_CODE_BASE_REAL => e.lc(c),
+                        codes::UC_CODE_BASE_REAL => e.uc(c),
+                        codes::SF_CODE_BASE_REAL => e.sf(c),
+                        codes::MATH_CODE_BASE_REAL => e.math(c),
+                        _ => e.del(c),
                     };
                     self.cur_val_level = INT_VAL;
                 }
@@ -714,11 +715,11 @@ impl Engine {
                     } else if self.cur_cmd <= Cmd::ASSIGN_TOKS {
                         self.cur_toks = if self.cur_cmd == Cmd::TOKS_REGISTER {
                             self.scan_register_num()?;
-                            self.st.eqtb.toks[self.cur_val as usize].v.clone()
+                            self.st.eqtb.toks(self.cur_val).clone()
                         } else if m & REGISTER_FLAG != 0 {
-                            self.st.eqtb.toks[(m & !REGISTER_FLAG) as usize].v.clone()
+                            self.st.eqtb.toks(m & !REGISTER_FLAG).clone()
                         } else {
-                            self.st.eqtb.toks_pars[m as usize].v.clone()
+                            self.st.eqtb.toks_par(m).clone()
                         };
                         self.cur_val_level = TOK_VAL;
                     } else {
@@ -729,7 +730,7 @@ impl Engine {
                 }
                 Cmd::ASSIGN_INT => {
                     self.cur_val = if m & REGISTER_FLAG != 0 {
-                        self.st.eqtb.counts[(m & !REGISTER_FLAG) as usize].v
+                        self.st.eqtb.count(m & !REGISTER_FLAG)
                     } else {
                         self.st.eqtb.int(m)
                     };
@@ -737,7 +738,7 @@ impl Engine {
                 }
                 Cmd::ASSIGN_DIMEN => {
                     self.cur_val = if m & REGISTER_FLAG != 0 {
-                        self.st.eqtb.dimens[(m & !REGISTER_FLAG) as usize].v
+                        self.st.eqtb.dimen_register(m & !REGISTER_FLAG)
                     } else {
                         self.st.eqtb.dimen(m)
                     };
@@ -747,7 +748,7 @@ impl Engine {
                     let mu = self.cur_cmd == Cmd::ASSIGN_MU_GLUE;
                     self.cur_glue = if m & REGISTER_FLAG != 0 {
                         let i = (m & !REGISTER_FLAG) as usize;
-                        if mu { self.st.eqtb.muskips[i].v } else { self.st.eqtb.skips[i].v }
+                        if mu { self.st.eqtb.mu_skip(i) } else { self.st.eqtb.skip(i) }
                     } else {
                         self.st.eqtb.glue(m)
                     };
@@ -779,6 +780,7 @@ impl Engine {
                     self.cur_val_level = INT_VAL;
                 }
                 Cmd::SET_PAGE_INT => {
+                    self.segments.uses(Uses::OUTSIDE);
                     self.cur_val = match m {
                         0 => self.dead_cycles,
                         2 => self.interaction as i32,
@@ -787,6 +789,7 @@ impl Engine {
                     self.cur_val_level = INT_VAL;
                 }
                 Cmd::SET_PAGE_DIMEN => {
+                    self.segments.uses(Uses::OUTSIDE);
                     self.cur_val = if self.page_contents_empty() && !self.output_active {
                         if m == 0 { MAX_DIMEN } else { 0 }
                     } else {
@@ -798,7 +801,7 @@ impl Engine {
                     if m > codes::PAR_SHAPE_LOC {
                         self.scan_int()?;
                         let i = (m - codes::INTER_LINE_PENALTIES_LOC) as usize;
-                        let shape = self.st.eqtb.etex_pens[i].v.clone();
+                        let shape = self.st.eqtb.etex_penalties(i).clone();
                         self.cur_val = match shape {
                             None => 0,
                             _ if self.cur_val < 0 => 0,
@@ -809,13 +812,13 @@ impl Engine {
                             }
                         };
                     } else {
-                        self.cur_val = self.st.eqtb.par_shape.v.as_ref().map_or(0, |s| (s.0.len() / 2) as i32);
+                        self.cur_val = self.st.eqtb.par_shape().as_ref().map_or(0, |s| (s.0.len() / 2) as i32);
                     }
                     self.cur_val_level = INT_VAL;
                 }
                 Cmd::SET_BOX_DIMEN => {
                     self.scan_register_num()?;
-                    let b = self.st.eqtb.boxes[self.cur_val as usize].v.clone();
+                    let b = self.st.eqtb.box_register(self.cur_val).clone();
                     self.cur_val = match b {
                         None => 0,
                         Some(b) => match m {
@@ -850,10 +853,10 @@ impl Engine {
                     let i = self.cur_val as usize;
                     self.cur_val_level = m;
                     match m {
-                        INT_VAL => self.cur_val = self.st.eqtb.counts[i].v,
-                        DIMEN_VAL => self.cur_val = self.st.eqtb.dimens[i].v,
-                        GLUE_VAL => self.cur_glue = self.st.eqtb.skips[i].v,
-                        _ => self.cur_glue = self.st.eqtb.muskips[i].v,
+                        INT_VAL => self.cur_val = self.st.eqtb.count(i),
+                        DIMEN_VAL => self.cur_val = self.st.eqtb.dimen_register(i),
+                        GLUE_VAL => self.cur_glue = self.st.eqtb.skip(i),
+                        _ => self.cur_glue = self.st.eqtb.mu_skip(i),
                     }
                 }
                 Cmd::LAST_ITEM => {
@@ -959,7 +962,7 @@ impl Engine {
             codes::PAR_SHAPE_LENGTH_CODE | codes::PAR_SHAPE_INDENT_CODE | codes::PAR_SHAPE_DIMEN_CODE => {
                 let mut q = (m - codes::PAR_SHAPE_LENGTH_CODE) as i32;
                 self.scan_int()?;
-                let shape = self.st.eqtb.par_shape.v.clone();
+                let shape = self.st.eqtb.par_shape().clone();
                 self.cur_val = match shape {
                     None => 0,
                     _ if self.cur_val <= 0 => 0,
@@ -992,10 +995,19 @@ impl Engine {
                 self.input_line_numbers_scanned += 1;
                 self.line
             }
-            codes::BADNESS_CODE => self.last_badness,
+            codes::BADNESS_CODE => {
+                self.segments.badness_read();
+                self.last_badness
+            }
             codes::PDFTEX_VERSION_CODE => 140,
-            codes::ELAPSED_TIME_CODE => self.elapsed_time(),
-            codes::RANDOM_SEED_CODE => self.random_seed,
+            codes::ELAPSED_TIME_CODE => {
+                self.segments.uses(Uses::OUTSIDE);
+                self.elapsed_time()
+            }
+            codes::RANDOM_SEED_CODE => {
+                self.segments.uses(Uses::OUTSIDE);
+                self.random_seed
+            }
             codes::PDF_SHELL_ESCAPE_CODE => 2,
             codes::ETEX_VERSION_CODE => 2,
             codes::CURRENT_GROUP_LEVEL_CODE => self.cur_level as i32 - 1,
@@ -1024,7 +1036,10 @@ impl Engine {
                 let g = self.cur_glue;
                 if m == codes::GLUE_STRETCH_ORDER_CODE { g.stretch_order as i32 } else { g.shrink_order as i32 }
             }
-            _ => self.pdf_last_item(m).unwrap_or(0),
+            _ => {
+                self.segments.uses(Uses::OUTSIDE);
+                self.pdf_last_item(m).unwrap_or(0)
+            }
         };
         Ok(())
     }
@@ -1045,6 +1060,7 @@ impl Engine {
         if self.mode != 0 && !self.cur_list_is_empty() {
             self.fetch_from_tail(m);
         } else if self.mode == codes::VMODE as i32 && self.cur_list_is_empty() {
+            self.segments.uses(Uses::LAST_ITEM);
             match m {
                 INT_VAL => self.cur_val = self.last_penalty,
                 DIMEN_VAL => self.cur_val = self.last_kern,
@@ -1555,7 +1571,21 @@ impl Engine {
 
     pub fn conv_toks(&mut self) -> R<()> {
         let c = self.cur_chr;
+        if matches!(
+            c,
+            codes::UNIFORM_DEVIATE_CODE
+                | codes::NORMAL_DEVIATE_CODE
+                | codes::PDF_MATCH_CODE
+                | codes::PDF_LAST_MATCH_CODE
+                | codes::PDF_MDFIVE_SUM_CODE
+                | codes::PDF_FILE_SIZE_CODE
+                | codes::PDF_FILE_MOD_DATE_CODE
+                | codes::PDF_FILE_DUMP_CODE
+        ) {
+            self.segments.uses(Uses::OUTSIDE);
+        }
         if let Some(text) = self.pdf_convert(c)? {
+            self.segments.uses(Uses::OUTSIDE);
             return self.ins_list(Self::str_toks(&text));
         }
         match c {
@@ -1655,7 +1685,7 @@ impl Engine {
             }
             codes::LEFT_MARGIN_KERN_CODE | codes::RIGHT_MARGIN_KERN_CODE => {
                 self.scan_register_num()?;
-                let b = self.st.eqtb.boxes[self.cur_val as usize].v.clone();
+                let b = self.st.eqtb.box_register(self.cur_val).clone();
                 let Some(b) = b.filter(|b| b.kind == crate::node::BoxKind::H) else {
                     return Err(self.pdf_error("marginkern", "a non-empty hbox expected"));
                 };

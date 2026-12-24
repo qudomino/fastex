@@ -7,6 +7,7 @@ use crate::lists::{ADDITIONAL, EXACTLY};
 use crate::node::*;
 use crate::pack::INF_BAD;
 use crate::page::{BOT_MARK, FIRST_MARK, SPLIT_BOT_MARK, TOP_MARK};
+use crate::segments::Uses;
 use crate::state::Loc;
 use std::rc::Rc;
 
@@ -65,11 +66,12 @@ impl Engine {
     }
 
     pub fn fire_up(&mut self) -> R<()> {
+        self.page_is_shipped();
         self.set_output_penalty();
         self.fire_up_marks_init();
         let page_len = self.page.list.len();
         let best = self.page.best_break.min(page_len);
-        if self.st.eqtb.boxes[255].v.is_some() {
+        if self.st.eqtb.box_register(255).is_some() {
             self.print_err("");
             self.print_esc("box");
             self.print_raw("255 is not void");
@@ -87,7 +89,7 @@ impl Engine {
                 if r.best_ins_ptr.is_some() {
                     let n = r.number as usize;
                     self.ensure_vbox(n)?;
-                    let list = match &self.st.eqtb.boxes[n].v {
+                    let list = match self.st.eqtb.box_register(n) {
                         None => {
                             self.change_box(n as i32, Some(Rc::new(BoxNode::null_box())));
                             Vec::new()
@@ -162,10 +164,7 @@ impl Engine {
             self.contrib_mut().splice(0..0, rest);
         }
         let (vbadness, vfuzz) = (self.int_par(codes::VBADNESS_CODE), self.st.eqtb.dimen(codes::VFUZZ_CODE));
-        let (lb, lf) = (
-            self.st.eqtb.int_pars[codes::VBADNESS_CODE as usize].level,
-            self.st.eqtb.dimen_pars[codes::VFUZZ_CODE as usize].level,
-        );
+        let (lb, lf) = (self.st.eqtb.int_level(codes::VBADNESS_CODE), self.st.eqtb.dimen_level(codes::VFUZZ_CODE));
         self.st.write(Loc::IntPar(codes::VBADNESS_CODE as u16), INF_BAD, lb);
         self.st.write(Loc::DimenPar(codes::VFUZZ_CODE as u16), MAX_DIMEN, lf);
         let (best_size, max_depth) = (self.page.best_size, self.page.max_depth);
@@ -178,7 +177,7 @@ impl Engine {
         self.page.list = held;
         self.page.ins.clear();
         self.fire_up_marks_done();
-        if self.st.eqtb.toks_pars[codes::OUTPUT_ROUTINE_LOC as usize].v.is_some() {
+        if self.st.eqtb.toks_par(codes::OUTPUT_ROUTINE_LOC).is_some() {
             if self.dead_cycles >= self.int_par(codes::MAX_DEAD_CYCLES_CODE) {
                 self.print_err("Output loop---");
                 self.print_int(self.dead_cycles);
@@ -198,7 +197,7 @@ impl Engine {
             self.contrib_mut().splice(0..0, held);
         }
         self.lists.page_discards.clear();
-        let b = self.st.eqtb.boxes[255].v.clone();
+        let b = self.st.eqtb.box_register(255).clone();
         if let Some(b) = b {
             self.ship_out(b)?;
         }
@@ -213,8 +212,10 @@ impl Engine {
         self.mode = -(codes::VMODE as i32);
         self.prev_depth = self.st.eqtb.dimen(codes::PDF_IGNORED_DIMEN_CODE);
         self.lists.mode_line = -self.line;
-        let routine = self.st.eqtb.toks_pars[codes::OUTPUT_ROUTINE_LOC as usize]
-            .v
+        let routine = self
+            .st
+            .eqtb
+            .toks_par(codes::OUTPUT_ROUTINE_LOC)
             .clone()
             .expect("the output routine is only started when it is non-empty");
         self.begin_toks_param(&routine, TokenType::OUTPUT)?;
@@ -269,7 +270,7 @@ impl Engine {
         self.unsave()?;
         self.output_active = false;
         self.insert_penalties = 0;
-        if self.st.eqtb.boxes[255].v.is_some() {
+        if self.st.eqtb.box_register(255).is_some() {
             self.print_err("Output routine didn't use all of ");
             self.print_esc("box");
             self.print_int(255);
@@ -296,6 +297,7 @@ impl Engine {
         if !self.privileged()? {
             return Ok(false);
         }
+        self.segments.uses(Uses::OUTSIDE);
         if self.page.list.is_empty() && self.cur_list.is_empty() && self.dead_cycles == 0 {
             return Ok(true);
         }

@@ -58,7 +58,7 @@ pub enum AfterMainLoop {
 
 impl Engine {
     fn adjust_space_factor(&mut self) {
-        let main_s = self.st.eqtb.sf.get(self.cur_chr);
+        let main_s = self.st.eqtb.sf(self.cur_chr);
         if main_s == 1000 {
             self.space_factor = 1000;
         } else if main_s < 1000 {
@@ -73,7 +73,7 @@ impl Engine {
     }
 
     pub fn cur_font(&self) -> u32 {
-        self.st.eqtb.cur_font.v as u32
+        self.st.eqtb.cur_font() as u32
     }
 
     pub fn char_warning(&mut self, f: u32, c: u32) {
@@ -81,10 +81,9 @@ impl Engine {
         if lost <= 0 {
             return;
         }
-        let online = codes::TRACING_ONLINE_CODE as usize;
-        let old_setting = self.st.eqtb.int_pars[online].v;
+        let old_setting = self.st.eqtb.int(codes::TRACING_ONLINE_CODE);
         if self.etex_ex && lost > 1 {
-            self.st.eqtb.int_pars[online].v = 1;
+            self.st.eqtb.swap_int(codes::TRACING_ONLINE_CODE, 1);
         }
         if lost > 2 {
             self.print_err("Missing character: There is no ");
@@ -104,7 +103,7 @@ impl Engine {
         if lost < 3 {
             self.print_char(b'!' as u32);
         }
-        self.st.eqtb.int_pars[online].v = old_setting;
+        self.st.eqtb.swap_int(codes::TRACING_ONLINE_CODE, old_setting);
         if lost > 2 {
             self.help(&[]);
             let _ = self.error();

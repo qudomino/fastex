@@ -11,6 +11,7 @@ use crate::node::*;
 use crate::pack::end_lr_type;
 use crate::pdfobj::{Ident as ObjKey, ObjType, PdfObjects};
 use crate::pdfwhatsit::*;
+use crate::segments::Uses;
 use crate::state::FontExpansionField;
 use crate::token::TokList;
 use fastex_display::annotation::{self, Border};
@@ -608,7 +609,7 @@ impl Engine {
     }
 
     fn set_int(&mut self, code: u32, v: i32) {
-        let level = self.st.eqtb.int_pars[code as usize].level;
+        let level = self.st.eqtb.int_level(code);
         self.st.write(crate::state::Loc::IntPar(code as u16), v, level);
     }
 
@@ -644,6 +645,7 @@ impl Engine {
 
     /// `ship_out`: DVI or PDF according to `\pdfoutput`.
     pub fn ship_out(&mut self, p: Rc<BoxNode>) -> R<()> {
+        self.segments.uses(Uses::OUTSIDE);
         self.fix_pdfoutput()?;
         if self.int_par(codes::PDF_OUTPUT_CODE) > 0 { self.pdf_ship_out(p, true) } else { self.dvi_ship_out(p) }
     }
@@ -686,11 +688,11 @@ impl Engine {
             }
             self.print_char(b'[' as u32);
             let mut j = 9;
-            while self.st.eqtb.counts[j].v == 0 && j > 0 {
+            while self.st.eqtb.count(j) == 0 && j > 0 {
                 j -= 1;
             }
             for k in 0..=j {
-                self.print_int(self.st.eqtb.counts[k].v);
+                self.print_int(self.st.eqtb.count(k));
                 if k < j {
                     self.print_char(b'.' as u32);
                 }
@@ -794,7 +796,7 @@ impl Engine {
             }
             let mut canvas = Canvas::new(page.height, base);
             let dict = match shipping_page {
-                true => self.st.eqtb.toks_pars[codes::PDF_PAGE_RESOURCES_LOC as usize].v.clone(),
+                true => self.st.eqtb.toks_par(codes::PDF_PAGE_RESOURCES_LOC).clone(),
                 false => self.pdf.objs.xform(form).and_then(|f| f.resources.clone()),
             };
             if let Some(dict) = dict {

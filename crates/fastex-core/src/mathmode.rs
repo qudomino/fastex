@@ -312,7 +312,7 @@ impl Engine {
     fn display_line_size(&self) -> (i32, i32) {
         let hsize = self.st.eqtb.dimen(codes::HSIZE_CODE);
         let prev_graf = self.prev_graf;
-        match &self.st.eqtb.par_shape.v {
+        match self.st.eqtb.par_shape() {
             None => {
                 let hang_indent = self.st.eqtb.dimen(codes::HANG_INDENT_CODE);
                 let hang_after = self.int_par(codes::HANG_AFTER_CODE);
@@ -334,13 +334,13 @@ impl Engine {
     pub(crate) fn math_control(&mut self) -> R<()> {
         match self.cur_cmd {
             Cmd::LETTER | Cmd::OTHER_CHAR | Cmd::CHAR_GIVEN => {
-                let c = self.st.eqtb.math.get(self.cur_chr);
+                let c = self.st.eqtb.math(self.cur_chr);
                 self.set_math_char(c)
             }
             Cmd::CHAR_NUM => {
                 self.scan_char_num()?;
                 self.cur_chr = self.cur_val as u32;
-                let c = self.st.eqtb.math.get(self.cur_chr);
+                let c = self.st.eqtb.math(self.cur_chr);
                 self.set_math_char(c)
             }
             Cmd::MATH_CHAR_NUM => {
@@ -430,7 +430,7 @@ impl Engine {
             loop {
                 match self.cur_cmd {
                     Cmd::LETTER | Cmd::OTHER_CHAR | Cmd::CHAR_GIVEN => {
-                        let c = self.st.eqtb.math.get(self.cur_chr);
+                        let c = self.st.eqtb.math(self.cur_chr);
                         if c == 0o100000 {
                             self.treat_cur_chr_as_active()?;
                             continue 'restart;
@@ -502,7 +502,7 @@ impl Engine {
         } else {
             self.get_nonblank_nonrelax_noncall()?;
             match self.cur_cmd {
-                Cmd::LETTER | Cmd::OTHER_CHAR => self.cur_val = self.st.eqtb.del.get(self.cur_chr),
+                Cmd::LETTER | Cmd::OTHER_CHAR => self.cur_val = self.st.eqtb.del(self.cur_chr),
                 Cmd::DELIM_NUM => self.scan_twenty_seven_bit_int()?,
                 _ => self.cur_val = -1,
             }

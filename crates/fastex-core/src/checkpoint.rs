@@ -80,69 +80,69 @@ impl From<AnchorError> for RestoreError {
     }
 }
 
-struct Grouping {
-    save: SaveStack,
-    cur_level: Level,
-    cur_group: u32,
-    cur_boundary: usize,
-    grp_stack: [usize; MAX_IN_OPEN + 1],
-    if_stack: [usize; MAX_IN_OPEN + 1],
+pub(crate) struct Grouping {
+    pub(crate) save: SaveStack,
+    pub(crate) cur_level: Level,
+    pub(crate) cur_group: u32,
+    pub(crate) cur_boundary: usize,
+    pub(crate) grp_stack: [usize; MAX_IN_OPEN + 1],
+    pub(crate) if_stack: [usize; MAX_IN_OPEN + 1],
 }
 
-struct Conditions {
-    cond_stack: Vec<CondEntry>,
-    cur_if: u8,
-    if_limit: u8,
-    if_line: i32,
-    skip_line: i32,
+pub(crate) struct Conditions {
+    pub(crate) cond_stack: Vec<CondEntry>,
+    pub(crate) cur_if: u8,
+    pub(crate) if_limit: u8,
+    pub(crate) if_line: i32,
+    pub(crate) skip_line: i32,
 }
 
-struct Input {
-    cur: InputLevel,
-    input_stack: Vec<InputLevel>,
-    param_stack: Vec<Rc<[Token]>>,
-    in_open: usize,
-    open_parens: usize,
-    line: i32,
-    force_eof: bool,
-    align_state: i32,
-    scanner_status: ScannerStatus,
-    warning_index: Option<CsId>,
+pub(crate) struct Input {
+    pub(crate) cur: InputLevel,
+    pub(crate) input_stack: Vec<InputLevel>,
+    pub(crate) param_stack: Vec<Rc<[Token]>>,
+    pub(crate) in_open: usize,
+    pub(crate) open_parens: usize,
+    pub(crate) line: i32,
+    pub(crate) force_eof: bool,
+    pub(crate) align_state: i32,
+    pub(crate) scanner_status: ScannerStatus,
+    pub(crate) warning_index: Option<CsId>,
 }
 
-struct Scanner {
-    cur_cmd: Cmd,
-    cur_chr: u32,
-    cur_cs: Option<CsId>,
-    cur_tok: Token,
-    cur_val: i32,
-    cur_val_level: u32,
-    cur_glue: Glue,
-    cur_toks: Option<TokList>,
-    radix: i32,
-    cur_order: u8,
-    ar: (bool, i32),
-    mag_set: i32,
-    expand_depth: usize,
-    long_state: Cmd,
-    is_in_csname: bool,
-    name_in_progress: bool,
-    after_token: Option<Token>,
-    par_loc: CsId,
-    write_loc: CsId,
-    shown_mode: i32,
+pub(crate) struct Scanner {
+    pub(crate) cur_cmd: Cmd,
+    pub(crate) cur_chr: u32,
+    pub(crate) cur_cs: Option<CsId>,
+    pub(crate) cur_tok: Token,
+    pub(crate) cur_val: i32,
+    pub(crate) cur_val_level: u32,
+    pub(crate) cur_glue: Glue,
+    pub(crate) cur_toks: Option<TokList>,
+    pub(crate) radix: i32,
+    pub(crate) cur_order: u8,
+    pub(crate) ar: (bool, i32),
+    pub(crate) mag_set: i32,
+    pub(crate) expand_depth: usize,
+    pub(crate) long_state: Cmd,
+    pub(crate) is_in_csname: bool,
+    pub(crate) name_in_progress: bool,
+    pub(crate) after_token: Option<Token>,
+    pub(crate) par_loc: CsId,
+    pub(crate) write_loc: CsId,
+    pub(crate) shown_mode: i32,
 }
 
-struct Diagnostics {
-    interaction: Interaction,
-    history: History,
-    error_count: i32,
-    help_lines: Vec<&'static str>,
-    use_err_help: bool,
-    deletions_allowed: bool,
-    diag_old_selector: Selector,
-    long_help_seen: bool,
-    unsupported: usize,
+pub(crate) struct Diagnostics {
+    pub(crate) interaction: Interaction,
+    pub(crate) history: History,
+    pub(crate) error_count: i32,
+    pub(crate) help_lines: Vec<&'static str>,
+    pub(crate) use_err_help: bool,
+    pub(crate) deletions_allowed: bool,
+    pub(crate) diag_old_selector: Selector,
+    pub(crate) long_help_seen: bool,
+    pub(crate) unsupported: usize,
 }
 
 struct Printer {
@@ -296,72 +296,75 @@ impl EngineCheckpoint {
 
 impl Engine {
     pub fn checkpoint(&mut self) -> EngineCheckpoint {
-        let nest = self.nest_snapshot();
+        let (grouping, conditions, input) =
+            (self.grouping_snapshot(), self.conditions_snapshot(), self.input_snapshot());
+        let (scanner, diagnostics, lists) =
+            (self.scanner_snapshot(), self.diagnostics_snapshot(), self.lists_snapshot());
         let Engine {
             cs: _,
             st,
             out,
             prim_names: _,
             prim_lookup: _,
-            cur_cmd,
-            cur_chr,
-            cur_cs,
-            cur_tok,
-            cur,
-            input_stack,
-            param_stack,
-            in_open,
-            open_parens,
-            line,
-            force_eof,
-            align_state,
-            scanner_status,
-            warning_index,
+            cur_cmd: _,
+            cur_chr: _,
+            cur_cs: _,
+            cur_tok: _,
+            cur: _,
+            input_stack: _,
+            param_stack: _,
+            in_open: _,
+            open_parens: _,
+            line: _,
+            force_eof: _,
+            align_state: _,
+            scanner_status: _,
+            warning_index: _,
             def_buf: _,
             arg_buf: _,
             name_buf: _,
             lig_buf: _,
             fs,
-            interaction,
-            history,
-            error_count,
-            help_lines,
-            use_err_help,
-            deletions_allowed,
-            diag_old_selector,
+            interaction: _,
+            history: _,
+            error_count: _,
+            help_lines: _,
+            use_err_help: _,
+            deletions_allowed: _,
+            diag_old_selector: _,
             log_opened,
             job_name,
             log_name,
             fonts: _,
             cur_mark,
-            save,
-            cur_level,
-            cur_group,
-            cur_boundary,
-            grp_stack,
-            if_stack,
-            cond_stack,
-            cur_if,
-            if_limit,
-            if_line,
-            skip_line,
-            cur_val,
-            cur_val_level,
-            cur_glue,
-            cur_toks,
-            radix,
-            cur_order,
-            ar,
-            mag_set,
-            expand_depth,
-            long_state,
-            is_in_csname,
-            name_in_progress,
-            after_token,
-            long_help_seen,
+            save: _,
+            cur_level: _,
+            cur_group: _,
+            cur_boundary: _,
+            grp_stack: _,
+            if_stack: _,
+            cond_stack: _,
+            cur_if: _,
+            if_limit: _,
+            if_line: _,
+            skip_line: _,
+            cur_val: _,
+            cur_val_level: _,
+            cur_glue: _,
+            cur_toks: _,
+            radix: _,
+            cur_order: _,
+            ar: _,
+            mag_set: _,
+            expand_depth: _,
+            long_state: _,
+            is_in_csname: _,
+            name_in_progress: _,
+            after_token: _,
+            long_help_seen: _,
             hold_buf: _,
-            par_loc,
-            write_loc,
+            par_loc: _,
+            write_loc: _,
             read_files,
             first_line,
             ini: _,
@@ -369,7 +372,7 @@ impl Engine {
             start_time,
             random_seed,
             mode: _,
-            shown_mode,
+            shown_mode: _,
             prev_depth: _,
             space_factor: _,
             prev_graf: _,
@@ -392,7 +395,7 @@ impl Engine {
             randoms,
             cur_list: _,
             node_prefix: _,
-            lists,
+            lists: _,
             page,
             dvi,
             dvi_file,
@@ -412,11 +415,13 @@ impl Engine {
             max_paragraph_pause_spacing: _,
             paragraph_ends_seen,
             in_paragraph,
+            segments: _,
+            takes_over_segments: _,
             paused: _,
             lineage,
             spans,
             prov,
-            unsupported,
+            unsupported: _,
         } = self;
         let writes = out
             .writes
@@ -437,66 +442,11 @@ impl Engine {
             serial: lineage.issue(),
             st: st.checkpoint(),
             hyphenation: hyphenation.checkpoint(),
-            grouping: Grouping {
-                save: save.clone(),
-                cur_level: *cur_level,
-                cur_group: *cur_group,
-                cur_boundary: *cur_boundary,
-                grp_stack: *grp_stack,
-                if_stack: *if_stack,
-            },
-            conditions: Conditions {
-                cond_stack: cond_stack.clone(),
-                cur_if: *cur_if,
-                if_limit: *if_limit,
-                if_line: *if_line,
-                skip_line: *skip_line,
-            },
-            input: Input {
-                cur: cur.clone(),
-                input_stack: input_stack.clone(),
-                param_stack: param_stack.clone(),
-                in_open: *in_open,
-                open_parens: *open_parens,
-                line: *line,
-                force_eof: *force_eof,
-                align_state: *align_state,
-                scanner_status: *scanner_status,
-                warning_index: *warning_index,
-            },
-            scanner: Scanner {
-                cur_cmd: *cur_cmd,
-                cur_chr: *cur_chr,
-                cur_cs: *cur_cs,
-                cur_tok: *cur_tok,
-                cur_val: *cur_val,
-                cur_val_level: *cur_val_level,
-                cur_glue: *cur_glue,
-                cur_toks: cur_toks.clone(),
-                radix: *radix,
-                cur_order: *cur_order,
-                ar: (ar.error, ar.remainder),
-                mag_set: *mag_set,
-                expand_depth: *expand_depth,
-                long_state: *long_state,
-                is_in_csname: *is_in_csname,
-                name_in_progress: *name_in_progress,
-                after_token: *after_token,
-                par_loc: *par_loc,
-                write_loc: *write_loc,
-                shown_mode: *shown_mode,
-            },
-            diagnostics: Diagnostics {
-                interaction: *interaction,
-                history: *history,
-                error_count: *error_count,
-                help_lines: help_lines.clone(),
-                use_err_help: *use_err_help,
-                deletions_allowed: *deletions_allowed,
-                diag_old_selector: *diag_old_selector,
-                long_help_seen: *long_help_seen,
-                unsupported: unsupported.len(),
-            },
+            grouping,
+            conditions,
+            input,
+            scanner,
+            diagnostics,
             printer: Printer {
                 selector: out.selector,
                 term_len: out.term.len(),
@@ -522,23 +472,7 @@ impl Engine {
                 written_overlays: fs.written_overlay_mark(),
                 reads: fs.reads_mark(),
             },
-            lists: ListsSnapshot {
-                nest,
-                cancel_boundary: lists.cancel_boundary,
-                adjust: lists.adjust.clone(),
-                pre_adjust: lists.pre_adjust.clone(),
-                pack_begin_line: lists.pack_begin_line,
-                font_in_short_display: lists.font_in_short_display,
-                reswitch: lists.reswitch,
-                page_discards: lists.page_discards.clone(),
-                split_discards: lists.split_discards.clone(),
-                main_loop_flags: lists.main_loop_flags,
-                auto_kern_tail: lists.auto_kern_tail,
-                set_box_forbidden: lists.set_box_forbidden,
-                just_box: lists.just_box.clone(),
-                lr_save: lists.lr_save.clone(),
-                align: lists.align.clone(),
-            },
+            lists,
             page: Page {
                 builder: page.clone(),
                 cur_mark: cur_mark.clone(),
@@ -573,6 +507,101 @@ impl Engine {
         }
     }
 
+    pub(crate) fn grouping_snapshot(&self) -> Grouping {
+        Grouping {
+            save: self.save.clone(),
+            cur_level: self.cur_level,
+            cur_group: self.cur_group,
+            cur_boundary: self.cur_boundary,
+            grp_stack: self.grp_stack,
+            if_stack: self.if_stack,
+        }
+    }
+
+    pub(crate) fn conditions_snapshot(&self) -> Conditions {
+        Conditions {
+            cond_stack: self.cond_stack.clone(),
+            cur_if: self.cur_if,
+            if_limit: self.if_limit,
+            if_line: self.if_line,
+            skip_line: self.skip_line,
+        }
+    }
+
+    pub(crate) fn input_snapshot(&self) -> Input {
+        Input {
+            cur: self.cur.clone(),
+            input_stack: self.input_stack.clone(),
+            param_stack: self.param_stack.clone(),
+            in_open: self.in_open,
+            open_parens: self.open_parens,
+            line: self.line,
+            force_eof: self.force_eof,
+            align_state: self.align_state,
+            scanner_status: self.scanner_status,
+            warning_index: self.warning_index,
+        }
+    }
+
+    pub(crate) fn scanner_snapshot(&self) -> Scanner {
+        Scanner {
+            cur_cmd: self.cur_cmd,
+            cur_chr: self.cur_chr,
+            cur_cs: self.cur_cs,
+            cur_tok: self.cur_tok,
+            cur_val: self.cur_val,
+            cur_val_level: self.cur_val_level,
+            cur_glue: self.cur_glue,
+            cur_toks: self.cur_toks.clone(),
+            radix: self.radix,
+            cur_order: self.cur_order,
+            ar: (self.ar.error, self.ar.remainder),
+            mag_set: self.mag_set,
+            expand_depth: self.expand_depth,
+            long_state: self.long_state,
+            is_in_csname: self.is_in_csname,
+            name_in_progress: self.name_in_progress,
+            after_token: self.after_token,
+            par_loc: self.par_loc,
+            write_loc: self.write_loc,
+            shown_mode: self.shown_mode,
+        }
+    }
+
+    pub(crate) fn diagnostics_snapshot(&self) -> Diagnostics {
+        Diagnostics {
+            interaction: self.interaction,
+            history: self.history,
+            error_count: self.error_count,
+            help_lines: self.help_lines.clone(),
+            use_err_help: self.use_err_help,
+            deletions_allowed: self.deletions_allowed,
+            diag_old_selector: self.diag_old_selector,
+            long_help_seen: self.long_help_seen,
+            unsupported: self.unsupported.len(),
+        }
+    }
+
+    fn lists_snapshot(&self) -> ListsSnapshot {
+        ListsSnapshot {
+            nest: self.nest_snapshot(),
+            cancel_boundary: self.lists.cancel_boundary,
+            adjust: self.lists.adjust.clone(),
+            pre_adjust: self.lists.pre_adjust.clone(),
+            pack_begin_line: self.lists.pack_begin_line,
+            font_in_short_display: self.lists.font_in_short_display,
+            reswitch: self.lists.reswitch,
+            page_discards: self.lists.page_discards.clone(),
+            split_discards: self.lists.split_discards.clone(),
+            main_loop_flags: self.lists.main_loop_flags,
+            auto_kern_tail: self.lists.auto_kern_tail,
+            set_box_forbidden: self.lists.set_box_forbidden,
+            just_box: self.lists.just_box.clone(),
+            lr_save: self.lists.lr_save.clone(),
+            align: self.lists.align.clone(),
+        }
+    }
+
     pub fn restore(&mut self, cp: &EngineCheckpoint) -> Result<(), RestoreError> {
         if self.lineage.is_abandoned(cp.serial) {
             return Err(RestoreError::Abandoned);
@@ -602,65 +631,12 @@ impl Engine {
         self.sync_fonts_with_state();
         self.hyphenation.restore(&cp.hyphenation);
 
-        let g = &cp.grouping;
-        self.save = g.save.clone();
-        self.cur_level = g.cur_level;
-        self.cur_group = g.cur_group;
-        self.cur_boundary = g.cur_boundary;
-        self.grp_stack = g.grp_stack;
-        self.if_stack = g.if_stack;
-
-        let c = &cp.conditions;
-        self.cond_stack = c.cond_stack.clone();
-        self.cur_if = c.cur_if;
-        self.if_limit = c.if_limit;
-        self.if_line = c.if_line;
-        self.skip_line = c.skip_line;
-
-        let i = &cp.input;
-        self.cur = cur;
-        self.input_stack = input_stack;
-        self.param_stack = i.param_stack.clone();
-        self.in_open = i.in_open;
-        self.open_parens = i.open_parens;
-        self.line = i.line;
-        self.force_eof = i.force_eof;
-        self.align_state = i.align_state;
-        self.scanner_status = i.scanner_status;
-        self.warning_index = i.warning_index;
-
-        let s = &cp.scanner;
-        self.cur_cmd = s.cur_cmd;
-        self.cur_chr = s.cur_chr;
-        self.cur_cs = s.cur_cs;
-        self.cur_tok = s.cur_tok;
-        self.cur_val = s.cur_val;
-        self.cur_val_level = s.cur_val_level;
-        self.cur_glue = s.cur_glue;
-        self.cur_toks = s.cur_toks.clone();
-        self.radix = s.radix;
-        self.cur_order = s.cur_order;
-        self.ar = Arith { error: s.ar.0, remainder: s.ar.1 };
-        self.mag_set = s.mag_set;
-        self.expand_depth = s.expand_depth;
-        self.long_state = s.long_state;
-        self.is_in_csname = s.is_in_csname;
-        self.name_in_progress = s.name_in_progress;
-        self.after_token = s.after_token;
-        self.par_loc = s.par_loc;
-        self.write_loc = s.write_loc;
-        self.shown_mode = s.shown_mode;
-
-        let d = &cp.diagnostics;
-        self.interaction = d.interaction;
-        self.history = d.history;
-        self.error_count = d.error_count;
-        self.help_lines = d.help_lines.clone();
-        self.use_err_help = d.use_err_help;
-        self.deletions_allowed = d.deletions_allowed;
-        self.diag_old_selector = d.diag_old_selector;
-        self.long_help_seen = d.long_help_seen;
-        self.unsupported.truncate(d.unsupported);
+        self.restore_grouping(&cp.grouping);
+        self.restore_conditions(&cp.conditions);
+        self.restore_input(&cp.input, cur, input_stack);
+        self.restore_scanner(&cp.scanner);
+        self.restore_diagnostics(&cp.diagnostics);
+        self.unsupported.truncate(cp.diagnostics.unsupported);
 
         let p = &cp.printer;
         self.out.selector = p.selector;
@@ -719,7 +695,74 @@ impl Engine {
         self.spans.truncate(&cp.spans);
         self.prov.truncate(&cp.prov);
         self.paused = false;
+        if self.segments.recording {
+            self.restart_segment();
+        }
         Ok(())
+    }
+
+    pub(crate) fn restore_grouping(&mut self, g: &Grouping) {
+        self.save = g.save.clone();
+        self.cur_level = g.cur_level;
+        self.cur_group = g.cur_group;
+        self.cur_boundary = g.cur_boundary;
+        self.grp_stack = g.grp_stack;
+        self.if_stack = g.if_stack;
+    }
+
+    pub(crate) fn restore_conditions(&mut self, c: &Conditions) {
+        self.cond_stack = c.cond_stack.clone();
+        self.cur_if = c.cur_if;
+        self.if_limit = c.if_limit;
+        self.if_line = c.if_line;
+        self.skip_line = c.skip_line;
+    }
+
+    pub(crate) fn restore_input(&mut self, i: &Input, cur: InputLevel, input_stack: Vec<InputLevel>) {
+        self.cur = cur;
+        self.input_stack = input_stack;
+        self.param_stack = i.param_stack.clone();
+        self.in_open = i.in_open;
+        self.open_parens = i.open_parens;
+        self.line = i.line;
+        self.force_eof = i.force_eof;
+        self.align_state = i.align_state;
+        self.scanner_status = i.scanner_status;
+        self.warning_index = i.warning_index;
+    }
+
+    pub(crate) fn restore_scanner(&mut self, s: &Scanner) {
+        self.cur_cmd = s.cur_cmd;
+        self.cur_chr = s.cur_chr;
+        self.cur_cs = s.cur_cs;
+        self.cur_tok = s.cur_tok;
+        self.cur_val = s.cur_val;
+        self.cur_val_level = s.cur_val_level;
+        self.cur_glue = s.cur_glue;
+        self.cur_toks = s.cur_toks.clone();
+        self.radix = s.radix;
+        self.cur_order = s.cur_order;
+        self.ar = Arith { error: s.ar.0, remainder: s.ar.1 };
+        self.mag_set = s.mag_set;
+        self.expand_depth = s.expand_depth;
+        self.long_state = s.long_state;
+        self.is_in_csname = s.is_in_csname;
+        self.name_in_progress = s.name_in_progress;
+        self.after_token = s.after_token;
+        self.par_loc = s.par_loc;
+        self.write_loc = s.write_loc;
+        self.shown_mode = s.shown_mode;
+    }
+
+    pub(crate) fn restore_diagnostics(&mut self, d: &Diagnostics) {
+        self.interaction = d.interaction;
+        self.history = d.history;
+        self.error_count = d.error_count;
+        self.help_lines = d.help_lines.clone();
+        self.use_err_help = d.use_err_help;
+        self.deletions_allowed = d.deletions_allowed;
+        self.diag_old_selector = d.diag_old_selector;
+        self.long_help_seen = d.long_help_seen;
     }
 
     pub fn restart_with(&mut self, start: &EngineCheckpoint, fs: FileSystem) -> Result<(), RestoreError> {
@@ -790,76 +833,76 @@ impl Engine {
     }
 }
 
-struct Sink(Xxh3);
+pub(crate) struct Sink(Xxh3);
 
 impl Sink {
-    fn new(component: &str) -> Sink {
+    pub(crate) fn new(component: &str) -> Sink {
         let mut s = Sink(Xxh3::new());
         s.str(component);
         s
     }
 
-    fn u64(&mut self, x: u64) {
+    pub(crate) fn u64(&mut self, x: u64) {
         self.0.update(&x.to_le_bytes());
     }
 
-    fn usize(&mut self, x: usize) {
+    pub(crate) fn usize(&mut self, x: usize) {
         self.u64(x as u64);
     }
 
-    fn i32(&mut self, x: i32) {
+    pub(crate) fn i32(&mut self, x: i32) {
         self.0.update(&x.to_le_bytes());
     }
 
-    fn u32(&mut self, x: u32) {
+    pub(crate) fn u32(&mut self, x: u32) {
         self.0.update(&x.to_le_bytes());
     }
 
-    fn bool(&mut self, x: bool) {
+    pub(crate) fn bool(&mut self, x: bool) {
         self.0.update(&[x as u8]);
     }
 
-    fn h(&mut self, h: H128) {
+    pub(crate) fn h(&mut self, h: H128) {
         self.u64(h.0);
         self.u64(h.1);
     }
 
-    fn bytes(&mut self, b: &[u8]) {
+    pub(crate) fn bytes(&mut self, b: &[u8]) {
         self.usize(b.len());
         self.0.update(b);
     }
 
-    fn str(&mut self, s: &str) {
+    pub(crate) fn str(&mut self, s: &str) {
         self.bytes(s.as_bytes());
     }
 
-    fn opt_str(&mut self, s: &Option<String>) {
+    pub(crate) fn opt_str(&mut self, s: &Option<String>) {
         self.bool(s.is_some());
         if let Some(s) = s {
             self.str(s);
         }
     }
 
-    fn chars(&mut self, c: &[u32]) {
+    pub(crate) fn chars(&mut self, c: &[u32]) {
         self.usize(c.len());
         for &x in c {
             self.u32(x);
         }
     }
 
-    fn tokens(&mut self, t: &[Token]) {
+    pub(crate) fn tokens(&mut self, t: &[Token]) {
         self.bytes(token_bytes(t));
     }
 
-    fn cs(&mut self, cs: Option<CsId>) {
+    pub(crate) fn cs(&mut self, cs: Option<CsId>) {
         self.u64(cs.map_or(u64::MAX, |c| c.0 as u64));
     }
 
-    fn glue(&mut self, g: &Glue) {
+    pub(crate) fn glue(&mut self, g: &Glue) {
         self.u64(g.hash64());
     }
 
-    fn opt_toks(&mut self, t: &Option<TokList>) {
+    pub(crate) fn opt_toks(&mut self, t: &Option<TokList>) {
         match t {
             None => self.u64(0),
             Some(t) => {
@@ -869,12 +912,12 @@ impl Sink {
         }
     }
 
-    fn list(&mut self, l: &[Node]) {
+    pub(crate) fn list(&mut self, l: &[Node]) {
         self.usize(l.len());
         self.h(list_hash(l));
     }
 
-    fn finish(self) -> H128 {
+    pub(crate) fn finish(self) -> H128 {
         let d = self.0.digest128();
         H128(d as u64, (d >> 64) as u64)
     }
@@ -1004,6 +1047,11 @@ impl Engine {
 
     fn grouping_hash(&self) -> H128 {
         let mut s = Sink::new("grouping");
+        self.grouping_into(&mut s);
+        s.finish()
+    }
+
+    pub(crate) fn grouping_into(&self, s: &mut Sink) {
         s.h(self.save.hash());
         s.usize(self.save.len());
         s.u32(self.cur_level as u32);
@@ -1012,11 +1060,15 @@ impl Engine {
         for &b in &self.grp_stack[..=self.in_open] {
             s.usize(b);
         }
-        s.finish()
     }
 
     fn conditions_hash(&self) -> H128 {
         let mut s = Sink::new("conditions");
+        self.conditions_into(&mut s);
+        s.finish()
+    }
+
+    pub(crate) fn conditions_into(&self, s: &mut Sink) {
         s.usize(self.cond_stack.len());
         for e in &self.cond_stack {
             s.u32(e.cur_if as u32 | (e.if_limit as u32) << 8);
@@ -1025,7 +1077,6 @@ impl Engine {
         for &b in &self.if_stack[..=self.in_open] {
             s.usize(b);
         }
-        s.finish()
     }
 
     fn input_level_hash(&self, s: &mut Sink, level: &InputLevel) {
@@ -1096,9 +1147,14 @@ impl Engine {
 
     fn input_hash(&self) -> H128 {
         let mut s = Sink::new("input");
+        self.input_into(&mut s);
+        s.finish()
+    }
+
+    pub(crate) fn input_into(&self, s: &mut Sink) {
         s.usize(self.input_stack.len());
         for level in self.input_stack.iter().chain(std::iter::once(&self.cur)) {
-            self.input_level_hash(&mut s, level);
+            self.input_level_hash(s, level);
         }
         s.usize(self.param_stack.len());
         for p in &self.param_stack {
@@ -1110,7 +1166,6 @@ impl Engine {
         s.i32(self.align_state);
         s.u32(self.scanner_status as u32);
         s.cs(self.warning_index);
-        s.finish()
     }
 
     fn scanner_hash(&self) -> H128 {

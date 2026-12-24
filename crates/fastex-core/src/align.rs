@@ -620,10 +620,9 @@ impl Engine {
         let spec = self.pop_saved_int();
         self.lists.pack_begin_line = -self.lists.mode_line;
         let proto = if halign {
-            let rule_save = self.st.eqtb.dimen(codes::OVERFULL_RULE_CODE);
-            self.st.eqtb.dimen_pars[codes::OVERFULL_RULE_CODE as usize].v = 0;
+            let rule_save = self.st.eqtb.swap_dimen(codes::OVERFULL_RULE_CODE, 0);
             let p = self.hpack(proto_list, dim, spec);
-            self.st.eqtb.dimen_pars[codes::OVERFULL_RULE_CODE as usize].v = rule_save;
+            self.st.eqtb.swap_dimen(codes::OVERFULL_RULE_CODE, rule_save);
             p
         } else {
             let swapped = proto_list.into_iter().map(swap_unset_width_and_height).collect();

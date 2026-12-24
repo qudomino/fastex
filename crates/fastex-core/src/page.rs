@@ -5,6 +5,7 @@ use crate::engine::{Engine, R};
 use crate::lists::{ADDITIONAL, EXACTLY};
 use crate::node::*;
 use crate::pack::{INF_BAD, badness};
+use crate::segments::Uses;
 use crate::state::Glue;
 use crate::token::TokList;
 use std::collections::BTreeMap;
@@ -120,7 +121,7 @@ impl Engine {
                 let n = r.number as usize;
                 self.print_int(n as i32);
                 self.print_raw(" adds ");
-                let count = self.st.eqtb.counts[n].v;
+                let count = self.st.eqtb.count(n);
                 let t = if count == 1000 { r.height } else { self.ar.x_over_n(r.height, 1000).wrapping_mul(count) };
                 self.print_scaled(t);
                 if r.split_up {
@@ -168,7 +169,7 @@ impl Engine {
         self.error()?;
         self.begin_diagnostic();
         self.print_nl("The following box has been deleted:");
-        if let Some(b) = self.st.eqtb.boxes[n].v.clone() {
+        if let Some(b) = self.st.eqtb.box_register(n).clone() {
             self.show_list(&[Node::Box(b)]);
         }
         self.end_diagnostic(true);
@@ -177,9 +178,12 @@ impl Engine {
     }
 
     pub fn ensure_vbox(&mut self, n: usize) -> R<()> {
-        if let Some(b) = &self.st.eqtb.boxes[n].v
+        if let Some(b) = self.st.eqtb.box_register(n)
             && b.kind == BoxKind::H
         {
+            if self.segments.trial.would_stop() {
+                return Ok(());
+            }
             self.print_err("Insertions can only be added to a vbox");
             self.help(&[
                 "Tut tut: You're trying to \\insert into a",
@@ -192,6 +196,9 @@ impl Engine {
     }
 
     fn infinite_shrink_on_page(&mut self) -> R<()> {
+        if self.segments.trial.would_stop() {
+            return Ok(());
+        }
         self.print_err("Infinite glue shrinkage found on current page");
         self.help(&[
             "The page about to be output contains some infinitely",
@@ -206,7 +213,14 @@ impl Engine {
         if self.contrib_mut().is_empty() || self.output_active {
             return Ok(());
         }
-        let mut contrib = std::mem::take(self.contrib_mut());
+        let contributions = std::mem::take(self.contrib_mut());
+        self.note_page_builder_call(&contributions);
+        let result = self.contribute_to_page(contributions);
+        self.page_builder_returned();
+        result
+    }
+
+    pub(crate) fn contribute_to_page(&mut self, mut contrib: Vec<Node>) -> R<()> {
         let mut i = 0;
         while i < contrib.len() {
             let p = &contrib[i];
@@ -329,6 +343,9 @@ impl Engine {
                             }
                         }
                         if c == AWFUL_BAD || pi <= EJECT_PENALTY {
+                            if self.segments.trial.would_stop() {
+                                return Ok(());
+                            }
                             contrib.drain(..i);
                             i = 0;
                             *self.contrib_mut() = contrib;
@@ -438,7 +455,7 @@ impl Engine {
         let at = self.page.ins.partition_point(|r| r.number < n);
         if self.page.ins.get(at).is_none_or(|r| r.number != n) {
             self.ensure_vbox(ni)?;
-            let height = self.st.eqtb.boxes[ni].v.as_ref().map_or(0, |b| b.height + b.depth);
+            let height = self.st.eqtb.box_register(ni).as_ref().map_or(0, |b| b.height + b.depth);
             self.page.ins.insert(
                 at,
                 PageIns {
@@ -451,13 +468,16 @@ impl Engine {
                     best_ins_ptr: None,
                 },
             );
-            let q = self.st.eqtb.skips[ni].v;
-            let count = self.st.eqtb.counts[ni].v;
+            let q = self.st.eqtb.skip(ni);
+            let count = self.st.eqtb.count(ni);
             let h = if count == 1000 { height } else { self.ar.x_over_n(height, 1000).wrapping_mul(count) };
             self.page_so_far[0] = self.page_so_far[0] - h - q.width;
             self.page_so_far[2 + q.stretch_order as usize] += q.stretch;
             self.page_so_far[6] += q.shrink;
             if q.shrink_order != NORMAL && q.shrink != 0 {
+                if self.segments.trial.would_stop() {
+                    return Ok(());
+                }
                 self.print_err("Infinite glue shrinkage inserted from ");
                 self.print_esc("skip");
                 self.print_int(ni as i32);
@@ -477,9 +497,9 @@ impl Engine {
         self.page.ins[at].last_ins_ptr = here;
         let s = &self.page_so_far;
         let delta = s[0] - s[1] - s[7] + s[6];
-        let count = self.st.eqtb.counts[ni].v;
+        let count = self.st.eqtb.count(ni);
         let h = if count == 1000 { p.height } else { self.ar.x_over_n(p.height, 1000).wrapping_mul(count) };
-        let dimen = self.st.eqtb.dimens[ni].v;
+        let dimen = self.st.eqtb.dimen_register(ni);
         if (h <= 0 || h <= delta) && p.height + self.page.ins[at].height <= dimen {
             self.page_so_far[0] -= h;
             self.page.ins[at].height += p.height;
@@ -656,6 +676,9 @@ impl Engine {
     }
 
     fn infinite_shrink_in_split(&mut self) -> R<()> {
+        if self.segments.trial.would_stop() {
+            return Ok(());
+        }
         if self.int_par(codes::IGNORE_PRIMITIVE_ERROR_CODE) % 2 != 0 {
             self.print_nl("");
             self.print_raw("ignored error: ");
@@ -699,7 +722,8 @@ impl Engine {
     }
 
     pub fn vsplit(&mut self, n: usize, h: i32) -> R<BoxRef> {
-        let v = self.st.eqtb.boxes[n].v.clone();
+        self.segments.uses(Uses::OUTSIDE);
+        let v = self.st.eqtb.box_register(n).clone();
         self.lists.split_discards.clear();
         self.page.class_marks.retain(|_, m| {
             m[SPLIT_FIRST_MARK] = None;

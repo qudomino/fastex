@@ -4,6 +4,7 @@ use crate::codes;
 use crate::cs::{CsName, Frozen};
 use crate::engine::{Engine, R};
 use crate::hash::{H128, h2};
+use crate::segments::Uses;
 use crate::state::{FontDefaults, FontExpansionField, Glue, LEVEL_ONE, Loc, Meaning};
 use crate::tfm::{self, Fault, Metrics, Request};
 use crate::token::CsId;
@@ -194,11 +195,11 @@ fn content_hash(data: &[u8], name: &str, area: &str, size: i32) -> H128 {
 
 impl Engine {
     pub fn font_dimen(&self, f: usize, n: usize) -> i32 {
-        self.st.eqtb.fonts[self.fonts[f].param_font].param(n)
+        self.st.eqtb.font_param(self.fonts[f].param_font, n)
     }
 
     pub fn font_param_count(&self, f: usize) -> usize {
-        self.st.eqtb.fonts[self.fonts[f].param_font].param_count.v as usize
+        self.st.eqtb.font_param_count(self.fonts[f].param_font) as usize
     }
 
     pub fn set_font_dimen(&mut self, f: usize, n: usize, v: i32) {
@@ -206,11 +207,11 @@ impl Engine {
     }
 
     pub fn hyphen_char(&self, f: usize) -> i32 {
-        self.st.eqtb.fonts[f].hyphen_char.v
+        self.st.eqtb.hyphen_char(f)
     }
 
     pub fn skew_char(&self, f: usize) -> i32 {
-        self.st.eqtb.fonts[f].skew_char.v
+        self.st.eqtb.skew_char(f)
     }
 
     pub fn set_hyphen_char(&mut self, f: usize, v: i32) {
@@ -222,7 +223,7 @@ impl Engine {
     }
 
     pub fn font_id_text(&self, f: usize) -> Rc<str> {
-        self.st.eqtb.fonts[f].id_text.v.clone()
+        self.st.eqtb.font_id_text(f)
     }
 
     pub fn font_id_text_of_cs(&self, cs: CsId) -> Option<Rc<str>> {
@@ -252,6 +253,7 @@ impl Engine {
     }
 
     pub fn new_font(&mut self, global: bool) -> R<()> {
+        self.segments.uses(Uses::OUTSIDE);
         if self.job_name.is_none() {
             self.open_log_file();
         }
@@ -446,6 +448,7 @@ impl Engine {
             skew_char: self.int_par(codes::DEFAULT_SKEW_CHAR_CODE),
             id_text: "".into(),
         };
+        self.segments.uses(Uses::OUTSIDE);
         let f = self.st.load_font(defaults, content);
         self.fonts.push(Font::from_metrics(name.to_string(), area.to_string(), m, fmem_ptr, f));
         debug_assert_eq!(f + 1, self.fonts.len());

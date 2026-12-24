@@ -37,6 +37,8 @@ pub struct Spans {
     positions: Vec<SourcePos>,
     pub(crate) call_site: SourcePos,
     pub(crate) shipped: Vec<(usize, Span)>,
+    /// How many of the edits to the texts the positions have been moved through.
+    edits_followed: usize,
 }
 
 impl Default for Spans {
@@ -48,6 +50,7 @@ impl Default for Spans {
             positions: Vec::new(),
             call_site: SourcePos::default(),
             shipped: Vec::new(),
+            edits_followed: 0,
         }
     }
 }
@@ -58,48 +61,6 @@ pub struct SpansMark {
     files: usize,
     positions: usize,
     call_site: SourcePos,
-}
-
-/// The positions a table held past a mark, kept across a restore so that pages
-/// reused from the abandoned run can still be resolved.
-pub struct DetachedSpans {
-    first: u32,
-    files: Vec<Rc<str>>,
-    positions: Vec<SourcePos>,
-}
-
-impl DetachedSpans {
-    /// The positions of a whole table detached from its first entry that come
-    /// after `mark`.
-    pub fn after(&self, mark: &SpansMark) -> DetachedSpans {
-        self.from_id(mark.positions as u32 + 1)
-    }
-
-    /// The positions of a whole detached table from span id `first` on.
-    pub fn from_id(&self, first: u32) -> DetachedSpans {
-        assert_eq!(self.first, 1, "only a whole detached table can be cut");
-        let from = (first as usize).saturating_sub(1).min(self.positions.len());
-        DetachedSpans { first: from as u32 + 1, files: self.files.clone(), positions: self.positions[from..].to_vec() }
-    }
-}
-
-/// Maps span ids of reused pages to the ids their positions were given again.
-#[derive(Clone, Copy, Debug)]
-pub struct Rebase {
-    first: u32,
-    end: u32,
-    to: u32,
-}
-
-impl Rebase {
-    pub fn map(&self, id: Option<SpanId>) -> Option<SpanId> {
-        let id = id?;
-        let n = id.0.get();
-        if n < self.first || n >= self.end {
-            return Some(id);
-        }
-        NonZeroU32::new(n - self.first + self.to).map(SpanId)
-    }
 }
 
 impl Spans {
@@ -158,29 +119,28 @@ impl Spans {
         self.call_site = mark.call_site;
     }
 
-    pub fn detach_all(&self) -> DetachedSpans {
-        DetachedSpans { first: 1, files: self.files.clone(), positions: self.positions.clone() }
+    /// Takes the table out, leaving one that a restore can cut without losing positions.
+    pub(crate) fn take(&mut self) -> Spans {
+        std::mem::replace(self, Spans { enabled: self.enabled, ..Spans::default() })
     }
 
-    pub fn detach(&self, mark: &SpansMark) -> DetachedSpans {
-        DetachedSpans {
-            first: mark.positions as u32 + 1,
-            files: self.files.clone(),
-            positions: self.positions[mark.positions.min(self.positions.len())..].to_vec(),
-        }
+    /// Puts back a table taken out, except for the call site, which stays.
+    pub(crate) fn put_back(&mut self, table: Spans) {
+        *self = Spans { call_site: self.call_site, ..table };
     }
 
-    /// Appends `detached`'s positions, each passed through `shift` with its
-    /// file name, and returns how to renumber the ids that referred to them.
-    pub fn reattach(&mut self, detached: &DetachedSpans, shift: impl Fn(&str, SourcePos) -> SourcePos) -> Rebase {
-        let to = self.positions.len() as u32 + 1;
-        let mut files: Vec<Option<u32>> = vec![None; detached.files.len()];
-        for pos in &detached.positions {
-            let name = &detached.files[pos.file as usize - 1];
-            let file = *files[pos.file as usize - 1].get_or_insert_with(|| self.file(name));
-            self.positions.push(SourcePos { file, ..shift(name, *pos) });
+    /// Moves every position through the edits made since the last call.
+    pub(crate) fn follow_edits(&mut self, edits: &[TextEdit]) {
+        for edit in &edits[self.edits_followed.min(edits.len())..] {
+            let moved = LineShift::new(edit);
+            let concerned: Vec<bool> = self.files.iter().map(|name| moved.concerns(name)).collect();
+            for pos in &mut self.positions {
+                if concerned[pos.file as usize - 1] {
+                    *pos = moved.moved(*pos);
+                }
+            }
         }
-        Rebase { first: detached.first, end: detached.first + detached.positions.len() as u32, to }
+        self.edits_followed = edits.len();
     }
 
     /// The table in the display list's terms, with ids unchanged.
@@ -205,14 +165,9 @@ fn same_file(a: &str, b: &str) -> bool {
     a.strip_prefix("./").unwrap_or(a) == b.strip_prefix("./").unwrap_or(b)
 }
 
-/// Moves a position read from `edit`'s old text to where the same text sits in
-/// its new text. Positions before the edit, and those inside it, stay put.
-pub fn shift_through(edit: &TextEdit, file: &str, pos: SourcePos) -> SourcePos {
-    LineShift::new(edit).apply(file, pos)
-}
-
-/// [`shift_through`] for one edit, with the edit's lines found once, for moving
-/// many positions.
+/// Moves positions read from an edit's old text to where the same text sits in its new
+/// text. Positions before the edit, and those inside it, stay put.
+#[derive(Clone)]
 pub struct LineShift {
     file: String,
     end: (u32, u32),
@@ -232,6 +187,10 @@ impl LineShift {
         if self.concerns(file) { self.moved(pos) } else { pos }
     }
 
+    pub fn changes_lines(&self) -> bool {
+        self.end.0 != self.new_end.0
+    }
+
     /// Whether the edit was made in `file`.
     pub fn concerns(&self, file: &str) -> bool {
         same_file(&self.file, file)
@@ -248,6 +207,17 @@ impl LineShift {
             pos
         }
     }
+}
+
+/// The moves that `edits` make in each of `files`, in the order of their numbers.
+pub(crate) fn moves_by_file(files: &[Rc<str>], edits: &[TextEdit]) -> Vec<Vec<LineShift>> {
+    let moves: Vec<LineShift> = edits.iter().map(LineShift::new).collect();
+    files.iter().map(|name| moves.iter().filter(|m| m.concerns(name)).cloned().collect()).collect()
+}
+
+pub(crate) fn moved_through(moves: &[Vec<LineShift>], pos: SourcePos) -> SourcePos {
+    let moves = (pos.file as usize).checked_sub(1).and_then(|i| moves.get(i));
+    moves.map_or(pos, |moves| moves.iter().fold(pos, |p, m| m.moved(p)))
 }
 
 impl Engine {
@@ -328,17 +298,11 @@ mod tests {
     }
 
     #[test]
-    fn reattached_positions_follow_the_edit_and_get_new_ids() {
+    fn positions_kept_across_a_restore_follow_later_edits_once() {
         let mut spans = Spans::default();
         let main = spans.file(&Rc::from("main.tex"));
-        spans.intern(pos(main, 1, 0));
-        let mark = spans.mark();
-        spans.intern(pos(main, 1, 6));
+        let first = spans.intern(pos(main, 1, 0));
         let later = spans.intern(pos(main, 3, 2));
-        let detached = spans.detach(&mark);
-        spans.truncate(&mark);
-        let old_first = Span(mark.positions as u32 + 1);
-        spans.intern(pos(main, 1, 6));
         let edit = TextEdit {
             file: "./main.tex".to_string(),
             from: Rc::from(&b"one two\nthree\nfour\n"[..]),
@@ -346,11 +310,12 @@ mod tests {
             range: 14..14,
             new_len: 5,
         };
-        let rebase = spans.reattach(&detached, |name, p| shift_through(&edit, name, p));
-        let moved = rebase.map(later.id()).unwrap();
-        assert_eq!(spans.get(Span(moved.0.get())), Some(pos(main, 4, 2)));
-        let unmoved = rebase.map(old_first.id()).unwrap();
-        assert_eq!(spans.get(Span(unmoved.0.get())), Some(pos(main, 1, 6)));
-        assert_eq!(rebase.map(Span(1).id()), Span(1).id(), "ids before the mark are shared and stay");
+        let table = spans.take();
+        spans.put_back(table);
+        let edits = [edit];
+        spans.follow_edits(&edits);
+        spans.follow_edits(&edits);
+        assert_eq!(spans.get(first), Some(pos(main, 1, 0)));
+        assert_eq!(spans.get(later), Some(pos(main, 4, 2)));
     }
 }
