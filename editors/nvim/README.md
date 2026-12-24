@@ -1,6 +1,6 @@
 # fastex for Neovim
 
-This plugin shows a live preview of the LaTeX or plain TeX document you are editing, in a browser window beside the terminal. It can also answer language requests, such as completion and go to definition, in place of texlab. [Installing fastex](../../README.md#installation) covers both the program and the plugin.
+This plugin shows a live preview of the LaTeX or plain TeX document you are editing, in a browser window. It can also provide language features, such as completion and go to definition, in place of texlab. [Installing fastex](../../README.md#installation) covers both the program and the plugin.
 
 ## Commands
 
@@ -24,7 +24,7 @@ On macOS, a PDF opens in Skim at the cursor's line if Skim is installed. If TeX 
 
 ## Projects
 
-One server runs for each project. A project's directory is the nearest one above the file that contains `fastex.toml`, or failing that `latexmkrc`, `.latexmkrc` or `.git`. The preview shows the document that was edited last in the project.
+One server runs for each project. Its directory is the nearest one above the file that contains `fastex.toml`. If there is none, the plugin looks for `latexmkrc`, `.latexmkrc` and `.git`, in this order. The preview shows the document that was edited last in the project.
 
 ## Options
 
@@ -32,7 +32,7 @@ Pass these as `opts` in lazy.nvim, or to `require("fastex").setup()`.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `language_features` | `false` | Answer language requests too. Turn texlab off if you set this. |
+| `language_features` | `false` | Provide language features too. Turn texlab off if you set this. |
 | `keys` | `{ preview = "<localleader>p", follow = "<localleader>f" }` | The keys. `false` leaves one undefined. |
 | `main` | found | The root document, relative to the project's directory. |
 | `format` | found | `"latex"` or `"plain"`. |
@@ -59,4 +59,4 @@ From the root of the repository, with an optional word to choose tests by name:
 nvim --headless --clean -l editors/nvim/test/run.lua 'click'
 ```
 
-The tests against the real server run only if `FASTEX_BIN` is the path of a `fastex` program, and those of the browser window only on Linux.
+The tests against the real server run only if `FASTEX_BIN` is the path of a `fastex` program. The tests of the browser window run only on Linux.
