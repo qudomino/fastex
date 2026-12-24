@@ -1214,7 +1214,6 @@ impl Engine {
         }
         s.bool(self.use_err_help);
         s.bool(self.deletions_allowed);
-        s.u32(self.diag_old_selector.0 as u32);
         s.bool(self.long_help_seen);
         s.finish()
     }

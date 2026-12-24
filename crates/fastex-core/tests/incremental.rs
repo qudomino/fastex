@@ -1027,6 +1027,36 @@ fn a_state_after_material_taken_over_is_the_one_after_running_it() {
         ("an object written at once", "\\immediate\\pdfobj{[0]}A paragraph.\\par"),
         ("a form written at once", "\\setbox1\\hbox{x}\\immediate\\pdfxform1 A paragraph.\\par"),
         ("an annotation", "\\pdfannot width 1cm{/Subtype/Text}A paragraph.\\par"),
+        ("an overfull box", "\\setbox0\\hbox to 1pt{an overfull box}A paragraph.\\par"),
+        ("a trace", "\\tracingparagraphs=1 A paragraph.\\par\\tracingparagraphs=0 "),
+        (
+            "a split box",
+            "\\savingvdiscards=1 \\setbox1\\vbox{\\hbox{a}\\vskip3pt\\hbox{b}}\\setbox2\\vsplit1 to 5pt A paragraph.\\par",
+        ),
+        ("a match", "\\setbox0\\hbox{\\number\\pdfmatch{a}{ab}}A paragraph.\\par"),
+        ("a display", "A paragraph $$x+y$$ and more.\\par"),
+        ("a literal", "\\pdfliteral{1 0 0 rg}A paragraph.\\par"),
+        ("a colour stack", "\\pdfcolorstack0 push{1 0 0 rg}A paragraph.\\pdfcolorstack0 pop\\par"),
+        ("a link", "A \\pdfstartlink goto name{x} link\\pdfendlink{} in a paragraph.\\par"),
+        ("a destination", "\\pdfdest name{x} xyz A paragraph.\\par"),
+        ("a saved position", "A paragraph\\pdfsavepos.\\par"),
+        ("a language", "\\language=1 A paragraph.\\language=0 \\par"),
+        ("scanned tokens", "\\scantokens{A paragraph.}\\par"),
+        ("a shape", "\\parshape 1 1cm 5cm A paragraph.\\par"),
+        ("an adjustment", "A \\vadjust{\\kern1pt}paragraph.\\par"),
+        ("a mark", "\\mark{x}A paragraph.\\par"),
+        ("an insertion", "A paragraph\\footnote*{A note.}.\\par"),
+        ("text from right to left", "\\TeXXeTstate=1 A \\beginL paragraph\\endL.\\par"),
+        ("a reserved object", "\\pdfobj reserveobjnum A paragraph.\\par"),
+        ("a form", "\\setbox1\\hbox{x}\\pdfxform1 A paragraph.\\par"),
+        ("a font", "\\font\\another=cmr5 \\another A paragraph.\\par\\tenrm "),
+        ("a random number", "\\setbox0\\hbox{\\pdfuniformdeviate 5 }A paragraph.\\par"),
+        ("a token after a group", "\\begingroup\\aftergroup\\relax A paragraph.\\par\\endgroup"),
+        ("a character's Unicode value", "\\pdfglyphtounicode{A}{0041}A paragraph.\\par"),
+        ("a character's margin", "\\rpcode\\tenrm`x=5 A paragraph.\\par"),
+        ("spaces between words", "\\pdfinterwordspaceon A paragraph.\\par"),
+        ("an outline entry", "\\pdfoutline goto name{x}{y}A paragraph.\\par"),
+        ("a document's information", "\\pdfinfo{/Title(x)}A paragraph.\\par"),
     ];
     let failures = with_deep_stack(|| {
         let format = format("pdfetex.ini", "pdftex");
@@ -1034,10 +1064,10 @@ fn a_state_after_material_taken_over_is_the_one_after_running_it() {
         for (kind, material) in MATERIAL {
             let paragraph = "Some words that fill a paragraph of this document. ".repeat(6) + "\\par\n";
             let before = paragraph.clone();
-            let text = format!("{before}{paragraph}{paragraph}{material}\n{}\\bye\n", paragraph.repeat(4));
-            let case = Case {
+            let mut text = format!("{before}{paragraph}{paragraph}{material}\n{}\\bye\n", paragraph.repeat(4));
+            let mut case = Case {
                 name: "material",
-                files: BTreeMap::from([("material.tex".into(), text)]),
+                files: BTreeMap::from([("material.tex".into(), text.clone())]),
                 edited: "material.tex".into(),
                 paragraphs: Vec::new(),
                 section: PLAIN_SECTION,
@@ -1047,14 +1077,22 @@ fn a_state_after_material_taken_over_is_the_one_after_running_it() {
             e.enable_display(FontStore::new());
             e.max_paragraph_pause_spacing = 1;
             let mut rec = e.run_recorded("material").unwrap();
-            let mut edit = |range: std::ops::Range<usize>, insert: &str| {
-                e.fs.apply_edit("material.tex", range, insert.as_bytes()).unwrap();
-                e.rerun_recorded(&mut rec, &["material.tex".to_string()])
+            let mut edit = |rec: &mut Recorded, insert: &str| {
+                e.fs.apply_edit("material.tex", before.len()..before.len(), insert.as_bytes()).unwrap();
+                let report = e.rerun_recorded(rec, &["material.tex".to_string()]);
+                text.insert_str(before.len(), insert);
+                case.files.insert("material.tex".into(), text.clone());
+                let (expected, store) = fresh_outputs(&case, store_of(&mut e));
+                put_store(&mut e, store);
+                let record = e.describe_provenance(&rec.out.provenance);
+                (report, differences(&expected, &rec.out, &e.span_table(), &record))
             };
-            let changing_all_states = edit(before.len()..before.len(), "\\global\\count200=7 ");
+            let (changing_all_states, problems) = edit(&mut rec, "\\global\\count200=7 ");
             assert!(changing_all_states.cut_off.is_none() && changing_all_states.segments_taken_over > 0, "{kind}");
-            let changing_none = edit(before.len()..before.len(), "\\relax ");
+            failures.extend(problems.into_iter().map(|p| format!("{kind}, taken over: {p}")));
+            let (changing_none, problems) = edit(&mut rec, "\\relax ");
             assert!(changing_none.cut_off.is_some(), "{kind}: {changing_none:?}");
+            failures.extend(problems.into_iter().map(|p| format!("{kind}, cut off: {p}")));
             loop {
                 match e.catch_up(&mut rec) {
                     CatchUp::Advanced => {}
