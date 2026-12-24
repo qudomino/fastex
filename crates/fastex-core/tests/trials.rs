@@ -78,6 +78,7 @@ fn engine() -> Engine {
 
 fn recorded() -> (Engine, Recorded) {
     let mut e = engine();
+    (e.paragraph_pause_spacing, e.max_paragraph_pause_spacing) = (1, 1);
     let rec = e.run_recorded("doc").expect("not interrupted");
     (e, rec)
 }
