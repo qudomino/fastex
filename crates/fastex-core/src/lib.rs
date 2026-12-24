@@ -59,4 +59,5 @@ pub mod terminal;
 pub mod tfm;
 pub mod token;
 pub mod tounicode;
+pub mod trial;
 pub mod trie;

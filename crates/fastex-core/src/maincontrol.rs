@@ -903,7 +903,7 @@ impl Engine {
     }
 
     fn open_or_close_in(&mut self) -> R<()> {
-        self.segments.uses(Uses::OUTSIDE);
+        self.uses_files();
         let c = self.cur_chr;
         self.scan_four_bit_int()?;
         let n = self.cur_val as usize;
@@ -1145,7 +1145,7 @@ impl Engine {
     fn immediate_extension(&mut self) -> R<()> {
         match self.cur_chr {
             codes::OPEN_NODE => {
-                self.segments.uses(Uses::OUTSIDE);
+                self.uses_files();
                 self.scan_four_bit_int()?;
                 let j = self.cur_val as usize;
                 self.scan_optional_equals()?;
@@ -1161,7 +1161,7 @@ impl Engine {
                 self.write_out(j, &TokList::new(toks), site)?;
             }
             _ => {
-                self.segments.uses(Uses::OUTSIDE);
+                self.uses_files();
                 self.scan_four_bit_int()?;
                 let j = self.cur_val as usize;
                 self.close_write(j);
@@ -1203,8 +1203,10 @@ impl Engine {
     pub fn write_out(&mut self, j: i32, toks: &TokList, site: crate::spans::SourcePos) -> R<()> {
         let expanded = self.expand_write_tokens(toks)?;
         let open = (0..16).contains(&j) && self.out.writes[j as usize].is_some();
-        if open || j == 18 {
+        if j == 18 {
             self.segments.uses(Uses::OUTSIDE);
+        } else if open {
+            self.uses_files();
         }
         let old = self.out.selector;
         let mut to_file = None;

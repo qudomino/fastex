@@ -13,22 +13,22 @@ use lsp_types::notification::{
 };
 use lsp_types::request::{Request as _, ShowDocument, Shutdown};
 use lsp_types::{
-    ClientCapabilities, CompletionOptions, CompletionParams, CompletionResponse, Diagnostic,
-    DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams, DocumentFormattingParams,
-    DocumentHighlightParams, DocumentLinkOptions, DocumentLinkParams, DocumentRangeFormattingParams,
-    DocumentSymbolParams, DocumentSymbolResponse, FoldingRangeParams, FoldingRangeProviderCapability,
-    GotoDefinitionParams, HoverParams, HoverProviderCapability, InitializeParams, InitializeResult, InlayHintParams,
-    LogMessageParams, MessageType, OneOf, Position, PublishDiagnosticsParams, Range, ReferenceParams, RenameOptions,
-    RenameParams, SemanticTokenType, SemanticTokens, SemanticTokensFullOptions, SemanticTokensLegend,
-    SemanticTokensOptions, SemanticTokensParams, SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo,
-    ShowDocumentParams, ShowMessageParams, SignatureHelpOptions, SignatureHelpParams, TextDocumentIdentifier,
-    TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions, Url,
-    WorkspaceSymbolParams,
+    ClientCapabilities, CompletionItem, CompletionList, CompletionOptions, CompletionParams, CompletionResponse,
+    Diagnostic, DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
+    DocumentFormattingParams, DocumentHighlightParams, DocumentLinkOptions, DocumentLinkParams,
+    DocumentRangeFormattingParams, DocumentSymbolParams, DocumentSymbolResponse, FoldingRangeParams,
+    FoldingRangeProviderCapability, GotoDefinitionParams, HoverParams, HoverProviderCapability, InitializeParams,
+    InitializeResult, InlayHintParams, LogMessageParams, MessageType, OneOf, Position, PublishDiagnosticsParams, Range,
+    ReferenceParams, RenameOptions, RenameParams, SemanticTokenType, SemanticTokens, SemanticTokensFullOptions,
+    SemanticTokensLegend, SemanticTokensOptions, SemanticTokensParams, SemanticTokensServerCapabilities,
+    ServerCapabilities, ServerInfo, ShowDocumentParams, ShowMessageParams, SignatureHelpOptions, SignatureHelpParams,
+    TextDocumentIdentifier, TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind,
+    TextDocumentSyncOptions, Url, WorkspaceSymbolParams,
 };
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::analysis::Index;
+use crate::analysis::{Index, NameId, Origin};
 use crate::documents::{Encoding, apply_change};
 use crate::features::{self, BibFile, Client, DocCache, TOKEN_TYPES};
 use crate::format::Format;
@@ -36,6 +36,7 @@ use crate::formatting;
 use crate::pdf::{PDF_REQUEST, PdfMaker, PdfRuns};
 use crate::root::{normalise, read_from_disk, root_of};
 use crate::source::{Doc, Text, byte_column, unit_column};
+use crate::trials::NotYet;
 use crate::{BuildOutcome, Builder, Host, Project, Settings, SourceLocation};
 
 /// The request that answers with the preview's address, as `{"url": …}`.
@@ -603,7 +604,8 @@ fn answer(request: &Request, cx: &features::Context) -> Result<serde_json::Value
         "textDocument/completion" => {
             let p: CompletionParams = parse(request)?;
             let tp = p.text_document_position;
-            ok(json!(CompletionResponse::Array(cx.completion(&path_of(&tp.text_document.uri)?, tp.position))))
+            let offered = cx.completion(&path_of(&tp.text_document.uri)?, tp.position);
+            ok(json!(completion_response(offered)))
         }
         "textDocument/signatureHelp" => {
             let p: SignatureHelpParams = parse(request)?;
@@ -888,30 +890,77 @@ impl Scheduler {
     }
 }
 
+/// While the items depend on a trial that goes on, the editor gets a list to ask for again.
+fn completion_response(offered: Result<Vec<CompletionItem>, NotYet>) -> CompletionResponse {
+    match offered {
+        Ok(items) => CompletionResponse::Array(items),
+        Err(NotYet) => CompletionResponse::List(CompletionList { is_incomplete: true, items: Vec::new() }),
+    }
+}
+
+/// How long the first answers from a build may wait for trials of its commands.
+const TRIALS_BEFORE_ANSWERS: Duration = Duration::from_millis(20);
+
+/// Trials of the commands a document gives arguments.
+struct Trying<'a> {
+    index: &'a Index,
+    commands: Vec<(NameId, Origin)>,
+    tried: usize,
+    took: Duration,
+}
+
+impl Trying<'_> {
+    fn of(index: &Index) -> Trying<'_> {
+        Trying { index, commands: index.commands_with_arguments(), tried: 0, took: Duration::ZERO }
+    }
+
+    /// Tries the commands left until `stop` returns true.
+    fn go_on(&mut self, stop: &dyn Fn() -> bool) {
+        let started = Instant::now();
+        while let Some(&(name, origin)) = self.commands.get(self.tried)
+            && !stop()
+        {
+            let _ = self.index.learnt(name, origin, stop);
+            if stop() {
+                break;
+            }
+            self.tried += 1;
+        }
+        self.took += started.elapsed();
+    }
+
+    fn summary(&self) -> String {
+        let (tried, all, ms) = (self.tried, self.commands.len(), self.took.as_secs_f64() * 1000.0);
+        format!("fastex: tried {tried} of {all} commands out in {ms:.1} ms")
+    }
+}
+
 fn build_loop(mut builder: impl Builder, shared: &Arc<Shared>, sender: &Sender<Message>, indexes: &Sender<Finished>) {
     let (analyses, to_index) = crossbeam_channel::unbounded::<(crate::analysis::Analysis, Duration)>();
     let indexer = {
-        let (sender, indexes) = (sender.clone(), indexes.clone());
+        let (shared, sender, indexes) = (shared.clone(), sender.clone(), indexes.clone());
         std::thread::Builder::new()
             .name("fastex-index".to_string())
             .spawn(move || {
-                for (analysis, exported) in to_index {
+                for (analysis, exported) in &to_index {
                     let indexing = Instant::now();
                     let events = analysis.end();
                     let index = Arc::new(Index::new(analysis));
                     let indexed = indexing.elapsed();
                     let ms = |d: Duration| d.as_secs_f64() * 1000.0;
-                    log(
-                        &sender,
-                        MessageType::LOG,
-                        format!(
-                            "fastex: language index of {events} entries, exported in {:.1} ms, indexed in {:.1} ms",
-                            ms(exported),
-                            ms(indexed)
-                        ),
+                    let summary = format!(
+                        "fastex: language index of {events} entries, exported in {:.1} ms, indexed in {:.1} ms",
+                        ms(exported),
+                        ms(indexed)
                     );
+                    let superseded = || !to_index.is_empty() || shared.lock().stopping;
+                    let mut trials = Trying::of(&index);
+                    trials.go_on(&|| superseded() || indexing.elapsed() > indexed + TRIALS_BEFORE_ANSWERS);
                     let _ = indexes.send(Finished::Indexed(index.clone()));
-                    index.structure();
+                    log(&sender, MessageType::LOG, summary);
+                    trials.go_on(&superseded);
+                    index.settle_outline();
+                    log(&sender, MessageType::LOG, trials.summary());
                 }
             })
             .expect("cannot start the indexing thread")
@@ -1056,5 +1105,11 @@ mod tests {
         let client = client_of(&full, Encoding::Utf16);
         assert!(client.snippets && client.images);
         assert_eq!(refreshes_of(&full), [true, true]);
+    }
+
+    #[test]
+    fn a_completion_that_waits_for_a_trial_is_to_be_asked_for_again() {
+        assert_eq!(json!(completion_response(Err(NotYet))), json!({"isIncomplete": true, "items": []}));
+        assert_eq!(json!(completion_response(Ok(Vec::new()))), json!([]));
     }
 }

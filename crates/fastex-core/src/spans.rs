@@ -60,6 +60,12 @@ pub struct SpansMark {
     call_site: SourcePos,
 }
 
+/// The positions of a table set aside while its file names stay in use.
+pub(crate) struct SpansAside {
+    positions: Vec<SourcePos>,
+    shipped: Vec<(usize, Span)>,
+}
+
 impl Spans {
     pub fn file(&mut self, name: &Rc<str>) -> u32 {
         if let Some(&index) = self.file_index.get(name) {
@@ -114,6 +120,17 @@ impl Spans {
             }
         }
         self.call_site = mark.call_site;
+    }
+
+    pub(crate) fn set_aside(&mut self) -> SpansAside {
+        SpansAside { positions: std::mem::take(&mut self.positions), shipped: std::mem::take(&mut self.shipped) }
+    }
+
+    /// Puts back what [`Spans::set_aside`] took when the table was as long as `mark`.
+    pub(crate) fn take_back(&mut self, aside: SpansAside, mark: &SpansMark) {
+        self.positions = aside.positions;
+        self.shipped = aside.shipped;
+        self.truncate(mark);
     }
 
     /// Takes the table out, leaving one that a restore can cut without losing positions.

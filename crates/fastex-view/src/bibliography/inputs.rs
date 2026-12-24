@@ -121,21 +121,11 @@ impl Inputs {
         let named = |(n, _): &&NamedFile| *n == name;
         let Some((_, aux)) = written.iter().rfind(named).or_else(|| self.auxiliary.iter().find(named)) else { return };
         for command in commands(aux) {
-            let kind = match command.name {
-                "\\@input" => {
-                    self.auxiliary_commands(written, command.argument, asked);
-                    continue;
-                }
-                "\\citation" => &mut asked.citations,
-                "\\bibdata" => &mut asked.naming,
-                _ => continue,
-            };
-            kind.push(WrittenCommand {
-                file: name.clone(),
-                text: String::from_utf8_lossy(command.line).into_owned(),
-                arguments: command.argument.split(',').map(str::to_string).collect(),
-                section: 0,
-            });
+            if command.name == "\\@input" {
+                self.auxiliary_commands(written, command.argument, asked);
+            } else {
+                asked.obey(&name, &command);
+            }
         }
     }
 }
@@ -146,6 +136,38 @@ pub struct Asked {
     pub citations: Vec<WrittenCommand>,
     pub naming: Vec<WrittenCommand>,
     seen: Vec<String>,
+}
+
+impl Asked {
+    /// Notes what `command`, a line of the `.aux` file `file`, cites or names.
+    fn obey(&mut self, file: &str, command: &Command) {
+        let kind = match command.name {
+            "\\citation" => &mut self.citations,
+            "\\bibdata" => &mut self.naming,
+            _ => return,
+        };
+        kind.push(WrittenCommand {
+            file: file.to_string(),
+            text: String::from_utf8_lossy(command.line).into_owned(),
+            arguments: command.argument.split(',').map(str::to_string).collect(),
+            section: 0,
+        });
+    }
+}
+
+/// What asks for a bibliography in `files`, whatever document wrote them.
+pub fn asked_in(files: &[(String, Vec<u8>)]) -> Asked {
+    let mut asked = Asked::default();
+    for (name, data) in files {
+        if name.ends_with(".bcf") {
+            control_file_commands(name, &String::from_utf8_lossy(data), &mut asked);
+        } else {
+            for command in commands(data) {
+                asked.obey(name, &command);
+            }
+        }
+    }
+    asked
 }
 
 fn control_file_commands(file: &str, bcf: &str, asked: &mut Asked) {

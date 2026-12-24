@@ -1,6 +1,6 @@
 # Roadmap
 
-fastex is a TeX engine for editing with a live preview. While you type, the preview should follow within a frame or two of the display, and its pages should be those pdfTeX would make. This page says what is still missing. How the engine works is described in [the engine design](core-design.md), and work by others in [the research notes](research.md).
+fastex is a TeX engine for editing with a live preview. While you type, the preview should follow within a frame or two of the display, and its pages should be those pdfTeX would make. This page says what is still missing and what is planned. How the engine works is described in [the engine design](core-design.md), and work by others in [the research notes](research.md).
 
 ## Performance targets
 
@@ -21,14 +21,12 @@ For a LaTeX book of 300 pages on an Apple M1:
 - **pdfTeX is the reference.** Logs, box dumps, DVI files and rendered pages are compared with those of the installed pdfTeX.
 - **Speed never changes output.** A re-run after an edit gives exactly what a build from scratch gives. Tests with random edits check this.
 - **No special handling of packages.** Speed comes from reuse and a faster interpreter, which help every document. A macro may be replaced by native code only if a profile shows that it matters, if the code does exactly what the macro does, tested against it, and if a guard covers everything the macro depends on ([rules](core-design.md#rules-for-native-accelerators)).
-- **Measure before optimising.** A change for speed is merged only if a comparison with its base shows the gain. On a shared machine, times vary by up to 1.5 times between runs, so changes to the source are judged by instruction counts. Changes that act through the layout of the code, such as profile-guided optimisation, are judged by time, in alternating runs.
 - **Reuse comes first.** It can make an update orders of magnitude faster, while work on the interpreter has made a run about 1.4 to 1.8 times as fast. The interpreter still matters, since every first build depends on it.
 
 ## In progress
 
 - **Formatting `.bib` files.** `.tex` files can be [formatted](formatting.md) already.
-- **Trying commands out**, so that completion and the outline know commands which the document has not called yet.
-- **Performance tests.** A benchmark suite is being built. A test that fails when a change makes fastex do noticeably more work is to be added to the normal tests.
+- **Performance tests.** A test that fails when a change makes fastex do noticeably more work is to be added to the normal tests.
 
 ## Planned work
 
@@ -51,4 +49,3 @@ For a LaTeX book of 300 pages on an Apple M1:
 - Producing output on several threads. Typesetting later parts in advance, from predicted states, is worth trying only if measurements show that the predictions are usually right.
 - More work on the interpreter: macro arguments that allocate nothing, faster building of formats, and cheaper checkpoints, so that more paragraph ends can have one.
 - Compiling macros while a document runs (a tracing JIT). This is a research question, since any token can change the meaning of the ones after it.
-

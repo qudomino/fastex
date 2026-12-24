@@ -10,6 +10,7 @@ use fastex_core::files::DateTime;
 use fastex_core::format::Format;
 use fastex_core::incremental::{CatchUp, Recorded, RerunReport, RunOutputs, first_differing_page};
 use fastex_core::input::FileSystem;
+use fastex_core::trial::TrialLimits;
 use fastex_display::spans::SpanTable;
 use fastex_font::FontStore;
 use fastex_kpse::Kpse;
@@ -463,6 +464,31 @@ fn marks_out_of_order(rec: &Recorded) -> Option<String> {
     ))
 }
 
+/// What is tried out between edits.
+const TRIED: [&str; 6] = [
+    "\\global\\advance\\count1 by 1 \\global\\parindent=1pt Text.\\par\\vfill\\eject\n",
+    "\\immediate\\openout3=tried \\immediate\\write3{x}\\write3{y}{\\bf x\n",
+    "\\gdef\\par{\\undefined}\\hyphenation{ex-am-ple}\\csname a name\\endcsname\\input nofile\n",
+    "\\def\\a{\\a\\a}\\a\n",
+    "\\setbox0\\hbox{$x^2$}\\copy0\\insert200{\\box0}\\mark{x}\\end\n",
+    "\\global\\font\\x=cmr17 \\x A\\special{x}\\errmessage{x}\\font\\tenrm=cmr7\\relax\n",
+];
+
+/// Runs trials at one in `spacing` of the marks of the last run.
+fn try_out_between_edits(e: &mut Engine, rec: &Recorded, rng: &mut SplitMix, spacing: usize) -> Result<(), String> {
+    let places = rec.marks.iter().filter_map(|m| m.checkpoint.as_ref());
+    for place in places.skip(rng.below(3) as usize).step_by(spacing) {
+        let text = TRIED[rng.below(TRIED.len() as u64) as usize];
+        let before = e.state_hash();
+        let limits = TrialLimits { calls: 2_000, ..TrialLimits::default() };
+        e.visit(place, |e| e.run_trial(text, limits)).map_err(|err| err.to_string())?;
+        if e.state_hash() != before {
+            return Err(format!("{text:?} changes the state"));
+        }
+    }
+    Ok(())
+}
+
 fn check_edit_sequence(
     case: &mut Case,
     seed: u64,
@@ -499,6 +525,8 @@ fn check_edit_sequence(
             return Ok(());
         }
         case.files.insert(case.edited.clone(), next);
+        let trouble = |e: String| format!("{} (seed {seed:#x}), before edit {}: {e}", case.name, i + 1);
+        try_out_between_edits(&mut e, &rec, &mut rng, 7).map_err(trouble)?;
         let idle_steps = [0, 3, usize::MAX][rng.below(3) as usize];
         for _ in 0..idle_steps {
             match e.catch_up(&mut rec) {
@@ -515,6 +543,9 @@ fn check_edit_sequence(
             }
             if let Some(problem) = marks_out_of_order(&rec) {
                 return Err(format!("{} (seed {seed:#x}), catching up before edit {}: {problem}", case.name, i + 1));
+            }
+            if rng.below(8) == 0 {
+                try_out_between_edits(&mut e, &rec, &mut rng, 40).map_err(trouble)?;
             }
         }
         if i % 2 == 1 {
@@ -641,6 +672,73 @@ fn incremental_pdf_mode_builds_from_tex_live_formats_equal_builds_from_scratch_u
     const SEEDS: &[(u64, Order)] =
         &[(0x11, Order::Random), (0x12, Order::Random), (0x13, Order::Ascending), (0x14, Order::Descending)];
     run_cases(pdf_mode_cases, SEEDS, 8, true);
+}
+
+/// What a re-run took over and why it stopped where it did, without its times.
+fn course(rec: &Recorded, report: &RerunReport) -> String {
+    let segments = rec.segments.iter().map(|s| (s.effect.uses, s.effect.steps, s.effect.writes.len()));
+    format!(
+        "restored {:?}, cut off {:?}, {} marks taken, {} compared, {:?}, {} segments and {} steps taken over, {} run; {:?}",
+        report.restored,
+        report.cut_off,
+        report.marks_taken,
+        report.marks_compared,
+        report.blocked,
+        report.segments_taken_over,
+        report.steps_taken_over,
+        report.steps_run,
+        segments.collect::<Vec<_>>()
+    )
+}
+
+#[test]
+fn trials_between_edits_leave_what_reruns_take_over_as_it_is() {
+    let tried = with_deep_stack(|| {
+        let mut tried = 0;
+        let mut taken_over = 0;
+        for case in plain_cases().into_iter().chain(pdf_mode_cases()) {
+            let mut rng = SplitMix::new(0x7a1);
+            let [mut with, mut without] = [(); 2].map(|()| {
+                let mut e = case.engine();
+                e.enable_display(FontStore::new());
+                (e.paragraph_pause_spacing, e.max_paragraph_pause_spacing) = (1, 1);
+                let rec = e.run_recorded(&case.first_line()).expect("not interrupted");
+                (e, rec)
+            });
+            let (mut text, mut paragraphs) = (case.files[&case.edited].clone(), case.paragraphs.clone());
+            for i in 0..12 {
+                let kind = EDIT_KINDS[rng.below(EDIT_KINDS.len() as u64) as usize];
+                let p = Order::Random.paragraph(&mut rng, &paragraphs, i, 12);
+                let edit = docs::edit_in_paragraph(&mut rng, &text, p, kind, case.section);
+                let mut next = text.clone();
+                next.replace_range(edit.range.clone(), &edit.insert);
+                paragraphs = docs::shift_paragraphs(&paragraphs, &edit, &next);
+                text = next;
+                if paragraphs.is_empty() {
+                    break;
+                }
+                try_out_between_edits(&mut with.0, &with.1, &mut rng, 5).unwrap();
+                for _ in 0..rng.below(4) {
+                    assert_eq!(with.0.catch_up(&mut with.1), without.0.catch_up(&mut without.1), "{}", case.name);
+                    try_out_between_edits(&mut with.0, &with.1, &mut rng, 50).unwrap();
+                    tried += 1;
+                }
+                let [now, untouched] = [&mut with, &mut without].map(|(e, rec)| {
+                    e.fs.apply_edit(&case.edited, edit.range.clone(), edit.insert.as_bytes()).unwrap();
+                    let report = e.rerun_recorded(rec, std::slice::from_ref(&case.edited));
+                    taken_over += report.segments_taken_over;
+                    (report.restored, course(rec, &report))
+                });
+                assert_eq!(now.1, untouched.1, "{}, edit {}", case.name, i + 1);
+                if now.0.is_none() {
+                    break;
+                }
+            }
+        }
+        assert!(taken_over > 0, "segments are taken over");
+        tried
+    });
+    assert!(tried > 0);
 }
 
 #[test]
@@ -999,6 +1097,7 @@ fn check_interrupted_reruns(make: fn() -> Case) {
             let first = e.rerun_recorded(&mut rec, &["interrupted.tex".to_string()]);
             setter.join().unwrap();
             flag.store(false, Ordering::Relaxed);
+            try_out_between_edits(&mut e, &rec, &mut SplitMix::new(7), 20).unwrap();
             edit(&mut e, &mut text, 90, "And then some more. ");
             let second = e.rerun_recorded(&mut rec, &["interrupted.tex".to_string()]);
             case.files.insert("interrupted.tex".into(), text);

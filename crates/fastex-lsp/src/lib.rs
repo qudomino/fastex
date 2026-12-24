@@ -11,6 +11,7 @@ pub mod documents;
 pub mod features;
 pub mod format;
 pub mod formatting;
+mod headings;
 mod pdf;
 pub mod root;
 mod server;
@@ -19,6 +20,7 @@ pub mod shadow;
 pub mod source;
 pub mod structure;
 pub mod syntax;
+pub mod trials;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

@@ -65,7 +65,7 @@ pub fn format_sites(engine: &mut Tex, dir: &Path) -> FormatSites {
     sites
 }
 
-fn name_of(engine: &Tex, cs: CsId) -> Option<Arc<str>> {
+pub(crate) fn name_of(engine: &Tex, cs: CsId) -> Option<Arc<str>> {
     match engine.cs.name(cs) {
         CsName::Active(c) => Some(format!("\0{}", char::from_u32(*c).unwrap_or(char::REPLACEMENT_CHARACTER)).into()),
         CsName::Single(_) | CsName::Multi(_) => Some(engine.cs_text(cs).into()),
@@ -73,7 +73,7 @@ fn name_of(engine: &Tex, cs: CsId) -> Option<Arc<str>> {
     }
 }
 
-fn resolve(dir: &Path, name: &str) -> PathBuf {
+pub(crate) fn resolve(dir: &Path, name: &str) -> PathBuf {
     let path = Path::new(name);
     if path.is_absolute() { path.to_path_buf() } else { dir.join(name.strip_prefix("./").unwrap_or(name)) }
 }
@@ -198,9 +198,23 @@ impl Exporter {
         }
     }
 
+    /// Whether an analysis would give `meaning` as `wanted`.
+    pub(crate) fn spells_out_as(&mut self, engine: &mut Tex, meaning: &Meaning, wanted: &MeaningInfo) -> bool {
+        let info = self.spell_out(engine, &RecordedMeaning { meaning: meaning.clone(), text: None });
+        info.kind == wanted.kind && info.text == wanted.text && info.refs == wanted.refs
+    }
+
     fn add_meaning(&mut self, engine: &mut Tex, id: MeaningId) {
         let m = engine.prov.meaning_of(id).clone();
-        let text = engine.recorded_meaning_text(&m, MEANING_LIMIT);
+        let info = self.spell_out(engine, &m);
+        if id as usize >= self.meanings.len() {
+            self.meanings.resize(id as usize + 1, None);
+        }
+        self.meanings[id as usize] = Some(Arc::new(info));
+    }
+
+    fn spell_out(&mut self, engine: &mut Tex, m: &RecordedMeaning) -> MeaningInfo {
+        let text = engine.recorded_meaning_text(m, MEANING_LIMIT);
         let cmd = m.meaning.cmd();
         let register = register_of(&text);
         let kind = match &m.meaning {
@@ -223,11 +237,7 @@ impl Exporter {
         };
         let math_only = !matches!(m.meaning, Meaning::Macro(_)) && MATH_ONLY.contains(&cmd);
         let text = text.into();
-        let info = MeaningInfo { text, kind, math_only, params, register, refs, csname_patterns };
-        if id as usize >= self.meanings.len() {
-            self.meanings.resize(id as usize + 1, None);
-        }
-        self.meanings[id as usize] = Some(Arc::new(info));
+        MeaningInfo { text, kind, math_only, params, register, refs, csname_patterns }
     }
 
     /// The control sequences a macro's body names, and the names it builds with
@@ -363,6 +373,7 @@ impl Exporter {
             typeset: None,
             bibliographies: Vec::new(),
             library: self.library.clone(),
+            trials: None,
         })
     }
 }

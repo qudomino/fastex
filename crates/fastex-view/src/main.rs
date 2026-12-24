@@ -12,6 +12,7 @@ mod settling;
 mod sourcemap;
 mod synctex;
 mod texlive;
+mod trials;
 
 use std::path::{Path, PathBuf};
 

@@ -1,23 +1,25 @@
 use crate::align::Alignments;
 use crate::arith::{Arith, Randoms};
 use crate::cmd::Cmd;
-use crate::display::DisplayMark;
+use crate::display::{DisplayMark, DisplayOutput};
 use crate::dvi::DviWriter;
-use crate::engine::{Engine, History, Interaction, MAX_IN_OPEN, ReadFile, ScannerStatus};
+use crate::engine::{Engine, History, Interaction, MAX_IN_OPEN, ReadFile, ScannerStatus, Unsupported};
 use crate::expand::CondEntry;
 use crate::files::DateTime;
+use crate::font::Font;
 use crate::group::SaveStack;
 use crate::hash::H128;
 use crate::incremental::PrintedNumber;
-use crate::input::{AnchorError, FileName, FileSystem, InputLevel, Source};
+use crate::input::{AnchorError, FileName, FileSystem, InputLevel, LookupsAside, Source};
 use crate::math::MathState;
 use crate::nest::NestSnapshot;
 use crate::node::{BoxNode, Node, list_hash};
-use crate::page::PageBuilder;
+use crate::page::{EMPTY, PageBuilder};
 use crate::pdfstr::LastMatch;
 use crate::print::{MAX_ERROR_LINE, Selector};
-use crate::spans::SpansMark;
-use crate::state::{Checkpoint, Glue, Level};
+use crate::segments::Segments;
+use crate::spans::{SpansAside, SpansMark};
+use crate::state::{Checkpoint, Glue, Left, Level, RecordAside};
 use crate::token::{CsId, TokList, Token, token_bytes};
 use crate::tounicode::GlyphUnicodeMap;
 use crate::trie::HyphCheckpoint;
@@ -242,6 +244,45 @@ struct Random {
     randoms: Randoms,
 }
 
+struct OpenFiles {
+    cur: InputLevel,
+    input_stack: Vec<InputLevel>,
+    read_files: Vec<Option<ReadFile>>,
+}
+
+/// What [`Engine::depart`] set aside.
+pub(crate) struct Away {
+    here: EngineCheckpoint,
+    there: Checkpoint,
+    left: Left,
+    fonts: Vec<Font>,
+    /// What each font holds beside its metrics: its interword glue and its identifier.
+    font_notes: Vec<(Option<Glue>, Option<CsId>)>,
+    paused: bool,
+    term: Vec<u8>,
+    log: Vec<u8>,
+    writes: Vec<Option<Vec<u8>>>,
+    write_names: Vec<Option<String>>,
+    write_generations: [u64; 16],
+    written: Vec<(String, Rc<[u8]>)>,
+    written_streams: Vec<(usize, usize, u64)>,
+    unsupported: Vec<Unsupported>,
+    dvi: DviWriter,
+    display: Option<Box<DisplayOutput>>,
+    pdf: Box<crate::pdfmode::PdfState>,
+    spans: SpansAside,
+    prov: crate::provenance::Provenance,
+    looked_up: LookupsAside,
+    read_files: Vec<Option<ReadFile>>,
+    segment: SegmentAside,
+}
+
+/// The record of the segment in progress, while the engine does what is no part of the run.
+pub(crate) struct SegmentAside {
+    segments: Box<Segments>,
+    record: RecordAside,
+}
+
 pub struct EngineCheckpoint {
     serial: u64,
     st: Checkpoint,
@@ -275,12 +316,38 @@ impl EngineCheckpoint {
         self.st.journal_len()
     }
 
+    /// The number of this checkpoint, which no other of the engine's ever has.
+    pub fn serial(&self) -> u64 {
+        self.serial
+    }
+
     pub fn steps(&self) -> u64 {
         self.steps
     }
 
     pub fn input_levels(&self) -> impl Iterator<Item = &InputLevel> {
         self.input.input_stack.iter().chain(std::iter::once(&self.input.cur))
+    }
+
+    /// Whether anything was on the current page or on one shipped out.
+    pub fn typeset_anything(&self) -> bool {
+        self.page.builder.contents != EMPTY || self.shipping.dvi.total_pages + self.pdf.backend.total_pages > 0
+    }
+
+    pub fn group_level(&self) -> Level {
+        self.grouping.cur_level
+    }
+
+    /// The name of the file whose text is read next, below any token lists.
+    pub fn file_read_next(&self) -> Option<&str> {
+        let levels: Vec<&InputLevel> = self.input_levels().collect();
+        levels.into_iter().rev().find_map(|l| match l {
+            InputLevel::File(f) => Some(match &f.name {
+                FileName::File(name) => Some(&**name),
+                _ => None,
+            }),
+            _ => None,
+        })?
     }
 
     pub fn term_len(&self) -> usize {
@@ -425,6 +492,8 @@ impl Engine {
             input_line_numbers_scanned: _,
             pause_at_step: _,
             pause_at_paragraph_ends: _,
+            places_to_visit: _,
+            keeps_places: _,
             paragraph_pause_spacing,
             max_paragraph_pause_spacing: _,
             paragraph_ends_seen,
@@ -436,6 +505,7 @@ impl Engine {
             spans,
             prov,
             unsupported: _,
+            trial: _,
         } = self;
         let writes = out
             .writes
@@ -627,6 +697,41 @@ impl Engine {
         if self.lineage.is_abandoned(cp.serial) {
             return Err(RestoreError::Abandoned);
         }
+        let open = self.open_files_now(cp)?;
+        self.lineage.abandon_after(cp.serial);
+        let lineage = &self.lineage;
+        self.places_to_visit.retain(|place| !lineage.is_abandoned(place.serial));
+
+        self.st.restore(&cp.st);
+        self.sync_fonts_with_state();
+        self.hyphenation.restore(&cp.hyphenation);
+        self.put_back(cp, open.cur, open.input_stack);
+        self.restore_files(&cp.files, open.read_files);
+
+        let sh = &cp.shipping;
+        let mut bytes = std::mem::take(&mut self.dvi.bytes);
+        assert!(bytes.len() >= sh.dvi_len, "the DVI bytes written before a restorable checkpoint are never removed");
+        bytes.truncate(sh.dvi_len);
+        self.dvi = sh.dvi.clone();
+        self.dvi.bytes = bytes;
+        self.dvi_file = sh.dvi_file.clone();
+        self.dvi_size_printed = sh.dvi_size_printed.clone();
+        if let (Some(d), Some(m)) = (self.display.as_deref_mut(), &sh.display) {
+            d.rollback(m);
+        }
+        let font_count = self.fonts.len();
+        self.pdf.restore_from(&cp.pdf.backend, font_count);
+        self.spans.truncate(&cp.spans);
+        self.prov.truncate(&cp.prov);
+        self.paused = false;
+        if self.segments.recording {
+            self.restart_segment();
+        }
+        Ok(())
+    }
+
+    /// The input files open at `cp`, with the latest version of each text.
+    fn open_files_now(&self, cp: &EngineCheckpoint) -> Result<OpenFiles, RestoreError> {
         let mut cur = cp.input.cur.clone();
         let mut input_stack = cp.input.input_stack.clone();
         for level in input_stack.iter_mut().chain(std::iter::once(&mut cur)) {
@@ -646,12 +751,11 @@ impl Engine {
         for r in read_files.iter_mut().flatten() {
             (r.data, r.pos) = self.fs.current_version(&r.data, r.pos)?;
         }
-        self.lineage.abandon_after(cp.serial);
+        Ok(OpenFiles { cur, input_stack, read_files })
+    }
 
-        self.st.restore(&cp.st);
-        self.sync_fonts_with_state();
-        self.hyphenation.restore(&cp.hyphenation);
-
+    /// Puts back what `cp` holds a copy of.
+    fn put_back(&mut self, cp: &EngineCheckpoint, cur: InputLevel, input_stack: Vec<InputLevel>) {
         self.restore_grouping(&cp.grouping);
         self.restore_conditions(&cp.conditions);
         self.restore_input(&cp.input, cur, input_stack);
@@ -672,7 +776,6 @@ impl Engine {
         self.out.string = p.string.clone();
         self.out.printable = p.printable;
 
-        self.restore_files(&cp.files, read_files);
         self.restore_lists(&cp.lists);
 
         let pg = &cp.page;
@@ -690,24 +793,10 @@ impl Engine {
         self.last_glue = pg.last_glue;
         self.last_node_type = pg.last_node_type;
 
-        let sh = &cp.shipping;
-        let mut bytes = std::mem::take(&mut self.dvi.bytes);
-        assert!(bytes.len() >= sh.dvi_len, "the DVI bytes written before a restorable checkpoint are never removed");
-        bytes.truncate(sh.dvi_len);
-        self.dvi = sh.dvi.clone();
-        self.dvi.bytes = bytes;
-        self.dvi_file = sh.dvi_file.clone();
-        self.dvi_size_printed = sh.dvi_size_printed.clone();
-        if let (Some(d), Some(m)) = (self.display.as_deref_mut(), &sh.display) {
-            d.rollback(m);
-        }
-
         self.random_seed = cp.random.seed;
         self.randoms = cp.random.randoms.clone();
         self.glyph_unicode = cp.pdf.glyph_unicode.clone();
         self.last_match = cp.pdf.last_match.clone();
-        let font_count = self.fonts.len();
-        self.pdf.restore_from(&cp.pdf.backend, font_count);
         self.steps = cp.steps;
         self.line_numbers_read = cp.line_numbers_read;
         self.in_paragraph = cp.in_paragraph;
@@ -715,13 +804,113 @@ impl Engine {
         self.paragraph_ends_seen = cp.paragraph_ends_seen;
         self.start_time = cp.start_time;
         self.math = cp.math.clone();
-        self.spans.truncate(&cp.spans);
-        self.prov.truncate(&cp.prov);
-        self.paused = false;
-        if self.segments.recording {
-            self.restart_segment();
+    }
+
+    /// Does `f`, which must leave the state as it finds it, without recording what it
+    /// reads as read by the run.
+    pub fn apart_from_run<T>(&mut self, f: impl FnOnce(&mut Engine) -> T) -> T {
+        let segment = self.set_segment_aside();
+        let result = f(self);
+        self.take_segment_back(segment);
+        result
+    }
+
+    fn set_segment_aside(&mut self) -> SegmentAside {
+        SegmentAside { segments: std::mem::take(&mut self.segments), record: self.st.set_record_aside() }
+    }
+
+    fn take_segment_back(&mut self, aside: SegmentAside) {
+        self.segments = aside.segments;
+        self.st.take_record_back(aside.record);
+    }
+
+    /// Takes the state to that of `cp`, keeping what [`Engine::come_back`] needs to
+    /// return from there: the values eqtb had here, and everything produced so far,
+    /// which is set aside whole. Unlike a restore, this abandons no checkpoint. The
+    /// hyphenation tables stay as they are here.
+    pub(crate) fn depart(&mut self, cp: &EngineCheckpoint) -> Result<Away, RestoreError> {
+        if self.lineage.is_abandoned(cp.serial) {
+            return Err(RestoreError::Abandoned);
         }
-        Ok(())
+        let open = self.open_files_now(cp)?;
+        let segment = self.set_segment_aside();
+        let here = self.checkpoint();
+        let paused = self.paused;
+        let font_notes = self.fonts.iter().map(|f| (f.glue, f.id_cs)).collect();
+        let left = self.st.leave(&cp.st);
+        let fonts = self.fonts.split_off(self.st.font_count());
+        self.sync_fonts_with_state();
+        let writes = cp.files.writes.iter().map(|w| w.as_ref().map(|_| Vec::new())).collect();
+        let write_names = cp.files.writes.iter().map(|w| w.as_ref().map(|w| w.name.clone())).collect();
+        let away = Away {
+            there: cp.st,
+            left,
+            fonts,
+            font_notes,
+            paused,
+            term: std::mem::take(&mut self.out.term),
+            log: std::mem::take(&mut self.out.log),
+            writes: std::mem::replace(&mut self.out.writes, writes),
+            write_names: std::mem::replace(&mut self.write_names, write_names),
+            write_generations: self.write_generations,
+            written: std::mem::take(&mut self.written),
+            written_streams: std::mem::take(&mut self.written_streams),
+            unsupported: std::mem::take(&mut self.unsupported),
+            dvi: std::mem::replace(&mut self.dvi, cp.shipping.dvi.clone()),
+            display: self.display.take(),
+            pdf: std::mem::replace(&mut self.pdf, cp.pdf.backend.clone()),
+            spans: self.spans.set_aside(),
+            prov: std::mem::take(&mut *self.prov),
+            looked_up: self.fs.set_aside_lookups(),
+            read_files: std::mem::replace(&mut self.read_files, open.read_files),
+            here,
+            segment,
+        };
+        self.log_opened = cp.files.log_opened;
+        self.job_name = cp.files.job_name.clone();
+        self.log_name = cp.files.log_name.clone();
+        self.first_line = cp.files.first_line.clone();
+        self.put_back(cp, open.cur, open.input_stack);
+        self.paused = false;
+        Ok(away)
+    }
+
+    /// Returns to where [`Engine::depart`] left from, forgetting all that happened since.
+    pub(crate) fn come_back(&mut self, away: Away) {
+        let here = away.here;
+        self.st.restore(&away.there);
+        self.fonts.truncate(self.st.font_count());
+        self.st.come_back(away.left);
+        self.fonts.extend(away.fonts);
+        self.sync_fonts_with_state();
+        for (font, notes) in self.fonts.iter_mut().zip(away.font_notes) {
+            (font.glue, font.id_cs) = notes;
+        }
+        self.hyphenation.restore(&here.hyphenation);
+        self.put_back(&here, here.input.cur.clone(), here.input.input_stack.clone());
+        self.out.term = away.term;
+        self.out.log = away.log;
+        self.out.writes = away.writes;
+        self.write_names = away.write_names;
+        self.write_generations = away.write_generations;
+        self.written = away.written;
+        self.written_streams = away.written_streams;
+        self.unsupported = away.unsupported;
+        self.dvi = away.dvi;
+        self.dvi_file = here.shipping.dvi_file;
+        self.dvi_size_printed = here.shipping.dvi_size_printed;
+        self.display = away.display;
+        self.pdf = away.pdf;
+        self.spans.take_back(away.spans, &here.spans);
+        *self.prov = away.prov;
+        self.fs.take_back_lookups(away.looked_up);
+        self.read_files = away.read_files;
+        self.log_opened = here.files.log_opened;
+        self.job_name = here.files.job_name;
+        self.log_name = here.files.log_name;
+        self.first_line = here.files.first_line;
+        self.paused = away.paused;
+        self.take_segment_back(away.segment);
     }
 
     pub(crate) fn restore_grouping(&mut self, g: &Grouping) {
