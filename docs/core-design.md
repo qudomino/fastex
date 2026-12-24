@@ -61,6 +61,8 @@ The first build of a document is recorded (`incremental.rs`). A recorded run con
 
 The third step is called a *cut-off*. The host, `incremental.rs` in `fastex-view`, starts from the beginning whenever a re-run is not possible. With `FASTEX_VERIFY_INCREMENTAL=1` it also builds each result from scratch and reports any difference.
 
+PDF objects are the one part of the state that may differ at a cut-off. An edit that moves a link to another page changes the order in which pdfTeX numbers objects, and the table of objects keeps that order to the end of the document, although hardly anything looks at the old entries again. Each mark therefore holds the table, of which it shares the unchanged blocks with its neighbours, and a list of how the run used objects since the mark before: which entries it read or changed, and which objects it looked up by name. The engine stops where only entries differ that the recorded run never used afterwards, and puts its own into the marks that it takes over. Commands that show an object's number, such as `\pdfpageref`, count as uses, and so do the messages about missing destinations at the end.
+
 ### Placement of marks
 
 Marks are taken after a paragraph in outer vertical mode, when the next token comes from a file. A mark costs 10 to 20 µs in plain TeX and up to 70 µs in LaTeX, about as much as typesetting a short paragraph. A run therefore marks only some paragraph ends, one in 1, 2, 4 and so on up to 32, to keep the cost within 3% of its time. That number depends on measured time, so a busy machine can change it. `FASTEX_MARK_SPACING=2` fixes it, here to one in 2, for tests that count work.

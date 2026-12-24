@@ -179,6 +179,7 @@ struct Start {
     line_numbers_scanned: u64,
     paragraph_ends: u64,
     group_level: crate::state::Level,
+    pdf_objects_used: usize,
 }
 
 /// The record of the run in progress.
@@ -433,6 +434,7 @@ impl Engine {
             line_numbers_scanned: self.input_line_numbers_scanned,
             paragraph_ends: self.paragraph_ends_seen,
             group_level: self.cur_level,
+            pdf_objects_used: self.pdf.objs.uses_ever(),
         };
         self.save.watch_floor();
         let scanned_tokens = self.reads_scanned_tokens();
@@ -499,6 +501,9 @@ impl Engine {
         }
         let (places, _): (Vec<Place>, Vec<i32>) = open_texts(&self.input_stack, &self.cur).unzip();
         if places.len() != start.places.len() || self.reads_scanned_tokens() || self.lists.pack_begin_line != 0 {
+            uses.add(Uses::OUTSIDE);
+        }
+        if self.pdf.objs.uses_ever() > start.pdf_objects_used {
             uses.add(Uses::OUTSIDE);
         }
         if uses.has(Uses::OUTSIDE) {

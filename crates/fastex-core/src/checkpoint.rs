@@ -1138,13 +1138,14 @@ pub struct StateHashes {
     pub display: H128,
     pub random: H128,
     pub pdf: H128,
+    pub pdf_objects: H128,
     pub constants: H128,
     pub lines: H128,
     pub dvi_layout: H128,
 }
 
 impl StateHashes {
-    pub fn components(&self) -> [(&'static str, H128); 19] {
+    pub fn components(&self) -> [(&'static str, H128); 20] {
         [
             ("eqtb", self.eqtb),
             ("hyphenation", self.hyphenation),
@@ -1162,6 +1163,7 @@ impl StateHashes {
             ("display", self.display),
             ("random", self.random),
             ("pdf", self.pdf),
+            ("pdf_objects", self.pdf_objects),
             ("constants", self.constants),
             ("lines", self.lines),
             ("dvi_layout", self.dvi_layout),
@@ -1176,10 +1178,10 @@ impl StateHashes {
         self.combined_except(&["dvi_layout", "lines"])
     }
 
-    /// The state apart from line numbers and from where the open files are in their texts,
-    /// which a mark's position key identifies instead.
-    pub fn without_lines_or_positions(&self) -> H128 {
-        self.combined_except(&["dvi_layout", "lines", "positions"])
+    /// The state apart from what a mark holds beside it: line numbers, where the open
+    /// files are in their texts, and the PDF objects.
+    pub fn beside_mark(&self) -> H128 {
+        self.combined_except(&["dvi_layout", "lines", "positions", "pdf_objects"])
     }
 
     fn combined_except(&self, left_out: &[&str]) -> H128 {
@@ -1235,6 +1237,7 @@ impl Engine {
             display: self.display_hash(),
             random: self.random_hash(),
             pdf: self.pdf_hash(),
+            pdf_objects: self.pdf.objs.table().hash(),
             constants: self.constants_hash(),
             lines: self.lines_hash(),
             dvi_layout: self.dvi_layout_hash(),

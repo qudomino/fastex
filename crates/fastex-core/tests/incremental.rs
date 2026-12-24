@@ -291,6 +291,40 @@ fn latex_features(format: Rc<Format>) -> Case {
     }
 }
 
+/// How many paragraphs a chapter of `linked_chapters` has.
+const LINKED_PARAGRAPHS: usize = 41;
+
+/// Chapters of two pages with links to one another. A line more moves links to the second
+/// page and so changes the order in which objects are numbered, although the next chapter is
+/// set as before.
+fn linked_chapters(format: Rc<Format>) -> Case {
+    let mut text = String::from(
+        "\\pdfoutput=1 \\def\\link#1{\\pdfstartlink goto name{#1}linked words\\pdfendlink}\n\
+         \\def\\target#1{\\pdfdest name{#1} xyz }\n\n",
+    );
+    let body = text.len();
+    for c in 0..10 {
+        text.push_str(&format!("\\vfill\\eject\\noindent\\target{{c{c}}}Chapter {c} begins.\n\n"));
+        for p in 1..LINKED_PARAGRAPHS {
+            let (near, far) = (format!("p{c}.{p}"), format!("c{}", (c + p) % 10));
+            text.push_str(&format!(
+                "Paragraph {p}, \\target{{{near}}}with \\link{{{near}}} and \\link{{{far}}}, goes on for so long that its \
+                 lines fill a part of the page, which others then share with it, as they do in books.\n\n"
+            ));
+        }
+    }
+    text.push_str("\\bye\n");
+    let paragraphs = paragraph_starts_after(&text, body);
+    Case {
+        name: "links",
+        files: BTreeMap::from([("links.tex".into(), text)]),
+        edited: "links.tex".into(),
+        paragraphs,
+        section: "TITLE\n\n",
+        format: Some(format),
+    }
+}
+
 struct Fresh {
     out: RunOutputs,
     spans: SpanTable,
@@ -637,11 +671,13 @@ fn plain_cases() -> Vec<Case> {
 
 fn pdf_mode_cases() -> Vec<Case> {
     let latex = format("pdflatex.ini", "pdflatex");
+    let plain = format("pdfetex.ini", "pdftex");
     vec![
         generated("article", docs::latex_document(40, 9), LATEX_SECTION, Some(latex.clone())),
         latex_corpus(latex.clone()),
         latex_features(latex),
-        pdf_plain(format("pdfetex.ini", "pdftex")),
+        pdf_plain(plain.clone()),
+        linked_chapters(plain),
     ]
 }
 
@@ -1185,6 +1221,51 @@ fn a_line_number_a_latex_environment_stores_is_read_only_when_used() {
         used.blocked.line_numbers_read_later > 0 && used.cut_off.is_none_or(|o| o > unused.cut_off.unwrap()),
         "\\typeout prints \\@currenvline, whose line number has moved, so the re-run goes past it: {used:?}"
     );
+}
+
+/// Lengthens a paragraph in the third chapter of `linked_chapters`, whose last words are
+/// `ending`, so that a later one with two links goes to the next page,
+/// and checks the re-run against a run from scratch.
+fn report_after_links_move_to_another_page(ending: &'static str) -> RerunReport {
+    with_deep_stack(move || {
+        let mut case = linked_chapters(format("pdfetex.ini", "pdftex"));
+        let text = case.files.get_mut("links.tex").unwrap();
+        text.insert_str(text.rfind("\\bye").unwrap(), ending);
+        let mut e = case.engine();
+        e.enable_display(FontStore::new());
+        (e.paragraph_pause_spacing, e.max_paragraph_pause_spacing) = (1, 1);
+        let mut rec = e.run_recorded("links").unwrap();
+        let at = case.paragraphs[2 * LINKED_PARAGRAPHS + 5];
+        let line =
+            "Paragraph 4 goes on for so long that its lines fill a part of the page, which others share. ".repeat(4);
+        e.fs.apply_edit("links.tex", at..at, line.as_bytes()).unwrap();
+        case.files.get_mut("links.tex").unwrap().insert_str(at, &line);
+        let report = e.rerun_recorded(&mut rec, &["links.tex".to_string()]);
+        let (expected, store) = fresh_outputs(&case, store_of(&mut e));
+        put_store(&mut e, store);
+        let problems = differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+        assert!(problems.is_empty(), "{report:?}: {problems:?}");
+        let end = std::iter::repeat_with(|| e.catch_up(&mut rec)).find(|step| *step != CatchUp::Advanced);
+        assert!(matches!(end, Some(CatchUp::Finished { agrees: true } | CatchUp::Idle)), "{end:?}");
+        report
+    })
+}
+
+#[test]
+fn links_that_move_to_another_page_do_not_keep_a_rerun_from_stopping_at_the_next_chapter() {
+    let report = report_after_links_move_to_another_page("");
+    assert!(report.cut_off.is_some(), "{report:?}");
+    assert!(report.marks_taken < 2 * LINKED_PARAGRAPHS, "it went through more than two chapters: {report:?}");
+}
+
+#[test]
+fn an_object_number_that_is_shown_later_is_that_of_a_run_from_scratch() {
+    let unseen = report_after_links_move_to_another_page("\\immediate\\write16{Page 3 is object \\pdfpageref3.}");
+    assert!(unseen.cut_off.is_some(), "the number of page 3 is the same: {unseen:?}");
+    let ending = "\\count1=1 \\loop\\immediate\\write16{Page \\the\\count1\\space is object \\pdfpageref\\count1.}\
+                  \\ifnum\\count1<20 \\advance\\count1 by 1 \\repeat";
+    let seen = report_after_links_move_to_another_page(ending);
+    assert!(seen.cut_off.is_none() && seen.blocked.pdf_objects_used_later > 0, "{seen:?}");
 }
 
 fn check_interrupted_reruns(make: fn() -> Case) {

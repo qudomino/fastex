@@ -2513,10 +2513,7 @@ impl Engine {
     }
 
     fn report_missing_objects(&mut self) {
-        for k in self.pdf.objs.list(ObjType::Page) {
-            if self.pdf.objs.annot_set(k) {
-                break;
-            }
+        for k in self.pdf.objs.missing(ObjType::Page) {
             self.pdf_warning("dest", "Page ", true, false);
             self.print_int(self.pdf.objs.info_num(k));
             self.print_raw(" has been referenced but does not exist!");
@@ -2526,10 +2523,7 @@ impl Engine {
         for (typ, what, prepend, fixed) in
             [(ObjType::Dest, "dest", true, true), (ObjType::StructDest, "structure dest", false, false)]
         {
-            for k in self.pdf.objs.list(typ) {
-                if self.pdf.objs.dest_set(k) {
-                    continue;
-                }
+            for k in self.pdf.objs.missing(typ) {
                 self.pdf_warning(what, "", prepend, false);
                 self.print_obj_ident(k);
                 self.print_raw(if fixed {
@@ -2561,10 +2555,7 @@ impl Engine {
     }
 
     fn report_missing_threads(&mut self) {
-        for k in self.pdf.objs.list(ObjType::Thread) {
-            if self.pdf.objs.annot_set(k) {
-                continue;
-            }
+        for k in self.pdf.objs.missing(ObjType::Thread) {
             self.pdf_warning("thread", "destination ", true, false);
             self.print_obj_ident(k);
             self.print_raw(" has been referenced but does not exist, replaced by a fixed one");

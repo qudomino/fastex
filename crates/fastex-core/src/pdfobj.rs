@@ -2,10 +2,12 @@
 //! handed out exactly as pdfTeX hands them out, so `\pdflastobj` and its relatives
 //! report the same numbers.
 
+use crate::hash::{Domain, H128, Stream};
 use crate::node::BoxNode;
 use crate::pdfwhatsit::Dims;
 use crate::token::TokList;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
 pub const MAX_HALFWORD: i32 = 0xFFF_FFFF;
@@ -87,11 +89,168 @@ struct Entry {
     aux: Aux,
 }
 
+const BLOCK: usize = 64;
+
+#[derive(Clone, Default)]
+struct Block {
+    entries: Vec<Entry>,
+    hash: OnceCell<H128>,
+}
+
+impl Block {
+    fn hash(&self) -> H128 {
+        *self.hash.get_or_init(|| {
+            let mut s = StateSink(Stream::new(Domain::Pdf));
+            self.entries.iter().for_each(|e| e.hash_into(&mut s));
+            s.0.finish()
+        })
+    }
+}
+
+/// The objects by number, from 1, in blocks that copies of the table share until one of
+/// them changes.
+#[derive(Clone, Default)]
+pub struct Table {
+    blocks: Vec<Rc<Block>>,
+}
+
+impl Table {
+    fn get(&self, n: i32) -> Option<&Entry> {
+        let i = usize::try_from(n).ok()?.checked_sub(1)?;
+        self.blocks.get(i / BLOCK)?.entries.get(i % BLOCK)
+    }
+
+    fn get_mut(&mut self, n: i32) -> Option<&mut Entry> {
+        self.get(n)?;
+        let i = n as usize - 1;
+        let block = Rc::make_mut(&mut self.blocks[i / BLOCK]);
+        block.hash.take();
+        block.entries.get_mut(i % BLOCK)
+    }
+
+    fn push(&mut self, e: Entry) {
+        if self.blocks.last().is_none_or(|b| b.entries.len() == BLOCK) {
+            self.blocks.push(Rc::default());
+        }
+        let block = Rc::make_mut(self.blocks.last_mut().expect("a block with room"));
+        block.hash.take();
+        block.entries.push(e);
+    }
+
+    pub fn hash(&self) -> H128 {
+        let mut s = Stream::new(Domain::Pdf);
+        for block in &self.blocks {
+            let h = block.hash();
+            s.push(h.0);
+            s.push(h.1);
+        }
+        s.finish()
+    }
+
+    /// The objects that this table and `other`, which has as many, do not agree about.
+    pub fn differing(&self, other: &Table) -> Differing {
+        let mut found = Differing::default();
+        for (i, (a, b)) in self.blocks.iter().zip(&other.blocks).enumerate() {
+            if Rc::ptr_eq(a, b) || a.hash() == b.hash() {
+                continue;
+            }
+            for (j, (a, b)) in a.entries.iter().zip(&b.entries).enumerate() {
+                if a.hash() != b.hash() {
+                    found.add((i * BLOCK + j + 1) as i32, a, b);
+                }
+            }
+        }
+        found
+    }
+
+    /// This table with what `other` holds for the objects in `differing`. Blocks patched
+    /// before are taken from `patched`, so that tables which shared them still do.
+    pub fn with(&self, differing: &Differing, other: &Table, patched: &mut Patched) -> Table {
+        let mut table = self.clone();
+        for numbers in differing.numbers.chunk_by(|a, b| (a - 1) as usize / BLOCK == (b - 1) as usize / BLOCK) {
+            let block = &mut table.blocks[(numbers[0] - 1) as usize / BLOCK];
+            let original = block.clone();
+            let entry = patched.0.entry(Rc::as_ptr(&original)).or_insert_with(|| {
+                let mut new = Block { entries: original.entries.clone(), hash: OnceCell::new() };
+                for &n in numbers {
+                    new.entries[(n - 1) as usize % BLOCK] = other.get(n).expect("tables of one length").clone();
+                }
+                (original, Rc::new(new))
+            });
+            *block = entry.1.clone();
+        }
+        table
+    }
+}
+
+/// The blocks that [`Table::with`] has replaced, by address, each kept alive beside its
+/// replacement.
+#[derive(Default)]
+pub struct Patched(FxHashMap<*const Block, (Rc<Block>, Rc<Block>)>);
+
+/// How a run used its objects. What it used is named so that it can be told which
+/// differences between two tables the run would have noticed.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ObjectUse {
+    /// It read or changed the object with this number.
+    Entry(i32),
+    /// It looked up the number of an object.
+    Number(ObjType, Ident),
+    /// It made sure that there is such an object.
+    Existence(ObjType, Ident),
+    /// It went through all objects of this type.
+    Members(ObjType),
+    /// It went through those of them that were referred to but never made.
+    Missing(ObjType),
+}
+
+/// The objects about which two tables differ.
+#[derive(Default)]
+pub struct Differing {
+    numbers: Vec<i32>,
+    /// The number of each of them in the one table and in the other.
+    by_name: FxHashMap<(ObjType, Ident), [Option<i32>; 2]>,
+    types: FxHashSet<ObjType>,
+    types_missing: FxHashSet<ObjType>,
+}
+
+impl Differing {
+    fn add(&mut self, n: i32, a: &Entry, b: &Entry) {
+        self.numbers.push(n);
+        for (table, e) in [a, b].into_iter().enumerate() {
+            self.by_name.entry((e.typ, e.info.clone())).or_default()[table] = Some(n);
+            self.types.insert(e.typ);
+            if !matches!(e.aux, Aux::Set) {
+                self.types_missing.insert(e.typ);
+            }
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.numbers.is_empty()
+    }
+
+    /// The uses by which a run could go another way with the one table than with the other.
+    pub fn telling_uses(&self) -> impl Iterator<Item = ObjectUse> + '_ {
+        let names = self.by_name.iter();
+        let numbers = names.clone().filter(|(_, [a, b])| a != b);
+        let existing = names.filter(|(_, [a, b])| a.is_some() != b.is_some());
+        (self.numbers.iter().map(|&n| ObjectUse::Entry(n)))
+            .chain(numbers.map(|((t, info), _)| ObjectUse::Number(*t, info.clone())))
+            .chain(existing.map(|((t, info), _)| ObjectUse::Existence(*t, info.clone())))
+            .chain(self.types.iter().map(|&t| ObjectUse::Members(t)))
+            .chain(self.types_missing.iter().map(|&t| ObjectUse::Missing(t)))
+    }
+}
+
 /// The objects pdfTeX would have created so far. The tables are shared between
 /// clones until one of them changes, so checkpoints copy them lazily.
 #[derive(Clone, Default)]
 pub struct PdfObjects {
-    entries: Rc<Vec<Entry>>,
+    table: Table,
+    /// What has been used since [`PdfObjects::take_uses`] was last called.
+    uses: RefCell<Vec<ObjectUse>>,
+    uses_ever: Cell<usize>,
     lists: Rc<FxHashMap<ObjType, Vec<i32>>>,
     index: Rc<FxHashMap<(ObjType, Ident), i32>>,
     pub obj_ptr: i32,
@@ -107,18 +266,36 @@ pub struct PdfObjects {
 }
 
 impl PdfObjects {
+    pub fn table(&self) -> &Table {
+        &self.table
+    }
+
+    fn note(&self, used: ObjectUse) {
+        self.uses.borrow_mut().push(used);
+        self.uses_ever.set(self.uses_ever.get() + 1);
+    }
+
+    /// How often objects have been used in the whole run.
+    pub fn uses_ever(&self) -> usize {
+        self.uses_ever.get()
+    }
+
+    /// What has been used since the last call, without repetitions.
+    pub fn take_uses(&mut self) -> Vec<ObjectUse> {
+        let mut uses = std::mem::take(self.uses.get_mut());
+        let mut seen = FxHashSet::default();
+        uses.retain(|used| seen.insert(used.clone()));
+        uses
+    }
+
     fn entry(&self, n: i32) -> Option<&Entry> {
-        if n <= 0 {
-            return None;
-        }
-        self.entries.get(n as usize - 1)
+        self.note(ObjectUse::Entry(n));
+        self.table.get(n)
     }
 
     fn entry_mut(&mut self, n: i32) -> Option<&mut Entry> {
-        if n <= 0 {
-            return None;
-        }
-        Rc::make_mut(&mut self.entries).get_mut(n as usize - 1)
+        self.note(ObjectUse::Entry(n));
+        self.table.get_mut(n)
     }
 
     /// `pdf_create_obj`: a new object of type `t` identified by `info`.
@@ -126,22 +303,16 @@ impl PdfObjects {
         self.sys_obj_ptr += 1;
         self.obj_ptr = self.sys_obj_ptr;
         let n = self.obj_ptr;
-        Rc::make_mut(&mut self.entries).push(Entry {
-            typ: t,
-            info: info.clone(),
-            status: Status::Fresh,
-            aux: Aux::None,
-        });
+        self.table.push(Entry { typ: t, info: info.clone(), status: Status::Fresh, aux: Aux::None });
         Rc::make_mut(&mut self.index).insert((t, info.clone()), n);
         if t == ObjType::Page {
-            let key = |e: &Entry| match e.info {
-                Ident::Num(i) => i,
-                Ident::Name(_) => 0,
+            let table = &self.table;
+            let page = |n: i32| match table.get(n).map(|e| &e.info) {
+                Some(Ident::Num(i)) => *i,
+                _ => 0,
             };
-            let i = key(&self.entries[n as usize - 1]);
-            let entries = &self.entries;
             let list = Rc::make_mut(&mut self.lists).entry(t).or_default();
-            let at = list.iter().position(|&p| key(&entries[p as usize - 1]) < i).unwrap_or(list.len());
+            let at = list.iter().position(|&p| page(p) < page(n)).unwrap_or(list.len());
             list.insert(at, n);
         } else if t != ObjType::Others {
             Rc::make_mut(&mut self.lists).entry(t).or_default().insert(0, n);
@@ -165,7 +336,16 @@ impl PdfObjects {
     }
 
     pub fn find(&self, t: ObjType, info: &Ident) -> Option<i32> {
+        self.note(ObjectUse::Number(t, info.clone()));
         self.index.get(&(t, info.clone())).copied()
+    }
+
+    /// `get_obj` where nothing depends on the number.
+    pub fn refer_to(&mut self, t: ObjType, info: Ident) {
+        self.note(ObjectUse::Existence(t, info.clone()));
+        if !self.index.contains_key(&(t, info.clone())) {
+            self.create(t, info);
+        }
     }
 
     /// `get_obj`: finds the object, creating it when it does not exist yet.
@@ -177,11 +357,19 @@ impl PdfObjects {
     }
 
     pub fn in_list(&self, t: ObjType, n: i32) -> bool {
-        self.lists.get(&t).is_some_and(|l| l.contains(&n))
+        self.entry(n).is_some_and(|e| e.typ == t)
     }
 
     pub fn list(&self, t: ObjType) -> Vec<i32> {
+        self.note(ObjectUse::Members(t));
         self.lists.get(&t).cloned().unwrap_or_default()
+    }
+
+    /// The pages, destinations or threads that were referred to but never made.
+    pub fn missing(&self, t: ObjType) -> Vec<i32> {
+        self.note(ObjectUse::Missing(t));
+        let made = |n: i32| self.table.get(n).is_some_and(|e| matches!(e.aux, Aux::Set));
+        self.lists.get(&t).into_iter().flatten().copied().filter(|&n| !made(n)).collect()
     }
 
     pub fn info_num(&self, n: i32) -> i32 {
@@ -332,7 +520,7 @@ impl PdfObjects {
 }
 
 /// Feeds the state of the PDF backend into a checkpoint hash.
-pub(crate) struct StateSink(pub crate::hash::Stream);
+pub(crate) struct StateSink(pub Stream);
 
 impl StateSink {
     pub fn int(&mut self, x: i64) {
@@ -373,6 +561,8 @@ impl StateSink {
 }
 
 impl PdfObjects {
+    /// Leaves out the table, which has a hash of its own and determines the lists and
+    /// the index.
     pub(crate) fn hash_into(&self, s: &mut StateSink) {
         for x in [self.obj_ptr, self.sys_obj_ptr, self.dest_names, self.objcompresslevel, self.os_cur, self.os_idx] {
             s.int(x as i64);
@@ -385,63 +575,54 @@ impl PdfObjects {
             s.int(t);
             s.int(c as i64);
         }
-        let mut lists: Vec<_> = self.lists.iter().collect();
-        lists.sort_by_key(|(t, _)| **t as i32);
-        for (t, list) in lists {
-            s.int(*t as i64);
-            s.int(list.len() as i64);
-            for &n in list {
-                s.int(n as i64);
+    }
+}
+
+impl Entry {
+    fn hash(&self) -> H128 {
+        let mut s = StateSink(Stream::new(Domain::Pdf));
+        self.hash_into(&mut s);
+        s.0.finish()
+    }
+
+    fn hash_into(&self, s: &mut StateSink) {
+        s.int(self.typ as i64);
+        s.ident(&self.info);
+        s.int(self.status as i64);
+        match &self.aux {
+            Aux::None => s.int(0),
+            Aux::Set => s.int(1),
+            Aux::Raw(r) => {
+                s.int(2);
+                s.toks(r.data.as_ref());
+                s.toks(r.stream_attr.as_ref());
+                s.int(r.is_stream as i64 + 2 * r.is_file as i64);
             }
-        }
-        for e in self.entries.iter() {
-            s.int(e.typ as i64);
-            s.ident(&e.info);
-            s.int(e.status as i64);
-            match &e.aux {
-                Aux::None => s.int(0),
-                Aux::Set => s.int(1),
-                Aux::Raw(r) => {
-                    s.int(2);
-                    s.toks(r.data.as_ref());
-                    s.toks(r.stream_attr.as_ref());
-                    s.int(r.is_stream as i64 + 2 * r.is_file as i64);
+            Aux::XForm(x) => {
+                s.int(3);
+                s.toks(x.attr.as_ref());
+                s.toks(x.resources.as_ref());
+                s.0.push(x.content.hash.0);
+                s.0.push(x.content.hash.1);
+            }
+            Aux::XImage(x) => {
+                s.int(4);
+                let i = &x.info;
+                s.bytes(i.path.as_bytes());
+                s.bytes(i.name.as_bytes());
+                for v in
+                    [i.width, i.height, i.x_res, i.y_res, i.rotate, i.pages, i.page, i.color_depth, i.orig_x, i.orig_y]
+                {
+                    s.int(v as i64);
                 }
-                Aux::XForm(x) => {
-                    s.int(3);
-                    s.toks(x.attr.as_ref());
-                    s.toks(x.resources.as_ref());
-                    s.0.push(x.content.hash.0);
-                    s.0.push(x.content.hash.1);
+                for b in [i.has_group, i.has_alpha, i.palette, i.png_copyable, i.png_gamma_chunk, i.png_trns] {
+                    s.int(b as i64);
                 }
-                Aux::XImage(x) => {
-                    s.int(4);
-                    let i = &x.info;
-                    s.bytes(i.path.as_bytes());
-                    s.bytes(i.name.as_bytes());
-                    for v in [
-                        i.width,
-                        i.height,
-                        i.x_res,
-                        i.y_res,
-                        i.rotate,
-                        i.pages,
-                        i.page,
-                        i.color_depth,
-                        i.orig_x,
-                        i.orig_y,
-                    ] {
-                        s.int(v as i64);
-                    }
-                    for b in [i.has_group, i.has_alpha, i.palette, i.png_copyable, i.png_gamma_chunk, i.png_trns] {
-                        s.int(b as i64);
-                    }
-                    s.bytes(format!("{:?}", i.pdf_write).as_bytes());
-                    for v in [x.dims.width, x.dims.height, x.dims.depth] {
-                        s.int(v as i64);
-                    }
-                    s.toks(x.attr.as_ref());
+                s.bytes(format!("{:?}", i.pdf_write).as_bytes());
+                for v in [x.dims.width, x.dims.height, x.dims.depth] {
+                    s.int(v as i64);
                 }
+                s.toks(x.attr.as_ref());
             }
         }
     }

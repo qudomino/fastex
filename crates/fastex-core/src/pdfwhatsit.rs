@@ -1048,14 +1048,14 @@ impl Engine {
         match a.kind {
             ActionKind::Page if a.file.is_none() => {
                 if let Some(Ident::Num(n)) = a.id {
-                    self.pdf.objs.get(ObjType::Page, ObjKey::Num(n));
+                    self.pdf.objs.refer_to(ObjType::Page, ObjKey::Num(n));
                 }
             }
             ActionKind::Goto | ActionKind::Thread if a.file.is_none() => {
                 let t = if a.kind == ActionKind::Goto { ObjType::Dest } else { ObjType::Thread };
                 if let Some(id) = &a.id {
                     let key = self.obj_key(id);
-                    self.pdf.objs.get(t, key);
+                    self.pdf.objs.refer_to(t, key);
                 }
             }
             _ => {}
@@ -1063,11 +1063,11 @@ impl Engine {
         if a.file.is_none() {
             match &a.struct_id {
                 Some(StructId::Num(n)) => {
-                    self.pdf.objs.get(ObjType::StructDest, ObjKey::Num(*n));
+                    self.pdf.objs.refer_to(ObjType::StructDest, ObjKey::Num(*n));
                 }
                 Some(StructId::Name(t)) => {
                     let key = ObjKey::Name(self.tokens_to_string(t));
-                    self.pdf.objs.get(ObjType::StructDest, key);
+                    self.pdf.objs.refer_to(ObjType::StructDest, key);
                 }
                 _ => {}
             }

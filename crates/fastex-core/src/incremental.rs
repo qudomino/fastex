@@ -6,6 +6,7 @@ use crate::input::{FileName, FileRead, InputLevel, Source, TokenType};
 use crate::maincontrol::RunState;
 use crate::page::EMPTY;
 use crate::pdfmode::PageMarks;
+use crate::pdfobj::{ObjectUse, Patched, Table};
 use crate::provenance::{ProvenanceLog, ProvenanceMark};
 use crate::reuse::{EarlierRun, Progress, share_identities};
 use crate::segments::{Segment, Segments};
@@ -51,7 +52,7 @@ pub struct Mark {
     /// Where the run is in its input: the input stack and the text each open file has left
     /// to read. A re-run compares states only at marks with the same position.
     pub position: H128,
-    /// The state apart from the position and the line numbers.
+    /// The state apart from the position, the line numbers and the PDF objects.
     pub state: H128,
     pub lines: H128,
     pub line_numbers_read: u64,
@@ -64,6 +65,9 @@ pub struct Mark {
     pub segments: usize,
     input: H128,
     texts: Vec<(Rc<[u8]>, usize)>,
+    pdf_objects: Table,
+    /// How the run used PDF objects between the mark before and this one.
+    pdf_objects_used: Vec<ObjectUse>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,6 +106,8 @@ pub struct Recorded {
     pub line_numbers_read: u64,
     pub interrupted: Option<InterruptedRerun>,
     pub segments: Vec<Segment>,
+    /// How the run used PDF objects after the last mark.
+    pdf_objects_used_last: Vec<ObjectUse>,
     /// How many source positions the engine held after the last run from the start.
     spans_at_start: usize,
     pub edits_seen: usize,
@@ -117,7 +123,15 @@ pub struct Recorded {
     pub abandoned: Vec<EngineCheckpoint>,
 }
 
+type LastUses<'r> = FxHashMap<&'r ObjectUse, usize>;
+
 impl Recorded {
+    /// For each use of PDF objects, the first mark after the last time that the run made it.
+    fn last_uses_of_pdf_objects(&self) -> LastUses<'_> {
+        let uses = self.marks.iter().map(|m| &m.pdf_objects_used).chain([&self.pdf_objects_used_last]);
+        uses.enumerate().flat_map(|(i, uses)| uses.iter().map(move |used| (used, i))).collect()
+    }
+
     /// Whether [`Engine::catch_up`] has anything to do.
     pub fn has_idle_work(&self) -> bool {
         self.catch_up.is_some() || !self.abandoned.is_empty()
@@ -199,6 +213,8 @@ pub struct Blocked {
     pub changed_file_read_later: usize,
     pub written_file_read_back: usize,
     pub dvi_size_digits: usize,
+    /// PDF objects differed, and the recorded run used one of these later.
+    pub pdf_objects_used_later: usize,
     /// The states were equal, but not which names had the very same macro.
     pub sharing_of_macros: usize,
 }
@@ -388,11 +404,12 @@ impl Engine {
         if self.segments.recording {
             self.end_segment_at_mark();
         }
+        let pdf_objects_used = self.pdf.objs.take_uses();
         let checkpoint = self.checkpoint();
         let hashes = self.state_hashes();
         Mark {
             position: position_key(hashes.input, hashes.positions),
-            state: hashes.without_lines_or_positions(),
+            state: hashes.beside_mark(),
             lines: hashes.lines,
             line_numbers_read: self.line_numbers_read,
             paragraph_end: self.paragraph_ends_seen,
@@ -401,6 +418,8 @@ impl Engine {
             segments: self.segments.count(),
             input: hashes.input,
             texts: self.open_texts(),
+            pdf_objects: self.pdf.objs.table().clone(),
+            pdf_objects_used,
         }
     }
 
@@ -463,6 +482,7 @@ impl Engine {
             line_numbers_read: self.line_numbers_read,
             interrupted: None,
             segments: std::mem::take(&mut self.segments.done),
+            pdf_objects_used_last: self.pdf.objs.take_uses(),
             spans_at_start: self.spans.len(),
             edits_seen: self.fs.edits().len(),
             edits_followed_by_spans: self.fs.edits().len(),
@@ -594,6 +614,7 @@ impl Engine {
         for (i, m) in rec.marks.iter().enumerate().skip(k + 1) {
             candidates.entry(m.position).or_default().push(i);
         }
+        let mut last_uses_of_pdf_objects = None;
         self.pause_at_paragraph_ends = true;
         let paragraph_ends_before = self.paragraph_ends_seen;
         let steps_before = self.steps;
@@ -621,7 +642,9 @@ impl Engine {
             };
             let comparing = Instant::now();
             report.marks_compared += 1;
-            let matched = old.iter().copied().find(|&o| self.may_cut_off(&n, rec, o, &changed, &mut report.blocked));
+            let mut may_cut_off =
+                |o| self.may_cut_off(&n, rec, o, &changed, &mut last_uses_of_pdf_objects, &mut report.blocked);
+            let matched = old.iter().copied().find(|&o| may_cut_off(o));
             let matched = matched.filter(|&o| {
                 let to = rec.marks[o].segments - segments_kept;
                 let agrees = self.segments.earlier.as_mut().is_none_or(|e| e.agrees_at(&self.st, &self.spans, to));
@@ -718,10 +741,11 @@ impl Engine {
             next += 1;
         }
         let first = rec.marks[at].segments;
-        match rec.marks.get(next) {
+        match rec.marks.get_mut(next) {
             Some(m) if m.paragraph_end == n.paragraph_end => {
                 if m.position != n.position
                     || m.state != n.state
+                    || !m.pdf_objects.differing(&n.pdf_objects).is_empty()
                     || m.out.log != n.out.log
                     || m.out.pages != n.out.pages
                 {
@@ -729,7 +753,8 @@ impl Engine {
                     return CatchUp::Diverged;
                 }
                 n.segments = m.segments;
-                rec.marks[next] = n;
+                n.pdf_objects_used = std::mem::take(&mut m.pdf_objects_used);
+                *m = n;
             }
             _ => {
                 let Some(count) = segments_with_steps(&rec.segments[first..], &self.segments.done) else {
@@ -807,7 +832,17 @@ impl Engine {
         false
     }
 
-    fn may_cut_off(&self, n: &Mark, rec: &Recorded, o: usize, changed: &ChangedNames, blocked: &mut Blocked) -> bool {
+    /// `last_uses` holds what `rec` says about the last uses of PDF objects once that has
+    /// been needed.
+    fn may_cut_off<'r>(
+        &self,
+        n: &Mark,
+        rec: &'r Recorded,
+        o: usize,
+        changed: &ChangedNames,
+        last_uses: &mut Option<LastUses<'r>>,
+        blocked: &mut Blocked,
+    ) -> bool {
         let old = &rec.marks[o];
         if old.state != n.state {
             blocked.state += 1;
@@ -837,7 +872,14 @@ impl Engine {
             blocked.dvi_size_digits += 1;
             return false;
         }
-        true
+        let differing = old.pdf_objects.differing(&n.pdf_objects);
+        if differing.is_empty() {
+            return true;
+        }
+        let last_uses = last_uses.get_or_insert_with(|| rec.last_uses_of_pdf_objects());
+        let used_later = differing.telling_uses().any(|used| last_uses.get(&used).is_some_and(|&at| at > o));
+        blocked.pdf_objects_used_later += usize::from(used_later);
+        !used_later
     }
 
     fn stream_matches_old(&self, rec: &Recorded, old: &OutputLengths, j: usize) -> bool {
@@ -906,6 +948,7 @@ impl Engine {
             s.follow_cut_off(&moves, &old.provenance, &new.provenance);
         }
         segments.append(&mut later_segments);
+        let differing_objects = old_marks[o].pdf_objects.differing(&n.pdf_objects);
         let segments_before = old_marks[o].segments;
         let segments_now = n.segments;
 
@@ -916,13 +959,15 @@ impl Engine {
         let later: Vec<Mark> = marks.split_off(k + 1);
         marks.extend(fresh);
         let caught_up_to = marks.len();
+        let (pdf_objects, mut patched) = (n.pdf_objects.clone(), Patched::default());
         marks.push(n);
         for m in later {
             let out = rebase(&m.out, &old, &new, &rec.out.written);
             let line_numbers_read = (m.line_numbers_read as i64 + lines_shift) as u64;
             let paragraph_end = (m.paragraph_end as i64 + paragraph_shift) as u64;
             let segments = m.segments - segments_before + segments_now;
-            marks.push(Mark { out, line_numbers_read, paragraph_end, checkpoint: None, segments, ..m });
+            let pdf_objects = m.pdf_objects.with(&differing_objects, &pdf_objects, &mut patched);
+            marks.push(Mark { out, line_numbers_read, paragraph_end, checkpoint: None, segments, pdf_objects, ..m });
         }
         *rec = Recorded {
             marks,
@@ -943,6 +988,7 @@ impl Engine {
             line_numbers_read,
             interrupted: None,
             segments,
+            pdf_objects_used_last: std::mem::take(&mut rec.pdf_objects_used_last),
             spans_at_start: rec.spans_at_start,
             edits_seen: self.fs.edits().len(),
             edits_followed_by_spans: self.fs.edits().len(),
