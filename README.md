@@ -88,6 +88,10 @@ Start with the [engine design](docs/core-design.md) and the [language server](do
 
 `tools/check.sh` checks the formatting, runs the lints and runs all tests. Many of them compare fastex with TeX Live's own programs, so TeX Live must be installed.
 
+## Use of AI
+
+This project was designed and directed by a software engineer with a formal education in computer science and extensive experience of building software without AI. The code was written largely by AI agents, under their direction.
+
 ## Licence
 
 [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
