@@ -6,6 +6,7 @@ use crate::engine::{Engine, R, Stop};
 use crate::hash::Stream;
 use crate::node::{NULL_FLAG, Node, Whatsit};
 use crate::pdfobj::{Ident as ObjKey, ObjType};
+use crate::segments::Uses;
 use crate::state::Glue;
 use crate::token::TokList;
 use std::rc::Rc;
@@ -677,6 +678,7 @@ impl Engine {
             }
             _ => return Ok(false),
         }
+        self.segments.uses(Uses::OUTSIDE);
         Ok(true)
     }
 

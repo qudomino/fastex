@@ -954,12 +954,16 @@ fn a_state_after_material_taken_over_is_the_one_after_running_it() {
     const MATERIAL: &[(&str, &str)] = &[
         ("an alignment", "\\halign{#&#\\cr one&two\\cr \\omit three&four\\cr}"),
         ("a paragraph after an error", "\\undefined\\setbox0\\hbox{x}A paragraph.\\par"),
+        ("an object written at once", "\\immediate\\pdfobj{[0]}A paragraph.\\par"),
+        ("a form written at once", "\\setbox1\\hbox{x}\\immediate\\pdfxform1 A paragraph.\\par"),
+        ("an annotation", "\\pdfannot width 1cm{/Subtype/Text}A paragraph.\\par"),
     ];
     let failures = with_deep_stack(|| {
+        let format = format("pdfetex.ini", "pdftex");
         let mut failures = Vec::new();
         for (kind, material) in MATERIAL {
             let paragraph = "Some words that fill a paragraph of this document. ".repeat(6) + "\\par\n";
-            let before = format!("\\input plain\n{paragraph}");
+            let before = paragraph.clone();
             let text = format!("{before}{paragraph}{paragraph}{material}\n{}\\bye\n", paragraph.repeat(4));
             let case = Case {
                 name: "material",
@@ -967,7 +971,7 @@ fn a_state_after_material_taken_over_is_the_one_after_running_it() {
                 edited: "material.tex".into(),
                 paragraphs: Vec::new(),
                 section: PLAIN_SECTION,
-                format: None,
+                format: Some(format.clone()),
             };
             let mut e = case.engine();
             e.enable_display(FontStore::new());
