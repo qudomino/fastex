@@ -8,6 +8,7 @@ use std::rc::Rc;
 use fastex_core::incremental::WrittenFile;
 use fastex_core::input::FileRead;
 
+#[derive(Clone)]
 struct File {
     data: Rc<[u8]>,
     /// The run that wrote it had looked for it before and found nothing.
@@ -26,7 +27,7 @@ pub struct Run<'a> {
 
 /// The files the next build of a document is given, by the names they were written under.
 /// A file that a build does not write again stays, as it would on disk.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct CarriedFiles {
     files: BTreeMap<String, File>,
     /// Files that a run writes only where it does not find them, as LaTeX's

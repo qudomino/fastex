@@ -5,11 +5,16 @@
 //! the edits leave valid, re-runs from there and stops as soon as the state
 //! matches the recorded run again, splicing the rest of the recorded output on.
 //!
+//! When the last run has written `.aux` or similar files that the next one would read,
+//! they count as edited too. If no checkpoint precedes their reading, a second engine runs
+//! the document from the start ([`SettlingRun`]). It pauses whenever another build is
+//! wanted, and edits are built on the last run until the second engine's takes its place.
+//!
 //! Setting `FASTEX_VERIFY_INCREMENTAL=1` also builds every incremental result
 //! from scratch and reports any difference as an error on the build.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -20,8 +25,8 @@ use fastex_core::checkpoint::EngineCheckpoint;
 use fastex_core::engine::{Engine as Tex, History, Interaction};
 use fastex_core::files::DateTime;
 use fastex_core::format::Format as Dumped;
-use fastex_core::incremental::{CatchUp, Recorded, RerunReport, RunOutputs, first_differing_page};
-use fastex_core::input::{FileSystem, Lookup};
+use fastex_core::incremental::{CatchUp, HeldUp, Recorded, Recording, RerunReport, RunOutputs, first_differing_page};
+use fastex_core::input::{FileRead, FileSystem, Lookup};
 use fastex_display::spans::SpanTable;
 use fastex_font::FontStore;
 use fastex_lsp::analysis::{Analysis, MeaningInfo};
@@ -52,10 +57,10 @@ struct Inputs {
 }
 
 impl Inputs {
-    fn of(job: &Job, carried: Option<&CarriedFiles>) -> Inputs {
+    fn of(job: &Job, carried: &CarriedFiles) -> Inputs {
         let mut texts = Texts::new();
         let fs = file_system(job);
-        for (name, data) in carried.into_iter().flat_map(CarriedFiles::iter) {
+        for (name, data) in carried.iter() {
             texts.insert(fs.written_name(name), data.clone());
         }
         let mut buffers = Vec::new();
@@ -123,11 +128,10 @@ struct Disk {
 }
 
 impl Disk {
-    fn update(&mut self, job: &Job, fs: &FileSystem, recorded: &Recorded, installed: &Texts) {
+    fn update(&mut self, job: &Job, fs: &FileSystem, reads: &[FileRead], installed: &Texts) {
         let output = job.output_directory.as_ref().map(|d| job.dir.join(d));
         let in_project = |p: &PathBuf| p.starts_with(&job.dir) || output.as_ref().is_some_and(|o| p.starts_with(o));
-        let read: BTreeSet<PathBuf> = recorded
-            .reads
+        let read: BTreeSet<PathBuf> = reads
             .iter()
             .filter(|r| !installed.contains_key(&r.name))
             .map(|r| job.dir.join(&r.name))
@@ -157,6 +161,10 @@ struct Document {
     dir: PathBuf,
     main: String,
     output_directory: Option<String>,
+    /// The files of earlier runs that the recorded run was given.
+    given: CarriedFiles,
+    /// The run left files that would make the next one read something else.
+    unsettled: bool,
     recorded_inputs: Texts,
     installed: Texts,
     recorded: Recorded,
@@ -164,30 +172,77 @@ struct Document {
 }
 
 impl Document {
-    /// Installs the contents the recorded run read from disk for every input that has
-    /// no text installed yet, so that the input's text counts as an edit of that file.
-    /// Returns false when the run did not read such a file, or found another one by its
-    /// name.
-    fn adopt_files_read_from_disk(&mut self, engine: &mut Tex, job: &Job, inputs: &Inputs) -> bool {
-        let added: Vec<&String> = inputs.texts.keys().filter(|name| !self.installed.contains_key(*name)).collect();
-        for name in &added {
-            let read = self.recorded.reads.iter().find(|r| r.name == **name && !r.written);
-            let Some(data) = read.and_then(|r| r.data.clone()) else { return false };
+    fn of(job: &Job, given: CarriedFiles, inputs: Inputs, recorded: Recorded, disk: Disk) -> Document {
+        Document {
+            dir: job.dir.clone(),
+            main: job.main.clone(),
+            output_directory: job.output_directory.clone(),
+            given,
+            unsettled: false,
+            recorded_inputs: inputs.texts.clone(),
+            installed: inputs.texts,
+            recorded,
+            disk,
+        }
+    }
+
+    fn is_of(&self, job: &Job) -> bool {
+        self.dir == job.dir && self.main == job.main && self.output_directory == job.output_directory
+    }
+
+    /// The names of the texts that differ from those of the recorded run, or from those
+    /// of an interrupted re-run after it.
+    fn changed(&self, inputs: &Inputs) -> Vec<String> {
+        let mut changed = changed_names(&self.recorded_inputs, &inputs.texts);
+        for name in changed_names(&self.installed, &inputs.texts) {
+            if !changed.contains(&name) {
+                changed.push(name);
+            }
+        }
+        changed
+    }
+
+    fn has_texts_of(&self, inputs: &Inputs) -> bool {
+        let names = || inputs.texts.keys();
+        self.installed.keys().eq(names()) && self.recorded_inputs.keys().eq(names())
+    }
+
+    /// The contents that the recorded run read from disk for every input without an
+    /// installed text, or `None` when it did not read such a file, or found another one by
+    /// its name.
+    fn files_read_from_disk(&self, engine: &Tex, inputs: &Inputs) -> Option<Texts> {
+        let added = inputs.texts.keys().filter(|name| !self.installed.contains_key(*name));
+        let read = added.map(|name| {
+            let read = self.recorded.reads.iter().find(|r| r.name == **name && !r.written)?;
             let names_another = |l: &Lookup| {
                 l.key.strip_prefix("tex:").is_some_and(|key| bare(key) == bare(name))
                     && l.found.as_deref() != Some(name.as_str())
             };
-            if engine.fs.lookups().iter().any(names_another) {
-                return false;
-            }
-            engine.fs.replace_base(name, data.clone());
-            self.installed.insert(name.to_string(), data.clone());
-            self.recorded_inputs.insert(name.to_string(), data);
+            let found_another = engine.fs.lookups().iter().any(names_another);
+            Some((name.clone(), read.data.clone().filter(|_| !found_another)?))
+        });
+        read.collect()
+    }
+
+    /// Whether a run with `inputs` can go on from a checkpoint of the recorded one.
+    fn can_be_rerun_with(&self, engine: &Tex, inputs: &Inputs) -> bool {
+        self.files_read_from_disk(engine, inputs).is_some()
+            && self.installed.keys().all(|name| inputs.texts.contains_key(name))
+            && engine.has_mark_before_reading(&self.recorded, &self.changed(inputs))
+    }
+
+    /// Installs what the recorded run read from disk for the inputs that have no text
+    /// installed yet, so that the input's text counts as an edit of that file.
+    fn adopt(&mut self, engine: &mut Tex, job: &Job, read_from_disk: Texts) {
+        if read_from_disk.is_empty() {
+            return;
         }
-        if !added.is_empty() {
-            self.disk.update(job, &engine.fs, &self.recorded, &self.installed);
+        for (name, data) in read_from_disk {
+            engine.fs.replace_base(&name, data.clone());
+            self.installed.insert(name.clone(), data.clone());
+            self.recorded_inputs.insert(name, data);
         }
-        true
+        self.disk.update(job, &engine.fs, &self.recorded.reads, &self.installed);
     }
 }
 
@@ -204,7 +259,18 @@ struct Session {
 
 impl Session {
     fn new(format: &Dumped, scratch: &Path, job_format: Format, sites: Option<&FormatSites>) -> Session {
+        let engine = Tex::from_format(format, FileSystem::with_progname(scratch, job_format.progname()));
+        Session::around(engine, sites)
+    }
+
+    /// A session with an engine of its own whose runs give what those of this one do.
+    fn another(&self, format: &Dumped, scratch: &Path, job_format: Format, sites: Option<&FormatSites>) -> Session {
         let mut engine = Tex::from_format(format, FileSystem::with_progname(scratch, job_format.progname()));
+        engine.set_clock_and_seed(self.date, self.seed);
+        Session::around(engine, sites)
+    }
+
+    fn around(mut engine: Tex, sites: Option<&FormatSites>) -> Session {
         engine.interaction = Interaction::Nonstop;
         engine.enable_display(FontStore::default());
         let exporter = sites.map(|sites| {
@@ -216,20 +282,65 @@ impl Session {
         Session { engine, start, date, seed, document: None, exporter, known_trials: KnownTrials::default() }
     }
 
+    fn is_catching_up(&self) -> bool {
+        self.document.as_ref().is_some_and(|d| d.recorded.has_idle_work())
+    }
+
     fn swap_store(&mut self, store: &mut FontStore) {
         let display = self.engine.display.as_mut().expect("the session's engine displays its pages");
         std::mem::swap(&mut display.store, store);
     }
+
+    /// Does `work` with `store` lent to the engine for its pages.
+    fn with_store<T>(&mut self, store: &mut FontStore, work: impl FnOnce(&mut Session) -> T) -> T {
+        self.swap_store(store);
+        let done = catch_unwind(AssertUnwindSafe(|| work(self)));
+        self.swap_store(store);
+        done.unwrap_or_else(|payload| resume_unwind(payload))
+    }
+}
+
+/// A run from the start with the files that the last one left, in an engine of its own.
+/// It reads the sources as they were when it began, so that edits made since take nothing
+/// away from it. They are applied once it has ended.
+struct SettlingRun {
+    session: Session,
+    given: CarriedFiles,
+    inputs: Inputs,
+    held_up: HeldUp,
+    disk: Disk,
+}
+
+/// The engines for one format.
+struct Engines {
+    /// Holds the run whose pages were built last.
+    shown: Session,
+    /// The run that is to take its place, for the same document.
+    settling: Option<SettlingRun>,
+    /// An engine whose run is of no more use, but still takes up memory.
+    done_with: Option<Session>,
 }
 
 enum Built {
-    Recorded(Option<Box<RerunReport>>),
+    Started,
+    Edited(Box<RerunReport>),
+    /// A settling run has ended; the report is that of the edits made since it began.
+    Settled(Option<Box<RerunReport>>),
     Interrupted,
+}
+
+impl Built {
+    fn report(&self) -> Option<&RerunReport> {
+        match self {
+            Built::Edited(report) | Built::Settled(Some(report)) => Some(report),
+            Built::Started | Built::Settled(None) | Built::Interrupted => None,
+        }
+    }
 }
 
 pub struct Sessions {
     scratch: PathBuf,
-    sessions: HashMap<Format, Session>,
+    engines: HashMap<Format, Engines>,
     last: Option<Format>,
     typeset: TypesetCache,
     carried: HashMap<PathBuf, CarriedFiles>,
@@ -241,7 +352,7 @@ impl Sessions {
         let verify = std::env::var("FASTEX_VERIFY_INCREMENTAL").is_ok_and(|v| v == "1");
         Sessions {
             scratch,
-            sessions: HashMap::new(),
+            engines: HashMap::new(),
             last: None,
             typeset: TypesetCache::default(),
             carried: HashMap::new(),
@@ -255,16 +366,19 @@ impl Sessions {
         carried.map(|(name, data)| (name.clone(), data.to_vec())).collect()
     }
 
-    pub fn catching_up(&self) -> bool {
-        self.sessions.values().any(|s| s.document.as_ref().is_some_and(|d| d.recorded.has_idle_work()))
+    pub fn has_idle_work(&self) -> bool {
+        self.engines.values().any(|e| e.done_with.is_some() || e.shown.is_catching_up())
     }
 
-    /// Takes the next paragraph end of the first document still catching up
-    /// after a cut-off, with `store` lent to the engine for its pages.
-    pub fn catch_up(&mut self, store: &mut FontStore) {
-        let Some(session) =
-            self.sessions.values_mut().find(|s| s.document.as_ref().is_some_and(|d| d.recorded.has_idle_work()))
-        else {
+    /// Frees what a run of no more use takes up, or takes the next paragraph
+    /// end of the first document still catching up after a cut-off, with `store` lent to
+    /// the engine for its pages.
+    pub fn work_while_idle(&mut self, store: &mut FontStore) {
+        if let Some(engines) = self.engines.values_mut().find(|e| e.done_with.is_some()) {
+            engines.done_with = None;
+            return;
+        }
+        let Some(session) = self.engines.values_mut().map(|e| &mut e.shown).find(|s| s.is_catching_up()) else {
             return;
         };
         session.swap_store(store);
@@ -292,7 +406,7 @@ impl Sessions {
     /// session records runs.
     /// `store` holds the fonts of the pages, for their text and outlines.
     pub fn export(&mut self, interrupt: &AtomicBool, store: Option<&FontStore>) -> Option<Analysis> {
-        let session = self.sessions.get_mut(&self.last?)?;
+        let session = &mut self.engines.get_mut(&self.last?)?.shown;
         let document = session.document.as_ref()?;
         let exporter = session.exporter.as_mut()?;
         let main = document.dir.join(&document.main);
@@ -316,15 +430,15 @@ impl Sessions {
     pub fn try_out(&mut self, command: &str, meaning: &Arc<MeaningInfo>, stop: &Arc<AtomicBool>) -> Reply {
         let verify = self.verify;
         let Some(format) = self.last else { return Reply::Nowhere };
-        let Some(session) = self.sessions.get_mut(&format) else { return Reply::Nowhere };
-        let Session { engine, document, exporter, known_trials, .. } = session;
+        let Some(engines) = self.engines.get_mut(&format) else { return Reply::Nowhere };
+        let Session { engine, document, exporter, known_trials, .. } = &mut engines.shown;
         let (Some(document), Some(exporter)) = (document, exporter) else { return Reply::Nowhere };
         let ran = Ran { dir: &document.dir, recorded: &document.recorded };
         let tried = trials::guarded(engine, verify, |engine| {
             trials::try_out(engine, exporter, known_trials, &ran, (command, meaning), stop)
         });
         tried.unwrap_or_else(|| {
-            self.sessions.remove(&format);
+            self.engines.remove(&format);
             Reply::Nowhere
         })
     }
@@ -339,49 +453,47 @@ impl Sessions {
     ) {
         let started = Instant::now();
         let main_path = job.dir.join(&job.main);
-        let inputs = Inputs::of(job, self.carried.get(&main_path));
-        if self.sessions.get(&job.format).is_some_and(|s| s.exporter.is_some() != job.language) {
-            self.sessions.remove(&job.format);
+        if self.engines.get(&job.format).is_some_and(|e| e.shown.exporter.is_some() != job.language) {
+            self.engines.remove(&job.format);
         }
         self.last = Some(job.format);
         let scratch = &self.scratch;
-        let session = self
-            .sessions
-            .entry(job.format)
-            .or_insert_with(|| Session::new(format, scratch, job.format, job.language.then_some(sites)));
-        session.engine.set_interrupt(interrupt.clone());
-        session.swap_store(&mut done.store);
-        let built = catch_unwind(AssertUnwindSafe(|| build_in(session, job, &inputs)));
-        session.swap_store(&mut done.store);
+        let sites = job.language.then_some(sites);
+        let engines = self.engines.entry(job.format).or_insert_with(|| Engines {
+            shown: Session::new(format, scratch, job.format, sites),
+            settling: None,
+            done_with: None,
+        });
+        let latest = self.carried.entry(main_path.clone()).or_default();
+        let another = |session: &Session| session.another(format, scratch, job.format, sites);
+        let built = catch_unwind(AssertUnwindSafe(|| engines.build(job, latest, another, interrupt, &mut done.store)));
         done.start = started.elapsed();
         let built = match built {
             Ok(built) => built,
             Err(payload) => {
-                self.sessions.remove(&job.format);
+                self.engines.remove(&job.format);
                 done.outcome = Outcome::Panicked(panic_message(payload.as_ref()));
                 return;
             }
         };
-        let report = match built {
-            Built::Interrupted => {
-                done.outcome = Outcome::Interrupted;
-                return;
-            }
-            Built::Recorded(report) => report,
-        };
-        let session = self.sessions.get_mut(&job.format).expect("the session that just built");
-        let recorded = &session.document.as_ref().expect("a recorded document").recorded;
-        done.run = match &report {
-            Some(report) => report.rerun + report.marking + report.compare + report.splice,
-            None => done.start,
+        if matches!(built, Built::Interrupted) {
+            done.outcome = Outcome::Interrupted;
+            return;
+        }
+        let session = &mut engines.shown;
+        let document = session.document.as_ref().expect("a recorded document");
+        done.run = match &built {
+            Built::Edited(report) => report.rerun + report.marking + report.compare + report.splice,
+            _ => done.start,
         };
         done.start = done.start.saturating_sub(done.run);
-        publish(done, &recorded.out, &session.engine, report.as_deref());
-        if self.verify && report.is_some() {
+        publish(done, &document.recorded.out, &session.engine, &built);
+        if self.verify && !matches!(built, Built::Started) {
+            let inputs = Inputs::of(job, &document.given);
             let fresh = catch_unwind(AssertUnwindSafe(|| from_scratch(format, job, &inputs, session, &mut done.store)));
             let problems = match fresh {
                 Ok(fresh) => {
-                    let out = &session.document.as_ref().unwrap().recorded.out;
+                    let out = &document.recorded.out;
                     let record = session.engine.describe_provenance(&out.provenance);
                     differences(&fresh, out, &session.engine.span_table(), &record)
                 }
@@ -396,25 +508,32 @@ impl Sessions {
             }
         }
         if let Outcome::Finished { .. } = done.outcome {
-            let carried = self.carried.entry(main_path).or_default();
-            done.traces = session.document.as_ref().and_then(|d| leave(carried, d, &session.engine.fs));
+            done.traces = session.document.as_mut().and_then(|d| leave(latest, d, &session.engine.fs));
+            if done.traces.as_ref().is_some_and(|t| t.settled)
+                && let Some(run) = engines.settling.take()
+            {
+                engines.done_with = Some(run.session);
+            }
         }
     }
 }
 
 /// Leaves the files of the last run for the next one. A run that a fatal error ended
 /// leaves none if there are earlier ones, and no traces.
-fn leave(carried: &mut CarriedFiles, document: &Document, fs: &FileSystem) -> Option<Traces> {
+fn leave(carried: &mut CarriedFiles, document: &mut Document, fs: &FileSystem) -> Option<Traces> {
     let Recorded { reads, out, .. } = &document.recorded;
+    document.unsettled = false;
     if out.fatal && !carried.is_empty() {
         return None;
     }
+    *carried = document.given.clone();
     let settled = carried.update(Run {
         reads,
         looked_for: &document.disk.looked_for,
         written: &out.written,
         name_when_read: &|name| fs.written_name(name),
     });
+    document.unsettled = !settled;
     let shared = |name: &str, data: &Rc<[u8]>| (name.to_string(), Arc::from(&data[..]));
     let read = reads.iter().filter(|r| r.name.ends_with(".bbl"));
     (!out.fatal).then(|| Traces {
@@ -424,45 +543,124 @@ fn leave(carried: &mut CarriedFiles, document: &Document, fs: &FileSystem) -> Op
     })
 }
 
-fn build_in(session: &mut Session, job: &Job, inputs: &Inputs) -> Built {
-    if let Some(built) = rebuild(session, job, inputs) {
-        return built;
-    }
-    session.document = None;
-    let fs = inputs.file_system(job);
-    session.engine.restart_with(&session.start, fs).expect("a checkpoint taken before any job has no files open");
-    let Some(recorded) = session.engine.run_recorded(&job.main) else { return Built::Interrupted };
-    let installed = inputs.texts.clone();
-    let mut disk = Disk::default();
-    disk.update(job, &session.engine.fs, &recorded, &installed);
-    session.document = Some(Document {
-        dir: job.dir.clone(),
-        main: job.main.clone(),
-        output_directory: job.output_directory.clone(),
-        recorded_inputs: installed.clone(),
-        installed,
-        recorded,
-        disk,
-    });
-    Built::Recorded(None)
-}
-
-fn rebuild(session: &mut Session, job: &Job, inputs: &Inputs) -> Option<Built> {
-    let doc = session.document.as_mut()?;
-    let same_job = doc.dir == job.dir && doc.main == job.main && doc.output_directory == job.output_directory;
-    if !same_job || !doc.disk.unchanged() || !doc.adopt_files_read_from_disk(&mut session.engine, job, inputs) {
-        return None;
-    }
-    let same_files = doc.installed.keys().eq(inputs.texts.keys()) && doc.recorded_inputs.keys().eq(inputs.texts.keys());
-    if !same_files {
-        return None;
-    }
-    let mut changed = changed_names(&doc.recorded_inputs, &inputs.texts);
-    for name in changed_names(&doc.installed, &inputs.texts) {
-        if !changed.contains(&name) {
-            changed.push(name);
+impl Engines {
+    /// Builds `job`: the edits made since the last run if there are any, or else the run
+    /// with the files `latest` that it left, if that would read something else. That run
+    /// is a re-run of the last one, or a settling run if it has to begin at the start.
+    fn build(
+        &mut self,
+        job: &Job,
+        latest: &CarriedFiles,
+        another: impl FnOnce(&Session) -> Session,
+        interrupt: &Arc<AtomicBool>,
+        store: &mut FontStore,
+    ) -> Built {
+        self.shown.engine.set_interrupt(interrupt.clone());
+        let Session { engine, document, .. } = &mut self.shown;
+        let last = document.as_mut().filter(|d| d.is_of(job) && d.disk.unchanged());
+        let Some(document) = last else { return self.start(job, latest, store) };
+        let mut inputs = Inputs::of(job, &document.given);
+        let edited = !document.has_texts_of(&inputs) || !document.changed(&inputs).is_empty();
+        if document.unsettled && !edited {
+            inputs = Inputs::of(job, latest);
+            if !document.can_be_rerun_with(engine, &inputs) {
+                return self.settle(job, latest, another, interrupt, store);
+            }
+            document.given = latest.clone();
+        }
+        match self.shown.with_store(store, |shown| rebuild(shown, job, &inputs)) {
+            Rebuilt::Done(report) => Built::Edited(report),
+            Rebuilt::Interrupted => Built::Interrupted,
+            Rebuilt::NeedsRunFromStart => self.start(job, latest, store),
         }
     }
+
+    fn start(&mut self, job: &Job, given: &CarriedFiles, store: &mut FontStore) -> Built {
+        self.settling = None;
+        let Session { engine, start, document, .. } = &mut self.shown;
+        *document = None;
+        let inputs = Inputs::of(job, given);
+        engine.restart_with(start, inputs.file_system(job)).expect(NO_FILES_OPEN);
+        let recorded = self.shown.with_store(store, |shown| shown.engine.run_recorded(&job.main));
+        let Some(recorded) = recorded else { return Built::Interrupted };
+        let mut disk = Disk::default();
+        disk.update(job, &self.shown.engine.fs, &recorded.reads, &inputs.texts);
+        self.shown.document = Some(Document::of(job, given.clone(), inputs, recorded, disk));
+        Built::Started
+    }
+
+    /// Goes on with the settling run, or begins one with `latest`, until it ends or
+    /// another build is wanted.
+    fn settle(
+        &mut self,
+        job: &Job,
+        latest: &CarriedFiles,
+        another: impl FnOnce(&Session) -> Session,
+        interrupt: &Arc<AtomicBool>,
+        store: &mut FontStore,
+    ) -> Built {
+        let (mut session, given, inputs, mut disk, recording) = match self.settling.take() {
+            Some(SettlingRun { mut session, given, inputs, held_up, disk }) if disk.unchanged() => {
+                session.engine.set_pause_request(Some(interrupt.clone()));
+                let recording = session.with_store(store, |s| s.engine.go_on_recording(held_up));
+                (session, given, inputs, disk, recording)
+            }
+            out_of_date => {
+                let free = out_of_date.map(|run| run.session).or_else(|| self.done_with.take());
+                let mut session = free.unwrap_or_else(|| another(&self.shown));
+                session.document = None;
+                session.engine.interrupt = None;
+                session.engine.set_pause_request(Some(interrupt.clone()));
+                let inputs = Inputs::of(job, latest);
+                session.engine.restart_with(&session.start, inputs.file_system(job)).expect(NO_FILES_OPEN);
+                let recording = session.with_store(store, |s| s.engine.start_recording(&job.main));
+                (session, latest.clone(), inputs, Disk::default(), recording)
+            }
+        };
+        let recorded = match recording {
+            Recording::Finished(recorded) => *recorded,
+            Recording::HeldUp(held_up) => {
+                disk.update(job, &session.engine.fs, &session.engine.fs.reads_since(0), &inputs.texts);
+                self.settling = Some(SettlingRun { session, given, inputs, held_up, disk });
+                return Built::Interrupted;
+            }
+            Recording::Interrupted => unreachable!("the engine of a settling run is only asked to pause"),
+        };
+        disk.update(job, &session.engine.fs, &recorded.reads, &inputs.texts);
+        session.engine.set_pause_request(None);
+        session.engine.set_interrupt(interrupt.clone());
+        let now = Inputs::of(job, &given);
+        session.document = Some(Document::of(job, given, inputs, recorded, disk));
+        self.done_with = Some(std::mem::replace(&mut self.shown, session));
+        match self.shown.with_store(store, |shown| rebuild(shown, job, &now)) {
+            Rebuilt::Done(report) => Built::Settled(report.restored.is_some().then_some(report)),
+            Rebuilt::Interrupted => Built::Interrupted,
+            Rebuilt::NeedsRunFromStart => self.start(job, latest, store),
+        }
+    }
+}
+
+const NO_FILES_OPEN: &str = "a checkpoint taken before any job has no files open";
+
+enum Rebuilt {
+    Done(Box<RerunReport>),
+    Interrupted,
+    NeedsRunFromStart,
+}
+
+/// Applies the edits in `inputs` to the document of `session`.
+fn rebuild(session: &mut Session, job: &Job, inputs: &Inputs) -> Rebuilt {
+    try_rebuild(session, job, inputs).unwrap_or(Rebuilt::NeedsRunFromStart)
+}
+
+fn try_rebuild(session: &mut Session, job: &Job, inputs: &Inputs) -> Option<Rebuilt> {
+    let doc = session.document.as_mut()?;
+    let read_from_disk = doc.files_read_from_disk(&session.engine, inputs)?;
+    doc.adopt(&mut session.engine, job, read_from_disk);
+    if !doc.has_texts_of(inputs) {
+        return None;
+    }
+    let changed = doc.changed(inputs);
     let engine = &mut session.engine;
     for name in changed_names(&doc.installed, &inputs.texts) {
         if inputs.buffers.iter().any(|names| names.contains(&name)) {
@@ -485,27 +683,28 @@ fn rebuild(session: &mut Session, job: &Job, inputs: &Inputs) -> Option<Built> {
         }
     }
     if changed.is_empty() {
-        return Some(Built::Recorded(Some(Box::default())));
+        return Some(Rebuilt::Done(Box::default()));
     }
     let report = engine.rerun_recorded(&mut doc.recorded, &changed);
     if report.interrupted {
-        return Some(Built::Interrupted);
+        return Some(Rebuilt::Interrupted);
     }
     report.restored?;
     doc.recorded_inputs = doc.installed.clone();
-    doc.disk.update(job, &engine.fs, &doc.recorded, &doc.installed);
-    Some(Built::Recorded(Some(Box::new(report))))
+    doc.disk.update(job, &engine.fs, &doc.recorded.reads, &doc.installed);
+    Some(Rebuilt::Done(Box::new(report)))
 }
 
-fn publish(done: &mut Done, out: &RunOutputs, engine: &Tex, report: Option<&RerunReport>) {
+fn publish(done: &mut Done, out: &RunOutputs, engine: &Tex, built: &Built) {
     done.pages = out.pages.clone();
     done.log = String::from_utf8_lossy(&out.log).into_owned();
     done.warnings = engine.display_warnings();
     done.spans = engine.spans.enabled.then(|| engine.span_table());
     done.errors = errors_in(&done.log);
-    done.incremental = Some(match report {
-        None => "built from the start".to_string(),
-        Some(r) => describe(r),
+    done.incremental = Some(match (built, built.report()) {
+        (_, None) => "built from the start".to_string(),
+        (Built::Settled(_), Some(r)) => format!("built from the start, then {}", describe(r)),
+        (_, Some(r)) => describe(r),
     });
     done.outcome = match describe_unsupported(&out.unsupported) {
         Some(feature) => Outcome::Unsupported(feature),
@@ -543,10 +742,7 @@ fn from_scratch(
     let mut fresh = Tex::from_format(format, inputs.file_system(job));
     fresh.interaction = Interaction::Nonstop;
     fresh.prov.enabled = session.engine.prov.enabled;
-    fresh.date = session.date;
-    fresh.start_date = session.date;
-    fresh.fix_date_and_time();
-    fresh.set_random_seed(session.seed);
+    fresh.set_clock_and_seed(session.date, session.seed);
     fresh.dvi.relocatable = true;
     fresh.enable_display(std::mem::take(store));
     let r = fresh.run(&job.main);
@@ -603,7 +799,184 @@ fn differences(
 
 #[cfg(test)]
 mod tests {
-    use super::difference;
+    use std::sync::atomic::Ordering;
+
+    use super::*;
+    use crate::fastex::{Loaded, load_or_dump};
+
+    /// A document that shows what the run before it wrote, as LaTeX's do with references.
+    const REFERS_BACK: &str = "\\newread\\last \\newwrite\\next \\def\\pages{??}\n\\openin\\last=pages.tex \
+        \\ifeof\\last\\else\\closein\\last \\input pages.tex \\fi\n\\immediate\\openout\\next=pages.tex\n";
+    const END: &str = "\\vfill\\eject\n\\immediate\\write16{Shown: \\words\\space of \\pages\\space pages.}\n\
+        \\immediate\\write\\next{\\def\\string\\pages{\\number\\numexpr\\pageno-1\\relax}}\\immediate\\closeout\\next\n\\bye\n";
+
+    struct Preview {
+        sessions: Sessions,
+        format: Box<Dumped>,
+        sites: Arc<FormatSites>,
+        store: Option<FontStore>,
+        /// Whether something else waits to be built.
+        wanted: Arc<AtomicBool>,
+        dir: tempfile::TempDir,
+    }
+
+    impl Preview {
+        fn new() -> Preview {
+            let dir = tempfile::tempdir().unwrap();
+            let Loaded::Ready(format, sites) = load_or_dump(Format::Plain, dir.path(), None) else {
+                panic!("the plain format cannot be made")
+            };
+            let sessions = Sessions { verify: true, ..Sessions::new(dir.path().to_path_buf()) };
+            let store = Some(FontStore::default());
+            Preview { sessions, format, sites, store, wanted: Arc::default(), dir }
+        }
+
+        fn build(&mut self, text: &str) -> Done {
+            let job = Job {
+                dir: self.dir.path().to_path_buf(),
+                main: "main.tex".to_string(),
+                buffers: vec![(self.dir.path().join("main.tex"), Arc::from(text))],
+                format: Format::Plain,
+                output_directory: None,
+                bibliographies: Vec::new(),
+                store: FontStore::default(),
+                language: true,
+            };
+            let mut done = Done::with_store(self.store.take().unwrap());
+            self.sessions.build(&job, &self.format, &self.sites, &self.wanted, &mut done);
+            self.store = Some(std::mem::take(&mut done.store));
+            assert_eq!(done.errors, [""; 0]);
+            done
+        }
+
+        fn rest(&mut self) {
+            while self.sessions.has_idle_work() {
+                self.sessions.work_while_idle(self.store.as_mut().unwrap());
+            }
+        }
+
+        /// How many commands the settling run has executed so far.
+        fn commands_settled(&self) -> Option<u64> {
+            Some(self.sessions.engines[&Format::Plain].settling.as_ref()?.session.engine.steps)
+        }
+    }
+
+    fn shown(done: &Done) -> &str {
+        done.log.lines().find(|l| l.starts_with("Shown: ")).unwrap()
+    }
+
+    fn settled(done: &Done) -> bool {
+        done.traces.as_ref().unwrap().settled
+    }
+
+    fn how(done: &Done) -> &str {
+        done.incremental.as_deref().unwrap()
+    }
+
+    /// The document with `words` after half of its paragraphs, which shows nothing before
+    /// it reads what the last run wrote.
+    fn document(words: &str) -> String {
+        let paragraphs = "Some words that fill a line or two of a paragraph, again and again.\n\n".repeat(200);
+        format!("{REFERS_BACK}{paragraphs}\\def\\words{{{words}}}\\words\n\n{paragraphs}{END}")
+    }
+
+    #[test]
+    fn an_edit_during_a_settling_run_is_built_on_the_last_run() {
+        let mut preview = Preview::new();
+        let first = preview.build(&document("one"));
+        assert_eq!((shown(&first), settled(&first)), ("Shown: one of ?? pages.", false));
+
+        preview.wanted.store(true, Ordering::Relaxed);
+        assert!(matches!(preview.build(&document("one")).outcome, Outcome::Interrupted));
+        assert!(preview.commands_settled().is_some());
+        preview.wanted.store(false, Ordering::Relaxed);
+
+        let edited = preview.build(&document("two"));
+        assert_eq!((shown(&edited), settled(&edited)), ("Shown: two of ?? pages.", false));
+        assert!(how(&edited).starts_with("re-ran from paragraph end "), "{}", how(&edited));
+
+        let last = preview.build(&document("two"));
+        let pages = last.pages.len();
+        assert_eq!((shown(&last), settled(&last)), (&*format!("Shown: two of {pages} pages."), true));
+        assert!(how(&last).starts_with("built from the start, then re-ran from paragraph end "), "{}", how(&last));
+        assert_eq!(how(&preview.build(&document("two"))), "unchanged");
+    }
+
+    #[test]
+    fn a_settling_run_ends_although_every_pause_is_followed_by_an_edit() {
+        let mut preview = Preview::new();
+        preview.build(&document("start"));
+        let commands_of_a_run = preview.sessions.engines[&Format::Plain].shown.engine.steps;
+        let mut settled_so_far = 0;
+        for edit in 1..64 {
+            let text = document(&format!("edit {edit}"));
+            preview.wanted.store(false, Ordering::Relaxed);
+            let edited = preview.build(&text);
+            assert!(how(&edited).starts_with("re-ran from paragraph end "), "{}", how(&edited));
+            assert_eq!(shown(&edited), format!("Shown: edit {edit} of ?? pages."));
+
+            preview.wanted.store(edit == 1, Ordering::Relaxed);
+            let wanted = preview.wanted.clone();
+            let at = std::thread::spawn(move || {
+                (0..1u64 << edit).for_each(|_| std::thread::yield_now());
+                wanted.store(true, Ordering::Relaxed);
+            });
+            let built = preview.build(&text);
+            at.join().unwrap();
+            if let Some(commands) = preview.commands_settled() {
+                assert!(matches!(built.outcome, Outcome::Interrupted));
+                assert!(commands >= settled_so_far, "{settled_so_far} commands, then {commands}");
+                assert!(commands <= commands_of_a_run + 1_000, "{commands} commands, not {commands_of_a_run}");
+                settled_so_far = commands;
+                continue;
+            }
+            preview.wanted.store(false, Ordering::Relaxed);
+            let built = if matches!(built.outcome, Outcome::Interrupted) {
+                let built = preview.build(&text);
+                assert!(how(&built).starts_with("re-ran from paragraph end "), "the run is lost: {}", how(&built));
+                built
+            } else {
+                built
+            };
+            assert_eq!(shown(&built), format!("Shown: edit {edit} of {} pages.", built.pages.len()));
+            assert!(settled(&built));
+            return;
+        }
+        panic!("the document does not settle");
+    }
+
+    #[test]
+    fn a_changed_file_that_was_read_before_is_settled_by_a_rerun() {
+        let mut preview = Preview::new();
+        let after_a_paragraph = |words: &str| format!("A title.\n\n{}", document(words));
+        let long = after_a_paragraph("one").replace("\\eject\n", "\\eject\\null\\vfill\\eject\n");
+        preview.build(&after_a_paragraph("one"));
+        assert!(settled(&preview.build(&after_a_paragraph("one"))));
+        preview.rest();
+        assert!(!settled(&preview.build(&long)));
+
+        let last = preview.build(&long);
+        let engines = &preview.sessions.engines[&Format::Plain];
+        assert!(engines.settling.is_none() && engines.done_with.is_none(), "no second engine takes part");
+        assert!(how(&last).starts_with("re-ran from paragraph end 0,"), "{}", how(&last));
+        assert_eq!(shown(&last), format!("Shown: one of {} pages.", last.pages.len()));
+        assert!(settled(&last));
+    }
+
+    #[test]
+    fn an_edit_that_brings_back_what_was_settled_ends_the_settling_run() {
+        let mut preview = Preview::new();
+        let short = document("one");
+        let long = document("one\\vfill\\eject\\null\\vfill\\eject");
+        preview.build(&short);
+        assert!(settled(&preview.build(&short)));
+        assert!(!settled(&preview.build(&long)));
+        preview.wanted.store(true, Ordering::Relaxed);
+        assert!(matches!(preview.build(&long).outcome, Outcome::Interrupted));
+        preview.wanted.store(false, Ordering::Relaxed);
+        assert!(settled(&preview.build(&short)));
+        assert_eq!(preview.commands_settled(), None);
+    }
 
     #[test]
     fn a_difference_keeps_the_common_prefix_and_suffix() {

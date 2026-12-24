@@ -67,6 +67,15 @@ impl Engine {
         self.st.journaling = journaling;
     }
 
+    /// Makes the run believe that it was started at `date`, and draw its random numbers
+    /// from `seed`.
+    pub fn set_clock_and_seed(&mut self, date: DateTime, seed: i32) {
+        self.date = date;
+        self.start_date = date;
+        self.fix_date_and_time();
+        self.set_random_seed(seed);
+    }
+
     pub fn banner(&self) -> String {
         format!("This is fastex, Version {}", env!("CARGO_PKG_VERSION"))
     }
