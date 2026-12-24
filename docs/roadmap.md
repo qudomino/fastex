@@ -37,7 +37,7 @@ Correctness is not negotiable. The cached path must produce exactly what a from-
 | Research and prior-art survey | done (`research.md`, `core-design.md`) |
 | M1: live preview in VS Code | done: clean native webview, line-level updates, two-way source sync |
 | M2: interpreter matches pdfTeX | done: 856-case differential suite (855 pass, 1 expected difference: the engine's banner) |
-| M3: benchmark gate | done: caching design costs 1.6% on the hot path after M5's hashing changes (`m3-benchmark-gate.md`) |
+| M3: benchmark gate | done: caching design costs 1.6% on the hot path after M5's hashing changes (`research.md`, "What caching costs") |
 | M4: typesetting matches pdfTeX | done: fonts, boxes, line breaking, hyphenation, page builder and output, math, alignments, PDF mode and graphics, microtype, TeXXeT; trip and etrip pass; 395 of 396 public LaTeX documents byte-identical to pdfLaTeX (the exception, `polski/sample-polski.tex`, stops at an invalid UTF-8 byte) |
 | Preview on fastex's own engine | done: the only engine by default, with TeX Live's pdfTeX as an explicit choice for comparison; engine source spans for sync |
 | Project settings | done: `fastex.toml` (`main`, `format`, `output-directory`), read by the server and the command line, so that no editor needs logic of its own; the output directory is searched as pdfTeX searches `-output-directory`, never detected from latexmk |
@@ -124,7 +124,7 @@ These follow `pdftex.web`'s order. Each step is byte-checked against pdfTeX:
 - Plain TeX, LaTeX articles, beamer and the pgf manual produce pages identical to pdfTeX's: box dumps identical, glyph positions identical, pixel differences at the noise floor.
 
 ### M5 — Incrementality 1: checkpoints and early cut-off
-INCTEX (Harrison and Pan, 1991) built this design and stalled on exactly the cases our first measurements show: line counts, structure changes and counters. FlashTeX and PhiTeX later solved line numbers. See `research.md`, "Implications for M5–M9".
+INCTEX (Harrison and Pan, 1991) built this design and stalled on exactly the cases our first measurements show: line counts, structure changes and counters. FlashTeX and PhiTeX later solved line numbers. See `research.md`, "Line numbers" and "Recording what was read".
 
 - **Checkpoints at paragraph ends in vertical mode.** Each records the journal position, the state hash, and snapshots of the input, condition and save stacks and of the nest. Input positions are stored relative to edit anchors.
 - **Marks that follow later edits.** A mark's position key names the text its open files have left to read, as a file version plus the bytes remaining (`FileSystem::suffix_identity`). After an edit, the marks before it keep keys that name the previous version, so a later edit placed before an earlier one finds no recorded mark to compare with until its re-run has passed the earlier edit.
