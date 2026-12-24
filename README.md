@@ -5,7 +5,7 @@ fastex is a TeX engine with a live preview. It shows your document as you type, 
 <img src="docs/images/preview.gif" width="938" alt="A formula and a sentence typed in Neovim appear letter by letter in the preview beside it">
 
 - **Live preview** in Neovim and VS Code. A click in the preview jumps to the source, and the preview follows the cursor.
-- **Language features** such as completion, errors, go to definition, references and rename. fastex takes them from what TeX did with your document, not from a list of known commands, so they work for your own macros too.
+- **Language features** such as completion, errors, go to definition, references and rename. fastex takes them from what TeX did with your document, so they work for your own macros too.
 
   <img src="docs/images/references.gif" width="938" alt="Completing a label inside \thmref, a command that the document defines itself, and listing the label's references">
 
@@ -25,7 +25,7 @@ Clone this repository, and in it run:
 cargo install --locked --path crates/fastex-view
 ```
 
-This installs the program `fastex`. Then set up your editor.
+This installs the program `fastex`. Then set up your editor. The first preview takes several seconds, because fastex loads LaTeX once and keeps the result.
 
 ### Neovim
 
@@ -41,7 +41,7 @@ This needs Neovim 0.12 or later. With [lazy.nvim](https://lazy.folke.io), where 
 }
 ```
 
-Turn off texlab, or any other LaTeX language server, or every answer appears twice. To keep the other server, leave out `language_features`, and fastex provides only the preview.
+If you use texlab or another LaTeX language server, turn it off, or every answer appears twice. To keep it instead, leave out `language_features`. fastex then provides only the preview.
 
 Open a `.tex` file and press `<localleader>p`. The [plugin's README](editors/nvim/README.md) lists the other commands and the options.
 
@@ -58,8 +58,6 @@ code --install-extension fastex-preview-0.1.0.vsix
 ```
 
 Open a `.tex` file and run **fastex: Open Preview to the Side**. See also the [extension's README](editors/vscode/README.md).
-
-The first preview after installing takes several seconds, because fastex loads LaTeX once and keeps the result.
 
 ## Making a PDF
 
@@ -89,7 +87,7 @@ The [roadmap](docs/roadmap.md) says what comes next.
 
 ## Development
 
-Start with the [engine design](docs/core-design.md) and the [language server](docs/language-server.md). The [research notes](docs/research.md) describe earlier systems and what fastex takes from them. A [build with profile-guided optimisation](docs/pgo.md) makes the engine about a sixth faster.
+Start with the [engine design](docs/core-design.md) and the [language server](docs/language-server.md). The [research notes](docs/research.md) describe earlier systems and what fastex takes from them. A [build with profile-guided optimisation](docs/pgo.md) needs about a sixth less time for the same work.
 
 `tools/check.sh` checks the formatting, runs the lints and runs all tests. Many of them compare fastex with TeX Live's own programs, so TeX Live must be installed.
 

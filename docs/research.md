@@ -1,6 +1,6 @@
 # Related work
 
-After every edit, fastex has to show the pages that a run from the start of the document would produce, without doing such a run. This page describes earlier systems with a similar aim, what each of them showed, and what fastex does as a result. The design itself is in [`core-design.md`](core-design.md), and the plans are in [`roadmap.md`](roadmap.md).
+After every edit, fastex has to show the pages that a run from the start of the document would produce, without doing such a run. This page describes earlier systems with a similar aim and what fastex takes from them. The design itself is in [`core-design.md`](core-design.md), and the plans are in [`roadmap.md`](roadmap.md).
 
 Statements about how a system works come from its paper, code or design documents, unless the text names another source. Speeds of other systems are the authors' own figures, which nobody has reproduced independently as far as we know. We read the following projects in November 2026, at the commits given, and did not build or run them. Most of them are from 2026 and largely written by AI agents.
 
@@ -29,7 +29,7 @@ If you type again during a re-run, fastex stops it and keeps the checkpoints it 
 
 ### Line numbers
 
-An inserted line changes the number of every later line, and TeX keeps line numbers in its state for warnings and `\inputlineno`. FlashTeX shifts the stored numbers and records each place where the run reads or prints one. LaTeX's `\begin` stores the current line number in a macro, so FlashTeX marks such macros and counts their use as the read. Inserted newlines and split paragraphs then converged in all 19 of its test keystrokes; before, they never did.
+An inserted line changes the number of every later line, and TeX keeps line numbers in its state for warnings and `\inputlineno`. FlashTeX shifts the stored numbers and records each place where the run reads or prints one. LaTeX's `\begin` stores the current line number in a macro, so FlashTeX marks such macros and counts their use as the read. With this, inserted newlines and split paragraphs converged in all 19 of its test keystrokes, and in none without it.
 
 PhiTeX met the same problem with the line on which a paragraph starts. Reading it at every paragraph made an insertion re-run all later ones, so PhiTeX now looks the number up only if a warning prints it.
 
@@ -43,10 +43,10 @@ PhiTeX is built on this idea. Each paragraph, display, table or picture records 
 
 fastex records, for each segment of a run, the locations it read before writing them. A re-run knows which locations differ from the recorded run, and takes over a segment that read none of them. It therefore needs neither the values nor the order of the reads. A cache that outlives the run will need both.
 
-Such a system also needs a way to find the recorded result that belongs to a piece of text:
+To reuse a result, the engine also has to find the one that belongs to a piece of text:
 
 - A running number does not work, because an insertion changes all later numbers. [Typst](https://github.com/typst/typst) rejects one for this reason. fastex looks a segment up by its place in the text, which it follows through the edits.
-- The content of the input can serve as a key, and suits the memoised paragraphs that are planned. [Nominal Adapton](https://arxiv.org/abs/1503.07792) shows where this fails: in a linked list, an insertion changes the results before it too, because they point to what follows. A paragraph's output does not point to its neighbours.
+- The content of the input can serve as a key, which suits the planned reuse of single paragraphs. [Nominal Adapton](https://arxiv.org/abs/1503.07792) shows where this fails: in a linked list, an insertion changes the results before it too, because they point to what follows. A paragraph's output does not point to its neighbours.
 - [Build systems à la carte](https://www.microsoft.com/en-us/research/uploads/prod/2020/04/build-systems-jfp.pdf) shows why a key should have several results. With only one, nothing can be reused when a value changes back, as when you undo an edit.
 
 ### Counters and page numbers
@@ -63,7 +63,7 @@ Several previews are fast because they typeset only the part being edited and co
 - [Lode's Real-Time LuaTeX](https://www.tug.org/tug2026/preprints/lode-realtime.pdf) (2026) breaks only the edited paragraph into lines, in a LuaTeX process that keeps running. A full run in the background settles the pages. The reported time is about 0.7 ms per edit, whatever the length of the document.
 - **rtex** does the same around LuaLaTeX. It accepts a paragraph if all its commands are on a list of safe ones, or if typesetting the old text again reproduces the old glyphs.
 
-fastex shows no approximate pages. An exact re-run after a changed word usually takes a few milliseconds, and a second way of making pages could show some that differ from pdfTeX's.
+fastex shows no approximate pages. After a changed word, the exact re-run usually takes the engine a few milliseconds, and a second way of making pages could show some that differ from pdfTeX's.
 
 The idea of keeping TeX running is older. [Fine's Instant Preview](https://tug.org/TUGboat/tb22-4/tb72fine.pdf) (2001) did so because start-up took 0.240 s of a 0.245 s run on two short paragraphs. He also warned that a document can change the shared state, for example with `\global\let\def\undefined`. fastex restores a checkpoint before each build, which undoes such assignments.
 
@@ -100,11 +100,11 @@ A process that keeps running pays the first two only once. The pictures are almo
 
 ### Cost of caching
 
-The first version of fastex's engine updated the hash of its state at every assignment. In November 2026 we compared it with a build that had no journal and no hashes. In processor time, caching cost a geometric mean of 1.1% on six workloads from TeX Live, which load or use its hyphenation patterns, expl3 and TikZ. On 18 small macro programs it cost 6.5%, and on the one that defines long macros with `\edef` 21%. In the worst cases the cost came from hashing, not from the journal.
+Updating the hash of the state at every assignment is expensive. In November 2026 we compared an engine that did so with a build without journal and hashes. In processor time, caching cost a geometric mean of 1.1% on six workloads from TeX Live, which load or use its hyphenation patterns, expl3 and TikZ. On 18 small macro programs it cost 6.5%, and on the one that defines long macros with `\edef` 21%. In the worst cases the cost came from hashing, not from the journal.
 
-The engine therefore no longer hashes on assignment. It derives the hash from the journal at each checkpoint, hashes the save stack only then, hashes token lists in bulk, and writes no journal before the first checkpoint. On the small programs the cost fell from 7.4% to 1.6%. These programs take no checkpoints, so the second figure leaves out the journal. It also predates the record of reads. [The engine's design notes](core-design.md) give the costs of checkpoints and of recording reads.
+The engine therefore derives the hash from the journal at each checkpoint. It also hashes the save stack only then, hashes token lists in bulk, and writes no journal before the first checkpoint. On the small programs, this reduced the cost from 7.4% to 1.6%. These programs take no checkpoints, so the second figure leaves out the journal. It also predates the record of reads. [The engine's design notes](core-design.md) give the costs of checkpoints and of recording reads.
 
-`tools/bench-caching.sh` repeats the comparison. Its build without caching still notes reads, so it does not measure that part.
+`tools/bench-caching.sh` repeats the comparison, except for the cost of recording reads, which both of its builds have.
 
 ## HTML output
 
