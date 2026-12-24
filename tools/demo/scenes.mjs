@@ -82,6 +82,20 @@ export const scenes = {
       await sleep(reading);
     },
   },
+  formatting: {
+    ...withPreview,
+    file: "formatting.tex",
+    rows: 21,
+    async prepare(tools) {
+      await openPreview(tools, "Three means");
+    },
+    async play({ type, shows, sleep }) {
+      await sleep(reading);
+      await type(":lua vim.lsp.buf.format()\r", 60);
+      await shows("  \\item");
+      await sleep(2 * reading);
+    },
+  },
   bibliography: {
     ...withPreview,
     file: "bibliography.tex",

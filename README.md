@@ -10,6 +10,9 @@ fastex is a TeX engine with a live preview. It shows your document as you type, 
   <img src="docs/images/references.gif" width="938" alt="Completing a label inside \thmref, a command that the document defines itself, and listing the label's references">
 
 - **Formatting** of `.tex` files when you ask for it. It changes only white space that does not affect the pages ([rules](docs/formatting.md)).
+
+  <img src="docs/images/formatting.gif" width="938" alt="Formatting joins the short lines of a paragraph, indents a list and lines up an equation at its & signs, while the preview stays the same">
+
 - **Bibliographies** that update while you type, also from an unsaved `.bib` file.
 
   <img src="docs/images/bibliography.gif" width="938" alt="Correcting the title and the year of an entry in refs.bib changes the bibliography in the preview, without saving">
