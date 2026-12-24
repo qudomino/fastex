@@ -42,6 +42,7 @@ For a LaTeX book of 300 pages on an Apple M1:
 ## Unscheduled ideas
 
 - Unicode and OpenType fonts, as in XeTeX.
+- LuaLaTeX compatibility. It needs Unicode and OpenType fonts first, then Lua inside the engine with LuaTeX's libraries. After an edit, the state of the Lua program has to be restored and compared like the rest.
 - Typesetting the visible page first, which the targets for moved page breaks assume.
 - Comparing only the state that is still in use when deciding whether a re-run may stop, so that leftover scratch values do not keep it going.
 - Doing nothing after an edit that leaves the tokens of its lines unchanged.
