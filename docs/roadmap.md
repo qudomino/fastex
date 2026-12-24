@@ -26,7 +26,6 @@ For a LaTeX book of 300 pages on an Apple M1:
 ## In progress
 
 - **The formatter**, designed in [formatting.md](formatting.md): `.tex` files first, then `.bib` files.
-- **Performance tests.** A test that fails when a change makes fastex do noticeably more work is to be added to the normal tests.
 
 ## Planned work
 
