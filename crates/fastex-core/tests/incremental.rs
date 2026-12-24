@@ -1002,18 +1002,19 @@ fn reading_a_document_again_after_each_edit_adds_no_source_positions_it_had() {
     });
 }
 
-#[test]
-fn catching_up_agrees_with_a_rerun_that_took_the_first_warning_over() {
-    with_deep_stack(|| {
+/// Puts `inserted`, which logs `message`, before a paragraph that a re-run takes over, and
+/// checks that catching up after a later edit agrees with what that re-run recorded.
+fn catch_up_after_taking_over(inserted: &'static str, message: &'static str) {
+    with_deep_stack(move || {
         let mut document = docs::plain_document(60, 5);
-        let (first, warning) = (document.paragraph_starts[10], document.paragraph_starts[40]);
-        document.text.insert_str(warning, "\\setbox1\\hbox to 1pt{wide}");
+        let (first, later) = (document.paragraph_starts[10], document.paragraph_starts[40]);
+        document.text.insert_str(later, inserted);
         let mut case = generated("warned", document, PLAIN_SECTION, None);
         let mut e = case.engine();
         e.enable_display(FontStore::new());
         e.fix_mark_spacing(1);
         let mut rec = e.run_recorded(&case.first_line()).unwrap();
-        assert_eq!(text(&rec.out.log).matches("Overfull").count(), 1);
+        assert_eq!(text(&rec.out.log).matches(message).count(), 1);
         let mut edit = |e: &mut Engine, rec: &mut Recorded, inserted: &str| {
             case.files.get_mut(&case.edited).unwrap().insert_str(first, inserted);
             e.fs.apply_edit(&case.edited, first..first, inserted.as_bytes()).unwrap();
@@ -1026,6 +1027,16 @@ fn catching_up_agrees_with_a_rerun_that_took_the_first_warning_over() {
         let end = std::iter::repeat_with(|| e.catch_up(&mut rec)).find(|step| *step != CatchUp::Advanced);
         assert_eq!(end, Some(CatchUp::Finished { agrees: true }));
     });
+}
+
+#[test]
+fn catching_up_agrees_with_a_rerun_that_took_the_first_warning_over() {
+    catch_up_after_taking_over("\\setbox1\\hbox to 1pt{wide}", "Overfull");
+}
+
+#[test]
+fn catching_up_agrees_with_a_rerun_that_took_over_the_paragraph_after_an_error() {
+    catch_up_after_taking_over("\\undefined\\vfill\\eject\n", "Undefined control sequence");
 }
 
 #[test]

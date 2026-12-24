@@ -64,6 +64,7 @@ pub(crate) struct Surroundings {
     pub level: ListState,
     pub in_paragraph: bool,
     pub reswitch: bool,
+    pub error_count: i32,
 }
 
 /// What a segment may read of the page builder and the printer, as it found them.
@@ -390,6 +391,7 @@ impl Engine {
             level: self.main_list_state(),
             in_paragraph: self.in_paragraph,
             reswitch: self.lists.reswitch,
+            error_count: self.error_count,
         }
     }
 
