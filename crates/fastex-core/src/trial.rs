@@ -90,6 +90,8 @@ pub struct Running {
     calls: u32,
     interrupt: Option<Arc<AtomicBool>>,
     called: FxHashMap<CsId, (u64, usize)>,
+    /// How many files are open while the trial's own text is read.
+    files_open: usize,
     end: Option<TrialEnd>,
 }
 
@@ -129,14 +131,9 @@ impl Engine {
     /// Ends the trial when the file whose text has just been used up is its own.
     #[cold]
     pub(crate) fn end_of_trial_text(&mut self) -> R<()> {
-        let InputLevel::File(f) = &self.cur else { return Ok(()) };
-        if !matches!(&f.name, FileName::File(name) if **name == *TRIAL_FILE) {
-            return Ok(());
-        }
         let reads_on = self.scanner_status != ScannerStatus::Normal;
-        if let Some(running) = self.trial.as_deref_mut() {
-            running.end = Some(if reads_on { TrialEnd::ReadsOn } else { TrialEnd::TextEnded });
-        }
+        let Some(running) = self.trial.as_deref_mut().filter(|t| t.files_open == self.in_open) else { return Ok(()) };
+        running.end = Some(if reads_on { TrialEnd::ReadsOn } else { TrialEnd::TextEnded });
         Err(Stop::End)
     }
 
@@ -155,6 +152,7 @@ impl Engine {
             calls: 0,
             interrupt: interrupt.clone(),
             called: FxHashMap::default(),
+            files_open: self.in_open + 1,
             end: None,
         }));
         self.fs.look_up_only(true);

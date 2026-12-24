@@ -65,6 +65,7 @@ fn engine() -> Engine {
     let mut fs = FileSystem::new(work_dir());
     fs.overlay.insert("doc.tex".into(), Rc::from(DOC.as_bytes()));
     fs.overlay.insert("settings.tex".into(), Rc::from(&b"\\def\\setting{1}\n"[..]));
+    fs.overlay.insert("trial.tex".into(), Rc::from(&b"A chapter.\n"[..]));
     let mut e = Engine::new(fs);
     e.interaction = Interaction::Nonstop;
     e.date = DateTime::from_unix(1_700_000_000);
@@ -137,6 +138,15 @@ fn a_command_that_reads_on_says_so() {
     assert_eq!(try_at(&mut e, last, "\\two{qzx}.\n").end, TrialEnd::TextEnded, "the full stop is its argument");
     assert_eq!(try_at(&mut e, last, "\\two{qzx}\n").end, TrialEnd::ReadsOn);
     assert_eq!(try_at(&mut e, last, "\\two{qzx").end, TrialEnd::ReadsOn);
+}
+
+#[test]
+fn a_trial_goes_on_after_a_file_with_the_name_of_its_own() {
+    let (mut e, rec) = recorded();
+    let last = *marks(&rec).last().unwrap();
+    let trial = try_at(&mut e, last, "\\input trial \\refer{qzx}.\n");
+    assert_eq!(trial.sought, ["trial"]);
+    assert_eq!(names_looked_up(&trial, &e), ["r@qzx"]);
 }
 
 fn on_the_stack_of_a_host(f: impl FnOnce() + Send + 'static) {
