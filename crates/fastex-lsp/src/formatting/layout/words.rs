@@ -280,10 +280,11 @@ impl Layout<'_> {
         rest.iter().all(|t| matches!(t.kind, Kind::Space { .. } | Kind::Comment))
     }
 
-    /// The argument around the beginning of line `i` that is part of a formula and whose
-    /// lines are indented as its text.
+    /// The argument that line `i` begins with, or else the one around its beginning, that is
+    /// part of a formula and whose lines are indented as its text.
     pub fn argument_around_line(&self, i: usize) -> Option<usize> {
-        let around = std::iter::successors(self.structure.around_line(i), |&f| self.structure.parent(f));
+        let innermost = self.structure.opened_at((i, 0)).or(self.structure.around_line(i));
+        let around = std::iter::successors(innermost, |&f| self.structure.parent(f));
         let mut inside = around.take_while(|&f| !self.structure.frames[f].kind.is_block());
         inside.find(|&f| self.is_formula_argument(f)).filter(|&f| !self.begins_with_line_end(f))
     }

@@ -353,17 +353,19 @@ fn line_end(words: &[Word], k: usize) -> usize {
     (k + 1..words.len()).find(ends).unwrap_or(words.len())
 }
 
-/// Whether `words` are commands that belong between rows, or that make nothing in a formula.
+/// Whether `words` are only commands that belong between rows, or that make nothing in a formula.
 fn are_commands(words: &[Word], formula: bool) -> bool {
-    let make_nothing = || formula && words[0].begins_with_command && words.iter().all(|w| !w.typesets);
-    words.iter().all(|w| w.part == Part::Text) && (words[0].between_rows || make_nothing())
+    let makes_nothing = |w: &Word| w.comment || !w.outermost || w.between_rows || formula && !w.typesets;
+    let first = &words[0];
+    (first.between_rows || formula && first.begins_with_command)
+        && words.iter().all(|w| w.part == Part::Text && makes_nothing(w))
 }
 
 /// The end of what belongs to the command that ends a row, the word `k`: its arguments, and
 /// the commands and comments behind it on its line, but not another row.
 fn after_row(words: &mut [Word], k: usize) -> usize {
     let line = line_end(words, k);
-    let behind = (k + 1..line).find(|&n| words[n].before != White::Nothing).unwrap_or(line);
+    let behind = (k + 1..line).find(|&n| words[n].outermost && words[n].before != White::Nothing).unwrap_or(line);
     let is_row = !words[behind..line].iter().all(|w| w.comment) && !are_commands(&words[behind..line], true);
     let end = if is_row { behind } else { line };
     words[k + 1..end].iter_mut().for_each(|w| w.at = Break::Never);

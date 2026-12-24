@@ -290,7 +290,7 @@ impl<'a> Layout<'a> {
     }
 
     /// Whether line `i` goes on inside an argument in a formula that the paragraph of the
-    /// line before it holds.
+    /// line before it holds, or begins one.
     fn keeps(&self, i: usize) -> bool {
         let (before, line) = (&self.lines[i - 1], &self.lines[i]);
         before.is_code()

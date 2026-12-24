@@ -713,6 +713,21 @@ fn a_noindent_comment_without_an_end_holds_for_the_rest() {
 }
 
 #[test]
+fn rows_in_an_argument_outside_a_paragraph_follow_its_brace() {
+    let broken = "\\infer\n  {lr}\n  {a &= b\\\\\n   \\hline c &= d}\n";
+    check("\\infer{lr}{a &= b\\\\\n  \\hline c &= d}\n", broken);
+    check(broken, broken);
+}
+
+#[test]
+fn a_space_in_an_argument_of_a_command_that_ends_a_row_begins_no_row() {
+    check(
+        "\\begin{tabular}{ll}\na & b \\tabularnewline{1. 2}{3 4}\nc & d \\\\\n\\end{tabular}\n",
+        "\\begin{tabular}{ll}\n  a & b \\tabularnewline{1. 2}{3 4}\n  c & d \\\\\n\\end{tabular}\n",
+    );
+}
+
+#[test]
 fn a_display_that_does_not_fit_on_its_line_takes_several() {
     let (a, b) =
         ("aaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbb + ccccccccccccccccc", "+ ddddddddddddddddd + eeeeeeeeeeeeeeee");
