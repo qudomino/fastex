@@ -1614,8 +1614,18 @@ impl State {
     }
 
     fn start_segment(&mut self) -> Segment {
-        let segment =
-            Segment { base_hash: self.hash(), journal_start: self.journal.len(), fonts_start: self.eqtb.fonts.len() };
+        self.start_segment_with(self.hash())
+    }
+
+    /// Begins with the hash of `cp`, a checkpoint of another state with the same values.
+    /// Without it, the first checkpoint computes the hash from every location.
+    pub fn start_with_hash_of(&mut self, cp: &Checkpoint) {
+        debug_assert_eq!(self.hash(), cp.hash, "the two states have the same values");
+        self.start_segment_with(cp.hash);
+    }
+
+    fn start_segment_with(&mut self, base_hash: H128) -> Segment {
+        let segment = Segment { base_hash, journal_start: self.journal.len(), fonts_start: self.eqtb.fonts.len() };
         self.segment = Some(segment);
         self.epoch += 1;
         segment

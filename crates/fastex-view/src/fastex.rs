@@ -1,6 +1,6 @@
 //! Builds with fastex's own engine, in process. The engine is not `Send`, so it
-//! lives on a thread of its own, which also keeps the formats it has loaded and one
-//! engine per format, which builds incrementally (see [`crate::incremental`]).
+//! lives on a thread of its own, which also keeps the formats it has loaded and the
+//! engines for each format, which build incrementally (see [`crate::incremental`]).
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -91,6 +91,25 @@ pub struct Done {
     pub traces: Option<Traces>,
 }
 
+impl Done {
+    pub fn with_store(store: FontStore) -> Done {
+        Done {
+            store,
+            pages: Vec::new(),
+            log: String::new(),
+            errors: Vec::new(),
+            warnings: Vec::new(),
+            outcome: Outcome::Finished { success: false },
+            format_load: None,
+            start: Duration::ZERO,
+            run: Duration::ZERO,
+            spans: None,
+            incremental: None,
+            traces: None,
+        }
+    }
+}
+
 pub enum Message {
     Job(Job),
     Idle(FontStore),
@@ -152,13 +171,13 @@ impl FastexEngine {
                 let mut trials = Waiting::default();
                 loop {
                     let wanted = stop_trial.load(Ordering::Relaxed);
-                    let has_idle_work = !trials.is_empty() || worker.sessions.catching_up();
+                    let has_idle_work = !trials.is_empty() || worker.sessions.has_idle_work();
                     let message = match &mut idle_store {
                         Some(store) if has_idle_work && !wanted => match incoming.try_recv() {
                             Ok(message) => message,
                             Err(TryRecvError::Empty) => {
                                 if trials.is_empty() {
-                                    worker.sessions.catch_up(store);
+                                    worker.sessions.work_while_idle(store);
                                 } else {
                                     trials.answer_next(|command, meaning| {
                                         worker.sessions.try_out(command, meaning, &stop_trial)
@@ -265,7 +284,7 @@ impl FastexEngine {
     }
 }
 
-enum Loaded {
+pub(crate) enum Loaded {
     Ready(Box<Dumped>, Arc<FormatSites>),
     Failed(String),
 }
@@ -332,7 +351,7 @@ fn save(format: &Dumped, path: &Path) {
     }
 }
 
-fn load_or_dump(format: Format, scratch: &Path, saved: Option<&Path>) -> Loaded {
+pub(crate) fn load_or_dump(format: Format, scratch: &Path, saved: Option<&Path>) -> Loaded {
     let path = saved.map(|dir| saved_format_path(dir, format));
     if let Some(loaded) = path.as_deref().and_then(|p| load_saved(format, scratch, p)) {
         let sites = path.as_deref().map(load_sites).unwrap_or_default();
@@ -413,20 +432,7 @@ impl Worker {
             format_load = Some(format_started.elapsed());
             self.formats.insert(job.format, loaded);
         }
-        let mut done = Done {
-            store: std::mem::take(&mut job.store),
-            pages: Vec::new(),
-            log: String::new(),
-            errors: Vec::new(),
-            warnings: Vec::new(),
-            outcome: Outcome::Finished { success: false },
-            format_load,
-            start: Duration::ZERO,
-            run: Duration::ZERO,
-            spans: None,
-            incremental: None,
-            traces: None,
-        };
+        let mut done = Done { format_load, ..Done::with_store(std::mem::take(&mut job.store)) };
         let (format, sites) = match &self.formats[&job.format] {
             Loaded::Ready(format, sites) => (format, sites),
             Loaded::Failed(reason) => {

@@ -487,6 +487,7 @@ impl Engine {
             last_match,
             pdf,
             interrupt: _,
+            pause_request: _,
             steps,
             line_numbers_read,
             input_line_numbers_scanned: _,
@@ -501,6 +502,7 @@ impl Engine {
             segments: _,
             takes_over_segments: _,
             paused: _,
+            held_up: _,
             lineage,
             spans,
             prov,
@@ -691,6 +693,11 @@ impl Engine {
             lr_save: self.lists.lr_save.clone(),
             align: self.lists.align.clone(),
         }
+    }
+
+    /// See [`State::start_with_hash_of`].
+    pub fn start_with_hash_of(&mut self, cp: &EngineCheckpoint) {
+        self.st.start_with_hash_of(&cp.st);
     }
 
     pub fn restore(&mut self, cp: &EngineCheckpoint) -> Result<(), RestoreError> {
