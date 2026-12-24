@@ -99,7 +99,7 @@ pub struct RunOutputs {
     pub written: Vec<WrittenFile>,
     pub pages: Vec<Arc<Page>>,
     pub page_errors: Vec<String>,
-    pub page_marks: Vec<PageMarks>,
+    pub page_marks: Vec<Rc<PageMarks>>,
     pub unsupported: Vec<Unsupported>,
     pub dvi: Option<DviOutput>,
     pub history: History,
