@@ -1150,6 +1150,10 @@ fn a_state_after_material_taken_over_is_the_one_after_running_it() {
         ("a form", "\\setbox1\\hbox{x}\\pdfxform1 A paragraph.\\par"),
         ("a font", "\\font\\another=cmr5 \\another A paragraph.\\par\\tenrm "),
         ("a random number", "\\setbox0\\hbox{\\pdfuniformdeviate 5 }A paragraph.\\par"),
+        (
+            "a box put back by a group",
+            "\\setbox1\\hbox{x}\\begingroup\\setbox1\\hbox{y}A paragraph.\\par A paragraph.\\par\\endgroup\\copy1 A paragraph.\\par",
+        ),
         ("a token after a group", "\\begingroup\\aftergroup\\relax A paragraph.\\par\\endgroup"),
         ("a character's Unicode value", "\\pdfglyphtounicode{A}{0041}A paragraph.\\par"),
         ("a character's margin", "\\rpcode\\tenrm`x=5 A paragraph.\\par"),

@@ -92,6 +92,11 @@ impl Spans {
         self.positions.get((span.0 as usize).checked_sub(1)?).copied()
     }
 
+    /// Whether two spans stand for the same position, which spans of different runs may do.
+    pub fn same_place(&self, a: Span, b: Span) -> bool {
+        a == b || self.get(a) == self.get(b)
+    }
+
     pub fn file_name(&self, file: u32) -> Option<&str> {
         self.files.get((file as usize).checked_sub(1)?).map(|n| &**n)
     }

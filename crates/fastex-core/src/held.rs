@@ -21,7 +21,7 @@ pub(crate) struct Held {
 impl Held {
     /// Whether what two equal states hold also comes from the same places.
     pub fn is_from_same_places(&self, o: &Held, spans: &Spans) -> bool {
-        let same_place = |a: Span, b: Span| a == b || spans.get(a) == spans.get(b);
+        let same_place = |a: Span, b: Span| spans.same_place(a, b);
         let same_boxes = |a: &[Rc<BoxNode>], b: &[Rc<BoxNode>]| {
             let same = |a: &Rc<BoxNode>, b| Rc::ptr_eq(a, b) || from_same_places(&a.list, &b.list, &same_place);
             a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b))
@@ -43,7 +43,7 @@ impl Engine {
         let sites = [self.spans.call_site].into_iter().chain(files);
         Held {
             unshipped,
-            saved_boxes: self.save.saved_boxes().cloned().collect(),
+            saved_boxes: self.save.saved_boxes().map(|(_, b)| b.clone()).collect(),
             forms: self.pdf.objs.forms.clone(),
             call_sites: sites.map(|site| self.spans.intern(site)).collect(),
         }
