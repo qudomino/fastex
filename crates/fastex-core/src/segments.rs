@@ -9,8 +9,7 @@ use crate::engine::{Engine, ScannerStatus};
 use crate::hash::H128;
 use crate::input::{InputLevel, Source};
 use crate::nest::ListState;
-use crate::node::{InsNode, Node, list_hash};
-use crate::print::Selector;
+use crate::node::{BoxNode, InsNode, Node, list_hash};
 use crate::provenance::ProvenanceMark;
 use crate::reads::ReadSet;
 use crate::reuse::{EarlierRun, Trial};
@@ -121,6 +120,8 @@ pub struct Effect {
     pub uses: Uses,
     pub reads: ReadSet,
     pub writes: Box<[Written]>,
+    /// The boxes it put back by ending groups that began before it.
+    pub(crate) boxes_put_back: Box<[(Loc, Rc<BoxNode>)]>,
     /// The surroundings it started from, as a hash without positions and line numbers.
     pub(crate) surroundings: H128,
     /// The nodes that waited for the page builder when it started.
@@ -180,6 +181,7 @@ struct Start {
     line_numbers_scanned: u64,
     paragraph_ends: u64,
     group_level: crate::state::Level,
+    pdf_objects_used: usize,
 }
 
 /// The record of the run in progress.
@@ -200,6 +202,7 @@ pub struct Segments {
     due: bool,
     output: bool,
     contributions: Vec<Box<[Node]>>,
+    boxes_put_back: Vec<(Loc, Rc<BoxNode>)>,
     waiting: usize,
     loaded: Option<H128>,
     conditionals_kept: usize,
@@ -278,6 +281,12 @@ impl Segments {
         self.uses.add(u);
     }
 
+    pub(crate) fn puts_box_back(&mut self, loc: Loc, b: &Rc<BoxNode>) {
+        if self.recording {
+            self.boxes_put_back.push((loc, b.clone()));
+        }
+    }
+
     #[inline]
     pub fn packaged(&mut self) {
         self.uses.add(Uses::SETS_BADNESS);
@@ -322,7 +331,6 @@ impl Engine {
         self.lists.main_loop_flags = Default::default();
         self.lists.auto_kern_tail = false;
         self.out.tally = 0;
-        self.diag_old_selector = Selector::TERM_ONLY;
         if self.interaction != crate::engine::Interaction::ErrorStop || self.error_count == 0 {
             self.help_lines.clear();
         }
@@ -435,6 +443,7 @@ impl Engine {
             line_numbers_scanned: self.input_line_numbers_scanned,
             paragraph_ends: self.paragraph_ends_seen,
             group_level: self.cur_level,
+            pdf_objects_used: self.pdf.objs.uses_ever(),
         };
         self.save.watch_floor();
         let scanned_tokens = self.reads_scanned_tokens();
@@ -447,7 +456,13 @@ impl Engine {
         r.due = false;
         r.output = false;
         r.contributions.clear();
+        r.boxes_put_back.clear();
         r.waiting = self.cur_list.len();
+    }
+
+    /// The line being read of each open text.
+    pub(crate) fn lines_being_read(&self) -> impl Iterator<Item = i32> + '_ {
+        open_texts(&self.input_stack, &self.cur).map(|(_, line)| line)
     }
 
     /// Forgets the segment in progress and what it read, as when a checkpoint has been
@@ -503,6 +518,9 @@ impl Engine {
         if places.len() != start.places.len() || self.reads_scanned_tokens() || self.lists.pack_begin_line != 0 {
             uses.add(Uses::OUTSIDE);
         }
+        if self.pdf.objs.uses_ever() > start.pdf_objects_used {
+            uses.add(Uses::OUTSIDE);
+        }
         if uses.has(Uses::OUTSIDE) {
             self.segments.loaded = None;
         }
@@ -522,6 +540,7 @@ impl Engine {
             uses,
             reads: record.reads,
             writes: record.writes,
+            boxes_put_back: std::mem::take(&mut self.segments.boxes_put_back).into(),
             surroundings: start.surroundings,
             waiting: start.waiting,
             loaded: start.loaded,

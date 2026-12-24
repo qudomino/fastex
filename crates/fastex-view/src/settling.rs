@@ -47,6 +47,11 @@ impl Settling {
         self.bibliography_changed = true;
     }
 
+    /// Whether the last build read the files that it would leave for the next one.
+    pub fn is_settled(&self) -> bool {
+        self.complete && !self.files_changed && !self.bibliography_changed
+    }
+
     /// Whether another build of the same sources would show more.
     pub fn wants_another_build(&self) -> bool {
         let files_allow = if self.given_up { MOST_BUILDS_ONCE_GIVEN_UP } else { MOST_BUILDS_TO_SETTLE };

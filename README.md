@@ -9,11 +9,17 @@ fastex is a TeX engine with a live preview. It shows your document as you type, 
 
   <img src="docs/images/references.gif" width="938" alt="Completing a label inside \thmref, a command that the document defines itself, and listing the label's references">
 
+- **Formatting** of `.tex` files when you ask for it. It changes only white space that does not affect the pages ([rules](docs/formatting.md)).
+
+  <img src="docs/images/formatting.gif" width="938" alt="Formatting joins the short lines of a paragraph, indents a list and lines up an equation at its & signs, while the preview stays the same">
+
 - **Bibliographies** that update while you type, also from an unsaved `.bib` file.
 
   <img src="docs/images/bibliography.gif" width="938" alt="Correcting the title and the year of an entry in refs.bib changes the bibliography in the preview, without saving">
 
 fastex is young. Of the 396 public LaTeX documents we test with, 395 come out identical to pdfLaTeX's output. See the [limitations](#limitations) before you rely on it.
+
+The [timings](docs/timings.md) compare fastex with pdfLaTeX, and show how soon the preview follows an edit.
 
 ## Installation
 
@@ -71,6 +77,7 @@ fastex usually finds the root document and the format by itself. To set them, pu
 main = "main.tex"         # the root document, relative to this file
 format = "latex"          # or "plain"
 output-directory = "out"  # where the PDF goes, relative to the root document
+refill-paragraphs = false # keep the line breaks of paragraphs when formatting
 ```
 
 If you also use latexmk with an `$out_dir`, set `output-directory` to the same directory: fastex then reads the `.aux` and `.bbl` files there until it has made its own. The preview itself writes nothing into your project.
@@ -78,7 +85,7 @@ If you also use latexmk with an `$out_dir`, set `output-directory` to the same d
 ## Limitations
 
 - LuaLaTeX and XeLaTeX are not supported.
-- There is no formatter.
+- `.bib` files cannot be formatted yet.
 - An edit that changes the numbering, such as a new section, takes longer to appear than one inside a paragraph.
 - The language features start once the first build has finished. They need 0.2 to 0.5 GB of memory for most documents, but 5 to 10 GB for some large manuals.
 - `\today` keeps the date of the first build until you restart the server.

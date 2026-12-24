@@ -23,11 +23,16 @@ const MESSAGE: u8 = 8;
 const MATH: u8 = 9;
 const COUNT: u8 = 10;
 const GROUP: u8 = 11;
-const OUTLINE: u8 = 12;
-const DESTINATION: u8 = 13;
-const MATERIAL: u8 = 14;
+const PARAGRAPH: u8 = 12;
+const MATERIAL: u8 = 13;
+const OUTLINE: u8 = 15;
+const DESTINATION: u8 = 16;
+const LINE_BREAK: u8 = 17;
+const LINE_END: u8 = 18;
 
 const KIND: u8 = 0b1111;
+/// Kinds from this one on are rare. The first byte holds this number and the next one the kind.
+const RARE: u8 = 15;
 const FLAG: u8 = 1 << 4;
 const NEW_SITE: u8 = 1 << 5;
 const NEW_END: u8 = 1 << 6;
@@ -40,7 +45,7 @@ const MESSAGE_KINDS: [MessageKind; 5] = [
     MessageKind::Terminal,
     MessageKind::Unsupported,
 ];
-const OPEN_KINDS: [OpenKind; 3] = [OpenKind::Input, OpenKind::Read, OpenKind::Image];
+const OPEN_KINDS: [OpenKind; 4] = [OpenKind::Input, OpenKind::Read, OpenKind::Image, OpenKind::Lines];
 
 #[derive(Clone)]
 pub struct Block {
@@ -183,7 +188,10 @@ impl Packer {
     }
 
     fn head(&mut self, kind: u8, flag: bool, places: u8) {
-        self.code.push(kind | if flag { FLAG } else { 0 } | places);
+        self.code.push(kind.min(RARE) | if flag { FLAG } else { 0 } | places);
+        if kind >= RARE {
+            self.code.push(kind);
+        }
     }
 
     fn number(&mut self, mut n: u32) {
@@ -220,9 +228,9 @@ impl Packer {
                 self.head(CATCODES, false, places);
                 self.number(table);
             }
-            Event::Line { file, line } => {
+            Event::Line { file, line, paragraph } => {
                 let places = self.site(Pos { file, line, column: 0 });
-                self.head(LINE, false, places);
+                self.head(LINE, paragraph, places);
             }
             Event::Call { name, site, math } => {
                 let places = self.site(site);
@@ -254,9 +262,10 @@ impl Packer {
                 self.number(text);
                 self.message_count += 1;
             }
-            Event::Math { at, entering } => {
+            Event::Math { at, entering, display } => {
                 let places = self.end(at);
                 self.head(MATH, entering, places);
+                self.code.push(display as u8);
             }
             Event::Count { register, value, level, site, end } => {
                 let places = self.site(site) | self.end(end);
@@ -285,6 +294,16 @@ impl Packer {
             Event::Material { site } => {
                 let places = self.site(site);
                 self.head(MATERIAL, false, places);
+            }
+            Event::Paragraph { open, direct, at } => {
+                let places = self.end(at);
+                self.head(PARAGRAPH, open, places);
+                self.code.push(direct as u8);
+            }
+            Event::LineBreak => self.head(LINE_BREAK, false, 0),
+            Event::LineEnd { value } => {
+                self.head(LINE_END, false, 0);
+                self.signed(value);
             }
         }
         self.len += 1;
@@ -357,14 +376,18 @@ impl Iterator for Entries<'_> {
             self.end = self.site;
         }
         let (site, end) = (self.site, self.end);
-        Some(match head & KIND {
+        let kind = match head & KIND {
+            RARE => self.byte(),
+            kind => kind,
+        };
+        Some(match kind {
             DEFINE => {
                 let (name, level, meaning) = (self.number(), self.number() as u16, self.number());
                 Event::Define { name, site, level, meaning, implicit: flag }
             }
             RESTORE => Event::Restore { name: self.number(), retained: flag },
             CATCODES => Event::Catcodes { at: end, table: self.number() },
-            LINE => Event::Line { file: site.file, line: site.line },
+            LINE => Event::Line { file: site.file, line: site.line, paragraph: flag },
             CALL => Event::Call { name: self.number(), site, math: flag },
             LOOKUP => Event::Lookup { name: self.number(), site, end, defined: flag },
             OPEN => {
@@ -380,18 +403,22 @@ impl Iterator for Entries<'_> {
                 self.stack += 1;
                 Event::Message { kind, text: self.number(), site, end, stack: self.stack - 1 }
             }
-            MATH => Event::Math { at: end, entering: flag },
+            MATH => Event::Math { at: end, entering: flag, display: self.byte() != 0 },
             COUNT => {
                 let (register, value) = (self.number() as u16, self.signed());
                 Event::Count { register, value, level: self.number() as u16, site, end }
             }
             GROUP => Event::Group { open: flag, level: self.number() as u16, site, at: end },
-            DESTINATION => Event::Destination { target: self.hash(), site },
+            PARAGRAPH => Event::Paragraph { open: flag, direct: self.byte() != 0, at: end },
             MATERIAL => Event::Material { site },
-            _ => {
+            DESTINATION => Event::Destination { target: self.hash(), site },
+            LINE_BREAK => Event::LineBreak,
+            LINE_END => Event::LineEnd { value: self.signed() },
+            OUTLINE => {
                 let (count, title) = (self.signed(), self.number());
                 Event::Outline { count, title, target: flag.then(|| self.hash()), site }
             }
+            kind => unreachable!("no entry has the kind {kind}"),
         })
     }
 }

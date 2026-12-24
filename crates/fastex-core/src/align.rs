@@ -42,7 +42,6 @@ struct AlignLevel {
     cur_align: Option<usize>,
     cur_span: Option<usize>,
     cur_loop: Option<usize>,
-    align_state: i32,
     adjust: Vec<Node>,
     pre_adjust: Vec<Node>,
 }
@@ -50,8 +49,8 @@ struct AlignLevel {
 #[derive(Default, Clone)]
 pub struct Alignments {
     cur: AlignLevel,
-    stack: Vec<AlignLevel>,
-    omit_template: Option<Rc<[Token]>>,
+    /// The alignments around the current one, each with TeX's `align_state` outside it.
+    stack: Vec<(AlignLevel, i32)>,
 }
 
 fn push_tokens(s: &mut Stream, t: &[Token]) {
@@ -91,7 +90,6 @@ impl AlignLevel {
         push_index(s, self.cur_align);
         push_index(s, self.cur_span);
         push_index(s, self.cur_loop);
-        s.push(self.align_state as u32 as u64);
         for l in [&self.adjust, &self.pre_adjust] {
             let h = list_hash(l);
             s.push(h.0);
@@ -101,16 +99,18 @@ impl AlignLevel {
 }
 
 impl Alignments {
+    pub fn is_active(&self) -> bool {
+        !self.stack.is_empty()
+    }
+
     pub fn hash(&self) -> H128 {
         let mut s = Stream::new(Domain::Node);
         s.push(self.stack.len() as u64);
-        for l in self.stack.iter().chain(std::iter::once(&self.cur)) {
-            l.hash_into(&mut s);
+        for (level, align_state) in &self.stack {
+            level.hash_into(&mut s);
+            s.push(*align_state as u32 as u64);
         }
-        match &self.omit_template {
-            None => s.push(0),
-            Some(t) => push_tokens(&mut s, t),
-        }
+        self.cur.hash_into(&mut s);
         s.finish()
     }
 
@@ -205,17 +205,15 @@ impl Engine {
             cur_align: self.lists.align.cur.cur_align,
             cur_span: self.lists.align.cur.cur_span,
             cur_loop: self.lists.align.cur.cur_loop,
-            align_state: self.align_state,
             adjust: std::mem::take(&mut self.lists.align.cur.adjust),
             pre_adjust: std::mem::take(&mut self.lists.align.cur.pre_adjust),
         };
-        self.lists.align.stack.push(saved);
+        self.lists.align.stack.push((saved, self.align_state));
     }
 
     fn pop_alignment(&mut self) {
-        let saved = self.lists.align.stack.pop().expect("pop_alignment matches a push_alignment");
-        self.align_state = saved.align_state;
-        self.lists.align.cur = saved;
+        (self.lists.align.cur, self.align_state) =
+            self.lists.align.stack.pop().expect("pop_alignment matches a push_alignment");
     }
 
     fn get_x_or_protected(&mut self) -> R<()> {
@@ -451,22 +449,13 @@ impl Engine {
         let template_cmd = rec.extra_info;
         rec.extra_info = self.cur_chr;
         let template = if template_cmd == Cmd::OMIT.0 as u32 {
-            self.omit_template()
+            Rc::from([Token::cs(self.frozen(Frozen::EndTemplate))])
         } else {
             self.lists.align.record(ca).v_part.clone()
         };
         self.begin_token_list(template, TokenType::V_TEMPLATE)?;
         self.align_state = 1_000_000;
         Ok(())
-    }
-
-    fn omit_template(&mut self) -> Rc<[Token]> {
-        if let Some(t) = &self.lists.align.omit_template {
-            return t.clone();
-        }
-        let t: Rc<[Token]> = Rc::from([Token::cs(self.frozen(Frozen::EndTemplate))]);
-        self.lists.align.omit_template = Some(t.clone());
-        t
     }
 
     fn fin_col(&mut self) -> R<bool> {

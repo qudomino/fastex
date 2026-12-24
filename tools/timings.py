@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Times how soon the preview shows an edit, next to a run of pdfLaTeX on the same text.
+"""Times full runs of fastex and pdfLaTeX, and how soon the preview shows an edit.
 
 Usage: tools/timings.py [--fastex PROGRAM] [--rounds N] [--places] [DOCUMENT...]
 
@@ -9,13 +9,13 @@ manual of the package enumitem from TeX Live, and a generated article and book. 
 edit is made at the beginning, in the middle and at the end, each time in another
 paragraph, and undone before the next one, which starts once fastex is idle.
 
-The columns of the table are:
-  Shown         the first update after the edit
-  References    the last of the updates that follow while references change
-  From scratch  from starting fastex on the edited text until its pages arrive, with
-                the format already saved
-  pdfLaTeX      one run on the edited text
-From scratch, fastex reads the .aux files of the text before the edit, as pdfLaTeX does.
+The first table gives full runs on the edited texts:
+  fastex             from starting fastex until its pages arrive, with the format saved
+  pdfLaTeX           one run
+  pdfLaTeX, no PDF   one run with -draftmode, which typesets without writing the PDF
+They all read the .aux files of the text before the edit. The second table gives edits:
+  Shown              the first update after the edit
+  References         the last of the updates that follow while references change
 
 No table is printed if other programs kept the processor busy during the run.
 """
@@ -130,7 +130,8 @@ def section(text, start):
 
 
 EDITS = {"a letter": letter, "a line": line, "a section": section}
-COLUMNS = ["Shown", "References", "From scratch", "pdfLaTeX"]
+FULL_RUNS = ["fastex", "pdfLaTeX", "pdfLaTeX, no PDF"]
+UPDATES = ["Shown", "References"]
 
 
 class Viewer:
@@ -229,17 +230,18 @@ class PdfLatex:
         self.main = directory / f"{name}.tex"
         self.auxiliary = {}
 
-    def run(self, text):
-        """The seconds one run takes and the number of pages it makes."""
+    def run(self, text, *options):
+        """The seconds one run takes and the number of pages it makes, if it writes them."""
         self.main.write_text(text)
         for path, content in self.auxiliary.items():
             path.write_bytes(content)
         started = time.monotonic()
-        command = ["pdflatex", "-no-shell-escape", "-interaction=batchmode", self.main.name]
+        command = ["pdflatex", "-no-shell-escape", "-interaction=batchmode", *options, self.main.name]
         subprocess.run(command, cwd=self.directory, stdout=subprocess.DEVNULL, check=True)
         took = time.monotonic() - started
         log = self.main.with_suffix(".log").read_text(errors="replace")
-        return took, int(re.search(r"\((\d+) pages?,", log).group(1))
+        written = re.search(r"\((\d+) pages?,", log)
+        return took, int(written.group(1)) if written else None
 
     def settle(self, text):
         while True:
@@ -289,14 +291,16 @@ def measure(program, name, rounds, directory):
                 sample["References"].append(settled)
                 session.replace(edited, offset, new, "")
             engines = [
-                ("From scratch", lambda: open_anew(program, path, edited)),
+                ("fastex", lambda: open_anew(program, path, edited)),
                 ("pdfLaTeX", lambda: pdflatex.run(edited)),
+                ("pdfLaTeX, no PDF", lambda: pdflatex.run(edited, "-draftmode")),
             ]
             counts = set()
             for column, run in engines if r % 2 else reversed(engines):
                 took, count = run()
                 sample[column].append(took)
-                counts.add(count)
+                if count:
+                    counts.add(count)
             if len(counts) > 1:
                 sys.exit(f"{name}, {kind} at the {place}: fastex and pdfLaTeX make {counts} pages")
     session.server.stop()
@@ -328,14 +332,21 @@ def summary(seconds):
     return f"{statistics.median(ordered) * 1000:.0f} ({percentile * 1000:.0f})"
 
 
-def rows(document, samples, by_place):
-    pooled = {}
-    for (kind, place), sample in samples.items():
-        row = pooled.setdefault(f"{kind}, {place}" if by_place else kind, collections.defaultdict(list))
+def table(heading, columns, rows):
+    """A table with a row for each label in `rows`, which gives the seconds by column."""
+    lines = [f"| {' | '.join(heading + columns)} |", "|" + "---|" * len(heading) + "---:|" * len(columns)]
+    for label, seconds in rows.items():
+        lines.append(f"| {' | '.join([*label, *(summary(seconds[column]) for column in columns)])} |")
+    return "\n".join(lines)
+
+
+def pooled(samples, label):
+    """The seconds of all samples with the same label, by column."""
+    rows = collections.defaultdict(lambda: collections.defaultdict(list))
+    for case, sample in samples.items():
         for column, seconds in sample.items():
-            row[column] += seconds
-    for edit, row in pooled.items():
-        yield f"| {document} | {edit} | {' | '.join(summary(row[column]) for column in COLUMNS)} |"
+            rows[label(*case)][column] += seconds
+    return rows
 
 
 def main():
@@ -350,7 +361,7 @@ def main():
     if not (program := shutil.which(args.fastex)):
         parser.error(f"cannot run `{args.fastex}`: name a fastex program with --fastex")
 
-    table = [f"| Document | Edit | {' | '.join(COLUMNS)} |", "|---|---|" + "---:|" * len(COLUMNS)]
+    results = {}
     print(f"Load average before: {os.getloadavg()[0]:.1f}", flush=True)
     with tempfile.TemporaryDirectory() as root:
         for name in args.documents:
@@ -363,9 +374,11 @@ def main():
             print(f"{name}: other programs used {others:.1f} processor cores on average", flush=True)
             if others > MOST_CORES_USED_BY_OTHERS:
                 sys.exit(f"The machine is too busy to time anything: the most allowed is {MOST_CORES_USED_BY_OTHERS}.")
-            table += rows(f"{name}, {pages} pages", samples, args.places)
+            results |= {(f"{name}, {pages} pages", *case): sample for case, sample in samples.items()}
     print(f"Load average after: {os.getloadavg()[0]:.1f}\n\nMilliseconds: median (90th percentile)\n")
-    print("\n".join(table))
+    print(table(["Document"], FULL_RUNS, pooled(results, lambda document, kind, place: (document,))), end="\n\n")
+    edits = pooled(results, lambda document, kind, place: (document, f"{kind}, {place}" if args.places else kind))
+    print(table(["Document", "Edit"], UPDATES, edits))
 
 
 if __name__ == "__main__":

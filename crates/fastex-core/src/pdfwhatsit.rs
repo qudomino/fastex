@@ -6,6 +6,7 @@ use crate::engine::{Engine, R, Stop};
 use crate::hash::Stream;
 use crate::node::{NULL_FLAG, Node, Whatsit};
 use crate::pdfobj::{Ident as ObjKey, ObjType};
+use crate::segments::Uses;
 use crate::state::Glue;
 use crate::token::TokList;
 use std::rc::Rc;
@@ -609,7 +610,7 @@ impl Engine {
                 self.pdf_use_font_object(f);
                 let t = self.scan_pdf_toks()?;
                 for c in self.tokens_to_string(&t) {
-                    self.pdf.mark_char(f, c);
+                    self.mark_char(f, c);
                 }
             }
             codes::PDF_FONT_ATTR_CODE | codes::PDF_NOBUILTIN_TOUNICODE_CODE => {
@@ -679,6 +680,7 @@ impl Engine {
             }
             _ => return Ok(false),
         }
+        self.segments.uses(Uses::OUTSIDE);
         Ok(true)
     }
 
@@ -1048,14 +1050,14 @@ impl Engine {
         match a.kind {
             ActionKind::Page if a.file.is_none() => {
                 if let Some(Ident::Num(n)) = a.id {
-                    self.pdf.objs.get(ObjType::Page, ObjKey::Num(n));
+                    self.pdf.objs.refer_to(ObjType::Page, ObjKey::Num(n));
                 }
             }
             ActionKind::Goto | ActionKind::Thread if a.file.is_none() => {
                 let t = if a.kind == ActionKind::Goto { ObjType::Dest } else { ObjType::Thread };
                 if let Some(id) = &a.id {
                     let key = self.obj_key(id);
-                    self.pdf.objs.get(t, key);
+                    self.pdf.objs.refer_to(t, key);
                 }
             }
             _ => {}
@@ -1063,11 +1065,11 @@ impl Engine {
         if a.file.is_none() {
             match &a.struct_id {
                 Some(StructId::Num(n)) => {
-                    self.pdf.objs.get(ObjType::StructDest, ObjKey::Num(*n));
+                    self.pdf.objs.refer_to(ObjType::StructDest, ObjKey::Num(*n));
                 }
                 Some(StructId::Name(t)) => {
                     let key = ObjKey::Name(self.tokens_to_string(t));
-                    self.pdf.objs.get(ObjType::StructDest, key);
+                    self.pdf.objs.refer_to(ObjType::StructDest, key);
                 }
                 _ => {}
             }

@@ -1830,6 +1830,7 @@ impl Engine {
         let s = self.align_state;
         self.align_state = 1_000_000;
         loop {
+            self.note_first_read(m);
             self.begin_file_reading(FileName::Read(m as u8 + 1), Source::None)?;
             let mut line = Vec::new();
             match &mut self.read_files[m] {

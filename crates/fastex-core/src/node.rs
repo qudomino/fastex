@@ -93,22 +93,25 @@ impl GlueNode {
 }
 
 /// Whether lists that hash the same also come from the same places in the source, as
-/// `same_place` compares spans, and so typeset to the same display items.
+/// `same_place` compares spans, and so typeset to the same display items, apart from those
+/// of the forms they refer to.
 pub fn from_same_places(a: &[Node], b: &[Node], same_place: &impl Fn(Span, Span) -> bool) -> bool {
-    let boxes = |a: &BoxNode, b: &BoxNode| from_same_places(&a.list, &b.list, same_place);
+    let lists = |a: &[Node], b: &[Node]| from_same_places(a, b, same_place);
     a.len() == b.len()
         && a.iter().zip(b).all(|(a, b)| match (a, b) {
             (Node::Char { span: a, .. }, Node::Char { span: b, .. })
             | (Node::Rule { span: a, .. }, Node::Rule { span: b, .. }) => same_place(*a, *b),
             (Node::Ligature(a), Node::Ligature(b)) => Rc::ptr_eq(a, b) || same_place(a.span, b.span),
-            (Node::Box(a), Node::Box(b)) => Rc::ptr_eq(a, b) || boxes(a, b),
+            (Node::Box(a), Node::Box(b)) => Rc::ptr_eq(a, b) || lists(&a.list, &b.list),
+            (Node::Ins(a), Node::Ins(b)) => Rc::ptr_eq(a, b) || lists(&a.list, &b.list),
+            (Node::Adjust(a), Node::Adjust(b)) => Rc::ptr_eq(a, b) || lists(&a.list, &b.list),
+            (Node::Unset(a), Node::Unset(b)) => Rc::ptr_eq(a, b) || lists(&a.list, &b.list),
+            (Node::Disc(a), Node::Disc(b)) => Rc::ptr_eq(a, b) || lists(&a.pre, &b.pre) && lists(&a.post, &b.post),
             (Node::Glue(a), Node::Glue(b)) => {
                 a.is_zero_glue == b.is_zero_glue
                     && match (&a.leader, &b.leader) {
                         (None, None) => true,
-                        (Some(a), Some(b)) => {
-                            from_same_places(std::slice::from_ref(&**a), std::slice::from_ref(&**b), same_place)
-                        }
+                        (Some(a), Some(b)) => lists(std::slice::from_ref(&**a), std::slice::from_ref(&**b)),
                         _ => false,
                     }
             }
@@ -121,7 +124,6 @@ pub fn from_same_places(a: &[Node], b: &[Node], same_place: &impl Fn(Span, Span)
                 Rc::ptr_eq(a, b)
                     || match (&**a, &**b) {
                         (Whatsit::Write { span: a, .. }, Whatsit::Write { span: b, .. }) => same_place(*a, *b),
-                        (Whatsit::Pdf(_), _) => false,
                         _ => true,
                     }
             }

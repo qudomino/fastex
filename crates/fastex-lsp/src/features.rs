@@ -2265,9 +2265,9 @@ mod tests {
             files: vec![main.clone()],
             sources: [(main.clone(), text.clone())].into(),
             record: [
-                Event::Line { file: 1, line: 1 },
+                Event::Line { file: 1, line: 1, paragraph: false },
                 Event::Define { name: 1, site: at(1), level: 1, meaning: 1, implicit: false },
-                Event::Line { file: 1, line: 2 },
+                Event::Line { file: 1, line: 2, paragraph: false },
             ]
             .into_iter()
             .collect(),

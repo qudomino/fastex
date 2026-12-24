@@ -5,8 +5,6 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use fastex_core::checkpoint::EngineCheckpoint;
@@ -14,6 +12,7 @@ use fastex_core::engine::{Engine, Interaction};
 use fastex_core::files::DateTime;
 use fastex_core::incremental::Recorded;
 use fastex_core::input::FileSystem;
+use fastex_core::interrupt::StopRequest;
 use fastex_core::maincontrol::RunState;
 use fastex_core::provenance::{Event, ProvenanceLog};
 use fastex_core::segments::{Segment, Segments};
@@ -304,7 +303,7 @@ fn trials_end_whatever_the_command_does() {
 fn a_trial_stops_when_it_is_interrupted() {
     let (mut e, rec) = recorded();
     let last = *marks(&rec).last().unwrap();
-    e.interrupt = Some(Arc::new(AtomicBool::new(true)));
+    e.set_interrupt(StopRequest::AfterCommands(0));
     let trial = try_at(&mut e, last, "\\forever{x}.\n");
     assert_eq!((trial.end, trial.calls), (TrialEnd::Interrupted, 1));
 }

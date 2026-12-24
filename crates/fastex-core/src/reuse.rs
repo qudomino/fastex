@@ -7,7 +7,7 @@ use crate::group::SaveStack;
 use crate::hash::H128;
 use crate::input::{FileSystem, InputLevel, Source};
 use crate::nest::ListState;
-use crate::node::{Node, Span, from_same_places, list_hash};
+use crate::node::{BoxNode, Node, Span, from_same_places, list_hash};
 use crate::page::PageBuilder;
 use crate::provenance::{ProvenanceLog, ProvenanceMark};
 use crate::reads::{self, ReadSet};
@@ -86,6 +86,10 @@ fn macro_in(value: &Value) -> Option<&MacroRef> {
     }
 }
 
+fn are_from_same_places(old: &BoxNode, new: &BoxNode, spans: &Spans) -> bool {
+    from_same_places(&old.list, &new.list, &|a: Span, b: Span| spans.same_place(a, b))
+}
+
 impl Differing {
     fn count(&mut self, loc: Loc, by: i32) {
         if matches!(loc, Loc::IntPar(code) if reads::always_read(code as u32)) {
@@ -136,8 +140,7 @@ impl Differing {
                     self.counterparts.pair(old, new)
                 }
                 (Value::Box(Some(old)), Value::Box(Some(new))) => {
-                    let same_place = |a: Span, b: Span| spans.get(a) == spans.get(b);
-                    Rc::ptr_eq(old, new) || old.hash == new.hash && from_same_places(&old.list, &new.list, &same_place)
+                    Rc::ptr_eq(old, new) || old.hash == new.hash && are_from_same_places(old, new, spans)
                 }
                 (old, new) => old.equal(new),
             }
@@ -167,7 +170,6 @@ pub struct EarlierRun {
     /// The segments before this one have been passed in the recorded run.
     next: usize,
     differing: Differing,
-    lines_moved: bool,
     /// The edits since the recorded run, by the file number of the positions they move.
     moves: Vec<Vec<LineShift>>,
     provenance: ProvenanceLog,
@@ -262,7 +264,6 @@ impl EarlierRun {
             starting_at,
             next: progress.next,
             differing,
-            lines_moved: moves.iter().flatten().any(LineShift::changes_lines),
             moves,
             provenance: provenance.clone(),
             taken_over: 0,
@@ -412,6 +413,9 @@ impl Engine {
     /// Returns whether there were any.
     pub(crate) fn take_over_segments(&mut self) -> R<bool> {
         self.segments.nothing_to_take_over();
+        if !self.takes_over_segments {
+            return Ok(false);
+        }
         let Some(mut run) = self.segments.earlier.take() else { return Ok(false) };
         let mut provenance = 0..0;
         let mut after: Option<usize> = None;
@@ -468,13 +472,25 @@ impl Engine {
                 && s.start.iter().zip(&here.places).all(|(a, b)| a.same(b))
                 && (e.surroundings, e.waiting, e.loaded) == (here.surroundings, here.waiting, here.loaded)
                 && e.before.looks_like(&before, e.uses)
+                && self.puts_back_same_boxes(e)
         })?;
         run.pass(&self.st, &self.spans, found);
         let s = run.segments[found].as_ref()?;
         let uses = s.effect.uses;
-        let holds_lines = uses.has(Uses::LINE_NUMBERS);
-        let depends_on_change = run.lines_moved && holds_lines || run.differing.meets(&s.effect.reads);
+        let read_other_lines =
+            uses.has(Uses::LINE_NUMBERS) && !self.lines_being_read().eq(s.effect.lines.iter().copied());
+        let depends_on_change = read_other_lines || run.differing.meets(&s.effect.reads);
         (!depends_on_change).then_some(found)
+    }
+
+    /// Whether the boxes that the segment put back when it ended earlier groups are also
+    /// those that the groups saved in this run. The hash of the save stack does not say
+    /// where in the source they come from.
+    fn puts_back_same_boxes(&self, effect: &Effect) -> bool {
+        effect.boxes_put_back.iter().all(|(loc, then)| {
+            let mut saved = self.save.saved_boxes().filter(|(saved_at, now)| saved_at == loc && now.hash == then.hash);
+            saved.all(|(_, now)| Rc::ptr_eq(then, now) || are_from_same_places(then, now, &self.spans))
+        })
     }
 
     fn here(&mut self, run: &EarlierRun, after: Option<usize>) -> Here {

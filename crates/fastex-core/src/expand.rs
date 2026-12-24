@@ -1026,7 +1026,7 @@ impl Engine {
             Self::firm_up_line(f, elc, inactive);
             if self.prov.enabled && f.span_file != 0 {
                 let file = f.span_file;
-                self.note(crate::provenance::Event::Line { file, line: 1 });
+                self.note_line(file, 1);
             }
         }
         Ok(())

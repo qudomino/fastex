@@ -10,6 +10,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use fastex_display::Sp;
@@ -186,7 +187,7 @@ pub fn parse(text: &str, working_dir: &Path, rename: impl Fn(PathBuf) -> PathBuf
             _ => {}
         }
     }
-    Ok(SourceMap::new(spans, None, pages.into_iter().map(Into::into).collect()))
+    Ok(SourceMap::new(Arc::new(spans), None, pages.into_iter().map(Into::into).collect()))
 }
 
 #[cfg(test)]

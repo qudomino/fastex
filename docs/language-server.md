@@ -101,6 +101,22 @@ The titles are not compared, so they may differ.
 
 The other symbols are environments, or groups of several lines in a document without environments, and the control sequences that the document defines.
 
+### Formatting
+
+[Formatting](formatting.md) describes what a formatted file looks like. The layout (`formatting/layout.rs` in `fastex-lsp`) sees lines cut into words and white space, and what begins and ends something. It knows no names. `formatting/facts.rs` takes the following from the record:
+
+- **White space that may change.** Under ordinary category codes and with an `\endlinechar` of 13, a stretch of spaces inside a line gives TeX one space token, and so does a line end. Spaces at the beginning of a line give none. One of the first two may therefore replace the other, but no space is added where there was none. A line stays as it is if TeX read it under other codes, read it twice in different ways, never read it, or copied it to a file and read it back, and also if it contains ignored characters or `^^`. If `\read` took lines of a file, the whole file stays as it is.
+- **Paragraphs.** The record says where TeX was making a paragraph, and only there are lines refilled. The lines of a preamble, an argument or an alignment are not.
+- **Environments** are begun by commands that another command ends with the same argument. One that keeps no group open, such as `document`, indents nothing.
+- **Displayed equations** are the formulas that TeX displayed. A command such as `\[` counts as their delimiter only if each of its calls begins or ends a formula.
+- **Items.** The command for them comes before all text of its environment, comes there again, always ends the paragraph before it, and mostly has text before and after it. What is found in one list holds for all of them.
+- **Rows** end with the command that stands at the end of every row's line except the last.
+- **Forced line breaks** are calls that added a penalty of −10000 to a paragraph. The line end after them stays.
+
+A request is answered from a build of exactly the text that is open, and waits for that build if necessary. It fails if the text changes first, if the document cannot be built, or if the document in the preview does not read the file.
+
+When the editor has made the changes and the preview has settled, `reformatted.rs` in `fastex-view` compares the pages with those of the build before. It does not if another edit or a new bibliography came in between.
+
 ### Diagnostics
 
 Diagnostics are TeX's errors, its box warnings, and messages on the terminal that contain the word "warning". Errors include constructs that fastex does not implement. A message that arises inside a package is shown at the place in the document that led there, and one that arises in a file the build wrote is shown at the command that wrote the line.
@@ -122,6 +138,8 @@ Diagnostics are TeX's errors, its box warnings, and messages on the terminal tha
 A build starts once the buffers have been quiet for the debounce interval, and a newer edit cancels a running build. A LaTeX document also reads files that its previous build wrote, such as the `.aux` file with its references. fastex keeps these in memory and repeats the build until they *settle*, that is, until the next build would read what the last one read (`settling.rs` and `carried.rs` in `fastex-view`).
 
 - **The files decide, not their names.** Another build follows only if a file that builds read has changed, or if one that was looked for and missing has now been written. An edit that moves no reference is therefore built once.
+- **An edit does not wait for a run from the start.** After the first build of a document, the next one has to begin at the start to read the files that the first has written. It has an engine of its own, which is freed afterwards. An edit made meanwhile is built on the first run, so its references still show question marks. The other run pauses for every edit and goes on with the sources as they were when it began. The edits made since are applied to it once it has ended. Typing thus slows it down, but does not make it begin again, unless an edit needs a run from the start itself, as in the preamble.
+- **An edit does wait for a file that changes later**, for example when a new section moves the numbers of others. The build with the changed file is then an ordinary re-run. An edit that interrupts it is built together with the rest of it, from where the two part.
 - **Some documents never settle**, for example those that count their own runs. fastex gives up after eight builds and says so in the editor's log. After that, each edit is followed by at most one more build until the document settles.
 - **Files are kept even if a later build does not write them**, so the labels of a chapter left out by `\includeonly` stay known. A file that is written only if it does not exist, as by `filecontents`, is not kept. Otherwise a change to its source would have no effect.
 - **The language features see only the last of these builds**, so an undefined reference that the next build resolves is never reported.
@@ -175,6 +193,8 @@ What BibTeX and biber report is shown where the user can correct it (`bibliograp
 
 `tools/lsp-sweep.py` runs the server on several hundred documents from TeX Live. It sends requests at random positions while documents are edited and broken, compares the answers with texlab's or with those of another build of fastex, and measures response times. `tools/lsp-compare.py` prints the answers of both servers for one document.
 
+`tools/format-sweep.py` formats every file of a similar set of documents. It requires that only white space changes, that formatting a second time changes nothing, that no page changes, and that the DVI file stays the same byte for byte.
+
 ## Limitations
 
 - Nothing is known before the first build has finished, nor about text after the point where a document that has never been built to its end stops.
@@ -187,4 +207,6 @@ What BibTeX and biber report is shown where the user can correct it (`bibliograp
 - After a build, headings without a number can be missing from the outline until the trials are done.
 - Most documents need 0.2 to 0.5 GB of memory. The record grows with everything that TeX does, so a manual that draws for minutes, such as that of `circuitikz`, needs 5 to 7 GB, and that of `datatool` needs 10 GB. The setting `languageFeatures` turns off the language features and the record.
 - biber reads databases that are named by a pattern from the disk, without unsaved changes, and a change to them does not start a new run.
-- The server does not format documents.
+- `.bib` files cannot be formatted yet.
+- Text in arguments that are typeset later, such as a long `\caption` or the body of a `beamer` frame, is indented but not refilled, because the record does not say which of its spaces TeX used in a paragraph.
+- Columns are lined up only by widening spaces that are there, so a table without spaces around its `&` stays as it is.

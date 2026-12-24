@@ -49,7 +49,7 @@ Equal hashes do not guarantee the same future in two cases: `\pdfelapsedtime` re
 
 ### Reusing the engine between documents
 
-The host keeps one engine per format. Each new job restores a checkpoint from before the first job instead of loading the format again, which takes about 0.1 ms after a LaTeX document instead of 3 to 7 ms. The clock stays that of the first job on purpose. `\time` is part of the state, so with a fresh clock no state would equal one of the previous build once a minute had passed.
+The host keeps one engine per format, and has a second one only while a document [settles](language-server.md#builds-and-auxiliary-files) in a run from the start. Each new job restores a checkpoint from before the first job instead of loading the format again, which takes about 0.1 ms after a LaTeX document instead of 3 to 7 ms. The clock stays that of the first job on purpose. `\time` is part of the state, so with a fresh clock no state would equal one of the previous build once a minute had passed.
 
 ## Incremental runs
 
@@ -61,6 +61,8 @@ The first build of a document is recorded (`incremental.rs`). A recorded run con
 
 The third step is called a *cut-off*. The host, `incremental.rs` in `fastex-view`, starts from the beginning whenever a re-run is not possible. With `FASTEX_VERIFY_INCREMENTAL=1` it also builds each result from scratch and reports any difference.
 
+PDF objects are the one part of the state that may differ at a cut-off. An edit that moves a link to another page changes the order in which pdfTeX numbers objects, and the table of objects keeps that order to the end of the document, although hardly anything looks at the old entries again. Each mark therefore holds the table, of which it shares the unchanged blocks with its neighbours, and a list of how the run used objects since the mark before: which entries it read or changed, and which objects it looked up by name. Two forms also differ if their content comes from different places in the source (see [Source spans](#source-spans)). The engine stops where only entries differ that the recorded run never used afterwards, and puts its own into the marks that it takes over. Commands that show an object's number, such as `\pdfpageref`, count as uses, and so do the messages about missing destinations at the end.
+
 ### Placement of marks
 
 Marks are taken after a paragraph in outer vertical mode, when the next token comes from a file. LaTeX's `\par` leaves hooks behind to be expanded, which are often empty. The engine therefore first expands what is left after a paragraph, and pauses if that leads back to the file without a command (`get_x_token_unless_quiescent`). A mark costs 10 to 20 µs in plain TeX and up to 70 µs in LaTeX, about as much as typesetting a short paragraph. A run therefore marks only some paragraph ends, one in 1, 2, 4 and so on up to 32, to keep the cost within 3% of its time. The time is the processor time of the engine's thread, which other programs hardly change. In a re-run it is scaled up to what the re-run would take without [reusing segments](#reuse-of-unaffected-segments), because a later edit may have to run these paragraphs. Marks therefore do not move apart when a re-run is fast. In 470 pages of LaTeX text without headings, a run has nearly 800 marks, which take about 50 MB. `FASTEX_MARK_SPACING=2` fixes the number, here to one in 2, for tests that count work.
@@ -69,7 +71,9 @@ Which ones it marks depends only on that number and on a hash of how much text i
 
 ### Starting point of a re-run
 
-It starts from the latest mark before which no changed text was read. The list of files read decides this. If a changed file was open at the mark, the edit must lie at or after the read position. If it had been read to its end, the mark cannot be used. Files written by the previous build, such as the `.aux` file, count as changed like any other.
+It starts from the latest mark before which no changed text was read. The list of files read decides this. If a changed file was open at the mark, the edit must lie at or after the read position. If it had been read to its end, the mark cannot be used. Files written by the previous build, such as the `.aux` file, count as changed like any other. A re-run after an interrupted one can also start from that one's marks, unless they come after the reading of a text that has changed again since.
+
+If there is no such mark, as when the first build has just written the `.aux` file, the host runs the document from the start in another engine. That run can stop between any two commands of the command loop and go on later (`Engine::go_on_recording`), so it does not hold up edits.
 
 ### Conditions for stopping early
 
@@ -80,6 +84,7 @@ A re-run may stop at a mark if all of the following hold:
 - The recorded run opened no changed file after this mark.
 - If a file that is still being written is read back later, both runs have written the same to it so far.
 - The two runs agree on which names have the very same macro (see [Reuse of unaffected segments](#reuse-of-unaffected-segments)).
+- What the two runs hold for later pages comes from the same places in the source (see [Source spans](#source-spans)).
 - In DVI mode, the size of the file, which TeX prints in the log, keeps its number of digits.
 
 Equal states and equal input give equal output, so the rest of the recorded run is what this run would have produced. The recorded marks after this point are kept for the next edit, but their checkpoints are not, since they belong to a run that has been undone. While the preview has nothing else to do, `Engine::catch_up` runs on from the cut-off and gives these marks new checkpoints. If it finds that the state or the output differs from the record, the record is dropped. `FASTEX_CATCH_UP=0` leaves this step out, so that a test can count the work of an edit alone.
@@ -103,13 +108,13 @@ Some edits never lead back to a recorded state. If a page break moves, all later
 - what it passed to the page builder, and what it printed, and
 - a hash of its surroundings: the input, save and condition stacks, the list under construction and the scanner's state.
 
-**When it is taken over.** The re-run keeps a list of the locations whose values differ from those of the recorded run. A segment is taken over if it starts at the same place in the text with the same surroundings, no edit touched the text it read, and it read no location on the list. This is sound because a run takes the recorded steps until it first reads a value that differs, and that read would be in the record.
+**When it is taken over.** The re-run keeps a list of the locations whose values differ from those of the recorded run. A segment is taken over if it starts at the same place in the text with the same surroundings, no edit touched the text it read, and it read no location on the list. If it ended groups that began earlier, the boxes it put back must also come from the same places in the source, which the hash of the save stack does not say. This is sound because a run takes the recorded steps until it first reads a value that differs, and that read would be in the record.
 
 Taking a segment over writes the values it left and gives its material to the page builder again, since the page may break elsewhere now. If the page builder would ship a page or report an error earlier than it did in the recorded run, it is put back as it was and the segment runs.
 
 **What always runs again.** The output routine does, and so does every segment that used state for which reads are not recorded, such as marks, page totals, files or the random number generator. The engine notes this with `Uses::OUTSIDE`. If you add a way to read state that is not a location, note it there too, or segments will be taken over wrongly.
 
-After an edit that changes the number of lines, segments that use or store a line number also run again. In LaTeX this is every segment with a `\begin`.
+A segment that uses or stores a line number also runs again if it now starts on another line than when it was recorded, be it through this edit or an earlier one. In LaTeX this is every segment with a `\begin` after an added line.
 
 **The same macro.** A document can find out whether two names have the very same macro, not only an equal one: assigning one to the other then changes nothing, and the record for the language server has no entry for it. Each macro therefore has an identity, and one made in a re-run takes that of the recorded macro it stands for. The identities of token lists and glue are not followed. Only traces of assignments show them, and a re-run that prints such a trace after taking a segment over is given up.
 
@@ -125,13 +130,17 @@ The preview relates pages to the source through a number on each displayed item,
 
 Positions are tracked for each level of the input stack, not for each token, which keeps the cost at one comparison per word and per character on a page. A file opened by a macro has call sites of its own, and when it ends, the call site of that macro is put back.
 
-Spans are part of no hash, so an edit that only moves text does not keep states apart. A re-run keeps the whole table, since pages taken from the recorded run refer to it, and moves the positions through the edit. Its spans may be numbered differently from those of a run from scratch, but they stand for the same positions. Equal positions share an entry, so text that is read again, as after every cut-off, adds nothing to the table. When edits have nevertheless made the table more than 16 times its first size, the host builds from the start.
+Spans are part of no hash, so an edit that only moves text does not keep states apart. A re-run keeps the whole table, since pages taken from the recorded run refer to it, and moves the positions through the edit. Its spans may be numbered differently from those of a run from scratch, but they stand for the same positions. Equal states can therefore hold material from different places, for example after an edit that only breaks lines elsewhere, or that chooses the other branch of a conditional with the same text in both. A mark keeps what the state holds for later pages (`held.rs`): the current page and what waits for it, boxes, and the call sites. Forms are compared with the PDF objects. Before a re-run stops, it compares where this material comes from with where the recorded run's does. If the places differ, it runs on until the material has been shipped or replaced.
+
+A position is either the beginning of a character or, for a call site, the end of what was read of the call. The table keeps the two apart, because text inserted exactly there moves the character but not the call site.
+
+Equal positions of the same kind share an entry, so text that is read again, as after every cut-off, adds nothing to the table. When edits have nevertheless made the table more than 16 times its first size, the host builds from the start.
 
 ## Provenance record
 
 The language server answers from a record that the engine keeps of the run (`provenance.rs`). [The language server's page](language-server.md) says how it is used. The record is off unless the host sets `Engine::prov.enabled`.
 
-**Entries.** The record is a list of what the run did, in order: meanings assigned and restored, changes of category codes, lines loaded, macros called from a file, names built with `\csname`, files opened and lines written, messages, formulas, counters, groups, PDF outline entries, destinations in the PDF, and what was added to vertical lists. The type `Event` in `fastex-record` documents each kind.
+**Entries.** The record is a list of what the run did, in order: meanings assigned and restored, changes of category codes, lines loaded, macros called from a file, names built with `\csname`, files opened, read and written, messages, formulas, paragraphs and forced line breaks in them, counters, groups, PDF outline entries, destinations in the PDF, what was added to vertical lists, and changes of `\endlinechar`. The type `Event` in `fastex-record` documents each kind.
 
 **Positions.** An entry can have two kinds of position. Its *site* is where the command that caused it stands: the read position if the command came directly from a file, and otherwise the call site. Its *read position* is how far TeX had read in the innermost file.
 

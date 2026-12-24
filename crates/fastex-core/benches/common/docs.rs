@@ -143,9 +143,10 @@ pub enum EditKind {
     InsertParagraph,
     DeleteParagraph,
     InsertSection,
+    BreakLinesElsewhere,
 }
 
-pub const EDIT_KINDS: [EditKind; 8] = [
+pub const EDIT_KINDS: [EditKind; 9] = [
     EditKind::RetypeWord,
     EditKind::ChangeWord,
     EditKind::InsertWords,
@@ -154,6 +155,7 @@ pub const EDIT_KINDS: [EditKind; 8] = [
     EditKind::InsertParagraph,
     EditKind::DeleteParagraph,
     EditKind::InsertSection,
+    EditKind::BreakLinesElsewhere,
 ];
 
 pub struct TextEditSpec {
@@ -231,9 +233,29 @@ pub fn edit_in_paragraph(rng: &mut SplitMix, text: &str, p: usize, kind: EditKin
         }
         EditKind::InsertParagraph => (p..p, format!("A short new paragraph about {}.\n\n", new_word(rng))),
         EditKind::DeleteParagraph => (p..(paragraph_end + 2).min(text.len()), String::new()),
+        EditKind::BreakLinesElsewhere => {
+            let end = text[paragraph_end..].find(|c| c != '\n').map_or(text.len(), |i| paragraph_end + i);
+            let end = end + text[end..].find("\n\n").unwrap_or(0);
+            (p..end, lines_broken_elsewhere(rng, &text[p..end]))
+        }
         EditKind::InsertSection => (p..p, section.replace("TITLE", &format!("Inserted {}", new_word(rng)))),
     };
     TextEditSpec { kind, range, insert }
+}
+
+/// `text` with some spaces and line ends between words exchanged for each other, as when
+/// paragraphs are filled again.
+fn lines_broken_elsewhere(rng: &mut SplitMix, text: &str) -> String {
+    let bytes = text.as_bytes();
+    let between_words = |i: usize| {
+        i > 0 && bytes[i - 1].is_ascii_lowercase() && bytes.get(i + 1).is_some_and(|b| b.is_ascii_lowercase())
+    };
+    let exchanged = text.char_indices().map(|(i, c)| match c {
+        '\n' if between_words(i) => ' ',
+        ' ' if between_words(i) && rng.below(8) == 0 => '\n',
+        c => c,
+    });
+    exchanged.collect()
 }
 
 /// Paragraph starts after an edit, keeping those that still begin a paragraph.

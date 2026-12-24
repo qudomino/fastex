@@ -8,20 +8,22 @@ use anyhow::{Context, Result, bail};
 use crossbeam_channel::{Receiver, Sender};
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types::notification::{
-    DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, LogMessage, Notification as _, PublishDiagnostics,
+    DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, LogMessage, Notification as _,
+    PublishDiagnostics, ShowMessage,
 };
 use lsp_types::request::{Request as _, ShowDocument, Shutdown};
 use lsp_types::{
     ClientCapabilities, CompletionItem, CompletionList, CompletionOptions, CompletionParams, CompletionResponse,
     Diagnostic, DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
-    DocumentHighlightParams, DocumentLinkOptions, DocumentLinkParams, DocumentSymbolParams, DocumentSymbolResponse,
-    FoldingRangeParams, FoldingRangeProviderCapability, GotoDefinitionParams, HoverParams, HoverProviderCapability,
-    InitializeParams, InitializeResult, InlayHintParams, LogMessageParams, MessageType, OneOf, Position,
-    PublishDiagnosticsParams, Range, ReferenceParams, RenameOptions, RenameParams, SemanticTokenType, SemanticTokens,
-    SemanticTokensFullOptions, SemanticTokensLegend, SemanticTokensOptions, SemanticTokensParams,
-    SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo, ShowDocumentParams, SignatureHelpOptions,
-    SignatureHelpParams, TextDocumentIdentifier, TextDocumentPositionParams, TextDocumentSyncCapability,
-    TextDocumentSyncKind, TextDocumentSyncOptions, Url, WorkspaceSymbolParams,
+    DocumentFormattingParams, DocumentHighlightParams, DocumentLinkOptions, DocumentLinkParams,
+    DocumentRangeFormattingParams, DocumentSymbolParams, DocumentSymbolResponse, FoldingRangeParams,
+    FoldingRangeProviderCapability, GotoDefinitionParams, HoverParams, HoverProviderCapability, InitializeParams,
+    InitializeResult, InlayHintParams, LogMessageParams, MessageType, OneOf, Position, PublishDiagnosticsParams, Range,
+    ReferenceParams, RenameOptions, RenameParams, SemanticTokenType, SemanticTokens, SemanticTokensFullOptions,
+    SemanticTokensLegend, SemanticTokensOptions, SemanticTokensParams, SemanticTokensServerCapabilities,
+    ServerCapabilities, ServerInfo, ShowDocumentParams, ShowMessageParams, SignatureHelpOptions, SignatureHelpParams,
+    TextDocumentIdentifier, TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind,
+    TextDocumentSyncOptions, Url, WorkspaceSymbolParams,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -30,9 +32,10 @@ use crate::analysis::{Index, NameId, Origin};
 use crate::documents::{Encoding, apply_change};
 use crate::features::{self, BibFile, Client, DocCache, TOKEN_TYPES};
 use crate::format::Format;
+use crate::formatting;
 use crate::pdf::{PDF_REQUEST, PdfMaker, PdfRuns};
 use crate::root::{normalise, read_from_disk, root_of};
-use crate::source::{Text, byte_column, unit_column};
+use crate::source::{Doc, Text, byte_column, unit_column};
 use crate::trials::NotYet;
 use crate::{BuildOutcome, Builder, Host, Project, Settings, SourceLocation};
 
@@ -104,7 +107,12 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
         if let Some(ms) = sent.debounce_ms {
             options.debounce = Duration::from_millis(ms);
         }
-        editor = Settings { main: sent.main, format: sent.format, output_directory: sent.output_directory };
+        editor = Settings {
+            main: sent.main,
+            format: sent.format,
+            output_directory: sent.output_directory,
+            ..Settings::default()
+        };
         language = sent.language_features.unwrap_or(true);
     }
     let encoding =
@@ -146,6 +154,8 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
         inferred_main: None,
         encoding,
         generation: 0,
+        formatted: None,
+        reformats: None,
     };
     let mut language = Language {
         enabled: language,
@@ -153,6 +163,8 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
         refreshes: refreshes_of(&params.capabilities),
         docs: DocCache::default(),
         index: None,
+        latest: None,
+        formatting: Vec::new(),
         bibs: Vec::new(),
         diagnosed: HashSet::new(),
     };
@@ -182,8 +194,13 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
                             }
                             continue;
                         }
-                        while let Ok(index) = built.try_recv() {
-                            language.adopt(index, &connection.sender, &session);
+                        while let Ok(finished) = built.try_recv() {
+                            language.take(finished, &connection.sender, &mut session);
+                        }
+                        if language.enabled && FORMATTING_REQUESTS.contains(&request.method.as_str()) {
+                            language.formatting.push(request);
+                            language.format(&connection.sender, &mut session);
+                            continue;
                         }
                         let response = respond(&request, &options, &session, &language);
                         connection.sender.send(response.into())?;
@@ -197,6 +214,11 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
                     Message::Notification(notification) => match session.notify(notification) {
                         Ok(Some(path)) => {
                             language.docs.clear();
+                            language.give_up_formatting(
+                                ErrorCode::ContentModified,
+                                "the document changed before fastex could format it",
+                                &connection.sender,
+                            );
                             if path.extension().is_some_and(|e| e == "bib") {
                                 language.refresh_bibs(&session);
                             }
@@ -210,9 +232,9 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
                     Message::Response(_) => {}
                 }
             }
-            recv(built) -> index => {
-                let Ok(index) = index else { continue };
-                language.adopt(index, &connection.sender, &session);
+            recv(built) -> finished => {
+                let Ok(finished) = finished else { continue };
+                language.take(finished, &connection.sender, &mut session);
             }
             recv(pdf_finished) -> finished => {
                 let Ok(finished) = finished else { continue };
@@ -269,11 +291,69 @@ struct Language {
     refreshes: [bool; 2],
     docs: DocCache,
     index: Option<Arc<Index>>,
+    /// What the last build left, also one that stopped at an error.
+    latest: Option<Finished>,
+    /// The requests for formatting that wait for the build of the text as it is now.
+    formatting: Vec<Request>,
     bibs: Vec<BibFile>,
     diagnosed: HashSet<PathBuf>,
 }
 
+const FORMATTING_REQUESTS: [&str; 2] = ["textDocument/formatting", "textDocument/rangeFormatting"];
+
+/// What a build left for the language features.
+enum Finished {
+    Indexed(Arc<Index>),
+    /// The build of this generation has no record.
+    Unrecorded(u64),
+}
+
 impl Language {
+    fn take(&mut self, finished: Finished, sender: &Sender<Message>, session: &mut Session) {
+        if let Finished::Indexed(index) = &finished {
+            self.adopt(index.clone(), sender, session);
+        }
+        self.latest = Some(finished);
+        self.format(sender, session);
+    }
+
+    /// Answers the requests for formatting if the last build was one of the text as it is
+    /// now, or if there is nothing to build.
+    fn format(&mut self, sender: &Sender<Message>, session: &mut Session) {
+        if self.formatting.is_empty() {
+            return;
+        }
+        let index = match &self.latest {
+            Some(Finished::Indexed(index)) if index.analysis.generation == session.generation => index.clone(),
+            Some(Finished::Unrecorded(generation)) if *generation == session.generation => {
+                let why = "fastex could not build the document, so it does not know how TeX reads it";
+                return self.give_up_formatting(ErrorCode::RequestFailed, why, sender);
+            }
+            _ if session.project().is_none() => {
+                let why = "fastex previews no document, so it does not know how TeX reads this one";
+                return self.give_up_formatting(ErrorCode::RequestFailed, why, sender);
+            }
+            _ => return,
+        };
+        for request in std::mem::take(&mut self.formatting) {
+            let formatted = || answer_formatting(&request, &index, session);
+            let response = match answered(&request, formatted) {
+                Ok((edits, formatted)) => {
+                    session.formatted = Some(formatted);
+                    Response::new_ok(request.id, edits)
+                }
+                Err(Failure(code, message)) => Response::new_err(request.id, code as i32, message),
+            };
+            let _ = sender.send(response.into());
+        }
+    }
+
+    fn give_up_formatting(&mut self, code: ErrorCode, why: &str, sender: &Sender<Message>) {
+        for request in self.formatting.drain(..) {
+            let _ = sender.send(Response::new_err(request.id, code as i32, why.to_string()).into());
+        }
+    }
+
     fn context<'a>(&'a self, session: &'a Session) -> features::Context<'a> {
         features::Context {
             index: self.index.as_deref(),
@@ -429,6 +509,8 @@ fn language_capabilities(sync: ServerCapabilities) -> ServerCapabilities {
             work_done_progress_options: Default::default(),
         })),
         inlay_hint_provider: Some(OneOf::Left(true)),
+        document_formatting_provider: Some(OneOf::Left(true)),
+        document_range_formatting_provider: Some(OneOf::Left(true)),
         ..sync
     }
 }
@@ -445,16 +527,45 @@ fn respond(request: &Request, options: &Options, session: &Session, language: &L
         );
     }
     let context = language.context(session);
-    let answered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| answer(request, &context)));
-    match answered {
-        Ok(Ok(value)) => Response::new_ok(request.id.clone(), value),
-        Ok(Err(error)) => Response::new_err(request.id.clone(), error.0 as i32, error.1),
-        Err(payload) => Response::new_err(
-            request.id.clone(),
-            ErrorCode::InternalError as i32,
-            format!("fastex failed while answering {}: {}", request.method, panic_text(payload.as_ref())),
-        ),
+    match answered(request, || answer(request, &context)) {
+        Ok(value) => Response::new_ok(request.id.clone(), value),
+        Err(Failure(code, message)) => Response::new_err(request.id.clone(), code as i32, message),
     }
+}
+
+/// What `answer` gives for `request`, with a panic in it as a failure.
+fn answered<T>(request: &Request, answer: impl FnOnce() -> Result<T, Failure>) -> Result<T, Failure> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(answer)).unwrap_or_else(|payload| {
+        let why = panic_text(payload.as_ref());
+        Err(Failure(ErrorCode::InternalError, format!("fastex failed while answering {}: {why}", request.method)))
+    })
+}
+
+/// The edits a request for formatting asks for, and what the document then reads.
+fn answer_formatting(
+    request: &Request,
+    index: &Index,
+    session: &Session,
+) -> Result<(serde_json::Value, Formatted), Failure> {
+    let (document, range) = if request.method == FORMATTING_REQUESTS[0] {
+        (parse::<DocumentFormattingParams>(request)?.text_document, None)
+    } else {
+        let params: DocumentRangeFormattingParams = parse(request)?;
+        (params.text_document, Some(params.range))
+    };
+    let failed = |why: String| Failure(ErrorCode::RequestFailed, why);
+    let path = path_of(&document.uri)?;
+    if path.extension().is_some_and(|e| e == "bib") {
+        return Err(failed("fastex formats TeX sources, but no .bib files yet".to_string()));
+    }
+    let text = session.documents.get(&path).ok_or_else(|| failed(format!("{} is not open", path.display())))?;
+    let settings = session.settings_for(&path).map_err(failed)?;
+    let style = formatting::Style { refill: settings.refill_paragraphs.unwrap_or(true) };
+    let file = index.file_id(&path);
+    let doc = Doc::new(&path, text.clone(), file.and_then(|f| index.text(f)), file, session.encoding);
+    let edits = formatting::edits(index, &doc, style, range).map_err(failed)?;
+    let text = formatting::applied(&doc, &edits);
+    Ok((json!(edits), Formatted { path, text, generation: session.generation }))
 }
 
 struct Failure(ErrorCode, String);
@@ -568,6 +679,19 @@ struct Session {
     inferred_main: Option<PathBuf>,
     encoding: Encoding,
     generation: u64,
+    /// What the editor was last told to do to format a document, until something else
+    /// changes.
+    formatted: Option<Formatted>,
+    /// See [`Project::reformats`].
+    reformats: Option<u64>,
+}
+
+/// The text that formatting a document gives.
+struct Formatted {
+    path: PathBuf,
+    text: Arc<str>,
+    /// The generation of the text it was made from.
+    generation: u64,
 }
 
 fn file_path(uri: &Url) -> Result<PathBuf> {
@@ -609,6 +733,7 @@ impl Session {
                 self.uris.remove(&path);
                 if removed {
                     self.generation += 1;
+                    (self.formatted, self.reformats) = (None, None);
                 }
                 Ok(removed.then_some(path))
             }
@@ -645,6 +770,8 @@ impl Session {
     fn update(&mut self, path: PathBuf, text: Arc<str>) {
         self.documents.insert(path.clone(), text.clone());
         self.generation += 1;
+        self.formatted = self.formatted.take().filter(|formatted| formatted.path == path);
+        self.reformats = self.formatted.take_if(|formatted| formatted.text == text).map(|f| f.generation);
         if path.extension().is_some_and(|e| e == "bib") {
             return;
         }
@@ -687,17 +814,18 @@ impl Session {
 
     /// The project of `file`, whose root document is `inferred` when no setting names it.
     fn project_of(&self, file: &Path, inferred: Option<PathBuf>) -> Option<Project> {
-        let settings_for = |file: &Path| {
-            let project = Settings::of_project(file).map_err(|error| format!("{error:#}"))?;
-            Ok::<Settings, String>(self.explicit.clone().or(project).or(self.editor.clone()))
-        };
-        let active = settings_for(file);
+        let active = self.settings_for(file);
         let chosen = active.as_ref().map_or(&self.explicit.main, |s| &s.main);
         let main = chosen.as_deref().map(normalise).or(inferred)?;
-        let settings = active.and_then(|_| settings_for(&main));
+        let settings = active.and_then(|_| self.settings_for(&main));
         let buffers: BTreeMap<PathBuf, Arc<str>> =
             self.documents.iter().map(|(path, text)| (path.clone(), text.clone())).collect();
-        Some(Project { main, buffers, settings, generation: self.generation })
+        Some(Project { main, buffers, settings, generation: self.generation, reformats: self.reformats })
+    }
+
+    fn settings_for(&self, file: &Path) -> Result<Settings, String> {
+        let project = Settings::of_project(file).map_err(|error| format!("{error:#}"))?;
+        Ok(self.explicit.clone().or(project).or(self.editor.clone()))
     }
 }
 
@@ -743,7 +871,7 @@ impl Scheduler {
         builder: impl Builder,
         debounce: Duration,
         sender: Sender<Message>,
-        indexes: Sender<Arc<Index>>,
+        indexes: Sender<Finished>,
     ) -> Scheduler {
         let shared = Arc::new(Shared { pending: Mutex::new(Pending::default()), wake: Condvar::new(), debounce });
         let thread = {
@@ -815,7 +943,7 @@ impl Trying<'_> {
     }
 }
 
-fn build_loop(mut builder: impl Builder, shared: &Arc<Shared>, sender: &Sender<Message>, indexes: &Sender<Arc<Index>>) {
+fn build_loop(mut builder: impl Builder, shared: &Arc<Shared>, sender: &Sender<Message>, indexes: &Sender<Finished>) {
     let (analyses, to_index) = crossbeam_channel::unbounded::<(crate::analysis::Analysis, Duration)>();
     let indexer = {
         let (shared, sender, indexes) = (shared.clone(), sender.clone(), indexes.clone());
@@ -836,8 +964,8 @@ fn build_loop(mut builder: impl Builder, shared: &Arc<Shared>, sender: &Sender<M
                     let superseded = || !to_index.is_empty() || shared.lock().stopping;
                     let mut trials = Trying::of(&index);
                     trials.go_on(&|| superseded() || indexing.elapsed() > indexed + TRIALS_BEFORE_ANSWERS);
-                    let _ = indexes.send(index.clone());
                     log(&sender, MessageType::LOG, summary);
+                    let _ = indexes.send(Finished::Indexed(index.clone()));
                     trials.go_on(&superseded);
                     index.settle_outline();
                     log(&sender, MessageType::LOG, trials.summary());
@@ -853,20 +981,24 @@ fn build_loop(mut builder: impl Builder, shared: &Arc<Shared>, sender: &Sender<M
         Host { wake: Arc::new(move || shared.wake()), log: Arc::new(log) }
     };
     builder.connect(host);
-    build_loop_with(&mut builder, shared, sender, &analyses);
+    build_loop_with(&mut builder, shared, sender, &analyses, indexes);
     drop(analyses);
     let _ = indexer.join();
 }
 
+/// Sends the record of the last build on to be indexed; returns whether there was one.
 fn export(
     builder: &mut impl Builder,
     superseded: &dyn Fn() -> bool,
     analyses: &Sender<(crate::analysis::Analysis, Duration)>,
-) {
+) -> bool {
     let exporting = Instant::now();
-    if let Some(analysis) = builder.analysis(superseded) {
+    let analysis = builder.analysis(superseded);
+    let exported = analysis.is_some();
+    if let Some(analysis) = analysis {
         let _ = analyses.send((analysis, exporting.elapsed()));
     }
+    exported
 }
 
 fn build_loop_with(
@@ -874,6 +1006,7 @@ fn build_loop_with(
     shared: &Shared,
     sender: &Sender<Message>,
     analyses: &Sender<(crate::analysis::Analysis, Duration)>,
+    indexes: &Sender<Finished>,
 ) {
     let mut built = 0;
     loop {
@@ -912,8 +1045,13 @@ fn build_loop_with(
                 || pending.woken
                 || pending.project.as_ref().is_some_and(|p| p.generation > project.generation)
         };
+        let export = |builder: &mut _| {
+            if !export(builder, &superseded, analyses) && !superseded() {
+                let _ = indexes.send(Finished::Unrecorded(project.generation));
+            }
+        };
         if again && !builder.wants_another_build() {
-            export(builder, &superseded, analyses);
+            export(builder);
             continue;
         }
         let cancelled = || {
@@ -938,13 +1076,18 @@ fn build_loop_with(
                     shared.wake();
                     continue;
                 }
-                export(builder, &superseded, analyses);
+                if let Some(warning) = builder.settled(&project) {
+                    let params = ShowMessageParams { typ: MessageType::WARNING, message: warning };
+                    let _ = sender.send(Notification::new(ShowMessage::METHOD.to_string(), params).into());
+                }
+                export(builder);
             }
             BuildOutcome::Cancelled => {
                 log(sender, MessageType::LOG, format!("fastex: superseded a build after {elapsed:.0} ms"))
             }
             BuildOutcome::Failed(error) => {
-                log(sender, MessageType::ERROR, format!("fastex: cannot build {}: {error}", project.main.display()))
+                log(sender, MessageType::ERROR, format!("fastex: cannot build {}: {error}", project.main.display()));
+                let _ = indexes.send(Finished::Unrecorded(project.generation));
             }
         }
     }

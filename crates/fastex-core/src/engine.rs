@@ -5,6 +5,7 @@ use crate::expand::CondEntry;
 use crate::font::Font;
 use crate::group::SaveStack;
 use crate::input::{FileSystem, InputLevel};
+use crate::interrupt::StopRequest;
 use crate::primitives::{ETEX_PRIMITIVES, PRIMITIVES};
 use crate::print::{Out, Selector};
 use crate::state::{Glue, LEVEL_ONE, Level, Loc, Meaning, State};
@@ -162,7 +163,8 @@ pub struct Engine {
     pub dvi_size_printed: Option<crate::incremental::PrintedNumber>,
     pub display: Option<Box<crate::display::DisplayOutput>>,
     pub math: crate::math::MathState,
-    pub interrupt: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    pub interrupt: Option<StopRequest>,
+    pub pause_request: Option<StopRequest>,
     pub steps: u64,
     pub line_numbers_read: u64,
     /// How many times `\inputlineno` was read. An `\edef` whose body these reads went
@@ -186,6 +188,8 @@ pub struct Engine {
     /// Whether a re-run takes over the segments that a change does not affect.
     pub takes_over_segments: bool,
     pub paused: bool,
+    /// The command loop stopped because the host asked it to.
+    pub(crate) held_up: bool,
     pub lineage: crate::checkpoint::Lineage,
     pub pdf: Box<crate::pdfmode::PdfState>,
     pub spans: Box<crate::spans::Spans>,
@@ -207,6 +211,7 @@ pub struct Unsupported {
 
 #[derive(Clone)]
 pub struct ReadFile {
+    pub path: Rc<str>,
     pub data: Rc<[u8]>,
     pub pos: usize,
 }
@@ -343,6 +348,7 @@ impl Engine {
             display: None,
             math: crate::math::MathState::default(),
             interrupt: None,
+            pause_request: None,
             steps: 0,
             line_numbers_read: 0,
             input_line_numbers_scanned: 0,
@@ -358,6 +364,7 @@ impl Engine {
             segments: Box::default(),
             takes_over_segments: true,
             paused: false,
+            held_up: false,
             lineage: crate::checkpoint::Lineage::default(),
             pdf: Box::default(),
             spans: Box::default(),

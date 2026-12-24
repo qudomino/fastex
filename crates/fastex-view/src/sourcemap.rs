@@ -79,7 +79,7 @@ pub type LineBoxes = Arc<[LineBox]>;
 
 #[derive(Debug, Default)]
 pub struct SourceMap {
-    spans: SpanTable,
+    spans: Arc<SpanTable>,
     /// The directory the paths in `spans` are relative to, or `None` when they are
     /// already the ones the editor knows.
     dir: Option<PathBuf>,
@@ -107,7 +107,7 @@ pub fn normalize(path: &Path) -> PathBuf {
 }
 
 impl SourceMap {
-    pub fn new(spans: SpanTable, dir: Option<PathBuf>, pages: Vec<LineBoxes>) -> SourceMap {
+    pub fn new(spans: Arc<SpanTable>, dir: Option<PathBuf>, pages: Vec<LineBoxes>) -> SourceMap {
         SourceMap { spans, dir, paths: OnceLock::new(), pages }
     }
 
@@ -242,7 +242,7 @@ mod tests {
         let rect = Rect::from_edges(0, 80, 1000, 110);
         let first = LineBox { rect, marks: vec![mark(100, 4), mark(300, 4), mark(500, 5), mark(700, 5)] };
         let second = LineBox { rect, marks: vec![mark(50, 9)] };
-        SourceMap::new(spans, None, vec![Arc::new([first]), Arc::new([second])])
+        SourceMap::new(Arc::new(spans), None, vec![Arc::new([first]), Arc::new([second])])
     }
 
     #[test]
