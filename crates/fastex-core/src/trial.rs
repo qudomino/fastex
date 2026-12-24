@@ -9,6 +9,7 @@ use crate::cmd::Cmd;
 use crate::engine::{Engine, Interaction, R, ScannerStatus, Stop};
 use crate::hash::H128;
 use crate::input::{FileName, InputLevel, LineState, Lookup, Source};
+use crate::interrupt::StopRequest;
 use crate::node::list_hash;
 use crate::page::PageBuilder;
 use crate::provenance::{Event, Provenance};
@@ -19,8 +20,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// The name of the file a trial's text is read from.
@@ -113,7 +112,7 @@ pub struct Running {
     limits: TrialLimits,
     started: Instant,
     calls: u32,
-    interrupt: Option<Arc<AtomicBool>>,
+    interrupt: Option<StopRequest>,
     /// How many files are open while the trial's own text is read.
     files_open: usize,
     named_in_writes: FxHashSet<CsId>,
@@ -132,7 +131,7 @@ impl Engine {
         });
         let Some(running) = self.trial.as_deref_mut() else { return Ok(()) };
         running.calls += 1;
-        let interrupted = || running.interrupt.as_ref().is_some_and(|flag| flag.load(Ordering::Relaxed));
+        let interrupted = || running.interrupt.as_ref().is_some_and(|request| request.is_due(self.steps));
         let end = if running.calls > running.limits.calls {
             TrialEnd::OutOfCalls
         } else if interrupted() {
@@ -222,7 +221,7 @@ impl Engine {
         let open: Vec<usize> = self.out.writes.iter().map(|w| w.as_ref().map_or(0, Vec::len)).collect();
         let of_the_run = std::mem::take(&mut *self.prov);
         self.prov.enabled = true;
-        let interrupt = self.interrupt.replace(Arc::new(AtomicBool::new(true)));
+        let interrupt = self.interrupt.replace(StopRequest::AfterCommands(0));
         self.trial = Some(Box::new(Running {
             limits,
             started: Instant::now(),
