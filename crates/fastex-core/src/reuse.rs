@@ -1,5 +1,5 @@
 //! Taking over segments of the run recorded before instead of running them again. The
-//! rules are in `docs/core-design.md` ("Segments").
+//! rules are in `docs/core-design.md` ("Reuse of unaffected segments").
 
 use crate::codes;
 use crate::engine::{Engine, R};

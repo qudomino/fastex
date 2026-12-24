@@ -4,7 +4,7 @@
 //! source, which names `\csname` built, which files were opened and written,
 //! which messages were issued, where formulas start and end, and which count
 //! registers were stepped. The rules are in `docs/core-design.md`
-//! ("Provenance").
+//! ("Provenance record").
 
 use crate::codes;
 use crate::engine::Engine;

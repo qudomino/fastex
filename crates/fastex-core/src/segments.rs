@@ -1,6 +1,6 @@
 //! The run cut into segments, each with a record of what it read, wrote and gave to the
 //! page builder, so that a later run can take its effect over instead of running it.
-//! The rules are in `docs/core-design.md` ("Segments").
+//! The rules are in `docs/core-design.md` ("Reuse of unaffected segments").
 
 use crate::checkpoint::{Conditions, Grouping, Input, Scanner, Sink};
 use crate::cmd::Cmd;
