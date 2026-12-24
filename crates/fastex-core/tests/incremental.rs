@@ -950,6 +950,54 @@ fn check_interrupted_reruns(make: fn() -> Case) {
 }
 
 #[test]
+fn a_state_after_material_taken_over_is_the_one_after_running_it() {
+    const MATERIAL: &[(&str, &str)] = &[
+        ("an alignment", "\\halign{#&#\\cr one&two\\cr \\omit three&four\\cr}"),
+        ("a paragraph after an error", "\\undefined\\setbox0\\hbox{x}A paragraph.\\par"),
+    ];
+    let failures = with_deep_stack(|| {
+        let mut failures = Vec::new();
+        for (kind, material) in MATERIAL {
+            let paragraph = "Some words that fill a paragraph of this document. ".repeat(6) + "\\par\n";
+            let before = format!("\\input plain\n{paragraph}");
+            let text = format!("{before}{paragraph}{paragraph}{material}\n{}\\bye\n", paragraph.repeat(4));
+            let case = Case {
+                name: "material",
+                files: BTreeMap::from([("material.tex".into(), text)]),
+                edited: "material.tex".into(),
+                paragraphs: Vec::new(),
+                section: PLAIN_SECTION,
+                format: None,
+            };
+            let mut e = case.engine();
+            e.enable_display(FontStore::new());
+            e.max_paragraph_pause_spacing = 1;
+            let mut rec = e.run_recorded("material").unwrap();
+            let mut edit = |range: std::ops::Range<usize>, insert: &str| {
+                e.fs.apply_edit("material.tex", range, insert.as_bytes()).unwrap();
+                e.rerun_recorded(&mut rec, &["material.tex".to_string()])
+            };
+            let changing_all_states = edit(before.len()..before.len(), "\\global\\count200=7 ");
+            assert!(changing_all_states.cut_off.is_none() && changing_all_states.segments_taken_over > 0, "{kind}");
+            let changing_none = edit(before.len()..before.len(), "\\relax ");
+            assert!(changing_none.cut_off.is_some(), "{kind}: {changing_none:?}");
+            loop {
+                match e.catch_up(&mut rec) {
+                    CatchUp::Advanced => {}
+                    CatchUp::Idle | CatchUp::Finished { agrees: true } => break,
+                    other => {
+                        failures.push(format!("{kind}: catching up {other:?}"));
+                        break;
+                    }
+                }
+            }
+        }
+        failures
+    });
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
 fn an_engine_started_again_follows_the_edits_of_its_new_texts() {
     let problems = with_deep_stack(|| {
         let mut case = generated("again", docs::plain_document(60, 5), PLAIN_SECTION, None);
