@@ -2,11 +2,16 @@
 
 fastex is a TeX engine with a live preview. It shows your document as you type, from the editor's unsaved text, and after an edit it reuses what the edit does not affect. It is written in Rust and meant to replace pdfLaTeX, with pages identical to pdfTeX's.
 
-![Typing in Neovim while the preview beside it follows](docs/images/preview.gif)
+<img src="docs/images/preview.gif" width="938" alt="A formula and a sentence typed in Neovim appear letter by letter in the preview beside it">
 
 - **Live preview** in Neovim and VS Code. A click in the preview jumps to the source, and the preview follows the cursor.
 - **Language features** such as completion, errors, go to definition, references and rename. fastex takes them from what TeX did with your document, not from a list of known commands, so they work for your own macros too.
+
+  <img src="docs/images/references.gif" width="938" alt="Completing a label inside \thmref, a command that the document defines itself, and listing the label's references">
+
 - **Bibliographies** that update while you type, also from an unsaved `.bib` file.
+
+  <img src="docs/images/bibliography.gif" width="938" alt="Correcting the title and the year of an entry in refs.bib changes the bibliography in the preview, without saving">
 
 fastex is young. Of the 396 public LaTeX documents we test with, 395 come out identical to pdfLaTeX's output. See the [limitations](#limitations) before you rely on it.
 
