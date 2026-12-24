@@ -74,10 +74,12 @@ impl NestSnapshot {
 }
 
 impl Engine {
-    fn current_list_state(&self) -> ListState {
+    /// The current level without its list, which at the outermost level holds what waits
+    /// for the page builder.
+    pub(crate) fn main_list_state(&self) -> ListState {
         ListState {
             mode: self.mode,
-            list: self.cur_list.clone(),
+            list: Vec::new(),
             prev_graf: self.prev_graf,
             mode_line: self.lists.mode_line,
             prev_depth: self.prev_depth,
@@ -87,7 +89,11 @@ impl Engine {
         }
     }
 
-    fn install_list_state(&mut self, l: ListState) {
+    fn current_list_state(&self) -> ListState {
+        ListState { list: self.cur_list.clone(), ..self.main_list_state() }
+    }
+
+    pub(crate) fn install_list_state(&mut self, l: ListState) {
         self.mode = l.mode;
         self.cur_list = l.list;
         self.prev_graf = l.prev_graf;

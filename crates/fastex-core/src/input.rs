@@ -1249,7 +1249,7 @@ impl Engine {
                     }
                     return Ok(FileStep::Token);
                 }
-                let every_eof = self.st.eqtb.toks_pars[codes::EVERY_EOF_LOC as usize].v.clone();
+                let every_eof = self.st.eqtb.toks_par(codes::EVERY_EOF_LOC).clone();
                 if let Some(t) = every_eof.filter(|_| !f.eof_seen) {
                     f.limit = -1;
                     f.buf.clear();

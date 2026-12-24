@@ -7,7 +7,9 @@ use crate::maincontrol::RunState;
 use crate::page::EMPTY;
 use crate::pdfmode::PageMarks;
 use crate::provenance::{ProvenanceLog, ProvenanceMark};
-use crate::spans::{DetachedSpans, LineShift, Rebase};
+use crate::reuse::{EarlierRun, Progress, share_identities};
+use crate::segments::{Segment, Segments};
+use crate::spans::moves_by_file;
 use fastex_display::Page;
 use fastex_display::spans::SpanTable;
 use rustc_hash::FxHashMap;
@@ -59,6 +61,8 @@ pub struct Mark {
     pub paragraph_end: u64,
     pub out: OutputLengths,
     pub checkpoint: Option<EngineCheckpoint>,
+    /// How many segments of the run come before the mark.
+    pub segments: usize,
     input: H128,
     texts: Vec<(Rc<[u8]>, usize)>,
 }
@@ -98,7 +102,9 @@ pub struct Recorded {
     pub reads: Vec<FileRead>,
     pub line_numbers_read: u64,
     pub interrupted: Option<InterruptedRerun>,
-    pub spans: DetachedSpans,
+    pub segments: Vec<Segment>,
+    /// How many source positions the engine held after the last run from the start.
+    spans_at_start: usize,
     pub edits_seen: usize,
     /// After a cut-off, the mark the engine is paused at, from which
     /// [`Engine::catch_up`] can run on to give the adopted marks checkpoints.
@@ -138,6 +144,9 @@ pub struct InterruptedRerun {
     pub after: usize,
     pub marks: Vec<Mark>,
     pub reads: Vec<FileRead>,
+    segments: Vec<Segment>,
+    /// Where the re-run was in the recorded run at each of `marks`.
+    progress: Vec<Progress>,
 }
 
 enum RestoredFrom {
@@ -152,6 +161,10 @@ pub struct RerunReport {
     pub interrupted: bool,
     pub marks_taken: usize,
     pub marks_compared: usize,
+    /// How many commands the re-run executed, without those of segments it took over.
+    pub steps_run: u64,
+    pub segments_taken_over: usize,
+    pub steps_taken_over: u64,
     pub blocked: Blocked,
     pub triage: Duration,
     pub rerun: Duration,
@@ -169,6 +182,8 @@ pub struct Blocked {
     pub changed_file_read_later: usize,
     pub written_file_read_back: usize,
     pub dvi_size_digits: usize,
+    /// The states were equal, but not which names had the very same macro.
+    pub sharing_of_macros: usize,
 }
 
 struct ChangedNames<'a>(&'a [String]);
@@ -192,6 +207,12 @@ const MARKING_BUDGET: f64 = 0.03;
 /// restored before it spaces its checkpoints out by the marking budget. Most edits
 /// that converge do so within a few, and are checked at every one the recording was.
 const MARKS_BEFORE_WIDENING: usize = 16;
+
+/// The source positions of abandoned runs stay in the engine's table, since the pages and
+/// segments taken over from them refer to them. Past this multiple of what the document
+/// needs, a re-run declines, so that the host starts afresh.
+const MAX_SPAN_GROWTH: usize = 16;
+const MIN_SPANS_KEPT: usize = 1 << 16;
 
 const DVI_TRAILER_BYTE: u8 = 223;
 const BOP_BACK_POINTER: usize = 41;
@@ -240,6 +261,7 @@ impl Engine {
         self.mode == codes::VMODE as i32
             && self.lists.nest.is_empty()
             && !self.output_active
+            && !self.lists.reswitch
             && matches!(next, Some(InputLevel::File(f)) if matches!(f.name, FileName::File(_)))
     }
 
@@ -247,7 +269,7 @@ impl Engine {
     /// pause. The choice depends only on the text left to read, so a re-run after an
     /// edit pauses where the recorded run did once it is past the edit, and a
     /// spacing's choices include those of every larger power of two.
-    fn chosen_paragraph_end(&self) -> bool {
+    pub(crate) fn chosen_paragraph_end(&self) -> bool {
         let spacing = self.paragraph_pause_spacing.max(1) as u64;
         let left = self.text_left_in_the_file_read_next().unwrap_or(0) as u64;
         (left.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 40).is_multiple_of(spacing)
@@ -261,14 +283,16 @@ impl Engine {
         }
     }
 
-    /// Takes a checkpoint after a paragraph on the main vertical list when the journal
-    /// has grown by [`JOURNAL_BETWEEN_PLACES`] since the last such one. The commands
-    /// that ended the paragraph may have left something to expand.
-    fn keep_place_after_paragraph(&mut self) {
+    /// Takes a checkpoint where a segment has just begun after a paragraph when the
+    /// journal has grown by [`JOURNAL_BETWEEN_PLACES`] since the last such one. The
+    /// commands that ended the paragraph may have left something to expand.
+    pub(crate) fn keep_place_after_paragraph(&mut self) {
+        if !self.keeps_places || !self.typeset_anything() {
+            return;
+        }
         let last = self.places_to_visit.last().filter(|p| p.typeset_anything());
         let far = last.is_none_or(|p| self.st.journal_len().saturating_sub(p.journal_len()) >= JOURNAL_BETWEEN_PLACES);
-        let outer = self.mode == codes::VMODE as i32 && self.lists.nest.is_empty() && !self.output_active;
-        if far && outer && self.typeset_anything() {
+        if far {
             let place = self.checkpoint();
             self.places_to_visit.push(place);
         }
@@ -289,6 +313,7 @@ impl Engine {
         while r == Ok(RunState::Paused) && self.steps == self.pause_at_step {
             self.pause_at_step = match self.in_open {
                 1 if self.between_commands_of_a_file() => {
+                    self.cut_segment();
                     let place = self.checkpoint();
                     self.places_to_visit.push(place);
                     u64::MAX
@@ -305,9 +330,6 @@ impl Engine {
         if self.mode.unsigned_abs() == codes::HMODE {
             self.in_paragraph = true;
             return false;
-        }
-        if self.in_paragraph && self.keeps_places {
-            self.keep_place_after_paragraph();
         }
         if self.in_paragraph && self.quiescent_in_vertical_mode() {
             self.in_paragraph = false;
@@ -346,6 +368,9 @@ impl Engine {
     }
 
     pub fn mark(&mut self) -> Mark {
+        if self.segments.recording {
+            self.end_segment_at_mark();
+        }
         let checkpoint = self.checkpoint();
         let hashes = self.state_hashes();
         Mark {
@@ -356,6 +381,7 @@ impl Engine {
             paragraph_end: self.paragraph_ends_seen,
             out: self.output_lengths(),
             checkpoint: Some(checkpoint),
+            segments: self.segments.count(),
             input: hashes.input,
             texts: self.open_texts(),
         }
@@ -416,14 +442,15 @@ impl Engine {
         }
     }
 
-    fn recorded(&self, marks: Vec<Mark>, result: &R<RunState>) -> Recorded {
+    fn recorded(&mut self, marks: Vec<Mark>, result: &R<RunState>) -> Recorded {
         Recorded {
             marks,
             out: self.run_outputs(result.is_err()),
             reads: self.fs.reads_since(0),
             line_numbers_read: self.line_numbers_read,
             interrupted: None,
-            spans: self.spans.detach_all(),
+            segments: std::mem::take(&mut self.segments.done),
+            spans_at_start: self.spans.len(),
             edits_seen: self.fs.edits().len(),
             catch_up: None,
             abandoned: Vec::new(),
@@ -451,6 +478,7 @@ impl Engine {
     /// checkpoint, which hashes all of eqtb, is left out of the cost.
     pub fn run_recorded(&mut self, first_line: &str) -> Option<Recorded> {
         self.pause_at_paragraph_ends = true;
+        *self.segments = Segments::recording();
         self.dvi.relocatable = true;
         let started = Instant::now();
         let mut marking = Duration::ZERO;
@@ -478,29 +506,45 @@ impl Engine {
     /// restores the latest checkpoint that read none of `changed` (apart from text
     /// still ahead of an open file's read position), runs from there, and stops at
     /// the first paragraph end whose state equals one of `rec`'s, splicing on what
-    /// `rec`'s run produced after that point. Leaves `rec` unchanged and reports no
-    /// restored mark when no checkpoint qualifies. After an interruption `rec` keeps
-    /// its outputs and the checkpoints the interrupted run took, for the next re-run
-    /// to restore.
+    /// `rec`'s run produced after that point. Segments of the recorded run that the
+    /// change does not affect are taken over on the way. Reports no restored mark when no
+    /// checkpoint qualifies or the document needs a run from the start. After an
+    /// interruption `rec` keeps its outputs and the checkpoints the interrupted run took,
+    /// for the next re-run to restore.
     pub fn rerun_recorded(&mut self, rec: &mut Recorded, changed: &[String]) -> RerunReport {
         let changed = ChangedNames(changed);
         rec.catch_up = None;
         let mut report = RerunReport::default();
+        if self.spans.len() > MAX_SPAN_GROWTH * rec.spans_at_start.max(MIN_SPANS_KEPT) {
+            return report;
+        }
         let started = Instant::now();
         let restored = self.restore_latest_unaffected(rec, &changed);
         report.triage = started.elapsed();
-        let (k, mut fresh) = match restored {
-            None => return report,
-            Some(RestoredFrom::Recorded(k)) => {
-                rec.interrupted = None;
-                (k, Vec::new())
-            }
-            Some(RestoredFrom::Interrupted(p)) => {
-                let mut earlier = rec.interrupted.take().expect("restored from an interrupted re-run");
+        let Some(restored) = restored else { return report };
+        let interrupted = rec.interrupted.take();
+        let (k, mut fresh, mut progress, done) = match (restored, interrupted) {
+            (RestoredFrom::Interrupted(p), Some(mut earlier)) => {
                 earlier.marks.truncate(p + 1);
-                (earlier.after, earlier.marks)
+                earlier.progress.truncate(p + 1);
+                let taken = earlier.marks[p].segments - rec.marks[earlier.after].segments;
+                earlier.segments.truncate(taken);
+                (earlier.after, earlier.marks, earlier.progress, earlier.segments)
             }
+            (RestoredFrom::Recorded(k) | RestoredFrom::Interrupted(k), _) => (k, Vec::new(), Vec::new(), Vec::new()),
         };
+        let segments_kept = rec.marks[k].segments;
+        self.spans.follow_edits(self.fs.edits());
+        self.segments.done = done;
+        self.segments.earlier_in_run = segments_kept;
+        self.segments.changes_entry_before_run = false;
+        self.segments.earlier = self.takes_over_segments.then(|| {
+            let progress = progress.last().cloned().unwrap_or_else(|| Progress::starting(self.st.epoch()));
+            let edits = rec.edits_seen..self.fs.edits().len();
+            let segments = &rec.segments[segments_kept..];
+            let files = self.spans.file_names();
+            Box::new(EarlierRun::new(&self.fs, segments, edits, &rec.out.provenance, &files, progress))
+        });
         report.restored = Some(k + fresh.len());
         let abandoned = rec.marks[k + 1..].iter_mut().filter_map(|m| m.checkpoint.take());
         rec.abandoned.extend(abandoned);
@@ -510,14 +554,19 @@ impl Engine {
         }
         self.pause_at_paragraph_ends = true;
         let paragraph_ends_before = self.paragraph_ends_seen;
+        let steps_before = self.steps;
         let rerun_started = Instant::now();
         let r = loop {
             let r = self.resume_to_mark();
             if r != Ok(RunState::Paused) {
                 break r;
             }
+            if self.segments.unlike_run_from_start {
+                return RerunReport::default();
+            }
             let marking = Instant::now();
             let n = self.mark();
+            progress.push(self.segments.earlier.as_ref().map_or_else(Progress::default, |e| e.progress()));
             report.marking += marking.elapsed();
             report.marks_taken += 1;
             if report.marks_taken > MARKS_BEFORE_WIDENING {
@@ -531,9 +580,16 @@ impl Engine {
             let comparing = Instant::now();
             report.marks_compared += 1;
             let matched = old.iter().copied().find(|&o| self.may_cut_off(&n, rec, o, &changed, &mut report.blocked));
+            let matched = matched.filter(|&o| {
+                let to = rec.marks[o].segments - segments_kept;
+                let agrees = self.segments.earlier.as_mut().is_none_or(|e| e.agrees_at(&self.st, &self.spans, to));
+                report.blocked.sharing_of_macros += usize::from(!agrees);
+                agrees
+            });
             report.compare += comparing.elapsed();
             if let Some(o) = matched {
                 report.rerun = rerun_started.elapsed() - report.marking - report.compare;
+                self.count_steps(&mut report, steps_before);
                 let splicing = Instant::now();
                 self.splice(rec, k, fresh, n, o);
                 report.splice = splicing.elapsed();
@@ -542,18 +598,50 @@ impl Engine {
             }
             fresh.push(n);
         };
+        if self.segments.unlike_run_from_start {
+            return RerunReport::default();
+        }
         report.rerun = rerun_started.elapsed() - report.marking - report.compare;
+        self.count_steps(&mut report, steps_before);
         if self.interrupted() {
             report.interrupted = true;
-            rec.interrupted = Some(InterruptedRerun { after: k, marks: fresh, reads: self.fs.reads_since(0) });
+            rec.interrupted = Some(InterruptedRerun {
+                after: k,
+                marks: fresh,
+                reads: self.fs.reads_since(0),
+                segments: std::mem::take(&mut self.segments.done),
+                progress,
+            });
             return report;
         }
         let mut marks: Vec<Mark> = rec.marks.drain(..=k).collect();
         marks.extend(fresh);
         let abandoned = std::mem::take(&mut rec.abandoned);
-        *rec = Recorded { abandoned, ..self.recorded(marks, &r) };
+        let mut segments = self.segments_kept(rec);
+        let spans_at_start = rec.spans_at_start;
+        let run = self.recorded(marks, &r);
+        segments.extend(run.segments);
+        *rec = Recorded { abandoned, segments, spans_at_start, ..run };
         self.follow_edits(rec);
         report
+    }
+
+    fn count_steps(&mut self, report: &mut RerunReport, steps_before: u64) {
+        if let Some(earlier) = self.segments.earlier.take() {
+            report.segments_taken_over = earlier.taken_over;
+            report.steps_taken_over = earlier.steps_taken_over;
+        }
+        report.steps_run = self.steps - steps_before - report.steps_taken_over;
+    }
+
+    /// Takes the segments before the mark a re-run restored out of the recorded run.
+    fn segments_kept(&self, rec: &mut Recorded) -> Vec<Segment> {
+        let mut kept = std::mem::take(&mut rec.segments);
+        kept.truncate(self.segments.earlier_in_run);
+        if self.segments.changes_entry_before_run {
+            kept.iter_mut().rev().take(1).for_each(|s| s.provenance_changed = true);
+        }
+        kept
     }
 
     /// Runs on from where a cut-off left the engine to the next paragraph end and
@@ -582,11 +670,12 @@ impl Engine {
                     .map(|w| (&w.name, &w.data)));
             return CatchUp::Finished { agrees };
         }
-        let n = self.mark();
+        let mut n = self.mark();
         let mut next = at + 1;
         while rec.marks.get(next).is_some_and(|m| m.paragraph_end < n.paragraph_end) {
             next += 1;
         }
+        let first = rec.marks[at].segments;
         match rec.marks.get(next) {
             Some(m) if m.paragraph_end == n.paragraph_end => {
                 if m.position != n.position
@@ -597,10 +686,20 @@ impl Engine {
                     rec.catch_up = None;
                     return CatchUp::Diverged;
                 }
+                n.segments = m.segments;
                 rec.marks[next] = n;
             }
-            _ => rec.marks.insert(next, n),
+            _ => {
+                let Some(count) = segments_with_steps(&rec.segments[first..], &self.segments.done) else {
+                    return CatchUp::Advanced;
+                };
+                n.segments = first + count;
+                rec.marks.insert(next, n);
+            }
         }
+        let repeated = &rec.segments[first..rec.marks[next].segments];
+        share_identities(repeated.iter().map(|s| &*s.effect), &self.st, &self.save);
+        self.segments.done.clear();
         rec.catch_up = Some(next);
         CatchUp::Advanced
     }
@@ -609,18 +708,27 @@ impl Engine {
         if let Some(earlier) = &rec.interrupted {
             for (i, m) in earlier.marks.iter().enumerate().rev() {
                 let Some(cp) = &m.checkpoint else { continue };
-                if !self.read_a_changed_file_before(cp, &earlier.reads, changed) && self.restore(cp).is_ok() {
+                if !self.read_a_changed_file_before(cp, &earlier.reads, changed) && self.restore_keeping_spans(cp) {
                     return Some(RestoredFrom::Interrupted(i));
                 }
             }
         }
         for (i, m) in rec.marks.iter().enumerate().rev() {
             let Some(cp) = &m.checkpoint else { continue };
-            if !self.read_a_changed_file_before(cp, &rec.reads, changed) && self.restore(cp).is_ok() {
+            if !self.read_a_changed_file_before(cp, &rec.reads, changed) && self.restore_keeping_spans(cp) {
                 return Some(RestoredFrom::Recorded(i));
             }
         }
         None
+    }
+
+    /// Restores a checkpoint, but keeps every source position there is, since pages and
+    /// segments of the recorded run refer to them.
+    fn restore_keeping_spans(&mut self, cp: &EngineCheckpoint) -> bool {
+        let spans = self.spans.take();
+        let restored = self.restore(cp).is_ok();
+        self.spans.put_back(spans);
+        restored
     }
 
     fn read_a_changed_file_before(&self, cp: &EngineCheckpoint, reads: &[FileRead], changed: &ChangedNames) -> bool {
@@ -686,6 +794,9 @@ impl Engine {
     }
 
     fn splice(&mut self, rec: &mut Recorded, k: usize, fresh: Vec<Mark>, n: Mark, o: usize) {
+        let mut later_segments = rec.segments.split_off(rec.marks[o].segments);
+        let mut segments = self.segments_kept(rec);
+        segments.append(&mut self.segments.done);
         let old_marks = std::mem::take(&mut rec.marks);
         let old = old_marks[o].out.clone();
         let new = n.out.clone();
@@ -693,23 +804,17 @@ impl Engine {
         term.extend_from_slice(&rec.out.term[old.term..]);
         let mut log = self.out.log.clone();
         log.extend_from_slice(&rec.out.log[old.log..]);
-        let shifts: Vec<LineShift> = self.fs.edits()[rec.edits_seen..].iter().map(LineShift::new).collect();
-        let reused = &rec.out.pages[old.pages..];
-        let first_used = reused.iter().flat_map(|p| &p.items).filter_map(|i| i.span).map(|id| id.0.get());
-        let first_used = first_used.min().unwrap_or(u32::MAX);
-        let detached = rec.spans.from_id(first_used);
-        let spans_moved = self.spans.reattach(&detached, |file, pos| shifts.iter().fold(pos, |p, s| s.apply(file, p)));
+        let moves = moves_by_file(&self.spans.file_names(), &self.fs.edits()[rec.edits_seen..]);
         let (mut pages, mut page_errors) =
             self.display.as_deref().map_or((Vec::new(), Vec::new()), |d| (d.pages.clone(), d.errors.clone()));
-        pages.extend(rec.out.pages[old.pages..].iter().map(|p| rebased(p, &spans_moved)));
+        pages.extend_from_slice(&rec.out.pages[old.pages..]);
         page_errors.extend(rec.out.page_errors[old.page_errors..].iter().cloned());
         let mut page_marks = self.pdf_page_marks().to_vec();
         page_marks.extend(rec.out.page_marks[old.page_marks..].iter().cloned());
         let mut unsupported = self.unsupported.clone();
         unsupported.extend(rec.out.unsupported[old.unsupported..].iter().cloned());
         let provenance = if self.prov.enabled {
-            let recorded = std::mem::take(&mut rec.out.provenance);
-            self.splice_provenance(recorded, &old_marks[k].out.provenance, &old.provenance, &shifts)
+            self.splice_provenance(&rec.out.provenance, &old_marks[k].out.provenance, &old.provenance, &moves)
         } else {
             ProvenanceLog::default()
         };
@@ -743,6 +848,14 @@ impl Engine {
         reads.extend_from_slice(&rec.reads[old.reads..]);
         let line_numbers_read = n.line_numbers_read + (rec.line_numbers_read - old_marks[o].line_numbers_read);
 
+        debug_assert_eq!(segments.len(), n.segments);
+        for s in &mut later_segments {
+            s.follow_cut_off(&moves, &old.provenance, &new.provenance);
+        }
+        segments.append(&mut later_segments);
+        let segments_before = old_marks[o].segments;
+        let segments_now = n.segments;
+
         let lines_shift = n.line_numbers_read as i64 - old_marks[o].line_numbers_read as i64;
         let paragraph_shift = n.paragraph_end as i64 - old_marks[o].paragraph_end as i64;
         let mut marks: Vec<Mark> =
@@ -755,7 +868,8 @@ impl Engine {
             let out = rebase(&m.out, &old, &new, &rec.out.written);
             let line_numbers_read = (m.line_numbers_read as i64 + lines_shift) as u64;
             let paragraph_end = (m.paragraph_end as i64 + paragraph_shift) as u64;
-            marks.push(Mark { out, line_numbers_read, paragraph_end, checkpoint: None, ..m });
+            let segments = m.segments - segments_before + segments_now;
+            marks.push(Mark { out, line_numbers_read, paragraph_end, checkpoint: None, segments, ..m });
         }
         *rec = Recorded {
             marks,
@@ -775,7 +889,8 @@ impl Engine {
             reads,
             line_numbers_read,
             interrupted: None,
-            spans: self.spans.detach_all(),
+            segments,
+            spans_at_start: rec.spans_at_start,
             edits_seen: self.fs.edits().len(),
             catch_up: Some(caught_up_to),
             abandoned: std::mem::take(&mut rec.abandoned),
@@ -831,17 +946,6 @@ impl Engine {
     }
 }
 
-fn rebased(page: &Arc<Page>, rebase: &Rebase) -> Arc<Page> {
-    if page.items.iter().all(|item| rebase.map(item.span) == item.span) {
-        return page.clone();
-    }
-    let mut moved = (**page).clone();
-    for item in &mut moved.items {
-        item.span = rebase.map(item.span);
-    }
-    Arc::new(moved)
-}
-
 /// The first page that differs between two runs' pages, comparing each item's
 /// source position through its run's span table rather than by span id.
 pub fn first_differing_page(
@@ -866,6 +970,17 @@ pub fn first_differing_page(
         (Some(p), Some(q)) => !same_page(p, q),
         _ => true,
     })
+}
+
+/// How many of `segments` have as many commands as all of `run`.
+fn segments_with_steps(segments: &[Segment], run: &[Segment]) -> Option<usize> {
+    let mut left: u64 = run.iter().map(|s| s.effect.steps).sum();
+    let mut count = 0;
+    while left > 0 {
+        left = left.checked_sub(segments.get(count)?.effect.steps)?;
+        count += 1;
+    }
+    Some(count)
 }
 
 fn spliced_dvi_len(rec: &Recorded, d: &DviOutput, old: &OutputLengths, new: &OutputLengths) -> usize {

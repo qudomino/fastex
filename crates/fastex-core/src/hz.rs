@@ -5,6 +5,7 @@ use crate::engine::{Engine, R};
 use crate::font::{FONT_MAX, FONT_MEM_SIZE, Font, Letterspace};
 use crate::hash::h3;
 use crate::node::{DiscNode, Node};
+use crate::segments::Uses;
 use crate::state::{FontCharCodeKind, FontDefaults, FontExpansionField, LEVEL_ONE, Loc, Meaning};
 use crate::tfm::{CharTag, STOP_FLAG};
 use std::rc::Rc;
@@ -51,7 +52,7 @@ pub fn fix_int(v: i32, min: i32, max: i32) -> i32 {
 
 impl Engine {
     pub fn font_expansion(&self, f: usize, field: FontExpansionField) -> i32 {
-        self.st.eqtb.fonts[f].expansion(field)
+        self.st.eqtb.font_expansion(f, field)
     }
 
     fn set_font_expansion(&mut self, f: usize, field: FontExpansionField, v: i32) {
@@ -60,7 +61,7 @@ impl Engine {
 
     pub fn font_char_code(&self, f: u32, kind: FontCharCodeKind, c: u32) -> i32 {
         let owner = self.font_expansion(f as usize, FontExpansionField::CodesOf) as usize;
-        self.st.eqtb.fonts[owner].char_code(kind, c as u8)
+        self.st.eqtb.font_char_code(owner, kind, c as u8)
     }
 
     fn set_font_char_code(&mut self, f: usize, kind: FontCharCodeKind, c: u32, v: i32) {
@@ -182,7 +183,7 @@ impl Engine {
             let bc = self.fonts[k].bc;
             for (i, tag) in loaded.iter().enumerate() {
                 let removed =
-                    self.st.eqtb.fonts[owner].char_code(FontCharCodeKind::TagRemoved, (bc as usize + i) as u8) != 0;
+                    self.st.eqtb.font_char_code(owner, FontCharCodeKind::TagRemoved, (bc as usize + i) as u8) != 0;
                 self.fonts[k].chars[i].tag = if removed { CharTag::None } else { *tag };
             }
         }
@@ -255,6 +256,7 @@ impl Engine {
             return Err(self.overflow("number of words of font memory (font_mem_size)", FONT_MEM_SIZE));
         }
         let content = h3(key, f as u64, e as u32 as u64);
+        self.segments.uses(Uses::OUTSIDE);
         let k = self.st.load_font(defaults, content);
         debug_assert_eq!(k, self.fonts.len());
         self.fonts.push(font);
@@ -766,6 +768,7 @@ impl Engine {
     pub fn hpack_expanding(&mut self, list: Vec<Node>, w: i32) -> R<crate::node::BoxNode> {
         use crate::node::*;
         self.last_badness = 0;
+        self.segments.packaged();
         let collecting = self.lists.adjust.is_some() || self.lists.pre_adjust.is_some();
         let mut kept: Vec<Node> = Vec::with_capacity(list.len());
         let (mut font_stretch, mut font_shrink) = (0i32, 0i32);

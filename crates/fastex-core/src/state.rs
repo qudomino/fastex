@@ -2,8 +2,9 @@ use crate::cmd::Cmd;
 use crate::codes::{DIMEN_PARS, GLUE_PARS, INT_PARS};
 use crate::hash::{H128, h2, h3};
 use crate::node::BoxRef;
+use crate::reads::{self, NEVER_READ, ReadSet, ReadStamp, Reads};
 use crate::stats::{Counter, bump};
-use crate::token::{CsId, Macro, TokList};
+use crate::token::{CsId, IdentityNumbers, Macro, TokList};
 use rustc_hash::FxHasher;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -76,12 +77,31 @@ impl Glue {
 #[derive(Clone)]
 pub struct MacroRef {
     cmd: Cmd,
+    /// One more than the epoch in which it was first stored, or 0 before that.
+    born: u32,
     mac: Rc<Macro>,
 }
 
 impl MacroRef {
     pub fn rc(&self) -> &Rc<Macro> {
         &self.mac
+    }
+
+    /// The epoch in which it was first stored.
+    pub fn epoch(&self) -> Option<u32> {
+        self.born.checked_sub(1)
+    }
+
+    /// Whether the two are the very same macro, as far as a document can tell.
+    pub fn is(&self, o: &MacroRef) -> bool {
+        Rc::ptr_eq(&self.mac, &o.mac) || self.identity.number().is_some_and(|n| o.identity.number() == Some(n))
+    }
+
+    /// Whether the two have the same parameters and body, whichever assignments made them.
+    pub fn same_text(&self, o: &MacroRef) -> bool {
+        (self.flags, self.body_start, self.holds_line_number) == (o.flags, o.body_start, o.holds_line_number)
+            && self.hash == o.hash
+            && (!self.holds_line_number || self.toks == o.toks)
     }
 }
 
@@ -104,7 +124,7 @@ impl Meaning {
     pub const UNDEFINED: Meaning = Meaning::Simple(Cmd::UNDEFINED_CS, 0);
 
     pub fn new_macro(mac: Macro) -> Meaning {
-        Meaning::Macro(MacroRef { cmd: mac.cmd(), mac: Rc::new(mac) })
+        Meaning::Macro(MacroRef { cmd: mac.cmd(), born: 0, mac: Rc::new(mac) })
     }
 
     #[inline]
@@ -126,7 +146,7 @@ impl Meaning {
     pub fn same(&self, o: &Meaning) -> bool {
         match (self, o) {
             (Meaning::Simple(a, b), Meaning::Simple(c, d)) => a == c && b == d,
-            (Meaning::Macro(a), Meaning::Macro(b)) => Rc::ptr_eq(&a.mac, &b.mac),
+            (Meaning::Macro(a), Meaning::Macro(b)) => a.is(b),
             _ => false,
         }
     }
@@ -167,6 +187,13 @@ pub trait Val: Clone {
     fn same_value(&self, o: &Self) -> bool {
         self.same(o)
     }
+    /// Whether some location may already hold this very value, as opposed to one just made.
+    fn may_be_assigned_already(&self) -> bool {
+        true
+    }
+    /// Notes the epoch in which the value is stored, if it is the first time.
+    #[inline(always)]
+    fn stored_in(&mut self, _epoch: u32, _numbers: &mut IdentityNumbers) {}
     fn wrap(self) -> Value;
 }
 
@@ -206,6 +233,21 @@ impl Val for Meaning {
     }
     fn same(&self, o: &Meaning) -> bool {
         Meaning::same(self, o)
+    }
+    fn may_be_assigned_already(&self) -> bool {
+        !matches!(self, Meaning::Macro(m) if Rc::strong_count(&m.mac) == 1)
+    }
+    #[inline(always)]
+    fn stored_in(&mut self, epoch: u32, numbers: &mut IdentityNumbers) {
+        if let Meaning::Macro(m) = self
+            && m.born == 0
+        {
+            m.born = epoch + 1;
+            if Rc::strong_count(&m.mac) > 1 {
+                numbers.note_shared(&m.mac);
+            }
+            m.identity.set(numbers.fresh());
+        }
     }
     fn wrap(self) -> Value {
         Value::Meaning(self)
@@ -299,6 +341,39 @@ pub enum Value {
 }
 
 impl Value {
+    /// Whether the two are the very same value, which for shared ones is the same object
+    /// in memory: TeX tells an assignment of the value already there from others so.
+    pub fn same(&self, o: &Value) -> bool {
+        match (self, o) {
+            (Value::Int(a), Value::Int(b)) => a.same(b),
+            (Value::Glue(a), Value::Glue(b)) => a == b && a.spec == b.spec,
+            (Value::Meaning(a), Value::Meaning(b)) => a.same(b),
+            (Value::Toks(a), Value::Toks(b)) => a.same(b),
+            (Value::Box(a), Value::Box(b)) => a.same(b),
+            (Value::Shape(a), Value::Shape(b)) => a.same(b),
+            (Value::Str(a), Value::Str(b)) => a.same(b),
+            _ => false,
+        }
+    }
+
+    /// Whether nothing but an assignment's trace can tell the two apart, if they are no
+    /// macros and no boxes.
+    pub fn equal(&self, o: &Value) -> bool {
+        match (self, o) {
+            (Value::Int(a), Value::Int(b)) => a == b,
+            (Value::Glue(a), Value::Glue(b)) => a == b && a.is_zero_glue() == b.is_zero_glue(),
+            (Value::Meaning(Meaning::Simple(a, x)), Value::Meaning(Meaning::Simple(b, y))) => (a, x) == (b, y),
+            (Value::Toks(a), Value::Toks(b)) => a.as_ref().map(|t| t.hash) == b.as_ref().map(|t| t.hash),
+            (Value::Shape(a), Value::Shape(b)) => a == b,
+            (Value::Str(a), Value::Str(b)) => a == b,
+            _ => self.same(o),
+        }
+    }
+
+    pub fn holds_line_number(&self) -> bool {
+        matches!(self, Value::Meaning(m) if m.holds_line_number())
+    }
+
     pub fn hash64(&self) -> u64 {
         match self {
             Value::Int(v) => v.hash64(),
@@ -312,16 +387,19 @@ impl Value {
     }
 }
 
+const NEVER_WRITTEN: u32 = 0;
+
 #[derive(Clone)]
 pub struct Cell<T> {
     pub v: T,
     pub level: Level,
+    read: ReadStamp,
     epoch: u32,
 }
 
 impl<T> Cell<T> {
     const fn new(v: T, level: Level) -> Cell<T> {
-        Cell { v, level, epoch: 0 }
+        Cell { v, level, read: ReadStamp::new(NEVER_READ), epoch: NEVER_WRITTEN }
     }
 }
 
@@ -348,14 +426,6 @@ impl<T: Clone> CharTable<T> {
         self.pages[p].get_or_insert_with(|| {
             (0..PAGE as u32).map(|i| Cell::new(default((p * PAGE) as u32 + i), LEVEL_ONE)).collect()
         })
-    }
-
-    #[inline]
-    pub fn get(&self, c: u32) -> T {
-        match &self.pages[(c as usize) / PAGE] {
-            Some(p) => p[(c as usize) % PAGE].v.clone(),
-            None => (self.default)(c),
-        }
     }
 
     fn peek_cell(&self, c: u32) -> Option<&Cell<T>> {
@@ -463,42 +533,47 @@ pub const SHOW_STREAM_CODE: u32 = INT_PARS + 2;
 pub const SYNCTEX_CODE: u32 = INT_PARS + 3;
 pub const ALL_INT_PARS: u32 = INT_PARS + 4;
 
+/// TeX's table of equivalents. Everything outside this module reads it through methods
+/// that note the location in `reads`, so that no read can go unrecorded.
 #[derive(Clone)]
 pub struct Eqtb {
-    pub meanings: Vec<Cell<Meaning>>,
-    pub int_pars: Vec<Cell<i32>>,
-    pub dimen_pars: Vec<Cell<i32>>,
-    pub glue_pars: Vec<Cell<Glue>>,
-    pub toks_pars: Vec<Cell<Option<TokList>>>,
-    pub counts: Vec<Cell<i32>>,
-    pub dimens: Vec<Cell<i32>>,
-    pub skips: Vec<Cell<Glue>>,
-    pub muskips: Vec<Cell<Glue>>,
-    pub toks: Vec<Cell<Option<TokList>>>,
-    pub boxes: Vec<Cell<BoxRef>>,
-    pub cat: CharTable<i32>,
-    pub lc: CharTable<i32>,
-    pub uc: CharTable<i32>,
-    pub sf: CharTable<i32>,
-    pub math: CharTable<i32>,
-    pub del: CharTable<i32>,
-    pub cur_font: Cell<i32>,
-    pub math_fonts: Vec<Cell<i32>>,
-    pub par_shape: Cell<Option<ParShape>>,
-    pub etex_pens: Vec<Cell<Option<ParShape>>>,
-    pub fonts: Vec<FontCells>,
+    reads: Reads,
+    meanings: Vec<Cell<Meaning>>,
+    int_pars: Vec<Cell<i32>>,
+    dimen_pars: Vec<Cell<i32>>,
+    glue_pars: Vec<Cell<Glue>>,
+    toks_pars: Vec<Cell<Option<TokList>>>,
+    counts: Vec<Cell<i32>>,
+    dimens: Vec<Cell<i32>>,
+    skips: Vec<Cell<Glue>>,
+    muskips: Vec<Cell<Glue>>,
+    toks: Vec<Cell<Option<TokList>>>,
+    boxes: Vec<Cell<BoxRef>>,
+    cat: CharTable<i32>,
+    lc: CharTable<i32>,
+    uc: CharTable<i32>,
+    sf: CharTable<i32>,
+    math: CharTable<i32>,
+    del: CharTable<i32>,
+    cur_font: Cell<i32>,
+    math_fonts: Vec<Cell<i32>>,
+    par_shape: Cell<Option<ParShape>>,
+    etex_pens: Vec<Cell<Option<ParShape>>>,
+    fonts: Vec<FontCells>,
 }
 
 #[derive(Clone)]
 pub struct FontCells {
-    pub params: Vec<Cell<i32>>,
-    pub param_count: Cell<i32>,
-    pub hyphen_char: Cell<i32>,
-    pub skew_char: Cell<i32>,
-    pub id_text: Cell<Rc<str>>,
+    params: Vec<Cell<i32>>,
+    param_count: Cell<i32>,
+    hyphen_char: Cell<i32>,
+    skew_char: Cell<i32>,
+    id_text: Cell<Rc<str>>,
     expansion: [Cell<i32>; FONT_EXPANSION_FIELDS],
     char_codes: Vec<Cell<i32>>,
     loaded: FontDefaults,
+    /// The stamp of the last segment that read any of these cells.
+    read: ReadStamp,
 }
 
 #[derive(Clone)]
@@ -520,14 +595,15 @@ impl FontCells {
             expansion: std::array::from_fn(|_| Cell::new(0, LEVEL_ONE)),
             char_codes: Vec::new(),
             loaded,
+            read: ReadStamp::default(),
         }
     }
 
-    pub fn expansion(&self, field: FontExpansionField) -> i32 {
+    fn expansion(&self, field: FontExpansionField) -> i32 {
         self.expansion[field as usize].v
     }
 
-    pub fn char_code(&self, kind: FontCharCodeKind, c: u8) -> i32 {
+    fn char_code(&self, kind: FontCharCodeKind, c: u8) -> i32 {
         self.char_codes.get(kind as usize * 256 + c as usize).map_or(kind.default_value(), |cell| cell.v)
     }
 
@@ -540,7 +616,7 @@ impl FontCells {
         &mut self.char_codes[kind as usize * 256 + c as usize]
     }
 
-    pub fn param(&self, n: usize) -> i32 {
+    fn param(&self, n: usize) -> i32 {
         if n as i32 <= self.param_count.v { self.params.get(n).map_or(0, |c| c.v) } else { 0 }
     }
 
@@ -685,6 +761,7 @@ impl Eqtb {
     fn new() -> Eqtb {
         let cells = |n: usize, v: i32| (0..n).map(|_| Cell::new(v, LEVEL_ONE)).collect::<Vec<_>>();
         Eqtb {
+            reads: Reads::default(),
             meanings: Vec::new(),
             int_pars: (0..ALL_INT_PARS).map(|i| Cell::new(default_int_par(i), LEVEL_ONE)).collect(),
             dimen_pars: (0..DIMEN_PARS).map(|i| Cell::new(default_dimen_par(i), LEVEL_ONE)).collect(),
@@ -717,39 +794,230 @@ impl Eqtb {
         }
     }
 
-    #[inline]
+    #[inline(always)]
+    fn noted<'a, T>(&self, c: &'a Cell<T>, loc: Loc) -> &'a Cell<T> {
+        self.reads.note(&c.read, loc);
+        c
+    }
+
+    #[inline(always)]
+    fn char_code(&self, table: &CharTable<i32>, loc: Loc, c: u32) -> i32 {
+        match table.peek_cell(c) {
+            Some(cell) => self.noted(cell, loc).v,
+            None => {
+                self.reads.log(loc);
+                table.default_for(c)
+            }
+        }
+    }
+
+    #[inline(always)]
     pub fn meaning(&self, cs: CsId) -> &Meaning {
         match self.meanings.get(cs.0 as usize) {
-            Some(c) => &c.v,
-            None => &Meaning::UNDEFINED,
+            Some(c) => &self.noted(c, Loc::Meaning(cs)).v,
+            None => {
+                self.reads.log(Loc::Meaning(cs));
+                &Meaning::UNDEFINED
+            }
         }
     }
 
     #[inline]
     pub fn meaning_level(&self, cs: CsId) -> Level {
+        self.meaning(cs);
         self.meanings.get(cs.0 as usize).map_or(LEVEL_ZERO, |c| c.level)
     }
 
     #[inline]
-    pub fn int(&self, code: u32) -> i32 {
-        self.int_pars[code as usize].v
+    pub fn int(&self, code: impl Number) -> i32 {
+        self.int_cell(code.at()).v
     }
 
     #[inline]
-    pub fn dimen(&self, code: u32) -> i32 {
-        self.dimen_pars[code as usize].v
+    pub fn int_level(&self, code: u32) -> Level {
+        self.int_cell(code as usize).level
+    }
+
+    #[inline(always)]
+    fn int_cell(&self, code: usize) -> &Cell<i32> {
+        let c = &self.int_pars[code];
+        if reads::always_read(code as u32) { c } else { self.noted(c, Loc::IntPar(code as u16)) }
     }
 
     #[inline]
-    pub fn glue(&self, code: u32) -> Glue {
-        self.glue_pars[code as usize].v
+    pub fn dimen(&self, code: impl Number) -> i32 {
+        self.noted(&self.dimen_pars[code.at()], Loc::DimenPar(code.at() as u16)).v
+    }
+
+    #[inline]
+    pub fn dimen_level(&self, code: u32) -> Level {
+        self.noted(&self.dimen_pars[code as usize], Loc::DimenPar(code as usize as u16)).level
+    }
+
+    #[inline]
+    pub fn glue(&self, code: impl Number) -> Glue {
+        self.noted(&self.glue_pars[code.at()], Loc::GluePar(code.at() as u16)).v
+    }
+
+    #[inline]
+    pub fn glue_level(&self, code: u32) -> Level {
+        self.noted(&self.glue_pars[code as usize], Loc::GluePar(code as usize as u16)).level
+    }
+
+    #[inline]
+    pub fn toks_par(&self, code: impl Number) -> &Option<TokList> {
+        &self.noted(&self.toks_pars[code.at()], Loc::ToksPar(code.at() as u16)).v
+    }
+
+    #[inline]
+    pub fn count(&self, n: impl Number) -> i32 {
+        self.noted(&self.counts[n.at()], Loc::Count(n.at() as u16)).v
+    }
+
+    #[inline]
+    pub fn dimen_register(&self, n: impl Number) -> i32 {
+        self.noted(&self.dimens[n.at()], Loc::Dimen(n.at() as u16)).v
+    }
+
+    #[inline]
+    pub fn skip(&self, n: impl Number) -> Glue {
+        self.noted(&self.skips[n.at()], Loc::Skip(n.at() as u16)).v
+    }
+
+    #[inline]
+    pub fn mu_skip(&self, n: impl Number) -> Glue {
+        self.noted(&self.muskips[n.at()], Loc::MuSkip(n.at() as u16)).v
+    }
+
+    #[inline]
+    pub fn toks(&self, n: impl Number) -> &Option<TokList> {
+        &self.noted(&self.toks[n.at()], Loc::Toks(n.at() as u16)).v
+    }
+
+    #[inline]
+    pub fn box_register(&self, n: impl Number) -> &BoxRef {
+        &self.noted(&self.boxes[n.at()], Loc::Box(n.at() as u16)).v
+    }
+
+    #[inline]
+    pub fn box_register_level(&self, n: impl Number) -> Level {
+        self.noted(&self.boxes[n.at()], Loc::Box(n.at() as u16)).level
     }
 
     #[inline]
     pub fn cat(&self, c: u32) -> i32 {
-        self.cat.get(c)
+        self.char_code(&self.cat, Loc::Cat(c), c)
+    }
+
+    #[inline]
+    pub fn lc(&self, c: u32) -> i32 {
+        self.char_code(&self.lc, Loc::Lc(c), c)
+    }
+
+    pub fn uc(&self, c: u32) -> i32 {
+        self.char_code(&self.uc, Loc::Uc(c), c)
+    }
+
+    #[inline]
+    pub fn sf(&self, c: u32) -> i32 {
+        self.char_code(&self.sf, Loc::Sf(c), c)
+    }
+
+    pub fn math(&self, c: u32) -> i32 {
+        self.char_code(&self.math, Loc::Math(c), c)
+    }
+
+    pub fn del(&self, c: u32) -> i32 {
+        self.char_code(&self.del, Loc::Del(c), c)
+    }
+
+    #[inline]
+    pub fn cur_font(&self) -> i32 {
+        self.noted(&self.cur_font, Loc::CurFont).v
+    }
+
+    #[inline]
+    pub fn math_font(&self, i: impl Number) -> i32 {
+        self.noted(&self.math_fonts[i.at()], Loc::MathFont(i.at() as u16)).v
+    }
+
+    pub fn par_shape(&self) -> &Option<ParShape> {
+        &self.noted(&self.par_shape, Loc::ParShape).v
+    }
+
+    pub fn etex_penalties(&self, i: impl Number) -> &Option<ParShape> {
+        &self.noted(&self.etex_pens[i.at()], Loc::EtexPen(i.at() as u16)).v
+    }
+
+    #[inline]
+    fn font(&self, f: usize) -> &FontCells {
+        let font = &self.fonts[f];
+        self.reads.note(&font.read, Loc::FontParams(f as u16));
+        font
+    }
+
+    #[inline]
+    pub fn font_param(&self, f: usize, n: usize) -> i32 {
+        self.font(f).param(n)
+    }
+
+    pub fn font_param_count(&self, f: usize) -> i32 {
+        self.font(f).param_count.v
+    }
+
+    #[inline]
+    pub fn hyphen_char(&self, f: usize) -> i32 {
+        self.font(f).hyphen_char.v
+    }
+
+    pub fn skew_char(&self, f: usize) -> i32 {
+        self.font(f).skew_char.v
+    }
+
+    pub fn font_id_text(&self, f: usize) -> Rc<str> {
+        self.font(f).id_text.v.clone()
+    }
+
+    #[inline]
+    pub fn font_expansion(&self, f: usize, field: FontExpansionField) -> i32 {
+        self.font(f).expansion(field)
+    }
+
+    #[inline]
+    pub fn font_char_code(&self, f: usize, kind: FontCharCodeKind, c: u8) -> i32 {
+        self.font(f).char_code(kind, c)
+    }
+
+    /// Sets an integer parameter for a few steps of the engine's own, after which the
+    /// caller puts back the value this returns: neither the journal nor the save stack
+    /// hears of it.
+    pub fn swap_int(&mut self, code: u32, v: i32) -> i32 {
+        std::mem::replace(&mut self.int_pars[code as usize].v, v)
+    }
+
+    /// As [`Eqtb::swap_int`], for a dimension parameter.
+    pub fn swap_dimen(&mut self, code: u32, v: i32) -> i32 {
+        std::mem::replace(&mut self.dimen_pars[code as usize].v, v)
     }
 }
+
+/// What the engine numbers registers and parameters with.
+pub trait Number: Copy {
+    fn at(self) -> usize;
+}
+
+macro_rules! numbers {
+    ($($t:ty),*) => {
+        $(impl Number for $t {
+            #[inline(always)]
+            fn at(self) -> usize {
+                self as usize
+            }
+        })*
+    };
+}
+
+numbers!(u16, i32, u32, usize);
 
 pub trait Slot<T> {
     fn cell(eqtb: &mut Eqtb, loc: Loc) -> &mut Cell<T>;
@@ -970,6 +1238,35 @@ pub struct JournalEntry {
     pub loc: Loc,
     pub old: Value,
     pub level: Level,
+    /// Whether the segment had read the location when it first wrote it.
+    read_before: bool,
+    /// Whether the end of a group has put `old` back, so that the segment leaves the
+    /// location as it found it.
+    undone: bool,
+}
+
+/// The journal entry of the write that a group is about to undo when it ends, if the
+/// value saved is the one the segment started with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SavedBase(u32);
+
+impl SavedBase {
+    pub const NONE: SavedBase = SavedBase(u32::MAX);
+}
+
+/// What a segment, the run between two marks, read before writing and what it wrote.
+#[derive(Clone)]
+pub struct SegmentRecord {
+    pub reads: ReadSet,
+    pub writes: Box<[Written]>,
+}
+
+/// A location a segment wrote, with the value and level it left there.
+#[derive(Clone)]
+pub struct Written {
+    pub loc: Loc,
+    pub value: Value,
+    pub level: Level,
 }
 
 #[derive(Clone, Copy)]
@@ -1000,9 +1297,18 @@ pub struct Left {
     segment: Option<Segment>,
 }
 
+/// The record of the segment in progress, set aside by [`State::set_record_aside`].
+pub struct RecordAside {
+    segment: Option<Segment>,
+    open_since_start: Level,
+    reads: Vec<Loc>,
+    next_spec: u32,
+    identity_numbers: IdentityNumbers,
+}
+
 impl Left {
     fn is_kept(kept_fonts: usize, e: &JournalEntry) -> bool {
-        e.loc.font().is_none_or(|f| f < kept_fonts)
+        !e.undone && e.loc.font().is_none_or(|f| f < kept_fonts)
     }
 }
 
@@ -1014,8 +1320,11 @@ pub struct State {
     segment: Option<Segment>,
     font_contents: Vec<H128>,
     next_spec: u32,
+    identity_numbers: IdentityNumbers,
     pub journaling: bool,
     line_number_meanings: rustc_hash::FxHashSet<CsId>,
+    /// The deepest group level that has been open ever since the segment began.
+    open_since_start: Level,
 }
 
 #[derive(Clone, Copy)]
@@ -1123,6 +1432,17 @@ impl Eqtb {
     }
 }
 
+struct Unwritten {
+    level: Level,
+    read: u16,
+}
+
+impl Unwritten {
+    fn put<T>(&self, c: &mut Cell<T>, v: T) {
+        *c = Cell { read: ReadStamp::new(self.read), ..Cell::new(v, self.level) };
+    }
+}
+
 impl State {
     pub fn new() -> State {
         State {
@@ -1132,8 +1452,10 @@ impl State {
             segment: None,
             font_contents: vec![H128::default()],
             next_spec: SpecId::FIRST_FRESH,
+            identity_numbers: IdentityNumbers::default(),
             journaling: true,
             line_number_meanings: rustc_hash::FxHashSet::default(),
+            open_since_start: LEVEL_ONE,
         }
     }
 
@@ -1158,7 +1480,7 @@ impl State {
 
     fn segment_delta(&self, seg: &Segment) -> H128 {
         let mut h = H128::default();
-        for e in &self.journal[seg.journal_start..] {
+        for e in self.journal[seg.journal_start..].iter().filter(|e| !e.undone) {
             h ^= value_term(&self.eqtb, e.loc, &e.old, e.level) ^ current_term(&self.eqtb, e.loc);
         }
         for (f, &content) in self.font_contents.iter().enumerate().skip(seg.fonts_start.max(1)) {
@@ -1184,12 +1506,13 @@ impl State {
     }
 
     #[inline]
-    pub fn write<T: Val>(&mut self, loc: Loc, v: T, level: Level)
+    pub fn write<T: Val>(&mut self, loc: Loc, mut v: T, level: Level)
     where
         Slots: Slot<T>,
     {
         bump(Counter::Assignment);
-        let epoch = self.epoch;
+        let (epoch, stamp) = (self.epoch, self.eqtb.reads.stamp());
+        v.stored_in(epoch, &mut self.identity_numbers);
         let journaling = !cfg!(feature = "no-journal") && self.journaling;
         if v.holds_line_number()
             && let Loc::Meaning(cs) = loc
@@ -1202,16 +1525,174 @@ impl State {
         if c.epoch != epoch && journaling {
             c.epoch = epoch;
             bump(Counter::JournalPush);
-            self.journal.push(JournalEntry { loc, old: old.wrap(), level: old_level });
+            let read_before = c.read.get() == stamp || loc.font().is_some();
+            c.read.set(stamp);
+            self.journal.push(JournalEntry { loc, old: old.wrap(), level: old_level, read_before, undone: false });
         }
     }
 
-    pub fn checkpoint(&mut self) -> Checkpoint {
-        let hash = self.hash();
-        let (journal_len, fonts) = (self.journal.len(), self.eqtb.fonts.len());
-        self.segment = Some(Segment { base_hash: hash, journal_start: journal_len, fonts_start: fonts });
+    /// The journal entry the next write of `loc` will make, if it is the segment's first.
+    pub fn base_to_save<T: Val>(&mut self, loc: Loc) -> SavedBase
+    where
+        Slots: Slot<T>,
+    {
+        let journaling = !cfg!(feature = "no-journal") && self.journaling;
+        let first = <Slots as Slot<T>>::cell(&mut self.eqtb, loc).epoch != self.epoch;
+        if first && journaling { SavedBase(self.journal.len() as u32) } else { SavedBase::NONE }
+    }
+
+    /// Puts back a value saved when a group first changed `loc`. When that was the value
+    /// the segment started with, the location counts as never written, and what was read
+    /// of the group's own value as never read.
+    pub fn restore_saved(&mut self, loc: Loc, old: Value, level: Level, base: SavedBase) {
+        let start = self.segment.map_or(usize::MAX, |s| s.journal_start);
+        let at = base.0 as usize;
+        if base == SavedBase::NONE || at < start {
+            self.write_value(loc, old, level);
+            return;
+        }
+        let e = &mut self.journal[at];
+        debug_assert!(e.loc == loc && !e.undone);
+        e.undone = true;
+        e.old = Value::Int(0);
+        let read = if e.read_before { self.eqtb.reads.stamp() } else { NEVER_READ };
+        self.put(loc, old, level, read);
+        while self.journal.len() > start && self.journal.last().is_some_and(|e| e.undone) {
+            self.journal.pop();
+        }
+    }
+
+    #[inline]
+    pub fn note_read(&self, loc: Loc) {
+        self.eqtb.note(loc);
+    }
+
+    /// Whether the group at `level` was open when the segment began. What its save stack
+    /// entries hold then depends on the state before the segment.
+    #[inline]
+    pub fn group_outlasts_segment_start(&self, level: Level) -> bool {
+        level > LEVEL_ONE && level <= self.open_since_start
+    }
+
+    pub fn level_open_since_start(&self) -> Level {
+        self.open_since_start
+    }
+
+    #[inline]
+    pub fn group_ended(&mut self, now: Level) {
+        self.open_since_start = self.open_since_start.min(now);
+    }
+
+    /// Ends the open segment's record: the locations it read before writing them, with
+    /// those of `saved`, whose starting values groups still open have on the save stack,
+    /// and the locations it wrote. The next segment begins at group level `level`.
+    pub fn take_record(&mut self, saved: impl Iterator<Item = (Loc, SavedBase)>, level: Level) -> SegmentRecord {
+        let start = self.segment.map_or(self.journal.len(), |s| s.journal_start);
+        for (loc, base) in saved {
+            if base != SavedBase::NONE && base.0 as usize >= start {
+                self.eqtb.reads.log(loc);
+            }
+        }
+        let live = self.journal[start..].iter().filter(|e| !e.undone);
+        let writes = live
+            .map(|e| {
+                let (value, level) = self.eqtb.value(e.loc);
+                Written { loc: e.loc, value, level }
+            })
+            .collect();
+        self.open_since_start = level;
+        let reads = self.eqtb.take_reads();
+        self.start_segment();
+        SegmentRecord { reads, writes }
+    }
+
+    fn start_segment(&mut self) -> Segment {
+        let segment =
+            Segment { base_hash: self.hash(), journal_start: self.journal.len(), fonts_start: self.eqtb.fonts.len() };
+        self.segment = Some(segment);
         self.epoch += 1;
-        Checkpoint { journal_len, fonts, hash }
+        segment
+    }
+
+    pub fn written_in_segment(&self, loc: Loc) -> bool {
+        fn epoch<T: Val>(eqtb: &Eqtb, loc: Loc) -> Option<u32>
+        where
+            Slots: Slot<T>,
+        {
+            <Slots as Slot<T>>::peek(eqtb, loc).map(|c| c.epoch)
+        }
+        let written = match loc {
+            Loc::GluePar(_) | Loc::Skip(_) => epoch::<Glue>(&self.eqtb, loc),
+            Loc::Box(_) => epoch::<BoxRef>(&self.eqtb, loc),
+            _ => epoch::<i32>(&self.eqtb, loc),
+        };
+        written == Some(self.epoch) && self.epoch != NEVER_WRITTEN
+    }
+
+    /// The locations written since the segment began and not put back, with what they held
+    /// then.
+    pub fn changed_in_segment(&self) -> impl Iterator<Item = (Loc, &Value, Level)> {
+        let start = self.segment.map_or(self.journal.len(), |s| s.journal_start);
+        self.journal[start..].iter().filter(|e| !e.undone).map(|e| (e.loc, &e.old, e.level))
+    }
+
+    /// The locations changed since the journal was `mark` entries long, with what they
+    /// held then.
+    pub fn changed_since(&self, mark: usize) -> impl Iterator<Item = (Loc, (Value, Level))> {
+        self.journal[mark..].iter().rev().filter(|e| !e.undone).map(|e| (e.loc, (e.old.clone(), e.level)))
+    }
+
+    /// Whether `loc` holds this very value at this level, asked without reading it.
+    pub fn holds(&self, loc: Loc, value: &Value, level: Level) -> bool {
+        self.held(loc).is_some_and(|(now, level_now)| level_now == level && now.same(value))
+    }
+
+    /// What `loc` holds, asked without reading it, or `None` for a font not loaded.
+    pub fn held(&self, loc: Loc) -> Option<(Value, Level)> {
+        loc.font().is_none_or(|f| f < self.eqtb.fonts.len()).then(|| self.eqtb.value(loc))
+    }
+
+    /// The number of the current epoch. It never goes back.
+    pub fn epoch(&self) -> u32 {
+        self.epoch
+    }
+
+    pub fn reads_so_far(&self) -> usize {
+        self.eqtb.reads.logged()
+    }
+
+    /// Takes back the reads logged since `reads_so_far` returned `mark`.
+    pub fn forget_reads_since(&mut self, mark: usize) {
+        for loc in self.eqtb.reads.split_off(mark) {
+            self.eqtb.set_stamp(loc, NEVER_READ);
+        }
+    }
+
+    /// Takes back the last read logged if it is one of `loc` made since `reads_so_far`
+    /// returned `mark`: fetching a token looks up its meaning, which naming it as the
+    /// target of an assignment does not use.
+    pub fn forget_last_read(&mut self, loc: Loc, mark: usize) {
+        let logged = self.eqtb.reads.logged();
+        if logged > mark && self.eqtb.reads.last() == Some(loc) {
+            self.forget_reads_since(logged - 1);
+        }
+    }
+
+    pub fn font_contents(&self) -> &[H128] {
+        &self.font_contents
+    }
+
+    /// Forgets the reads noted so far, as when a run restarts from a checkpoint at group
+    /// level `level`.
+    pub fn discard_record(&mut self, level: Level) {
+        self.eqtb.take_reads();
+        self.open_since_start = level;
+        self.start_segment();
+    }
+
+    pub fn checkpoint(&mut self) -> Checkpoint {
+        let Segment { base_hash, journal_start, fonts_start } = self.start_segment();
+        Checkpoint { journal_len: journal_start, fonts: fonts_start, hash: base_hash }
     }
 
     pub fn restore(&mut self, cp: &Checkpoint) {
@@ -1224,9 +1705,9 @@ impl State {
             "this checkpoint lies after the journal's end: restoring an earlier checkpoint invalidated it"
         );
         while self.journal.len() > cp.journal_len {
-            let JournalEntry { loc, old, level } = self.journal.pop().unwrap();
-            if loc.font().is_none_or(|f| f < cp.fonts) {
-                self.put(loc, old, level);
+            let JournalEntry { loc, old, level, undone, .. } = self.journal.pop().unwrap();
+            if !undone && loc.font().is_none_or(|f| f < cp.fonts) {
+                self.put(loc, old, level, NEVER_READ);
             }
         }
         self.eqtb.fonts.truncate(cp.fonts);
@@ -1242,8 +1723,8 @@ impl State {
         let entries = self.journal.split_off(cp.journal_len);
         let mut values = Vec::with_capacity(entries.len());
         for e in entries.iter().rev().filter(|e| Left::is_kept(cp.fonts, e)) {
-            values.push(self.read_value(e.loc));
-            self.put(e.loc, e.old.clone(), e.level);
+            values.push(self.eqtb.value(e.loc));
+            self.put(e.loc, e.old.clone(), e.level, NEVER_READ);
         }
         let fonts = self.eqtb.fonts.split_off(cp.fonts);
         let font_contents = self.font_contents.split_off(cp.fonts);
@@ -1258,13 +1739,47 @@ impl State {
     pub fn come_back(&mut self, left: Left) {
         let kept = left.entries.iter().filter(|e| Left::is_kept(left.kept_fonts, e));
         for (e, (value, level)) in kept.zip(left.values.into_iter().rev()) {
-            self.put(e.loc, value, level);
+            self.put(e.loc, value, level, NEVER_READ);
         }
         self.journal.extend(left.entries);
         self.eqtb.fonts.extend(left.fonts);
         self.font_contents.extend(left.font_contents);
         self.epoch += 1;
         self.segment = left.segment;
+    }
+
+    /// Takes out the record of the segment in progress, so that nothing done before
+    /// [`State::take_record_back`] counts as done in it.
+    pub fn set_record_aside(&mut self) -> RecordAside {
+        let aside = RecordAside {
+            segment: self.segment,
+            open_since_start: self.open_since_start,
+            reads: self.eqtb.reads.split_off(0),
+            next_spec: self.next_spec,
+            identity_numbers: std::mem::replace(&mut self.identity_numbers, IdentityNumbers::for_trials()),
+        };
+        self.eqtb.take_reads();
+        self.start_segment();
+        aside
+    }
+
+    /// Goes on with the segment whose record `aside` is, in the state it was taken out in.
+    pub fn take_record_back(&mut self, aside: RecordAside) {
+        self.eqtb.take_reads();
+        self.epoch += 1;
+        self.segment = aside.segment;
+        self.open_since_start = aside.open_since_start;
+        self.next_spec = aside.next_spec;
+        std::mem::replace(&mut self.identity_numbers, aside.identity_numbers).put_shared_back();
+        let stamp = self.eqtb.reads.stamp();
+        for &loc in &aside.reads {
+            self.eqtb.set_stamp(loc, stamp);
+        }
+        self.eqtb.reads.resume(aside.reads);
+        let start = self.segment.map_or(self.journal.len(), |s| s.journal_start);
+        for e in self.journal[start..].iter().filter(|e| !e.undone) {
+            self.eqtb.set_written(e, self.epoch, stamp);
+        }
     }
 
     pub fn font_count(&self) -> usize {
@@ -1299,19 +1814,17 @@ impl State {
         self.journal.capacity() * std::mem::size_of::<JournalEntry>()
     }
 
-    pub fn put(&mut self, loc: Loc, v: Value, level: Level) {
-        fn set<T>(c: &mut Cell<T>, v: T, level: Level) {
-            c.v = v;
-            c.level = level;
-        }
+    /// Puts back a value as if `loc` had not been written since, with the stamp `read`.
+    fn put(&mut self, loc: Loc, v: Value, level: Level, read: u16) {
+        let set = Unwritten { level, read };
         match v {
-            Value::Int(x) => set(<Slots as Slot<i32>>::cell(&mut self.eqtb, loc), x, level),
-            Value::Glue(x) => set(<Slots as Slot<Glue>>::cell(&mut self.eqtb, loc), x, level),
-            Value::Meaning(x) => set(<Slots as Slot<Meaning>>::cell(&mut self.eqtb, loc), x, level),
-            Value::Toks(x) => set(<Slots as Slot<Option<TokList>>>::cell(&mut self.eqtb, loc), x, level),
-            Value::Box(x) => set(<Slots as Slot<BoxRef>>::cell(&mut self.eqtb, loc), x, level),
-            Value::Shape(x) => set(<Slots as Slot<Option<ParShape>>>::cell(&mut self.eqtb, loc), x, level),
-            Value::Str(x) => set(<Slots as Slot<Rc<str>>>::cell(&mut self.eqtb, loc), x, level),
+            Value::Int(x) => set.put(<Slots as Slot<i32>>::cell(&mut self.eqtb, loc), x),
+            Value::Glue(x) => set.put(<Slots as Slot<Glue>>::cell(&mut self.eqtb, loc), x),
+            Value::Meaning(x) => set.put(<Slots as Slot<Meaning>>::cell(&mut self.eqtb, loc), x),
+            Value::Toks(x) => set.put(<Slots as Slot<Option<TokList>>>::cell(&mut self.eqtb, loc), x),
+            Value::Box(x) => set.put(<Slots as Slot<BoxRef>>::cell(&mut self.eqtb, loc), x),
+            Value::Shape(x) => set.put(<Slots as Slot<Option<ParShape>>>::cell(&mut self.eqtb, loc), x),
+            Value::Str(x) => set.put(<Slots as Slot<Rc<str>>>::cell(&mut self.eqtb, loc), x),
         }
     }
 
@@ -1327,33 +1840,146 @@ impl State {
         }
     }
 
-    pub fn read_value(&mut self, loc: Loc) -> (Value, Level) {
+    pub fn read_value(&self, loc: Loc) -> (Value, Level) {
+        self.note_read(loc);
+        self.eqtb.value(loc)
+    }
+
+    /// The value and level a group saves before it changes `loc`, which is no read: the
+    /// end of the group puts them back.
+    pub fn value_to_save(&self, loc: Loc) -> (Value, Level) {
+        self.eqtb.value(loc)
+    }
+
+    pub fn level_when_group_ends(&self, loc: Loc) -> Level {
+        self.eqtb.value(loc).1
+    }
+
+    /// Whether assigning `v` to `loc` would leave its value the same, and the level there.
+    pub fn compare_with<T: Val>(&self, loc: Loc, v: &T) -> (bool, Level)
+    where
+        Slots: Slot<T>,
+    {
+        match <Slots as Slot<T>>::peek(&self.eqtb, loc) {
+            Some(c) => (c.v.same(v), c.level),
+            None => {
+                let (default, level) = <Slots as Slot<T>>::default_of(&self.eqtb, loc);
+                (default.same(v), level)
+            }
+        }
+    }
+}
+
+impl Eqtb {
+    fn take_reads(&mut self) -> ReadSet {
+        let (reads, stamps_exhausted) = self.reads.take();
+        if stamps_exhausted {
+            self.reset_stamps();
+        }
+        reads
+    }
+
+    fn reset_stamps(&mut self) {
+        fn reset<'a, T: 'a>(cells: impl IntoIterator<Item = &'a mut Cell<T>>) {
+            cells.into_iter().for_each(|c| c.read.set(NEVER_READ));
+        }
+        reset(&mut self.meanings);
+        reset(&mut self.toks_pars);
+        reset(&mut self.toks);
+        reset(&mut self.boxes);
+        reset(&mut self.etex_pens);
+        reset([&mut self.par_shape]);
+        for cells in [&mut self.glue_pars, &mut self.skips, &mut self.muskips] {
+            reset(cells);
+        }
+        for cells in
+            [&mut self.int_pars, &mut self.dimen_pars, &mut self.counts, &mut self.dimens, &mut self.math_fonts]
+        {
+            reset(cells);
+        }
+        reset([&mut self.cur_font]);
+        for table in [&mut self.cat, &mut self.lc, &mut self.uc, &mut self.sf, &mut self.math, &mut self.del] {
+            table.pages.iter_mut().flatten().for_each(|page| reset(page.iter_mut()));
+        }
+        self.fonts.iter().for_each(|f| f.read.set(NEVER_READ));
+    }
+
+    fn stamp(&self, loc: Loc) -> Option<&ReadStamp> {
+        fn at<'a, T: Val + 'a>(eqtb: &'a Eqtb, loc: Loc) -> Option<&'a ReadStamp>
+        where
+            Slots: Slot<T>,
+        {
+            <Slots as Slot<T>>::peek(eqtb, loc).map(|c| &c.read)
+        }
         match loc {
-            Loc::Meaning(cs) => (Value::Meaning(self.eqtb.meaning(cs).clone()), self.eqtb.meaning_level(cs)),
-            Loc::GluePar(_) | Loc::Skip(_) | Loc::MuSkip(_) => {
-                let c = <Slots as Slot<Glue>>::cell(&mut self.eqtb, loc);
-                (Value::Glue(c.v), c.level)
+            Loc::Meaning(_) => at::<Meaning>(self, loc),
+            Loc::GluePar(_) | Loc::Skip(_) | Loc::MuSkip(_) => at::<Glue>(self, loc),
+            Loc::ToksPar(_) | Loc::Toks(_) => at::<Option<TokList>>(self, loc),
+            Loc::Box(_) => at::<BoxRef>(self, loc),
+            Loc::ParShape | Loc::EtexPen(_) => at::<Option<ParShape>>(self, loc),
+            _ => match loc.font() {
+                Some(f) => Some(&self.fonts[f].read),
+                None => at::<i32>(self, loc),
+            },
+        }
+    }
+
+    fn note(&self, loc: Loc) {
+        match self.stamp(loc) {
+            Some(read) => self.reads.note(read, loc),
+            None => self.reads.log(loc),
+        }
+    }
+
+    fn set_stamp(&self, loc: Loc, stamp: u16) {
+        if let Some(read) = self.stamp(loc) {
+            read.set(stamp);
+        }
+    }
+
+    /// Marks the location of the journal entry `e` as written in `epoch`.
+    fn set_written(&mut self, e: &JournalEntry, epoch: u32, stamp: u16) {
+        fn set<T: Val>(eqtb: &mut Eqtb, loc: Loc, epoch: u32, stamp: u16)
+        where
+            Slots: Slot<T>,
+        {
+            let c = <Slots as Slot<T>>::cell(eqtb, loc);
+            c.epoch = epoch;
+            c.read.set(stamp);
+        }
+        match e.old {
+            Value::Int(_) => set::<i32>(self, e.loc, epoch, stamp),
+            Value::Glue(_) => set::<Glue>(self, e.loc, epoch, stamp),
+            Value::Meaning(_) => set::<Meaning>(self, e.loc, epoch, stamp),
+            Value::Toks(_) => set::<Option<TokList>>(self, e.loc, epoch, stamp),
+            Value::Box(_) => set::<BoxRef>(self, e.loc, epoch, stamp),
+            Value::Shape(_) => set::<Option<ParShape>>(self, e.loc, epoch, stamp),
+            Value::Str(_) => set::<Rc<str>>(self, e.loc, epoch, stamp),
+        }
+    }
+
+    /// The value and level at `loc`, without noting that it was read.
+    fn value(&self, loc: Loc) -> (Value, Level) {
+        fn at<T: Val>(eqtb: &Eqtb, loc: Loc) -> (Value, Level)
+        where
+            Slots: Slot<T>,
+        {
+            match <Slots as Slot<T>>::peek(eqtb, loc) {
+                Some(c) => (c.v.clone().wrap(), c.level),
+                None => {
+                    let (v, level) = <Slots as Slot<T>>::default_of(eqtb, loc);
+                    (v.wrap(), level)
+                }
             }
-            Loc::ToksPar(_) | Loc::Toks(_) => {
-                let c = <Slots as Slot<Option<TokList>>>::cell(&mut self.eqtb, loc);
-                (Value::Toks(c.v.clone()), c.level)
-            }
-            Loc::Box(_) => {
-                let c = <Slots as Slot<BoxRef>>::cell(&mut self.eqtb, loc);
-                (Value::Box(c.v.clone()), c.level)
-            }
-            Loc::ParShape | Loc::EtexPen(_) => {
-                let c = <Slots as Slot<Option<ParShape>>>::cell(&mut self.eqtb, loc);
-                (Value::Shape(c.v.clone()), c.level)
-            }
-            Loc::FontIdText(_) => {
-                let c = <Slots as Slot<Rc<str>>>::cell(&mut self.eqtb, loc);
-                (Value::Str(c.v.clone()), c.level)
-            }
-            _ => {
-                let c = <Slots as Slot<i32>>::cell(&mut self.eqtb, loc);
-                (Value::Int(c.v), c.level)
-            }
+        }
+        match loc {
+            Loc::Meaning(_) => at::<Meaning>(self, loc),
+            Loc::GluePar(_) | Loc::Skip(_) | Loc::MuSkip(_) => at::<Glue>(self, loc),
+            Loc::ToksPar(_) | Loc::Toks(_) => at::<Option<TokList>>(self, loc),
+            Loc::Box(_) => at::<BoxRef>(self, loc),
+            Loc::ParShape | Loc::EtexPen(_) => at::<Option<ParShape>>(self, loc),
+            Loc::FontIdText(_) => at::<Rc<str>>(self, loc),
+            _ => at::<i32>(self, loc),
         }
     }
 }
@@ -1455,6 +2081,16 @@ mod saved {
     use super::*;
     use crate::fmtfile::{Load, LoadError, Loaded, Reader, Save, Writer};
 
+    impl Save for ReadStamp {
+        fn save(&self, _: &mut Writer) {}
+    }
+
+    impl Load for ReadStamp {
+        fn load(_: &mut Reader) -> Loaded<ReadStamp> {
+            Ok(ReadStamp::default())
+        }
+    }
+
     impl Save for SpecId {
         fn save(&self, w: &mut Writer) {
             self.0.save(w);
@@ -1478,7 +2114,7 @@ mod saved {
     impl Load for MacroRef {
         fn load(r: &mut Reader) -> Loaded<MacroRef> {
             let mac: Rc<Macro> = r.shared(|r| Ok(Rc::new(r.load::<Macro>()?)))?;
-            Ok(MacroRef { cmd: mac.cmd(), mac })
+            Ok(MacroRef { cmd: mac.cmd(), born: 1, mac })
         }
     }
 
@@ -1526,7 +2162,7 @@ mod saved {
 
     impl<T: Load> Load for Cell<T> {
         fn load(r: &mut Reader) -> Loaded<Cell<T>> {
-            Ok(Cell { v: r.load()?, level: r.load()?, epoch: r.load()? })
+            Ok(Cell { v: r.load()?, level: r.load()?, read: ReadStamp::default(), epoch: r.load()? })
         }
     }
 
@@ -1568,7 +2204,8 @@ mod saved {
         id_text,
         expansion,
         char_codes,
-        loaded
+        loaded,
+        read
     });
 
     impl Save for Eqtb {
@@ -1646,8 +2283,10 @@ mod saved {
                 segment: None,
                 font_contents: r.load()?,
                 next_spec: r.load()?,
+                identity_numbers: IdentityNumbers::default(),
                 journaling: r.load()?,
                 line_number_meanings: r.load::<Vec<CsId>>()?.into_iter().collect(),
+                open_since_start: LEVEL_ONE,
             })
         }
     }

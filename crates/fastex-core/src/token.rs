@@ -1,6 +1,8 @@
 use crate::cmd::Cmd;
 use crate::hash::H128;
+use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use xxhash_rust::xxh3::xxh3_128_with_seed;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -134,6 +136,70 @@ pub struct Macro {
     /// makes it. Such a body counts as line-number state: it is hashed with the line
     /// numbers, and using it counts as reading a line number.
     pub holds_line_number: bool,
+    pub identity: Identity,
+}
+
+/// Which macros count as the very same one, as opposed to equal ones: those with the same
+/// number. A re-run gives a macro the number of the one it stands for in the recorded run.
+/// A macro has none until it is first stored.
+#[derive(Clone, Default)]
+pub struct Identity(Cell<u64>);
+
+impl Identity {
+    pub fn number(&self) -> Option<u64> {
+        Some(self.0.get()).filter(|&n| n != 0)
+    }
+
+    pub fn set(&self, number: u64) {
+        self.0.set(number);
+    }
+}
+
+/// Gives out numbers that no two macros of the process share, which it takes in blocks.
+#[derive(Default)]
+pub struct IdentityNumbers {
+    next: u64,
+    end: u64,
+    /// The macros of the run given a number during a trial, each with the one it had.
+    shared: Option<Vec<(Rc<Macro>, u64)>>,
+}
+
+impl Clone for IdentityNumbers {
+    fn clone(&self) -> IdentityNumbers {
+        IdentityNumbers::default()
+    }
+}
+
+impl IdentityNumbers {
+    pub const BLOCK: u64 = 1 << 20;
+
+    pub fn for_trials() -> IdentityNumbers {
+        IdentityNumbers { shared: Some(Vec::new()), ..IdentityNumbers::default() }
+    }
+
+    #[cold]
+    pub fn note_shared(&mut self, mac: &Rc<Macro>) {
+        if let Some(shared) = &mut self.shared {
+            shared.push((mac.clone(), mac.identity.0.get()));
+        }
+    }
+
+    pub fn put_shared_back(self) {
+        for (mac, number) in self.shared.into_iter().flatten().rev() {
+            mac.identity.set(number);
+        }
+    }
+
+    #[inline]
+    pub fn fresh(&mut self) -> u64 {
+        if self.next == self.end {
+            static BLOCKS: AtomicU64 = AtomicU64::new(0);
+            self.next = BLOCKS.fetch_add(1, Ordering::Relaxed) * Self::BLOCK + 1;
+            self.end = self.next + Self::BLOCK;
+        }
+        self.next += 1;
+        self.next - 1
+    }
 }
 
 impl Macro {
@@ -144,7 +210,14 @@ impl Macro {
             let seed = MACRO_SEED ^ ((body_start as u64) << 8) ^ flags.0 as u64;
             split(xxh3_128_with_seed(token_bytes(&toks), seed))
         };
-        Macro { toks: toks.into(), body_start: body_start as u32, flags, hash, holds_line_number: false }
+        Macro {
+            toks: toks.into(),
+            body_start: body_start as u32,
+            flags,
+            hash,
+            holds_line_number: false,
+            identity: Identity::default(),
+        }
     }
 
     pub fn params(&self) -> &[Token] {
@@ -200,6 +273,16 @@ mod saved {
         }
     }
 
-    crate::saved_fields!(Macro { toks, body_start, flags, hash, holds_line_number });
+    impl Save for Identity {
+        fn save(&self, _: &mut Writer) {}
+    }
+
+    impl Load for Identity {
+        fn load(_: &mut Reader) -> Loaded<Identity> {
+            Ok(Identity::default())
+        }
+    }
+
+    crate::saved_fields!(Macro { toks, body_start, flags, hash, holds_line_number, identity });
     crate::saved_fields!(TokList { toks, hash });
 }

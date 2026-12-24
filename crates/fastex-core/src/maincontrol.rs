@@ -4,6 +4,7 @@ use crate::cs::{CsName, Frozen};
 use crate::engine::{Engine, History, Interaction, R, RELAX_CHR, Stop};
 use crate::print::{REGISTER_FLAG, Selector};
 use crate::scan::{SPACE_TOKEN, other_token};
+use crate::segments::Uses;
 use crate::state::{Glue, Loc, Meaning, ParShape};
 use crate::token::{Macro, MacroFlags, TokList, Token};
 
@@ -27,9 +28,25 @@ const SHOW_IFS: u32 = 6;
 
 pub const WRITE_STREAM_LOG_AND_TERM: i32 = 17;
 
+/// Whether an extension command of pdfTeX's changes nothing but the current list. The rest
+/// allocate objects or set the back end's state.
+fn makes_only_a_node(code: u32) -> bool {
+    matches!(
+        code,
+        codes::PDF_LITERAL_NODE
+            | codes::PDF_COLORSTACK_NODE
+            | codes::PDF_SETMATRIX_NODE
+            | codes::PDF_SAVE_NODE
+            | codes::PDF_RESTORE_NODE
+            | codes::PDF_END_LINK_NODE
+            | codes::PDF_END_THREAD_NODE
+            | codes::PDF_SAVE_POS_NODE
+    )
+}
+
 impl Engine {
     pub fn main_control(&mut self) -> R<()> {
-        let every_job = self.st.eqtb.toks_pars[codes::EVERY_JOB_LOC as usize].v.clone();
+        let every_job = self.st.eqtb.toks_par(codes::EVERY_JOB_LOC).clone();
         if let Some(t) = every_job {
             self.begin_toks_param(&t, crate::input::TokenType(codes::EVERY_JOB_TEXT as u8))?;
         }
@@ -42,6 +59,15 @@ impl Engine {
             if self.steps == self.pause_at_step || (self.pause_at_paragraph_ends && self.paragraph_ended()) {
                 self.paused = true;
                 return Ok(());
+            }
+            if self.segments.recording {
+                self.next_segment_may_begin();
+                if self.segments.may_take_over() && self.take_over_segments()? {
+                    if self.paused {
+                        return Ok(());
+                    }
+                    continue;
+                }
             }
             self.steps += 1;
             if !std::mem::take(&mut self.lists.reswitch) {
@@ -240,7 +266,11 @@ impl Engine {
     fn get_r_token(&mut self) -> R<()> {
         loop {
             loop {
+                let reads = self.st.reads_so_far();
                 self.get_token()?;
+                if let Some(cs) = self.cur_cs {
+                    self.st.forget_last_read(Loc::Meaning(cs), reads);
+                }
                 if self.cur_tok != SPACE_TOKEN {
                     break;
                 }
@@ -425,6 +455,7 @@ impl Engine {
                 self.define(Loc::Meaning(p), m, global(a));
             }
             Cmd::READ_TO_CS => {
+                self.segments.uses(Uses::OUTSIDE);
                 let j = self.cur_chr;
                 self.scan_int()?;
                 let n = self.cur_val;
@@ -459,11 +490,11 @@ impl Engine {
                 {
                     let v = if self.cur_cmd == Cmd::TOKS_REGISTER {
                         self.scan_register_num()?;
-                        self.st.eqtb.toks[self.cur_val as usize].v.clone()
+                        self.st.eqtb.toks(self.cur_val).clone()
                     } else if self.cur_chr & REGISTER_FLAG != 0 {
-                        self.st.eqtb.toks[(self.cur_chr & !REGISTER_FLAG) as usize].v.clone()
+                        self.st.eqtb.toks(self.cur_chr & !REGISTER_FLAG).clone()
                     } else {
-                        self.st.eqtb.toks_pars[self.cur_chr as usize].v.clone()
+                        self.st.eqtb.toks_par(self.cur_chr).clone()
                     };
                     self.define(p, v, global(a));
                     return Ok(true);
@@ -577,6 +608,7 @@ impl Engine {
                 let c = self.cur_chr as usize;
                 self.scan_optional_equals()?;
                 self.scan_normal_dimen()?;
+                self.segments.uses(Uses::OUTSIDE);
                 self.page_so_far[c] = self.cur_val;
             }
             Cmd::SET_PAGE_INT => {
@@ -599,6 +631,7 @@ impl Engine {
                 } else {
                     self.scan_optional_equals()?;
                     self.scan_int()?;
+                    self.segments.uses(Uses::OUTSIDE);
                     if c == 0 {
                         self.dead_cycles = self.cur_val;
                     } else {
@@ -726,7 +759,8 @@ impl Engine {
             };
             (loc, p)
         };
-        let (w, s) = match self.st.read_value(loc).0 {
+        let old = if q == Cmd::REGISTER { self.st.value_to_save(loc) } else { self.st.read_value(loc) };
+        let (w, s) = match old.0 {
             crate::state::Value::Int(w) => (w, Glue::ZERO),
             crate::state::Value::Glue(g) => (0, g),
             _ => unreachable!("registers hold numbers or glue"),
@@ -853,6 +887,7 @@ impl Engine {
     }
 
     pub fn new_interaction(&mut self) {
+        self.segments.uses(Uses::OUTSIDE);
         self.print_ln();
         self.interaction = match self.cur_chr {
             0 => Interaction::Batch,
@@ -868,6 +903,7 @@ impl Engine {
     }
 
     fn open_or_close_in(&mut self) -> R<()> {
+        self.segments.uses(Uses::OUTSIDE);
         let c = self.cur_chr;
         self.scan_four_bit_int()?;
         let n = self.cur_val as usize;
@@ -908,7 +944,7 @@ impl Engine {
         } else {
             self.print_err("");
             self.slow_print(&s);
-            if self.st.eqtb.toks_pars[codes::ERR_HELP_LOC as usize].v.is_some() {
+            if self.st.eqtb.toks_par(codes::ERR_HELP_LOC).is_some() {
                 self.use_err_help = true;
             } else if self.long_help_seen {
                 self.help(&["(That was another \\errmessage.)"]);
@@ -936,10 +972,10 @@ impl Engine {
         for t in toks {
             let mapped = if !t.is_cs() {
                 let c = t.chr();
-                let to = if upper { self.st.eqtb.uc.get(c) } else { self.st.eqtb.lc.get(c) };
+                let to = if upper { self.st.eqtb.uc(c) } else { self.st.eqtb.lc(c) };
                 if to != 0 { Token::char(t.cmd(), to as u32) } else { t }
             } else if let CsName::Active(c) = self.cs.name(t.cs_id()).clone() {
-                let to = if upper { self.st.eqtb.uc.get(c) } else { self.st.eqtb.lc.get(c) };
+                let to = if upper { self.st.eqtb.uc(c) } else { self.st.eqtb.lc(c) };
                 if to != 0 { Token::cs(self.cs.active(to as u32)) } else { t }
             } else {
                 t
@@ -957,6 +993,7 @@ impl Engine {
     }
 
     fn show_whatever(&mut self) -> R<()> {
+        self.segments.uses(Uses::OUTSIDE);
         let mut long = false;
         match self.cur_chr {
             SHOW_LISTS_CODE => {
@@ -967,7 +1004,7 @@ impl Engine {
             }
             SHOW_BOX_CODE => {
                 self.scan_register_num()?;
-                let b = self.st.eqtb.boxes[self.cur_val as usize].v.clone();
+                let b = self.st.eqtb.box_register(self.cur_val).clone();
                 self.adjust_selector_for_show_stream();
                 self.begin_diagnostic();
                 self.print_nl("> \\box");
@@ -1108,6 +1145,7 @@ impl Engine {
     fn immediate_extension(&mut self) -> R<()> {
         match self.cur_chr {
             codes::OPEN_NODE => {
+                self.segments.uses(Uses::OUTSIDE);
                 self.scan_four_bit_int()?;
                 let j = self.cur_val as usize;
                 self.scan_optional_equals()?;
@@ -1123,6 +1161,7 @@ impl Engine {
                 self.write_out(j, &TokList::new(toks), site)?;
             }
             _ => {
+                self.segments.uses(Uses::OUTSIDE);
                 self.scan_four_bit_int()?;
                 let j = self.cur_val as usize;
                 self.close_write(j);
@@ -1163,12 +1202,16 @@ impl Engine {
     /// Writes `toks` to stream `j`, for a `\write` given at `site`.
     pub fn write_out(&mut self, j: i32, toks: &TokList, site: crate::spans::SourcePos) -> R<()> {
         let expanded = self.expand_write_tokens(toks)?;
+        let open = (0..16).contains(&j) && self.out.writes[j as usize].is_some();
+        if open || j == 18 {
+            self.segments.uses(Uses::OUTSIDE);
+        }
         let old = self.out.selector;
         let mut to_file = None;
         let mut terminal = false;
         if j == 18 {
             self.out.selector = Selector::NEW_STRING;
-        } else if (0..16).contains(&j) && self.out.writes[j as usize].is_some() {
+        } else if open {
             self.out.selector = Selector(j as u8);
             to_file = Some(self.out.writes[j as usize].as_ref().map_or(0, |w| w.len()));
         } else {
@@ -1223,6 +1266,9 @@ impl Engine {
     }
 
     fn pdf_extension(&mut self) -> R<()> {
+        if !makes_only_a_node(self.cur_chr) {
+            self.segments.uses(Uses::OUTSIDE);
+        }
         match self.cur_chr {
             codes::PDF_GLYPH_TO_UNICODE_CODE => return self.glyph_to_unicode(),
             codes::SET_RANDOM_SEED_CODE => {
@@ -1242,7 +1288,7 @@ impl Engine {
     }
 
     fn disable_new_line_char(&mut self) {
-        let level = self.st.eqtb.int_pars[codes::NEW_LINE_CHAR_CODE as usize].level;
+        let level = self.st.eqtb.int_level(codes::NEW_LINE_CHAR_CODE);
         self.st.write(Loc::IntPar(codes::NEW_LINE_CHAR_CODE as u16), -1, level);
     }
 

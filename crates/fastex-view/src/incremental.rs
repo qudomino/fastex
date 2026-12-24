@@ -223,7 +223,7 @@ impl Session {
 }
 
 enum Built {
-    Recorded(Option<RerunReport>),
+    Recorded(Option<Box<RerunReport>>),
     Interrupted,
 }
 
@@ -375,7 +375,7 @@ impl Sessions {
             None => done.start,
         };
         done.start = done.start.saturating_sub(done.run);
-        publish(done, &recorded.out, &session.engine, report.as_ref());
+        publish(done, &recorded.out, &session.engine, report.as_deref());
         if self.verify && report.is_some() {
             let fresh = catch_unwind(AssertUnwindSafe(|| from_scratch(format, job, &inputs, session, &mut done.store)));
             let problems = match fresh {
@@ -484,7 +484,7 @@ fn rebuild(session: &mut Session, job: &Job, inputs: &Inputs) -> Option<Built> {
         }
     }
     if changed.is_empty() {
-        return Some(Built::Recorded(Some(RerunReport::default())));
+        return Some(Built::Recorded(Some(Box::default())));
     }
     let report = engine.rerun_recorded(&mut doc.recorded, &changed);
     if report.interrupted {
@@ -493,7 +493,7 @@ fn rebuild(session: &mut Session, job: &Job, inputs: &Inputs) -> Option<Built> {
     report.restored?;
     doc.recorded_inputs = doc.installed.clone();
     doc.disk.update(job, &engine.fs, &doc.recorded, &doc.installed);
-    Some(Built::Recorded(Some(report)))
+    Some(Built::Recorded(Some(Box::new(report))))
 }
 
 fn publish(done: &mut Done, out: &RunOutputs, engine: &Tex, report: Option<&RerunReport>) {

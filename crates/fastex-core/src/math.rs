@@ -324,7 +324,7 @@ pub struct MathState {
 
 impl Engine {
     pub fn fam_fnt(&self, i: u32) -> u32 {
-        self.st.eqtb.math_fonts[i as usize].v as u32
+        self.st.eqtb.math_font(i) as u32
     }
 
     pub fn print_style(&mut self, c: u32) {

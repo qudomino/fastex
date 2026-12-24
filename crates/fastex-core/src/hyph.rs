@@ -1,6 +1,7 @@
 use crate::cmd::Cmd;
 use crate::codes;
 use crate::engine::{Engine, R};
+use crate::segments::Uses;
 use crate::trie::{MAX_WORD, Overflow};
 
 impl Engine {
@@ -10,7 +11,7 @@ impl Engine {
     }
 
     fn lc_code(&self, c: u32) -> u8 {
-        self.st.eqtb.lc.get(c) as u8
+        self.st.eqtb.lc(c) as u8
     }
 
     fn hyph_overflow(&mut self, o: Overflow) -> crate::engine::Stop {
@@ -19,13 +20,16 @@ impl Engine {
 
     /// Packs the hyphenation trie if it is still linked; the line breaker calls this before its hyphenation pass.
     pub fn init_trie(&mut self) -> R<()> {
+        if self.hyphenation.trie_not_ready() {
+            self.segments.uses(Uses::OUTSIDE);
+        }
         self.hyphenation.init_trie().map_err(|o| self.hyph_overflow(o))
     }
 
     /// e-TeX's `set_lc_code` for the current `\lccode` table; `hyph_index` comes from `Hyphenation::hyph_index`.
     pub fn set_lc_code(&self, hyph_index: u32, c: u32) -> u8 {
-        let lc = &self.st.eqtb.lc;
-        self.hyphenation.hyph_code(hyph_index, c as u8, |c| lc.get(c as u32) as u8)
+        let eqtb = &self.st.eqtb;
+        self.hyphenation.hyph_code(hyph_index, c as u8, |c| eqtb.lc(c as u32) as u8)
     }
 
     fn appendix_h_error(&mut self, what: &str) -> R<()> {
@@ -35,6 +39,7 @@ impl Engine {
     }
 
     pub fn new_patterns(&mut self) -> R<()> {
+        self.segments.uses(Uses::OUTSIDE);
         if !self.hyphenation.trie_not_ready() {
             self.print_err("Too late for ");
             self.print_esc("patterns");
@@ -101,13 +106,14 @@ impl Engine {
             }
         }
         if self.int_par(codes::SAVING_HYPH_CODES_CODE) > 0 {
-            let lc = &self.st.eqtb.lc;
-            self.hyphenation.store_hyph_codes(lang, |c| lc.get(c as u32) as u8).map_err(|o| self.hyph_overflow(o))?;
+            let eqtb = &self.st.eqtb;
+            self.hyphenation.store_hyph_codes(lang, |c| eqtb.lc(c as u32) as u8).map_err(|o| self.hyph_overflow(o))?;
         }
         Ok(())
     }
 
     pub fn new_hyph_exceptions(&mut self) -> R<()> {
+        self.segments.uses(Uses::OUTSIDE);
         self.scan_left_brace()?;
         let lang = self.cur_lang();
         let hyph_index = self.hyphenation.hyph_index(lang);

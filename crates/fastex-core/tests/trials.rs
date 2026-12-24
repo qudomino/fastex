@@ -2,6 +2,7 @@
 //! is left behind.
 #![cfg(not(feature = "no-journal"))]
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -13,9 +14,12 @@ use fastex_core::engine::{Engine, Interaction};
 use fastex_core::files::DateTime;
 use fastex_core::incremental::Recorded;
 use fastex_core::input::FileSystem;
+use fastex_core::maincontrol::RunState;
 use fastex_core::provenance::Event;
+use fastex_core::segments::{Segment, Segments};
 use fastex_core::spans::Span;
-use fastex_core::token::CsId;
+use fastex_core::state::{Meaning, Value};
+use fastex_core::token::{CsId, IdentityNumbers};
 use fastex_core::trial::{Trial, TrialEnd, TrialLimits};
 use fastex_font::FontStore;
 
@@ -223,7 +227,7 @@ fn nothing_of_a_trial_is_left_behind() {
     }
     assert_eq!(std::fs::read_dir(work_dir()).unwrap().count(), 0, "no file is written");
     e.restore(places[0]).expect("a restore after the trials");
-    while e.resume().expect("the run goes on") == fastex_core::maincontrol::RunState::Paused {}
+    while e.resume().expect("the run goes on") == RunState::Paused {}
     let again = e.run_outputs(false);
     assert_eq!(again.log, rec.out.log, "the run goes on from an earlier checkpoint as it did");
     assert_eq!(again.pages.len(), rec.out.pages.len());
@@ -246,4 +250,86 @@ fn places_before_the_first_paragraph_can_be_visited() {
     };
     assert_eq!(defined(&mut e, &places[0]).trim(), "no");
     assert_eq!(defined(&mut e, &places[1]).trim(), "yes");
+}
+
+/// What the segments of a run read, wrote and used, with the numbers of the macros written,
+/// which are given out in order in each engine.
+fn recorded_in(segments: &[Segment]) -> Vec<String> {
+    let number = |v: &Value| match v {
+        Value::Meaning(Meaning::Macro(m)) => m.identity.number().map(|n| n % IdentityNumbers::BLOCK),
+        _ => None,
+    };
+    let of_segment = |s: &Segment| {
+        let writes = s.effect.writes.iter().map(|w| (w.loc, w.value.hash64(), w.level, number(&w.value)));
+        let (reads, writes): (BTreeSet<u32>, Vec<_>) = (s.effect.reads.indices().collect(), writes.collect());
+        format!("{:?} {} steps, reads {reads:?}, writes {writes:?}", s.effect.uses, s.effect.steps)
+    };
+    segments.iter().map(of_segment).collect()
+}
+
+const TRIED_AT_PAUSES: [&str; 3] = [
+    "\\global\\sectno=7 \\let\\kept\\heading \\heading{x}\\refer{x}.\n",
+    "{\\hsize=3in \\parindent=9pt \\subno=4 \\bf x\\par}\\the\\hsize\n",
+    "\\remember{x}\\gdef\\heading{}\\catcode`\\?=13 \\setbox7\\hbox{x}\n",
+];
+
+/// Runs the document with a pause at every command after the first paragraph, and does
+/// `at_pause` at each, with the checkpoint at the end of that paragraph.
+/// All the texts are tried there first, since the numbers of the names they introduce stay
+/// given out.
+fn segments_of_run(mut at_pause: impl FnMut(&mut Engine, &EngineCheckpoint)) -> Vec<String> {
+    let mut e = engine();
+    *e.segments = Segments::recording();
+    e.pause_at_paragraph_ends = true;
+    assert_eq!(e.start_run("doc"), Ok(RunState::Paused));
+    e.pause_at_paragraph_ends = false;
+    let earlier = e.mark().checkpoint.unwrap();
+    for text in TRIED_AT_PAUSES {
+        try_at(&mut e, &earlier, text);
+    }
+    loop {
+        at_pause(&mut e, &earlier);
+        e.pause_at_step = e.steps + 1;
+        if e.resume().expect("the run goes on") != RunState::Paused {
+            return recorded_in(&e.segments.done);
+        }
+    }
+}
+
+#[test]
+fn a_trial_leaves_the_segment_in_progress_as_it_was() {
+    let untouched = segments_of_run(|_, _| {});
+    assert!(untouched.len() > 4, "{} segments", untouched.len());
+    let mut turn = 0;
+    let tried = segments_of_run(|e, earlier| {
+        try_at(e, earlier, TRIED_AT_PAUSES[turn % TRIED_AT_PAUSES.len()]);
+        turn += 1;
+    });
+    assert!(turn > 20, "{turn} pauses");
+    for (tried, untouched) in tried.iter().zip(&untouched) {
+        assert_eq!(tried, untouched);
+    }
+    assert_eq!(tried.len(), untouched.len());
+}
+
+#[test]
+fn a_trial_leaves_the_macros_of_a_format_their_identities() {
+    let mut fs = FileSystem::new(work_dir());
+    fs.overlay.insert("small.ini".into(), Rc::from(&b"\\input plain \\def\\old{x}\\dump"[..]));
+    let format = Engine::new(fs).dump_format("small.ini").expect("a format");
+    let mut fs = FileSystem::new(work_dir());
+    fs.overlay.insert("doc.tex".into(), Rc::from(&b"\\let\\new\\old A paragraph.\\par Another.\\par\\bye\n"[..]));
+    let mut e = Engine::from_format(&format, fs);
+    e.interaction = Interaction::Nonstop;
+    let rec = e.run_recorded("doc").expect("not interrupted");
+    let old = e.cs.multi("old");
+    let identity = |e: &Engine| match e.meaning(old) {
+        Meaning::Macro(m) => m.identity.number(),
+        _ => panic!("\\old is a macro"),
+    };
+    let before = identity(&e);
+    assert!(before.is_some());
+    let place = rec.marks.iter().find_map(|m| m.checkpoint.as_ref()).unwrap();
+    try_at(&mut e, place, "\\let\\other\\old \\let\\another\\old \\other\n");
+    assert_eq!(identity(&e), before);
 }

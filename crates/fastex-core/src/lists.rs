@@ -67,7 +67,7 @@ impl Engine {
     }
 
     pub fn alter_box_dimen(&mut self, b: usize, which: u32, v: i32) {
-        let Some(bx) = self.st.eqtb.boxes[b].v.clone() else { return };
+        let Some(bx) = self.st.eqtb.box_register(b).clone() else { return };
         let mut nb = (*bx).clone();
         match which {
             codes::WIDTH_OFFSET => nb.width = v,
@@ -75,7 +75,7 @@ impl Engine {
             _ => nb.depth = v,
         }
         nb.rehash();
-        let level = self.st.eqtb.boxes[b].level;
+        let level = self.st.eqtb.box_register_level(b);
         self.st.write(crate::state::Loc::Box(b as u16), Some(Rc::new(nb)), level);
     }
 

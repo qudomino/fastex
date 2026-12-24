@@ -2,6 +2,7 @@ use crate::cmd::Cmd;
 use crate::codes;
 use crate::cs::CsName;
 use crate::engine::{Engine, History, Interaction, R, Stop};
+use crate::segments::Uses;
 use crate::state::{Glue, Meaning};
 use crate::token::{CsId, Token};
 
@@ -219,6 +220,7 @@ impl Engine {
     }
 
     pub fn print_nl(&mut self, s: &str) {
+        self.segments.uses(Uses::PRINTER);
         let sel = self.out.selector;
         if sel < Selector::NO_PRINT
             || (self.out.term_offset > 0 && sel.odd())
@@ -575,6 +577,7 @@ impl Engine {
                 } else if *cmd == Cmd::TOP_BOT_MARK && *chr < codes::MARKS_CODE {
                     self.print_char(b':' as u32);
                     self.print_ln();
+                    self.segments.uses(Uses::OUTSIDE);
                     let mark = self.cur_mark[*chr as usize].clone();
                     if let Some(t) = mark {
                         self.token_show(&t.toks);
@@ -606,13 +609,18 @@ impl Engine {
         self.help_lines.extend_from_slice(lines);
     }
 
+    pub(crate) fn warning_issued(&mut self) {
+        self.segments.uses(Uses::WARNS);
+        if self.history == History::Spotless {
+            self.history = History::WarningIssued;
+        }
+    }
+
     pub fn begin_diagnostic(&mut self) {
         self.diag_old_selector = self.out.selector;
         if self.st.eqtb.int(codes::TRACING_ONLINE_CODE) <= 0 && self.out.selector == Selector::TERM_AND_LOG {
             self.out.selector = self.out.selector.decr();
-            if self.history == History::Spotless {
-                self.history = History::WarningIssued;
-            }
+            self.warning_issued();
         }
     }
 
@@ -635,6 +643,7 @@ impl Engine {
     }
 
     pub fn error(&mut self) -> R<()> {
+        self.segments.uses(Uses::OUTSIDE);
         if self.history < History::ErrorMessageIssued {
             self.history = History::ErrorMessageIssued;
         }
@@ -690,7 +699,7 @@ impl Engine {
     }
 
     pub fn give_err_help(&mut self) {
-        let t = self.st.eqtb.toks_pars[codes::ERR_HELP_LOC as usize].v.clone();
+        let t = self.st.eqtb.toks_par(codes::ERR_HELP_LOC).clone();
         if let Some(t) = t {
             self.token_show(&t.toks);
         }
@@ -730,6 +739,7 @@ impl Engine {
             let (site, end) = (self.prov_site(), self.read_position());
             self.note_message(crate::provenance::MessageKind::Unsupported, what.clone(), site, end);
         }
+        self.segments.uses(Uses::OUTSIDE);
         self.unsupported.push(crate::engine::Unsupported { what, line: self.line });
     }
 

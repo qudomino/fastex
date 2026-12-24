@@ -138,9 +138,9 @@ pub fn try_out(
 ) -> Reply {
     let characters: Vec<u32> = command.chars().map(u32::from).collect();
     let Some(cs) = engine.cs.lookup_chars(&characters) else { return Reply::Nowhere };
-    if exporter.has_meaning(engine, cs, meaning)
-        && let Some(learnt) = known.find(engine, command)
-    {
+    let learnt_here =
+        engine.apart_from_run(|e| exporter.has_meaning(e, cs, meaning).then(|| known.find(e, command)).flatten());
+    if let Some(learnt) = learnt_here {
         return Reply::Learnt(learnt);
     }
     let apart = std::mem::take(&mut engine.places_to_visit);

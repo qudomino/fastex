@@ -12,6 +12,7 @@ use crate::provenance::{Event, Provenance};
 use crate::state::{Level, Loc, Meaning, Value};
 use crate::token::CsId;
 use rustc_hash::FxHashMap;
+use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -180,11 +181,7 @@ impl Engine {
             }
         }
         let prov = std::mem::replace(&mut *self.prov, of_the_run);
-        let counts_before = self.st.journal()[journal..].iter().filter_map(|e| match (e.loc, &e.old) {
-            (Loc::Count(register), Value::Int(value)) => Some((register, *value)),
-            _ => None,
-        });
-        let counts_before = counts_before.collect();
+        let counts_before = self.counts_before(&prov, journal);
         let mut assigned: FxHashMap<CsId, usize> = FxHashMap::default();
         for (i, e) in prov.record.entries().enumerate() {
             if let Event::Define { name, .. } = e {
@@ -210,6 +207,28 @@ impl Engine {
             calls: running.calls,
             elapsed: running.started.elapsed(),
         }
+    }
+
+    /// The values that the registers counted with in `prov` had when the journal was
+    /// `journal` entries long: those the journal does not have are what they were.
+    fn counts_before(&self, prov: &Provenance, journal: usize) -> Vec<(u16, i32)> {
+        let assigned: BTreeSet<u16> = prov
+            .record
+            .entries()
+            .filter_map(|e| match e {
+                Event::Count { register, .. } => Some(register),
+                _ => None,
+            })
+            .collect();
+        let replaced: FxHashMap<Loc, (Value, Level)> = self.st.changed_since(journal).collect();
+        let before = |register: u16| {
+            let loc = Loc::Count(register);
+            match replaced.get(&loc).cloned().or_else(|| self.st.held(loc))? {
+                (Value::Int(value), _) => Some((register, value)),
+                _ => None,
+            }
+        };
+        assigned.into_iter().filter_map(before).collect()
     }
 
     fn read_trial_text(&mut self, text: &str) -> R<()> {
