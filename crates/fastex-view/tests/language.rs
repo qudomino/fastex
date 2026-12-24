@@ -760,6 +760,31 @@ See \ref{sec:one}.
 }
 
 #[test]
+fn a_box_warning_far_behind_an_added_line_is_shown_at_its_new_line() {
+    let paragraphs = "Some words that make a paragraph.\n\n".repeat(30);
+    let text = format!(
+        "\\documentclass{{article}}\n\\begin{{document}}\n{paragraphs}\\hbox to 99pt{{apart}}\n\n{paragraphs}\\end{{document}}\n"
+    );
+    let mut fixture = fixture_of(&text, &[]);
+    let (warned, _) = find(&text, "\\hbox", 0, 0);
+    let place = |diagnostics: &Value| {
+        assert_eq!(diagnostics.as_array().unwrap().len(), 1, "{diagnostics}");
+        (diagnostics[0]["range"]["start"]["line"].clone(), diagnostics[0]["message"].as_str().unwrap().to_string())
+    };
+    fixture.server.logs.clear();
+    for (version, added) in [(4, 1), (5, 2)] {
+        fixture.server.change(&fixture.main, version, insert(4, 0, "An added line.\n"));
+        fixture.server.wait_for_index();
+        let (line, message) = place(&fixture.server.wait_for_diagnostics(&fixture.main));
+        assert_eq!(line, warned + added, "{message}");
+        assert!(message.ends_with(&format!("detected at line {}", warned + added + 1)), "{message}");
+    }
+    let cut_off = fixture.server.logs.iter().filter(|l| l.contains("cut off after")).count();
+    assert!(cut_off >= 2, "{:?}", fixture.server.logs);
+    fixture.server.shutdown();
+}
+
+#[test]
 fn sections_read_back_into_the_pdf_outline_are_symbols_of_their_source() {
     let text = r"\documentclass{article}
 \usepackage{amsmath}

@@ -17,6 +17,7 @@ use crate::token::CsId;
 use rustc_hash::FxHashMap;
 use std::borrow::Borrow;
 use std::hash::{Hash, Hasher};
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -201,7 +202,7 @@ impl Provenance {
     pub(crate) fn append(
         &mut self,
         other: &Record,
-        entries: std::ops::Range<usize>,
+        entries: Range<usize>,
         moved: &mut impl FnMut(SourcePos) -> SourcePos,
     ) {
         self.record.append(other, entries, moved);
@@ -221,6 +222,22 @@ impl Provenance {
 
     pub(crate) fn text(&mut self, text: &str) -> u32 {
         self.texts.number_of(text, |text| Arc::from(text))
+    }
+
+    /// Writes `line` over the line number at `at` in the text of the message that is entry
+    /// `entry` of `record`.
+    pub(crate) fn correct_message(&mut self, record: &mut Record, entry: usize, at: Range<usize>, line: u32) {
+        let Some(Event::Message { text, .. }) = record.get(entry) else {
+            unreachable!("a line number names the message that repeats it")
+        };
+        let mut corrected = self.text_of(text).as_bytes().to_vec();
+        let end = at.end.min(corrected.len());
+        crate::incremental::write_digits(&mut corrected[at.start..end], line as usize);
+        let corrected = String::from_utf8(corrected).expect("digits replace digits");
+        let corrected = self.text(&corrected);
+        if corrected != text {
+            record.set_text(entry, corrected);
+        }
     }
 
     pub fn meaning(&mut self, meaning: RecordedMeaning) -> u32 {

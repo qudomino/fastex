@@ -146,6 +146,7 @@ fn bench_document(label: &str, g: Generated, format: &Format, section: &str, sto
             let b = &s.report.blocked;
             *blocked.entry("state").or_default() += b.state;
             *blocked.entry("line numbers read later").or_default() += b.line_numbers_read_later;
+            *blocked.entry("line numbers printed later").or_default() += b.line_numbers_printed_later;
             *blocked.entry("changed file read later").or_default() += b.changed_file_read_later;
             *blocked.entry("written file read back").or_default() += b.written_file_read_back;
             *blocked.entry("DVI size digits").or_default() += b.dvi_size_digits;

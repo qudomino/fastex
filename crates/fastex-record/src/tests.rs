@@ -161,6 +161,21 @@ fn the_last_entry_can_change_after_a_truncation_too() {
 }
 
 #[test]
+fn a_message_given_another_text_leaves_all_else_as_it_was() {
+    let (original, mut expected) = random_record(&mut Random(5), 2000);
+    let mut record = original.clone();
+    let messages: Vec<usize> = (0..2000).filter(|&i| matches!(expected[i], Event::Message { .. })).collect();
+    for &i in messages.iter().step_by(3).chain(messages.last()) {
+        record.set_text(i, 77_777);
+        let Event::Message { text, .. } = &mut expected[i] else { unreachable!() };
+        *text = 77_777;
+    }
+    let stacks_before = stacks(&original);
+    assert_eq!(entries(&record), expected);
+    assert_eq!(stacks(&record), stacks_before);
+}
+
+#[test]
 fn appended_entries_are_moved_and_their_messages_renumbered() {
     let mut random = Random(3);
     let (from, expected) = random_record(&mut random, 2000);

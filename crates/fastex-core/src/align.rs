@@ -608,6 +608,7 @@ impl Engine {
         let dim = self.pop_saved_int();
         let spec = self.pop_saved_int();
         self.lists.pack_begin_line = -self.lists.mode_line;
+        self.lists.pack_begin_file = self.lists.mode_line_file;
         let proto = if halign {
             let rule_save = self.st.eqtb.swap_dimen(codes::OVERFULL_RULE_CODE, 0);
             let p = self.hpack(proto_list, dim, spec);

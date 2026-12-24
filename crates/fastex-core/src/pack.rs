@@ -281,16 +281,15 @@ impl Engine {
         if self.output_active {
             self.print_raw(") has occurred while \\output is active");
         } else {
-            self.line_number_read();
             let pbl = self.lists.pack_begin_line;
             if pbl != 0 {
                 self.print_raw(if pbl > 0 { ") in paragraph at lines " } else { ") in alignment at lines " });
-                self.print_int(pbl.abs());
+                self.print_line_number(pbl.abs(), self.lists.pack_begin_file);
                 self.print_raw("--");
             } else {
                 self.print_raw(") detected at line ");
             }
-            self.print_int(self.line);
+            self.print_line_number(self.line, self.line_file);
         }
         self.note_box_warning(&r.list);
         self.print_ln();
@@ -423,15 +422,14 @@ impl Engine {
             if self.output_active {
                 self.print_raw(") has occurred while \\output is active");
             } else {
-                self.line_number_read();
                 if self.lists.pack_begin_line != 0 {
                     self.print_raw(") in alignment at lines ");
-                    self.print_int(self.lists.pack_begin_line.abs());
+                    self.print_line_number(self.lists.pack_begin_line.abs(), self.lists.pack_begin_file);
                     self.print_raw("--");
                 } else {
                     self.print_raw(") detected at line ");
                 }
-                self.print_int(self.line);
+                self.print_line_number(self.line, self.line_file);
                 self.note_box_warning(&r.list);
                 self.print_ln();
             }
@@ -794,6 +792,7 @@ impl Engine {
         if !self.prov.enabled {
             return;
         }
+        let Some((log, start)) = self.prov.message_start else { return };
         let Some(text) = self.captured_message() else { return };
         let kind = if text.starts_with("Overfull") {
             crate::provenance::MessageKind::Overfull
@@ -815,5 +814,13 @@ impl Engine {
             }
         };
         self.note_message(kind, text, site, end);
+        let entry = self.prov.mark().0 - 1;
+        for number in self.out.printed_lines.iter_mut().rev() {
+            let printed = if log { &number.log } else { &number.term };
+            if printed.start < start {
+                break;
+            }
+            number.message = Some((entry, printed.start - start..printed.end - start));
+        }
     }
 }

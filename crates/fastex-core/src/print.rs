@@ -5,6 +5,7 @@ use crate::engine::{Engine, History, Interaction, R, Stop};
 use crate::segments::Uses;
 use crate::state::{Glue, Meaning};
 use crate::token::{CsId, Token};
+use std::ops::Range;
 
 pub const MAX_ERROR_LINE: usize = 255;
 const UNITY: i32 = 0x10000;
@@ -33,10 +34,45 @@ impl Selector {
     }
 }
 
+/// A line number that was printed on the terminal or in the log, and nowhere else.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrintedLine {
+    /// The file whose line it is, as numbered by [`crate::spans::Spans`], or 0 for the
+    /// text of a `\scantokens`.
+    pub file: u32,
+    pub line: u32,
+    pub term: Range<usize>,
+    pub log: Range<usize>,
+    /// The entry of the provenance record whose text repeats it, and where in the text.
+    pub message: Option<(usize, Range<usize>)>,
+}
+
+/// How much had been printed, and how long the provenance record was, at some point.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct PrintedUpTo {
+    pub term: usize,
+    pub log: usize,
+    pub entries: usize,
+}
+
+impl PrintedLine {
+    /// The number in an output that has `to` where this one has `from`.
+    pub(crate) fn rebased(&self, from: PrintedUpTo, to: PrintedUpTo) -> PrintedLine {
+        let shift = |r: &Range<usize>, from: usize, to: usize| r.start - from + to..r.end - from + to;
+        PrintedLine {
+            term: shift(&self.term, from.term, to.term),
+            log: shift(&self.log, from.log, to.log),
+            message: self.message.as_ref().map(|(entry, at)| (entry - from.entries + to.entries, at.clone())),
+            ..*self
+        }
+    }
+}
+
 pub struct Out {
     pub selector: Selector,
     pub term: Vec<u8>,
     pub log: Vec<u8>,
+    pub printed_lines: Vec<PrintedLine>,
     pub term_offset: usize,
     pub file_offset: usize,
     pub tally: usize,
@@ -58,6 +94,7 @@ impl Default for Out {
             selector: Selector::TERM_ONLY,
             term: Vec::new(),
             log: Vec::new(),
+            printed_lines: Vec::new(),
             term_offset: 0,
             file_offset: 0,
             tally: 0,
@@ -250,6 +287,20 @@ impl Engine {
     pub fn print_int(&mut self, n: i32) {
         let s = n.to_string();
         self.print_raw(&s);
+    }
+
+    /// Prints the number of a line of the file that `file` numbers, so that a cut-off can
+    /// correct it.
+    pub(crate) fn print_line_number(&mut self, line: i32, file: Option<u32>) {
+        let (term, log) = (self.out.term.len(), self.out.log.len());
+        self.print_int(line);
+        let (term, log) = (term..self.out.term.len(), log..self.out.log.len());
+        match (file, u32::try_from(line)) {
+            (Some(file), Ok(line)) if !(term.is_empty() && log.is_empty()) => {
+                self.out.printed_lines.push(PrintedLine { file, line, term, log, message: None });
+            }
+            _ => self.line_number_read(),
+        }
     }
 
     pub fn print_hex(&mut self, n: i32) {
