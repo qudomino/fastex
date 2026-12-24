@@ -1192,9 +1192,9 @@ impl<'a> Context<'a> {
         index.arguments_given(command).any(|a| self.bibs.iter().any(|b| names_file(&a, &b.path)))
     }
 
-    /// The control sequence whose argument `group` is: the nearest one before
-    /// it with only brace groups, spaces and bracketed runs of other characters
-    /// in between.
+    /// The control sequence whose argument `group` is or is an item of: the nearest
+    /// one before the brace that opens the argument, with only brace groups, spaces
+    /// and bracketed runs of other characters in between.
     fn command_before(&self, doc: &Doc, group: &Group) -> Option<String> {
         self.command_token_before(doc, group).and_then(|t| token_name(&t.tok))
     }
@@ -1202,10 +1202,22 @@ impl<'a> Context<'a> {
     fn command_token_before(&self, doc: &Doc, group: &Group) -> Option<LineTok> {
         let from = group.open.0.saturating_sub(5).max(1);
         let toks = doc.tokens_between(self.index, from, group.open.0);
-        let before: Vec<&LineTok> = toks.iter().filter(|t| (t.line, t.tok.end) < group.open).collect();
+        let mut before = toks.iter().rev().skip_while(|t| (t.line, t.tok.end) > group.open);
         let mut depth = 0;
+        before.find(|t| match t.tok.kind {
+            TokKind::Char { cat: syntax::BEGIN_GROUP, .. } if depth == 0 => true,
+            TokKind::Char { cat: syntax::BEGIN_GROUP, .. } => {
+                depth -= 1;
+                false
+            }
+            TokKind::Char { cat: syntax::END_GROUP, .. } => {
+                depth += 1;
+                false
+            }
+            _ => false,
+        })?;
         let mut opener: Option<u8> = None;
-        for t in before.iter().rev() {
+        for t in before {
             match (&t.tok.kind, opener) {
                 (TokKind::Char { cat: syntax::END_GROUP, .. }, _) => depth += 1,
                 (TokKind::Char { cat: syntax::BEGIN_GROUP, .. }, _) => {
