@@ -4,11 +4,23 @@
 
 ## From the run to an answer
 
-An answer passes through three layers:
+An answer draws on three layers: the record, the index and the text layer.
 
-1. **The record** is made by the engine during the build: which meaning was assigned where, which macros were called, which names were built, which files were read and written, and so on. [The engine design](core-design.md#provenance) describes it. After an incremental build it equals the record of a build from scratch.
+```mermaid
+flowchart TD
+    editor[Editor] -->|unsaved text| engine[Engine]
+    engine -->|pages| preview[Preview]
+    engine --> record[Record]
+    record --> index[Index]
+    index -->|text and category codes<br>of the build| text[Text layer]
+    editor -->|current text| text
+    index --> answer[Answer]
+    text --> answer
+```
+
+1. **The record** says what happened during the build: which meaning was assigned where, which macros were called, which names were built, which files were read and written, and so on. [The engine design](core-design.md#provenance) describes it. After an incremental build it equals the record of a build from scratch.
 2. **The index** (`analysis.rs` in `fastex-lsp`) makes the record searchable. It is built on a thread of its own, after the pages have reached the preview.
-3. **The text layer** (`source.rs`, `syntax.rs`) relates the record to the editor's current text. It matches the lines that have not changed since the build, wherever they have moved to, and places each changed line after the nearest unchanged one before it.
+3. **The text layer** (`source.rs`, `syntax.rs`) matches the lines that have not changed since the build, wherever they have moved to, and places each changed line after the nearest unchanged one before it.
 
 Requests are answered from the last finished build, also while the next one runs. A build that stops at an error before the end of the document, for example at an unclosed brace, supplies only its diagnostics. The last build that reached the end goes on answering everything else.
 
