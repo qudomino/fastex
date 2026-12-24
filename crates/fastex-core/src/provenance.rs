@@ -7,6 +7,7 @@
 //! ("Provenance record").
 
 use crate::codes;
+use crate::cs::CsName;
 use crate::engine::Engine;
 use crate::input::InputLevel;
 use crate::spans::{LineShift, SourcePos, moved_through};
@@ -577,7 +578,7 @@ impl Engine {
 
     /// A meaning spelt out token by token, with names in place of control
     /// sequence numbers: unlike [`Engine::meaning_text`], it does not depend on
-    /// the catcodes and `\\escapechar` in force when it is made. A body
+    /// the catcodes, `\\escapechar` and names of fonts in force when it is made. A body
     /// expanded from a line number is left out, as the state hash leaves it
     /// out: after a cut-off the record keeps the recorded run's.
     fn meaning_key(&self, m: &RecordedMeaning) -> String {
@@ -589,11 +590,14 @@ impl Engine {
             Meaning::Macro(mac) => {
                 let mut key = format!("macro {} {}:", mac.flags.0, mac.body_start);
                 for t in mac.toks.iter() {
-                    if t.is_cs() {
-                        key.push_str(&format!(" \\{}", self.cs_text(t.cs_id())));
+                    let token = if !t.is_cs() {
+                        format!(" {}/{}", t.cmd().0, t.chr())
+                    } else if let CsName::FontId(font, _) = self.cs.name(t.cs_id()) {
+                        format!(" font {font}")
                     } else {
-                        key.push_str(&format!(" {}/{}", t.cmd().0, t.chr()));
-                    }
+                        format!(" \\{}", self.cs_text(t.cs_id()))
+                    };
+                    key.push_str(&token);
                 }
                 key
             }

@@ -10,6 +10,8 @@ use fastex_core::files::DateTime;
 use fastex_core::format::Format;
 use fastex_core::incremental::{CatchUp, Recorded, RerunReport, RunOutputs, first_differing_page};
 use fastex_core::input::FileSystem;
+use fastex_core::provenance::Event;
+use fastex_core::token::CsId;
 use fastex_core::trial::TrialLimits;
 use fastex_display::spans::SpanTable;
 use fastex_font::FontStore;
@@ -932,6 +934,37 @@ fn an_edit_before_an_earlier_one_cuts_off_within_a_few_marks() {
              paragraphs later: {report:?}"
         );
     }
+}
+
+#[test]
+fn the_record_after_a_cut_off_can_be_spelt_out_where_it_names_a_font_loaded_later() {
+    with_deep_stack(|| {
+        let g = docs::plain_document(60, 5);
+        let mut case = generated("fonts", g, PLAIN_SECTION, None);
+        let (edited, loads) = (case.paragraphs[10], case.paragraphs[40]);
+        let text = case.files.get_mut("fonts.tex").unwrap();
+        text.insert_str(loads, "\\font\\late=cmr7 scaled 1234 \\edef\\naming{\\the\\late}\n");
+        let mut e = case.engine();
+        e.enable_display(FontStore::new());
+        let mut rec = e.run_recorded("fonts").unwrap();
+        let fonts = e.st.font_count();
+        let inserted = "Words ";
+        e.fs.apply_edit("fonts.tex", edited..edited, inserted.as_bytes()).unwrap();
+        case.files.get_mut("fonts.tex").unwrap().insert_str(edited, inserted);
+        let report = e.rerun_recorded(&mut rec, &["fonts.tex".to_string()]);
+        assert!(report.cut_off.is_some() && e.st.font_count() < fonts, "the font is loaded later: {report:?}");
+
+        let defined = rec.out.provenance.record.entries().find_map(|entry| match entry {
+            Event::Define { name, meaning, .. } if e.cs_text(CsId(name)) == "naming" => Some(meaning),
+            _ => None,
+        });
+        let meaning = e.prov.meaning_of(defined.expect("the definition is recorded")).clone();
+        assert_eq!(e.recorded_meaning_text(&meaning, 1000), "macro:->\\late ");
+
+        let (expected, _) = fresh_outputs(&case, store_of(&mut e));
+        let problems = differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+        assert!(problems.is_empty(), "{problems:?}");
+    });
 }
 
 #[test]
