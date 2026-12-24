@@ -686,7 +686,7 @@ impl Engine {
             && f.span_file != 0
             && f.document
             && let Some(&before) = f.loc.checked_sub(2).and_then(|i| f.buf.get(i))
-            && self.st.eqtb.cat(before.into()) != crate::cmd::Cmd::LETTER.0.into()
+            && self.st.eqtb.cat(before) != crate::cmd::Cmd::LETTER.0.into()
         {
             let at = self.read_position();
             self.note(Event::Argument { at });
