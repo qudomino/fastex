@@ -485,7 +485,7 @@ impl Engine {
         let mut marks = Vec::new();
         self.paragraph_ends_seen = 0;
         self.places_to_visit.clear();
-        self.keeps_places = true;
+        self.keeps_places = self.prov.enabled;
         let r = self.start_run(first_line);
         let mut r = self.run_on_to_mark(r);
         while r == Ok(RunState::Paused) {

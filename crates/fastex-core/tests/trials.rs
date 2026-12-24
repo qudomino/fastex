@@ -149,6 +149,14 @@ fn a_trial_goes_on_after_a_file_with_the_name_of_its_own() {
     assert_eq!(names_looked_up(&trial, &e), ["r@qzx"]);
 }
 
+#[test]
+fn a_run_without_a_record_keeps_no_places_to_visit() {
+    let mut e = engine();
+    e.prov.enabled = false;
+    e.run_recorded("doc").expect("not interrupted");
+    assert!(e.places_to_visit.is_empty());
+}
+
 fn on_the_stack_of_a_host(f: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new().stack_size(256 << 20).spawn(f).unwrap().join().unwrap()
 }
