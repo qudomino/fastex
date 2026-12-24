@@ -39,5 +39,14 @@ For a LaTeX book of 300 pages on an Apple M1:
 3. **Caching across runs.** Results should be kept on disk, so that a document built before opens at once, and documents with the same packages share the work of the preamble. Only formats are saved now. The cache needs hashes of names, since the engine's present hashes depend on the order in which it met them.
 4. **PDF output of fastex's own**, with the same text and appearance as pdfTeX's.
 
-Unicode and OpenType fonts, as in XeTeX, are not scheduled.
+## Not scheduled
+
+- Unicode and OpenType fonts, as in XeTeX.
+- Typesetting the visible page first, which the targets for moved page breaks assume.
+- Comparing only the state that is still in use when deciding whether a re-run may stop, so that leftover scratch values do not keep it going.
+- Doing nothing after an edit that leaves the tokens of its lines unchanged.
+- Dropping older checkpoints when memory runs short.
+- Producing output on several threads.
+- More work on the interpreter: macro arguments that allocate nothing, and faster building of formats.
+- Compiling macros while a document runs (a tracing JIT). This is a research question, since any token can change the meaning of the ones after it.
 
