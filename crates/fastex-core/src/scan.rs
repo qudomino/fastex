@@ -41,25 +41,40 @@ impl Engine {
     }
 
     pub fn get_x_token(&mut self) -> R<()> {
-        loop {
-            self.get_next()?;
-            if self.cur_cmd <= Cmd::MAX_COMMAND {
-                break;
-            }
-            if self.cur_cmd >= Cmd::CALL {
-                if self.cur_cmd < Cmd::END_TEMPLATE {
-                    self.macro_call()?;
-                } else {
-                    self.cur_cs = Some(self.frozen(Frozen::EndV));
-                    self.cur_cmd = Cmd::ENDV;
-                    break;
-                }
-            } else {
-                self.expand()?;
-            }
-        }
+        while !self.get_next_or_expand()? {}
         self.set_cur_tok();
         Ok(())
+    }
+
+    /// As [`Engine::get_x_token`], but stops before it reads on in a file when expansion
+    /// has used up all that was to be read before. Returns whether there is a token.
+    pub(crate) fn get_x_token_unless_quiescent(&mut self) -> R<bool> {
+        while !self.quiescent_in_vertical_mode() {
+            if self.get_next_or_expand()? {
+                self.set_cur_tok();
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Gets the next token, or expands it if it can be expanded. Returns whether it cannot.
+    #[inline(always)]
+    fn get_next_or_expand(&mut self) -> R<bool> {
+        self.get_next()?;
+        if self.cur_cmd <= Cmd::MAX_COMMAND {
+            return Ok(true);
+        }
+        if self.cur_cmd < Cmd::CALL {
+            self.expand()?;
+        } else if self.cur_cmd < Cmd::END_TEMPLATE {
+            self.macro_call()?;
+        } else {
+            self.cur_cs = Some(self.frozen(Frozen::EndV));
+            self.cur_cmd = Cmd::ENDV;
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     pub fn x_token(&mut self) -> R<()> {

@@ -935,6 +935,31 @@ fn source_positions_follow_an_edit_after_a_restart_that_came_after_other_edits()
     });
 }
 
+/// The paragraph ends at which a run of `text` that marks one in `spacing` has its marks,
+/// and how many it saw.
+fn marked_paragraph_ends(text: String, format: Option<Rc<Format>>, spacing: u32) -> (Vec<u64>, u64) {
+    let mut e = generated("marked", Generated { text, paragraph_starts: Vec::new() }, "", format).engine();
+    (e.paragraph_pause_spacing, e.max_paragraph_pause_spacing) = (spacing, spacing);
+    let rec = e.run_recorded("marked").unwrap();
+    (rec.marks.iter().map(|m| m.paragraph_end).collect(), e.paragraph_ends_seen)
+}
+
+#[test]
+fn a_run_can_pause_after_each_paragraph_of_latex() {
+    with_deep_stack(|| {
+        let article = |before: &str| {
+            let body = "A paragraph of plain text.\n\n".repeat(50);
+            format!("\\documentclass{{article}}\n{before}\\begin{{document}}\n{body}\\end{{document}}\n")
+        };
+        let latex = format("pdflatex.ini", "pdflatex");
+        for before in ["", "\\AddToHook{para/after}{\\relax\\empty}\n"] {
+            let (marks, seen) = marked_paragraph_ends(article(before), Some(latex.clone()), 1);
+            assert!(seen >= 50, "{seen} paragraph ends seen with {before:?}");
+            assert_eq!(marks.len() as u64, seen, "every one of them has a mark");
+        }
+    });
+}
+
 #[test]
 fn reading_a_document_again_after_each_edit_adds_no_source_positions_it_had() {
     with_deep_stack(|| {

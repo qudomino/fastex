@@ -71,7 +71,13 @@ impl Engine {
             }
             self.steps += 1;
             if !std::mem::take(&mut self.lists.reswitch) {
-                self.get_x_token()?;
+                if self.a_paragraph_has_just_ended() {
+                    if !self.get_x_token_unless_quiescent()? {
+                        continue;
+                    }
+                } else {
+                    self.get_x_token()?;
+                }
             }
             if self.int_par(codes::TRACING_COMMANDS_CODE) > 0 {
                 self.show_cur_cmd_chr();

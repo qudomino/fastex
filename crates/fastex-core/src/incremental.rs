@@ -328,6 +328,14 @@ impl Engine {
         r
     }
 
+    /// Whether a paragraph has ended in the main vertical list since the last pause was
+    /// possible. What its end left to expand, as LaTeX's `\par` does, is then expanded
+    /// before the file is read on, so that the run can pause between the two.
+    #[inline]
+    pub(crate) fn a_paragraph_has_just_ended(&self) -> bool {
+        self.in_paragraph && self.pause_at_paragraph_ends && self.mode == codes::VMODE as i32
+    }
+
     pub(crate) fn paragraph_ended(&mut self) -> bool {
         if self.mode.unsigned_abs() == codes::HMODE {
             self.in_paragraph = true;
