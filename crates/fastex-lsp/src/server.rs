@@ -964,8 +964,8 @@ fn build_loop(mut builder: impl Builder, shared: &Arc<Shared>, sender: &Sender<M
                     let superseded = || !to_index.is_empty() || shared.lock().stopping;
                     let mut trials = Trying::of(&index);
                     trials.go_on(&|| superseded() || indexing.elapsed() > indexed + TRIALS_BEFORE_ANSWERS);
-                    let _ = indexes.send(Finished::Indexed(index.clone()));
                     log(&sender, MessageType::LOG, summary);
+                    let _ = indexes.send(Finished::Indexed(index.clone()));
                     trials.go_on(&superseded);
                     index.settle_outline();
                     log(&sender, MessageType::LOG, trials.summary());
