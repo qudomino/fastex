@@ -924,7 +924,8 @@ mod tests {
             assert!(how(&edited).starts_with("re-ran from paragraph end "), "{}", how(&edited));
             assert_eq!(shown(&edited), format!("Shown: edit {edit} of ?? pages."));
 
-            preview.wanted.store(edit == 1, Ordering::Relaxed);
+            let pauses_at_once = edit % 2 == 1;
+            preview.wanted.store(pauses_at_once, Ordering::Relaxed);
             let wanted = preview.wanted.clone();
             let at = std::thread::spawn(move || {
                 (0..1u64 << edit).for_each(|_| std::thread::yield_now());
