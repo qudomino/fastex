@@ -407,7 +407,11 @@ fn signatures(line: &str) -> Vec<String> {
                 return String::new();
             };
             assert_eq!(help["activeParameter"], help["signatures"][0]["activeParameter"], "{help}");
-            format!("{} {}", label.split(['#', '[']).next().unwrap(), help["activeParameter"].as_u64().unwrap() + 1)
+            let active = help["activeParameter"].as_u64().unwrap() as usize;
+            let place = &help["signatures"][0]["parameters"][active]["label"];
+            let [from, to] = [0, 1].map(|i| place[i].as_u64().unwrap() as usize);
+            assert_eq!(label[from..to], format!("#{}", active + 1), "{help}");
+            format!("{} {}", label.split(['#', '[']).next().unwrap(), active + 1)
         })
         .collect();
     server.shutdown();

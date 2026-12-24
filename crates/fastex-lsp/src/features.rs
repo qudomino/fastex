@@ -84,6 +84,8 @@ pub struct Client {
     pub snippets: bool,
     /// Hovers may hold images.
     pub images: bool,
+    /// The label of a parameter may be its place in the label of the signature.
+    pub label_offsets: bool,
 }
 
 /// The documents read for requests since the last edit or build.
@@ -777,10 +779,9 @@ impl<'a> Context<'a> {
                 continue;
             };
             let Argument { call, params, index } = argument;
-            let label = format!("{}{}", display_name(&token_name(&call.tok)?), params.text);
-            let parameters = (1..=params.delimiters.len())
-                .map(|n| ParameterInformation { label: ParameterLabel::Simple(format!("#{n}")), documentation: None })
-                .collect();
+            let command = display_name(&token_name(&call.tok)?);
+            let label = format!("{command}{}", params.text);
+            let parameters = self.parameters_in(&label, command.len(), params.delimiters.len());
             return Some(SignatureHelp {
                 signatures: vec![SignatureInformation {
                     label,
@@ -793,6 +794,24 @@ impl<'a> Context<'a> {
             });
         }
         None
+    }
+
+    /// The parameters `#1` to `#count` in `label`, which stand from `from` on.
+    fn parameters_in(&self, label: &str, mut from: usize, count: usize) -> Vec<ParameterInformation> {
+        let place = |n: usize| {
+            let name = format!("#{n}");
+            let found = label[from..].find(&name).filter(|_| self.client.label_offsets);
+            let label = match found {
+                Some(i) => {
+                    let start = label[..from + i].encode_utf16().count();
+                    from += i + name.len();
+                    ParameterLabel::LabelOffsets([start as u32, (start + name.len()) as u32])
+                }
+                None => ParameterLabel::Simple(name),
+            };
+            ParameterInformation { label, documentation: None }
+        };
+        (1..=count).map(place).collect()
     }
 
     /// The parameter text of the macro that `call` is there, if it has parameters.
@@ -2248,7 +2267,7 @@ mod tests {
         let context = Context {
             index: Some(&index),
             open: &HashMap::from([(main.clone(), text)]),
-            client: Client { encoding: Encoding::Utf16, snippets: false, images: false },
+            client: Client { encoding: Encoding::Utf16, snippets: false, images: false, label_offsets: false },
             bibs: &[],
             docs: &DocCache::default(),
         };
