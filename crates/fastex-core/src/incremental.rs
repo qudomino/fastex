@@ -905,7 +905,7 @@ impl Engine {
 }
 
 /// The first page that differs between two runs' pages, comparing each item's
-/// source position through its run's span table rather than by span id.
+/// source position, also in groups, through its run's span table rather than by span id.
 pub fn first_differing_page(
     a: &[Arc<Page>],
     a_spans: &SpanTable,
@@ -918,11 +918,15 @@ pub fn first_differing_page(
     let same_page = |p: &Page, q: &Page| {
         let unspanned = |page: &Page| {
             let mut page = page.clone();
-            page.items.iter_mut().for_each(|item| item.span = None);
+            let in_groups = page.groups.iter_mut().flat_map(|group| &mut group.items);
+            page.items.iter_mut().chain(in_groups).for_each(|item| item.span = None);
             page
         };
-        unspanned(p) == unspanned(q)
-            && p.items.iter().zip(&q.items).all(|(x, y)| source(a_spans, x) == source(b_spans, y))
+        let sources = |page: &Page, spans| {
+            let in_groups = page.groups.iter().flat_map(|group| &group.items);
+            page.items.iter().chain(in_groups).map(|item| source(spans, item)).collect::<Vec<_>>()
+        };
+        unspanned(p) == unspanned(q) && sources(p, a_spans) == sources(q, b_spans)
     };
     (0..a.len().max(b.len())).find(|&i| match (a.get(i), b.get(i)) {
         (Some(p), Some(q)) => !same_page(p, q),
