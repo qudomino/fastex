@@ -44,6 +44,7 @@ fn meaning_of(command: &str) -> Option<Meant> {
         "right" => Meant::Atom(MathClass::Closing),
         "times" => Meant::Atom(MathClass::Operator),
         "infer" => Meant::OfFormulas,
+        "item" => Meant::Item,
         "both" => Meant::Span(1),
         _ => return None,
     })
@@ -185,14 +186,12 @@ impl Reader {
                 }
                 b'\\' if rest.starts_with("\\\\") => {
                     i += 2;
-                    let name = self.name("\\");
-                    if self.apart > 0 { Kind::Command { name, run: Run::Unseen } } else { Kind::LineBreak { name } }
+                    if self.apart > 0 { Kind::Command { run: Run::Unseen } } else { Kind::LineBreak }
                 }
                 b'\\' => {
                     let letters = rest[1..].find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(rest.len() - 1);
                     let word = &rest[1..1 + letters];
                     i += 1 + word.len().max(1);
-                    let name = self.name(word);
                     named = word == "label" || word == "cite";
                     silent &= SILENT.contains(&word);
                     if BETWEEN.contains(&word) {
@@ -205,7 +204,7 @@ impl Reader {
                         true => Run::Within,
                         false => Run::Between,
                     };
-                    Kind::Command { name, run }
+                    Kind::Command { run }
                 }
                 _ => {
                     i += rest.find([' ', '\t', '%', '{', '}', '[', ']', '&', '$', '\\']).unwrap_or(rest.len());

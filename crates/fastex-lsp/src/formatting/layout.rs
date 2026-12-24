@@ -49,13 +49,10 @@ pub enum Kind {
     },
     Text,
     Command {
-        name: u32,
         run: Run,
     },
     /// A command that made the paragraph's line end.
-    LineBreak {
-        name: u32,
-    },
+    LineBreak,
     Comment,
     /// A brace. What `names` something, such as a label or a file, is kept on a line. TeX
     /// may pass over white space before one that was seen to begin an `argument`.
@@ -114,6 +111,8 @@ pub enum Meant {
     Apart,
     /// The arguments of the command are formulas.
     OfFormulas,
+    /// The command begins an item: what it makes comes first in the next paragraph.
+    Item,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -279,7 +278,7 @@ impl<'a> Layout<'a> {
             && !self.off[i]
             && !before.ends_in_comment()
             && (is_argument || !before.silent && !line.silent)
-            && !matches!(before.tokens[last_place.1].kind, Kind::LineBreak { .. })
+            && !matches!(before.tokens[last_place.1].kind, Kind::LineBreak)
             && !matches!(line.tokens[0].kind, Kind::Command { run: Run::Between, .. })
             && !self.may_end_paragraph(i)
             && !matches!(before.tokens[last_place.1].kind, Kind::OpenBrace { .. } | Kind::OpenBracket)

@@ -293,6 +293,26 @@ fn labels_of_items_are_not_items() {
 }
 
 #[test]
+fn a_command_that_begins_the_next_paragraph_begins_an_item() {
+    let one = |further: &str| {
+        format!("\\begin{{itemize}}\n  \\item one\n{further}two \\\\\n{further}three\n\\end{{itemize}}\n")
+    };
+    let text = "\\begin{itemize}\n\\item one\ntwo \\\\\nthree\n\\end{itemize}\n";
+    check(text, &one("    ").replace("one\n    two", "one two"));
+
+    let empty = "\\begin{itemize}\n\\item one\n\n\\item[] two \\\\\nthree\n\\end{itemize}\n";
+    let laid = "\\begin{itemize}\n  \\item one\n\n  \\item[] two \\\\\n    three\n\\end{itemize}\n";
+    check(empty, laid);
+
+    let quote = |indent: &str| {
+        let lines = ["\\section*{One}", "two \\\\", "three", "\\[ x \\]", "\\LaTeX{} four \\\\", "five"];
+        let lines: String = lines.iter().map(|line| format!("{indent}{line}\n")).collect();
+        format!("\\begin{{quote}}\n{lines}\\end{{quote}}\n")
+    };
+    check(&quote(""), &quote("  "));
+}
+
+#[test]
 fn captions_are_not_the_items_of_a_figure() {
     let rule = "\\rule{1cm}{1cm}";
     let figure = |caption: &str, indent: &str| {

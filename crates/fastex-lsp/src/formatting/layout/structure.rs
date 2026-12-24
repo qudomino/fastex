@@ -129,13 +129,6 @@ fn pairs(lines: &[Line]) -> Vec<(FrameKind, Place, Place)> {
     pairs
 }
 
-/// A command at the top level of an environment.
-struct Called {
-    place: Place,
-    name: u32,
-    run: Run,
-}
-
 impl Structure {
     pub fn new(lines: &[Line]) -> Structure {
         let frames: Vec<Frame> = pairs(lines)
@@ -166,8 +159,7 @@ impl Structure {
             items: HashSet::new(),
         };
         let mut stack: Vec<usize> = Vec::new();
-        let mut called: Vec<Vec<Called>> = (0..structure.frames.len()).map(|_| Vec::new()).collect();
-        let mut first_text: Vec<Option<Place>> = vec![None; structure.frames.len()];
+        let mut items: Vec<(usize, Place)> = Vec::new();
         for (i, line) in lines.iter().enumerate() {
             structure.at_line.push(stack.last().copied());
             for (t, token) in line.tokens.iter().enumerate() {
@@ -182,109 +174,22 @@ impl Structure {
                         structure.frames[f].has_row_ends = true;
                         structure.frames[f].has_rows |= line.is(token, Meant::RowEnd { seen: true });
                     }
-                    match token.kind {
-                        Kind::Cell => structure.frames[f].has_cells = true,
-                        Kind::Command { name, run } => called[f].push(Called { place, name, run }),
-                        Kind::LineBreak { name } => called[f].push(Called { place, name, run: Run::Within }),
-                        Kind::Text => first_text[f] = first_text[f].or(Some(place)),
-                        _ => {}
+                    structure.frames[f].has_cells |= token.kind == Kind::Cell;
+                    let begins_item = matches!(token.kind, Kind::Command { run: Run::Between | Run::Unseen, .. });
+                    if begins_item && line.is(token, Meant::Item) {
+                        items.push((f, place));
                     }
                 }
             }
         }
-        structure.find_items(lines, &called, &first_text);
+        for (f, place) in items {
+            let frame = &mut structure.frames[f];
+            if matches!(frame.kind, FrameKind::Environment { display: false, .. }) && !frame.has_cells {
+                frame.first_item.get_or_insert(place);
+                structure.items.insert(place);
+            }
+        }
         structure
-    }
-
-    /// Finds the commands that begin the items of lists: those that come before all text
-    /// of an environment, come there again, always end the paragraph before them, and
-    /// have text before and after them.
-    fn find_items(&mut self, lines: &[Line], called: &[Vec<Called>], first_text: &[Option<Place>]) {
-        let is_list = |f: usize| {
-            let frame = &self.frames[f];
-            matches!(frame.kind, FrameKind::Environment { display: false, .. }) && !frame.has_cells
-        };
-        let mut names: HashSet<u32> = HashSet::new();
-        for (f, calls) in called.iter().enumerate().filter(|&(f, _)| is_list(f)) {
-            let (open, close) = (self.frames[f].open.0, self.frames[f].close.0);
-            if !lines[open..=close].iter().any(|l| l.paragraph) {
-                continue;
-            }
-            let mut by_name: HashMap<u32, Vec<&Called>> = HashMap::new();
-            for call in calls {
-                by_name.entry(call.name).or_default().push(call);
-            }
-            let begins_items = |calls: &Vec<&Called>| {
-                let with_text = calls.iter().filter(|c| self.precedes_text(lines, c.place)).count();
-                let ending = calls[1..].iter().filter(|c| !self.follows_command(lines, c.place)).count();
-                calls.len() >= 2
-                    && calls.iter().all(|c| c.run != Run::Within)
-                    && calls.iter().any(|c| c.run == Run::Between)
-                    && first_text[f].is_none_or(|text| calls[0].place < text)
-                    && 2 * with_text >= calls.len()
-                    && 2 * ending >= calls.len() - 1
-            };
-            names.extend(by_name.into_iter().filter(|(_, calls)| begins_items(calls)).map(|(name, _)| name));
-        }
-        let mut found = Vec::new();
-        for (f, calls) in called.iter().enumerate().filter(|&(f, _)| is_list(f)) {
-            let items = calls.iter().filter(|c| names.contains(&c.name) && c.run != Run::Within);
-            found.extend(items.map(|c| (f, c.place)));
-        }
-        for (f, place) in found {
-            self.items.insert(place);
-            self.frames[f].first_item.get_or_insert(place);
-        }
-    }
-
-    /// Whether text other than arguments of commands follows the command at `place` in the
-    /// same paragraph. Line ends make no difference, since formatting moves them.
-    fn precedes_text(&self, lines: &[Line], (mut i, command): Place) -> bool {
-        let mut t = command + 1;
-        loop {
-            let Some(token) = lines[i].tokens.get(t) else {
-                (i, t) = (i + 1, 0);
-                match lines.get(i) {
-                    Some(line) if !line.is_blank() => continue,
-                    _ => return false,
-                }
-            };
-            match token.kind {
-                Kind::Command { run: Run::Between, .. } => return false,
-                Kind::Command { .. } | Kind::LineBreak { .. } | Kind::Space { .. } | Kind::Comment => t += 1,
-                Kind::OpenBrace { .. } | Kind::OpenBracket => match self.opened_at.get(&(i, t)) {
-                    Some(&f) => (i, t) = (self.frames[f].close.0, self.frames[f].close.1 + 1),
-                    None => return true,
-                },
-                Kind::Text | Kind::MathShift | Kind::OpenMath => return true,
-                _ => return false,
-            }
-        }
-    }
-
-    /// Whether the token at `place` comes straight after the beginning of an environment, or
-    /// after a command that left TeX between paragraphs and its arguments.
-    fn follows_command(&self, lines: &[Line], (mut i, mut t): Place) -> bool {
-        loop {
-            while t == 0 {
-                let Some(before) = i.checked_sub(1) else { return true };
-                (i, t) = (before, lines[before].tokens.len());
-            }
-            t -= 1;
-            let tokens = &lines[i].tokens;
-            match tokens[t].kind {
-                Kind::Space { .. } | Kind::Comment => {}
-                Kind::Command { run: Run::Between, .. } | Kind::Begin { .. } => return true,
-                Kind::CloseBrace | Kind::CloseBracket => {
-                    let Some(&f) = self.closed_at.get(&(i, t)) else { return false };
-                    (i, t) = self.frames[f].open;
-                    if t == 0 || matches!(lines[i].tokens[t - 1].kind, Kind::Space { .. }) {
-                        return false;
-                    }
-                }
-                _ => return false,
-            }
-        }
     }
 
     /// Whether what frame `f` holds is laid out in rows: a display or a table.

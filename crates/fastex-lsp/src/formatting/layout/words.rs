@@ -385,9 +385,7 @@ impl Reader<'_, '_> {
         let rows = matches!(self.source, Source::Rows(_));
         let part = match token.kind {
             Kind::Cell if rows && self.is_own() => Part::Separator,
-            Kind::Command { .. } | Kind::LineBreak { .. } if rows && self.is_own() && line.ends_row(token) => {
-                Part::RowEnd
-            }
+            Kind::Command { .. } | Kind::LineBreak if rows && self.is_own() && line.ends_row(token) => Part::RowEnd,
             _ => Part::Text,
         };
         let opened = layout.structure.opened_at(place);

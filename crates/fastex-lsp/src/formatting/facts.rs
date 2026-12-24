@@ -81,6 +81,8 @@ struct Readings {
     atoms: HashMap<NameId, HashMap<MathClass, usize>>,
     /// The commands that ended lines of paragraphs.
     line_breaks: HashSet<Column>,
+    /// The commands between paragraphs whose material came first in the next one.
+    items: HashSet<Column>,
     /// Where a token of the file itself ended a paragraph.
     ended_paragraph: HashSet<Column>,
     formulas: Vec<Formula>,
@@ -104,8 +106,12 @@ struct Scan {
     line: Option<u32>,
     column: u32,
     in_paragraph: bool,
-    /// For each paragraph begun, whether TeX was in one before, and where it began.
-    paragraphs: Vec<(bool, Pos)>,
+    /// For each paragraph begun, whether TeX was in one before, where it began, and the
+    /// macro that began it.
+    paragraphs: Vec<(bool, Pos, Option<Pos>)>,
+    /// Where the last paragraph without contents was, and the macro that began it. LaTeX
+    /// begins each paragraph twice.
+    empty_paragraph: Option<(Pos, Option<Pos>)>,
     formulas: Vec<(Pos, Option<Pos>)>,
     open_groups: HashMap<u16, Pos>,
     /// The site of the last macro read from any file, and whether the paragraphs it
@@ -125,6 +131,7 @@ impl Scan {
             column: 0,
             in_paragraph: false,
             paragraphs: Vec::new(),
+            empty_paragraph: None,
             formulas: Vec::new(),
             open_groups: HashMap::new(),
             last_call: None,
@@ -246,7 +253,9 @@ impl Scan {
                     self.settle();
                 }
                 self.reach(at);
-                self.paragraphs.push((self.in_paragraph, at));
+                let again = self.empty_paragraph.take().filter(|&(place, _)| place == at);
+                let begun_by = again.map_or(self.last_call.filter(|_| !direct), |(_, macro_site)| macro_site);
+                self.paragraphs.push((self.in_paragraph, at, begun_by));
                 self.change_state(at, true);
             }
             Event::Paragraph { open: false, direct, at } => {
@@ -254,8 +263,16 @@ impl Scan {
                 if direct && at.file == self.file {
                     self.found.ended_paragraph.insert((at.line, at.column));
                 }
-                let before = self.paragraphs.pop().filter(|&(_, began)| began == at).is_some_and(|(before, _)| before);
-                self.change_state(at, before);
+                let empty = self.paragraphs.pop().filter(|&(_, began, _)| began == at);
+                self.empty_paragraph = empty.map(|(_, _, begun_by)| (at, begun_by));
+                self.change_state(at, empty.is_some_and(|(before, ..)| before));
+            }
+            Event::Beginning { site } if site.file == self.file => {
+                let made_before = self.paragraphs.last().is_some_and(|&(_, _, begun_by)| begun_by != Some(site));
+                let column = (site.line, site.column);
+                if made_before && self.found.calls.get(&column).is_some_and(|&(_, run)| run == Run::Between) {
+                    self.found.items.insert(column);
+                }
             }
             Event::Math { at, entering: true, .. } => {
                 self.reach(at);
@@ -306,6 +323,8 @@ struct Commands {
     displays: HashSet<String>,
     formulas: HashMap<NameId, Kind>,
     line_breaks: HashSet<NameId>,
+    /// Those that begin the items of lists.
+    items: HashSet<NameId>,
     /// Those that begin or end a conditional at some time.
     conditionals: HashSet<NameId>,
     /// Those that end the reading of a file.
@@ -424,6 +443,7 @@ impl Facts<'_> {
             displays: HashSet::new(),
             formulas: HashMap::new(),
             line_breaks: HashSet::new(),
+            items: self.found.items.iter().filter_map(|site| Some(self.found.calls.get(site)?.0)).collect(),
             conditionals: HashSet::new(),
             stops: HashSet::new(),
             atoms: HashMap::new(),
@@ -640,6 +660,9 @@ impl Facts<'_> {
             if id.is_some_and(|id| self.found.between_rows.contains(&id)) {
                 mark(tok.end, Meant::BetweenRows);
             }
+            if id.is_some_and(|id| commands.items.contains(&id)) {
+                mark(tok.end, Meant::Item);
+            }
             if id.is_some_and(|id| commands.of_formulas.contains(&id)) {
                 mark(tok.end, Meant::OfFormulas);
             }
@@ -730,7 +753,7 @@ impl Facts<'_> {
         {
             let named = self.name(&format!("{{{argument}}}"));
             let kind = if commands.ungrouped.contains(argument) {
-                Kind::Command { name: named, run: Run::Between }
+                Kind::Command { run: Run::Between }
             } else if is(&commands.begins) {
                 let head = (n, toks[last].end);
                 let takes_formulas = [site, head].iter().any(|at| self.found.arguments_in_formulas.contains(at));
@@ -757,9 +780,7 @@ impl Facts<'_> {
                 return (Kind::CloseConditional, t);
             }
         }
-        let breaks = is(&commands.line_breaks);
-        let name = self.name(name);
-        (if breaks { Kind::LineBreak { name } } else { Kind::Command { name, run } }, t)
+        (if is(&commands.line_breaks) { Kind::LineBreak } else { Kind::Command { run } }, t)
     }
 
     /// Whether the brace at `t` holds an argument from which a call made a name, such as a
@@ -780,13 +801,13 @@ impl Facts<'_> {
             match token.kind {
                 Kind::OpenBrace { .. } | Kind::OpenBracket => depth += 1,
                 Kind::CloseBrace | Kind::CloseBracket => depth -= 1,
-                Kind::Command { .. } | Kind::LineBreak { .. } | Kind::Space { .. } | Kind::Comment => {}
+                Kind::Command { .. } | Kind::LineBreak | Kind::Space { .. } | Kind::Comment => {}
                 _ if depth > 0 => {}
                 _ => return false,
             }
         }
         let begins_with_command =
-            matches!(line.tokens.first(), Some(Token { kind: Kind::Command { .. } | Kind::LineBreak { .. }, .. }));
+            matches!(line.tokens.first(), Some(Token { kind: Kind::Command { .. } | Kind::LineBreak, .. }));
         let typeset = || {
             let typeset = self.index.analysis.typeset.as_ref()?;
             typeset.text_in(self.path, (n, 0), (n, line.range.len() as u32))
