@@ -392,8 +392,17 @@ fn arguments_are_noted_where_white_space_before_them_would_be_skipped() {
   {b}\more{a}{b}\peeking{a}{b}\two{{a}}b
 \end
 ";
-    let expected =
-        ["line 3", "argument 3:8", "argument 3:18", "line 4", "line 5", "argument 5:3", "argument 5:14", "line 6"];
+    let expected = [
+        "line 3",
+        "argument 3:8",
+        "argument 3:18",
+        "line 4",
+        "argument 4:1",
+        "line 5",
+        "argument 5:3",
+        "argument 5:14",
+        "line 6",
+    ];
     assert_eq!(formula_entries(main), expected);
 }
 

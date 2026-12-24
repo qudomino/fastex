@@ -685,8 +685,8 @@ impl Engine {
         if let InputLevel::File(f) = &self.cur
             && f.span_file != 0
             && f.document
-            && let Some(&before) = f.loc.checked_sub(2).and_then(|i| f.buf.get(i))
-            && self.st.eqtb.cat(before) != crate::cmd::Cmd::LETTER.0.into()
+            && let before = f.loc.checked_sub(2).and_then(|i| f.buf.get(i))
+            && before.is_none_or(|&c| self.st.eqtb.cat(c) != crate::cmd::Cmd::LETTER.0.into())
         {
             let at = self.read_position();
             self.note(Event::Argument { at });
