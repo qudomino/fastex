@@ -423,6 +423,8 @@ fn truncate_lines(text: &str, limit: usize) -> String {
     format!("{}\n... ({} more lines)\n", lines[..limit].join("\n"), lines.len() - limit)
 }
 
+type SharedOutput = Arc<OnceLock<RunOutput>>;
+
 struct Harness {
     options: Options,
     setup: String,
@@ -431,7 +433,7 @@ struct Harness {
     use_cache: bool,
     /// What the installed `bibtex` gives, by cache key and time-out: the TeX Live tree
     /// has some files several times, and their cases share a key.
-    expected: Mutex<HashMap<(String, Duration), Arc<OnceLock<RunOutput>>>>,
+    expected: Mutex<HashMap<(String, Duration), SharedOutput>>,
 }
 
 impl Harness {
