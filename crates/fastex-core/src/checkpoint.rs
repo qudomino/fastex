@@ -1240,7 +1240,10 @@ impl Engine {
         for r in &self.read_files {
             match r {
                 None => s.u32(0),
-                Some(_) => s.u32(1),
+                Some(file) => {
+                    s.u32(1);
+                    s.str(&file.path);
+                }
             }
         }
         for (w, name) in self.out.writes.iter().zip(&self.write_names) {

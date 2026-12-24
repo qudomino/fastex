@@ -676,35 +676,44 @@ const SHOWN_STATE: &[(&str, &str, &str)] = &[
     ("column of the terminal", "\\message{a rather long message, which moves the column}", "\\message{x}"),
 ];
 
+/// Inserts `edit` between `setup` and a paragraph that `reader` is in, and returns how the
+/// re-run differs from a build from scratch.
+fn edit_before_reader(setup: &str, edit: &str, reader: &str) -> (RerunReport, Vec<String>) {
+    let words = "Some words that fill a paragraph of this document. ".repeat(6);
+    let filler = format!("{words}\\par\n").repeat(12);
+    let before = format!("\\input plain\n{setup}\n{words}\\par\n");
+    let after = format!("{filler}{words} {reader} {words}\\par\n{filler}\\bye\n");
+    let mut case = Case {
+        name: "shown",
+        files: BTreeMap::from([
+            ("shown.tex".into(), format!("{before}{after}")),
+            ("one.tmp".into(), "the same line\n".into()),
+            ("other.tmp".into(), "the same line\n".into()),
+        ]),
+        edited: "shown.tex".into(),
+        paragraphs: Vec::new(),
+        section: PLAIN_SECTION,
+        format: None,
+    };
+    let mut e = case.engine();
+    e.enable_display(FontStore::new());
+    let mut rec = e.run_recorded("shown").unwrap();
+    let edit = format!("{edit}{}", if edit.ends_with(['\n', ' ']) { "" } else { "\\relax " });
+    e.fs.apply_edit("shown.tex", before.len()..before.len(), edit.as_bytes()).unwrap();
+    let report = e.rerun_recorded(&mut rec, &["shown.tex".to_string()]);
+    case.files.insert("shown.tex".into(), format!("{before}{edit}{after}"));
+    let (expected, _) = fresh_outputs(&case, store_of(&mut e));
+    let problems = differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+    (report, problems)
+}
+
 #[test]
 fn a_segment_that_shows_state_an_edit_changed_runs_again() {
+    const SETUP: &str = "\\def\\probe{x}\\font\\unused=cmr7 scaled 1234 \\global\\setbox200\\hbox{x}";
     let failures = with_deep_stack(|| {
         let mut failures = Vec::new();
         for (kind, edit, reader) in SHOWN_STATE {
-            let words = "Some words that fill a paragraph of this document. ".repeat(6);
-            let filler = format!("{words}\\par\n").repeat(12);
-            let before = format!(
-                "\\input plain\n\\def\\probe{{x}}\\font\\unused=cmr7 scaled 1234 \\global\\setbox200\\hbox{{x}}\n{words}\\par\n"
-            );
-            let after = format!("{filler}{words} {reader} {words}\\par\n{filler}\\bye\n");
-            let mut case = Case {
-                name: "shown",
-                files: BTreeMap::from([("shown.tex".into(), format!("{before}{after}"))]),
-                edited: "shown.tex".into(),
-                paragraphs: Vec::new(),
-                section: PLAIN_SECTION,
-                format: None,
-            };
-            let mut e = case.engine();
-            e.enable_display(FontStore::new());
-            let mut rec = e.run_recorded("shown").unwrap();
-            let edit = format!("{edit}{}", if edit.ends_with(['\n', ' ']) { "" } else { "\\relax " });
-            e.fs.apply_edit("shown.tex", before.len()..before.len(), edit.as_bytes()).unwrap();
-            let report = e.rerun_recorded(&mut rec, &["shown.tex".to_string()]);
-            case.files.insert("shown.tex".into(), format!("{before}{edit}{after}"));
-            let (expected, _) = fresh_outputs(&case, store_of(&mut e));
-            let problems =
-                differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+            let (report, problems) = edit_before_reader(SETUP, edit, reader);
             if !problems.is_empty() {
                 failures.push(format!("{kind} ({report:?}): {problems:?}"));
             } else if report.segments_taken_over == 0 && report.cut_off.is_none() {
@@ -714,6 +723,13 @@ fn a_segment_that_shows_state_an_edit_changed_runs_again() {
         failures
     });
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn a_file_opened_for_read_is_known_by_its_name_and_not_only_its_text() {
+    let (report, problems) =
+        with_deep_stack(|| edit_before_reader("\\openin4=one.tmp ", "\\openin4=other.tmp ", "\\read4 to\\probe "));
+    assert!(problems.is_empty(), "{report:?}: {problems:?}");
 }
 
 fn last_page_lines(pages: &[std::sync::Arc<fastex_display::Page>], spans: &SpanTable) -> Vec<u32> {
