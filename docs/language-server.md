@@ -105,13 +105,16 @@ The other symbols are environments, or groups of several lines in a document wit
 
 [Formatting](formatting.md) describes what a formatted file looks like. The layout (`formatting/layout.rs` in `fastex-lsp`) sees lines cut into words and white space, and what begins and ends something. It knows no names. `formatting/facts.rs` takes the following from the record:
 
-- **White space that may change.** Under ordinary category codes and with an `\endlinechar` of 13, a stretch of spaces inside a line gives TeX one space token, and so does a line end. Spaces at the beginning of a line give none. One of the first two may therefore replace the other, but no space is added where there was none. A line stays as it is if TeX read it under other codes, read it twice in different ways, never read it, or copied it to a file and read it back, and also if it contains ignored characters or `^^`. If `\read` took lines of a file, the whole file stays as it is.
+- **White space that may change.** Under ordinary category codes and with an `\endlinechar` of 13, a stretch of spaces inside a line gives TeX one space token, and so does a line end. Spaces at the beginning of a line give none. One of the first two may therefore replace the other. White space is added only before a brace that TeX was seen to read as the beginning of an undelimited argument, where it skips spaces. A line stays as it is if TeX read it under other codes, read it twice in different ways, never read it, or copied it to a file and read it back, and also if it contains ignored characters or `^^`. If `\read` took lines of a file, the whole file stays as it is.
 - **Paragraphs.** The record says where TeX was making a paragraph, and only there are lines refilled. The lines of a preamble, an argument or an alignment are not.
 - **Environments** are begun by commands that another command ends with the same argument. One that keeps no group open, such as `document`, indents nothing.
 - **Displayed equations** are the formulas that TeX displayed. A command such as `\[` counts as their delimiter only if each of its calls begins or ends a formula.
+- **Formulas.** The classes of atoms decide where a formula is split: those of characters and primitives come from their codes, and those of macros from the first atom that they were seen to make. An environment or an argument is a formula if it was begun in one, or if TeX put it into one, as `align` does with its cells.
 - **Items.** The command for them comes before all text of its environment, comes there again, always ends the paragraph before it, and mostly has text before and after it. What is found in one list holds for all of them.
-- **Rows** end with the command that stands at the end of every row's line except the last.
+- **Rows** end with the commands that led TeX to a `\cr`, and `\noalign` tells which commands stand between rows. `\\` also ends lines of paragraphs. A call that TeX read from the file itself ended a row only if the record says so. For one inside an argument the record cannot say it, so it counts only in a formula or beside `&` signs.
 - **Forced line breaks** are calls that added a penalty of −10000 to a paragraph. The line end after them stays.
+
+`layout/columns.rs` chooses the widths of columns that do not all fit. For each column it tries the widths of its cells and keeps, for each place where the next one may begin, the choice with the fewest lines. A cell wider than its column counts as two lines.
 
 A request is answered from a build of exactly the text that is open, and waits for that build if necessary. It fails if the text changes first, if the document cannot be built, or if the document in the preview does not read the file.
 
