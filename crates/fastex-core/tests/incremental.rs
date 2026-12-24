@@ -1129,6 +1129,14 @@ fn a_re_run_is_not_cut_off_while_it_holds_equal_material_from_another_place() {
             true,
         ),
         (
+            "a box saved by a group",
+            "\\ifnum1=".to_string(),
+            "1",
+            "2",
+            either("\\setbox1\\hbox{boxed}") + "\\begingroup\\setbox1\\hbox{x}" + &few + "\\endgroup\\box1 " + &many,
+            true,
+        ),
+        (
             "a form",
             "\\ifnum1=".to_string(),
             "1",

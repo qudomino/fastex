@@ -108,7 +108,7 @@ Some edits never lead back to a recorded state. If a page break moves, all later
 
 Taking a segment over writes the values it left and gives its material to the page builder again, since the page may break elsewhere now. If the page builder would ship a page or report an error earlier than it did in the recorded run, it is put back as it was and the segment runs.
 
-**What always runs again.** The output routine does, and so does every segment that used state for which reads are not recorded, such as marks, page totals, files or the random number generator. The engine notes this with `Uses::OUTSIDE`. If you add a way to read state that is not a location, note it there too, or segments will be taken over wrongly.
+**What always runs again.** The output routine does, and so does every segment that used state for which reads are not recorded, such as marks, page totals, files or the random number generator. So does a segment that ends an earlier group and puts back a box saved there, since the hash of the save stack does not say where in the source the box came from. The engine notes this with `Uses::OUTSIDE`. If you add a way to read state that is not a location, note it there too, or segments will be taken over wrongly.
 
 After an edit that changes the number of lines, segments that use or store a line number also run again. In LaTeX this is every segment with a `\begin`.
 

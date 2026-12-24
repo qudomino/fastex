@@ -5,6 +5,7 @@ use crate::hash::{H128, h3};
 use crate::input::{InputLevel, TokLevel, TokenType};
 use crate::node::BoxNode;
 use crate::print::REGISTER_FLAG;
+use crate::segments::Uses;
 use crate::state::{LEVEL_ONE, Level, Loc, MacroRef, Meaning, SavedBase, Slot, Slots, Val, Value};
 use crate::token::Token;
 use std::rc::Rc;
@@ -527,6 +528,9 @@ impl Engine {
     fn restore_saved(&mut self, loc: Loc, old: Value, level: Level, base: SavedBase, outlasts_start: bool) {
         if outlasts_start {
             self.st.note_read(loc);
+            if matches!(old, Value::Box(Some(_))) {
+                self.segments.uses(Uses::OUTSIDE);
+            }
         }
         let cur_level = self.st.level_when_group_ends(loc);
         let what = if cur_level == LEVEL_ONE {
