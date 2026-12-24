@@ -210,7 +210,7 @@ impl Engine {
         let dumped = match ran {
             Ok(true) => Ok(self.snapshot_format()),
             Ok(false) | Err(Stop::End) => Err(DumpError::NoDump),
-            Err(Stop::Fatal) => Err(DumpError::Fatal),
+            Err(Stop::Fatal | Stop::Interrupted) => Err(DumpError::Fatal),
         };
         self.close_files_and_terminate();
         dumped

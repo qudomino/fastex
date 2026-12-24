@@ -1,13 +1,14 @@
 //! Stopping a run from another thread, the way pdfTeX stops on an interrupt
 //! signal, so that a host can abandon a job that an edit has made obsolete.
 
-use crate::engine::{Engine, R};
+use crate::engine::{Engine, R, Stop};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 impl Engine {
     /// Makes the run end with a fatal error, at its next macro expansion or command,
-    /// once `flag` becomes true.
+    /// once `flag` becomes true. The run returns [`Stop::Interrupted`], whatever becomes
+    /// of the flag afterwards.
     pub fn set_interrupt(&mut self, flag: Arc<AtomicBool>) {
         self.interrupt = Some(flag);
     }
@@ -15,7 +16,10 @@ impl Engine {
     #[inline]
     pub(crate) fn check_interrupt(&mut self) -> R<()> {
         match &self.interrupt {
-            Some(flag) if flag.load(Ordering::Relaxed) => Err(self.fatal_error("*** (job interrupted by its host)")),
+            Some(flag) if flag.load(Ordering::Relaxed) => {
+                self.fatal_error("*** (job interrupted by its host)");
+                Err(Stop::Interrupted)
+            }
             _ => Ok(()),
         }
     }

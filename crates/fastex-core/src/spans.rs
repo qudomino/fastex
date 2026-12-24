@@ -37,8 +37,6 @@ pub struct Spans {
     positions: Vec<SourcePos>,
     pub(crate) call_site: SourcePos,
     pub(crate) shipped: Vec<(usize, Span)>,
-    /// How many of the edits to the texts the positions have been moved through.
-    edits_followed: usize,
 }
 
 impl Default for Spans {
@@ -50,7 +48,6 @@ impl Default for Spans {
             positions: Vec::new(),
             call_site: SourcePos::default(),
             shipped: Vec::new(),
-            edits_followed: 0,
         }
     }
 }
@@ -129,9 +126,9 @@ impl Spans {
         *self = Spans { call_site: self.call_site, ..table };
     }
 
-    /// Moves every position through the edits made since the last call.
+    /// Moves every position through `edits`.
     pub(crate) fn follow_edits(&mut self, edits: &[TextEdit]) {
-        for edit in &edits[self.edits_followed.min(edits.len())..] {
+        for edit in edits {
             let moved = LineShift::new(edit);
             let concerned: Vec<bool> = self.files.iter().map(|name| moved.concerns(name)).collect();
             for pos in &mut self.positions {
@@ -140,7 +137,6 @@ impl Spans {
                 }
             }
         }
-        self.edits_followed = edits.len();
     }
 
     /// The table in the display list's terms, with ids unchanged.
@@ -298,7 +294,7 @@ mod tests {
     }
 
     #[test]
-    fn positions_kept_across_a_restore_follow_later_edits_once() {
+    fn positions_kept_across_a_restore_follow_later_edits() {
         let mut spans = Spans::default();
         let main = spans.file(&Rc::from("main.tex"));
         let first = spans.intern(pos(main, 1, 0));
@@ -312,9 +308,7 @@ mod tests {
         };
         let table = spans.take();
         spans.put_back(table);
-        let edits = [edit];
-        spans.follow_edits(&edits);
-        spans.follow_edits(&edits);
+        spans.follow_edits(&[edit]);
         assert_eq!(spans.get(first), Some(pos(main, 1, 0)));
         assert_eq!(spans.get(later), Some(pos(main, 4, 2)));
     }

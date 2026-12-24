@@ -5,7 +5,7 @@ mod common;
 
 use common::SplitMix;
 use common::docs::{self, EDIT_KINDS, EditKind, Generated};
-use fastex_core::engine::{Engine, Interaction};
+use fastex_core::engine::{Engine, Interaction, Stop};
 use fastex_core::files::DateTime;
 use fastex_core::format::Format;
 use fastex_core::incremental::{CatchUp, Recorded, RerunReport, RunOutputs, first_differing_page};
@@ -16,6 +16,8 @@ use fastex_kpse::Kpse;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 fn work_dir() -> PathBuf {
     let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("incremental-empty-cwd");
@@ -33,11 +35,16 @@ struct Case {
 }
 
 impl Case {
-    fn engine(&self) -> Engine {
+    fn file_system(&self) -> FileSystem {
         let mut fs = FileSystem::new(work_dir());
         for (name, text) in &self.files {
             fs.add_overlay(name.clone(), Rc::from(text.as_bytes()));
         }
+        fs
+    }
+
+    fn engine(&self) -> Engine {
+        let fs = self.file_system();
         let mut e = match &self.format {
             Some(format) => Engine::from_format(format, fs),
             None => Engine::new(fs),
@@ -459,6 +466,7 @@ fn check_edit_sequence(
     e.enable_display(FontStore::new());
     e.paragraph_pause_spacing = 1 << (seed % 3);
     e.takes_over_segments = takes_over;
+    let start = e.checkpoint();
     let mut rec: Recorded = e.run_recorded(&case.first_line()).expect("not interrupted");
     let (expected, store) = fresh_outputs(case, store_of(&mut e));
     put_store(&mut e, store);
@@ -508,12 +516,8 @@ fn check_edit_sequence(
         if let Some(problem) = marks_out_of_order(&rec) {
             return Err(format!("{} (seed {seed:#x}), re-running edit {} {report:?}: {problem}", case.name, i + 1));
         }
-        if report.restored.is_none() {
-            let store = store_of(&mut e);
-            e = case.engine();
-            e.enable_display(store);
-            e.paragraph_pause_spacing = 1 << (seed % 3);
-            e.takes_over_segments = takes_over;
+        if report.restored.is_none() || rng.below(8) == 0 {
+            e.restart_with(&start, case.file_system()).expect("no file is open before the job");
             rec = e.run_recorded(&case.first_line()).expect("not interrupted");
         }
         let (expected, store) = fresh_outputs(case, store_of(&mut e));
@@ -716,7 +720,7 @@ fn a_segment_that_shows_state_an_edit_changed_runs_again() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-fn last_page_lines(pages: &[std::sync::Arc<fastex_display::Page>], spans: &SpanTable) -> Vec<u32> {
+fn last_page_lines(pages: &[Arc<fastex_display::Page>], spans: &SpanTable) -> Vec<u32> {
     let last = pages.last().expect("pages");
     last.items.iter().filter_map(|i| spans.get(i.span?)).map(|s| s.line).collect()
 }
@@ -805,6 +809,79 @@ fn an_edit_before_an_earlier_one_cuts_off_within_a_few_marks() {
     }
 }
 
+#[test]
+fn source_positions_follow_an_edit_after_a_restart_that_came_after_other_edits() {
+    with_deep_stack(|| {
+        let mut case = generated("restarted", docs::plain_document(60, 5), PLAIN_SECTION, None);
+        let mut e = case.engine();
+        e.enable_display(FontStore::new());
+        let start = e.checkpoint();
+        let mut rec = e.run_recorded("restarted").unwrap();
+        let at = case.paragraphs[10];
+        for edit in 0..4 {
+            if edit == 2 {
+                e.restart_with(&start, case.file_system()).unwrap();
+                rec = e.run_recorded("restarted").unwrap();
+            }
+            let inserted = "An inserted line\n";
+            e.fs.apply_edit("restarted.tex", at..at, inserted.as_bytes()).unwrap();
+            case.files.get_mut("restarted.tex").unwrap().insert_str(at, inserted);
+            let report = e.rerun_recorded(&mut rec, &["restarted.tex".to_string()]);
+            assert!(report.restored.is_some(), "{report:?}");
+            let (expected, store) = fresh_outputs(&case, store_of(&mut e));
+            put_store(&mut e, store);
+            let problems =
+                differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+            assert!(problems.is_empty(), "after edit {edit}: {problems:?}");
+        }
+    });
+}
+
+#[test]
+fn an_interrupted_catch_up_leaves_the_record_for_the_next_edit() {
+    with_deep_stack(|| {
+        let mut case = generated("idle", docs::plain_document(60, 5), PLAIN_SECTION, None);
+        let mut e = case.engine();
+        e.enable_display(FontStore::new());
+        let flag = Arc::new(AtomicBool::new(false));
+        e.set_interrupt(flag.clone());
+        let mut rec = e.run_recorded("idle").unwrap();
+        let at = case.paragraphs[10];
+        let mut insert = |e: &mut Engine, rec: &mut Recorded, inserted: &str| {
+            e.fs.apply_edit("idle.tex", at..at, inserted.as_bytes()).unwrap();
+            case.files.get_mut("idle.tex").unwrap().insert_str(at, inserted);
+            e.rerun_recorded(rec, &["idle.tex".to_string()])
+        };
+        let first = insert(&mut e, &mut rec, "% a comment\n");
+        assert!(first.cut_off.is_some(), "{first:?}");
+        flag.store(true, Ordering::Relaxed);
+        while rec.has_idle_work() {
+            let step = e.catch_up(&mut rec);
+            assert!(matches!(step, CatchUp::Advanced | CatchUp::Idle), "{step:?}");
+        }
+        flag.store(false, Ordering::Relaxed);
+        let second = insert(&mut e, &mut rec, "An inserted line\n");
+        assert!(second.restored.is_some(), "{second:?}");
+        let (expected, store) = fresh_outputs(&case, store_of(&mut e));
+        put_store(&mut e, store);
+        let problems = differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+        assert!(problems.is_empty(), "{problems:?}");
+    });
+}
+
+#[test]
+fn an_interrupted_run_says_so_after_the_flag_is_cleared() {
+    let stopped = with_deep_stack(|| {
+        let mut e = generated("stopped", docs::plain_document(5, 5), PLAIN_SECTION, None).engine();
+        let flag = Arc::new(AtomicBool::new(true));
+        e.set_interrupt(flag.clone());
+        let stopped = e.start_run("stopped");
+        flag.store(false, Ordering::Relaxed);
+        stopped
+    });
+    assert_eq!(stopped, Err(Stop::Interrupted));
+}
+
 fn insert_a_comment_line_before_an_environment(closing: &str) -> RerunReport {
     let closing = closing.to_string();
     with_deep_stack(move || {
@@ -854,8 +931,6 @@ fn a_line_number_a_latex_environment_stores_is_read_only_when_used() {
 }
 
 fn check_interrupted_reruns(make: fn() -> Case) {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
     const FIRST: &str = "\\section{Typed while the build ran}\n\n";
     let (failures, resumed) = with_deep_stack(move || {
         let mut failures = Vec::new();

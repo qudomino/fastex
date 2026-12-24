@@ -33,6 +33,8 @@ pub enum History {
 pub enum Stop {
     Fatal,
     End,
+    /// The host interrupted the run.
+    Interrupted,
 }
 
 pub type R<T> = Result<T, Stop>;

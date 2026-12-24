@@ -1,6 +1,6 @@
 mod common;
 
-use common::{Preview, Server, until_quiet};
+use common::{Preview, Server, assert_exact, until_quiet};
 use serde_json::{Value, json};
 
 const WORDS: &[&str] =
@@ -139,6 +139,47 @@ async fn incremental_preview_builds_equal_builds_from_scratch() {
 async fn incremental_preview_builds_with_expanded_and_letterspaced_fonts_equal_builds_from_scratch() {
     let opening = ["\\textls[200]{Letterspaced words} open the document.", ""];
     edit_and_verify("microtype.tex", latex_with(80, &["\\usepackage{microtype}"], &opening), 10).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn source_positions_follow_the_edits_after_a_build_from_the_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let path = root.join("restarted.tex");
+    let chapter = root.join("chapter.tex");
+    std::fs::write(&chapter, "A chapter on disk.\n").unwrap();
+    let (lines, _) = latex_with(40, &[], &["\\input{chapter}", ""]);
+    let second_section = lines.iter().position(|l| l.starts_with("\\section{Part 2}")).unwrap();
+    let text = lines.join("\n") + "\n";
+    std::fs::write(&path, &text).unwrap();
+    let (mut server, url) = Server::start_with(&root, json!({"debounceMs": 0}), &["--engine", "fastex"]);
+    let mut preview = Preview::connect(&url).await;
+    server.open(&path, &text);
+    preview.next_build().await;
+    until_quiet(&mut preview).await;
+    let at = json!({"line": second_section, "character": 0});
+    let insert_a_line = |server: &mut Server, version: i32| {
+        let change = json!([{"range": {"start": at, "end": at}, "text": "An inserted line of text.\n"}]);
+        server.change(&path, version, change);
+    };
+
+    insert_a_line(&mut server, 2);
+    assert_exact(&preview.next_build().await);
+    until_quiet(&mut preview).await;
+    std::fs::write(&chapter, "A chapter that has changed on disk.\n").unwrap();
+    insert_a_line(&mut server, 3);
+    assert_exact(&preview.next_build().await);
+    until_quiet(&mut preview).await;
+    insert_a_line(&mut server, 4);
+    assert_exact(&preview.next_build().await);
+
+    server.drain_logs();
+    let built: Vec<&String> = server.logs.iter().filter(|l| l.starts_with("fastex: built ")).collect();
+    let first_rerun = built.iter().position(|l| l.contains("re-ran")).expect("the first edit re-runs");
+    let restart = built.iter().rposition(|l| l.contains("built from the start")).unwrap();
+    assert!(first_rerun < restart, "a changed file makes the build start from the beginning: {built:#?}");
+    assert!(built.last().unwrap().contains("re-ran"), "the last edit re-runs: {built:#?}");
+    server.shutdown();
 }
 
 #[tokio::test(flavor = "multi_thread")]
