@@ -108,7 +108,8 @@ pub(crate) struct ColorStack {
 struct FontRecord {
     used: bool,
     num: i32,
-    marks: [u64; 4],
+    /// Whether it has printed a character that the font whose file it uses contains.
+    shows_chars: bool,
     map: Option<Option<fastex_font::map::MapEntry>>,
 }
 
@@ -341,16 +342,10 @@ impl PdfState {
     fn font(&mut self, f: u32) -> &mut FontRecord {
         let f = f as usize;
         if self.fonts.len() <= f {
-            self.fonts.resize(f + 1, FontRecord { used: false, num: 0, marks: [0; 4], map: None });
+            self.fonts.resize(f + 1, FontRecord { used: false, num: 0, shows_chars: false, map: None });
             self.font_num.resize(f + 1, 0);
         }
         &mut self.fonts[f]
-    }
-
-    pub fn mark_char(&mut self, f: u32, c: u32) {
-        if c < 256 {
-            self.font(f).marks[(c / 64) as usize] |= 1 << (c % 64);
-        }
     }
 
     /// The font whose object `f` shares: `f` itself or a font of the same name.
@@ -448,9 +443,7 @@ impl PdfState {
         for f in &self.fonts {
             s.int(f.used as i64);
             s.int(f.num as i64);
-            for m in f.marks {
-                s.0.push(m);
-            }
+            s.int(f.shows_chars as i64);
             s.bytes(format!("{:?}", f.map).as_bytes());
         }
         s.int(self.marks.len() as i64);
@@ -1440,6 +1433,16 @@ impl Engine {
         }
     }
 
+    /// `pdf_mark_char`. Of the characters marked, pdfTeX's log shows only whether the font
+    /// that provides the font file has any of them.
+    pub(crate) fn mark_char(&mut self, f: u32, c: u32) {
+        if !self.pdf.font(f).shows_chars {
+            let owner = self.pdf.font_owner(f);
+            let (first, last) = self.font_char_range(owner);
+            self.pdf.font(f).shows_chars = (first..=last.min(255)).contains(&c);
+        }
+    }
+
     fn output_char(&mut self, s: &mut Ship, f: u32, c: u32) {
         let is_vf =
             !self.is_derived_font(f as usize) && matches!(self.display_font(f).font, DisplayFont::Virtual { .. });
@@ -1448,7 +1451,7 @@ impl Engine {
                 self.pdf_begin_text(s);
             }
             self.pdf_use_font_object(f);
-            self.pdf.mark_char(f, c);
+            self.mark_char(f, c);
         }
         self.draw_char(s, f, c);
     }
@@ -2568,18 +2571,8 @@ impl Engine {
         let mut files: Vec<(String, u64, u64, bool)> = self.pdf.replaced_fonts.clone();
         for k in self.pdf.objs.list(ObjType::Font) {
             let f = self.pdf.objs.info_num(k) as u32;
-            let mut marks = self.pdf.font(f).marks;
-            for g in 0..self.fonts.len() as u32 {
-                if g != f && self.pdf.fonts.get(g as usize).is_some_and(|r| r.used && r.num == -(f as i32)) {
-                    let m = self.pdf.fonts[g as usize].marks;
-                    for i in 0..4 {
-                        marks[i] |= m[i];
-                    }
-                }
-            }
-            let (bc, ec) = self.font_char_range(f);
-            let used = (bc..=ec.min(255)).any(|c| marks[(c / 64) as usize] & (1 << (c % 64)) != 0);
-            if !used {
+            let shares_file = |r: &FontRecord| r.used && r.num == -(f as i32);
+            if !self.pdf.font(f).shows_chars && !self.pdf.fonts.iter().any(|r| shares_file(r) && r.shows_chars) {
                 continue;
             }
             let Some(entry) = self.map_entry(f) else { continue };

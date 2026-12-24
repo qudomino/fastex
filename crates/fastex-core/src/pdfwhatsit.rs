@@ -609,7 +609,7 @@ impl Engine {
                 self.pdf_use_font_object(f);
                 let t = self.scan_pdf_toks()?;
                 for c in self.tokens_to_string(&t) {
-                    self.pdf.mark_char(f, c);
+                    self.mark_char(f, c);
                 }
             }
             codes::PDF_FONT_ATTR_CODE | codes::PDF_NOBUILTIN_TOUNICODE_CODE => {

@@ -1224,9 +1224,15 @@ fn a_line_number_a_latex_environment_stores_is_read_only_when_used() {
 }
 
 /// Lengthens a paragraph in the third chapter of `linked_chapters`, whose last words are
-/// `ending`, so that a later one with two links goes to the next page,
-/// and checks the re-run against a run from scratch.
+/// `ending`, so that a later one with two links goes to the next page.
 fn report_after_links_move_to_another_page(ending: &'static str) -> RerunReport {
+    let line = "Paragraph 4 goes on for so long that its lines fill a part of the page, which others share. ".repeat(4);
+    report_after_words_more(line, ending)
+}
+
+/// Adds `line` to a paragraph in the third chapter of `linked_chapters`, whose last words
+/// are `ending`, and checks the re-run against a run from scratch.
+fn report_after_words_more(line: String, ending: &'static str) -> RerunReport {
     with_deep_stack(move || {
         let mut case = linked_chapters(format("pdfetex.ini", "pdftex"));
         let text = case.files.get_mut("links.tex").unwrap();
@@ -1236,8 +1242,6 @@ fn report_after_links_move_to_another_page(ending: &'static str) -> RerunReport 
         (e.paragraph_pause_spacing, e.max_paragraph_pause_spacing) = (1, 1);
         let mut rec = e.run_recorded("links").unwrap();
         let at = case.paragraphs[2 * LINKED_PARAGRAPHS + 5];
-        let line =
-            "Paragraph 4 goes on for so long that its lines fill a part of the page, which others share. ".repeat(4);
         e.fs.apply_edit("links.tex", at..at, line.as_bytes()).unwrap();
         case.files.get_mut("links.tex").unwrap().insert_str(at, &line);
         let report = e.rerun_recorded(&mut rec, &["links.tex".to_string()]);
@@ -1254,6 +1258,13 @@ fn report_after_links_move_to_another_page(ending: &'static str) -> RerunReport 
 #[test]
 fn links_that_move_to_another_page_do_not_keep_a_rerun_from_stopping_at_the_next_chapter() {
     let report = report_after_links_move_to_another_page("");
+    assert!(report.cut_off.is_some(), "{report:?}");
+    assert!(report.marks_taken < 2 * LINKED_PARAGRAPHS, "it went through more than two chapters: {report:?}");
+}
+
+#[test]
+fn a_character_that_is_new_to_its_font_does_not_keep_a_rerun_from_stopping() {
+    let report = report_after_words_more("What? ".to_string(), "");
     assert!(report.cut_off.is_some(), "{report:?}");
     assert!(report.marks_taken < 2 * LINKED_PARAGRAPHS, "it went through more than two chapters: {report:?}");
 }
