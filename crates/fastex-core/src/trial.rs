@@ -165,8 +165,9 @@ impl Engine {
         }
     }
 
-    /// Makes a trial start on an empty page without errors, so that what it does cannot
-    /// depend on how full the page is, and records what it reads from here on.
+    /// Makes a trial start on an empty page, without errors and as if no page had been
+    /// shipped, so that what it does cannot depend on how far the pages have come, and
+    /// records what it reads from here on.
     fn begin_trial(&mut self) {
         self.interaction = Interaction::Nonstop;
         self.error_count = 0;
@@ -176,6 +177,8 @@ impl Engine {
         self.insert_penalties = 0;
         self.dead_cycles = 0;
         self.last_badness = 0;
+        self.mag_set = 0;
+        self.in_paragraph = false;
         self.segments.uses = Uses::default();
         self.st.discard_record(self.cur_level);
     }
