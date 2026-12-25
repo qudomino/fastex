@@ -53,6 +53,19 @@ window.canvasInk = function canvasInk(model, cssPerSp) {
     return gradient;
   }
 
+  // The tile is drawn at the size that it has on the canvas.
+  function pattern(ctx, slot, { m, w, h, vectors }) {
+    const t = ctx.getTransform().multiply(new DOMMatrix(m));
+    const pixels = (length, scale) => Math.min(4096, Math.max(1, Math.round(length * scale)));
+    const canvas = document.createElement("canvas");
+    canvas.width = pixels(w, Math.hypot(t.a, t.b));
+    canvas.height = pixels(h, Math.hypot(t.c, t.d));
+    drawVectors(canvas.getContext("2d"), slot, [canvas.width / w, canvas.height / h], 0, 0, vectors);
+    const repeated = ctx.createPattern(canvas, "repeat");
+    repeated.setTransform(new DOMMatrix(m).scale(w / canvas.width, h / canvas.height));
+    return repeated;
+  }
+
   const opacity = value => value === undefined ? 1 : value;
 
   function stroke(ctx, p, st, so) {
@@ -67,7 +80,7 @@ window.canvasInk = function canvasInk(model, cssPerSp) {
     ctx.stroke(p);
   }
 
-  function drawVectors(target, slot, s, ox, oy, list) {
+  function drawVectors(target, slot, [sx, sy], ox, oy, list) {
     const groups = [];
     let ctx = target;
     for (const v of list) {
@@ -89,7 +102,7 @@ window.canvasInk = function canvasInk(model, cssPerSp) {
         ctx.restore();
         continue;
       }
-      const place = m => ctx.setTransform(s * m[0], s * m[1], s * m[2], s * m[3], s * (ox + m[4]), s * (oy + m[5]));
+      const place = m => ctx.setTransform(sx * m[0], sy * m[1], sx * m[2], sy * m[3], sx * (ox + m[4]), sy * (oy + m[5]));
       ctx.save();
       for (const c of v.clips) {
         place(c.m);
@@ -122,7 +135,7 @@ window.canvasInk = function canvasInk(model, cssPerSp) {
       } else {
         const p = shape(v.d);
         if (v.fill !== null) {
-          ctx.fillStyle = paint(ctx, v);
+          ctx.fillStyle = v.pattern ? pattern(ctx, slot, v.pattern) : paint(ctx, v);
           ctx.fill(p, v.fill ? "evenodd" : "nonzero");
         }
         if (v.stroke) stroke(ctx, p, v.stroke, v.so);
@@ -148,7 +161,7 @@ window.canvasInk = function canvasInk(model, cssPerSp) {
         const kind = items[i];
         const color = colors[items[i + 5]];
         if (kind === 3) {
-          drawVectors(ctx, slot, s, ox, oy, vectors[items[i + 1]]);
+          drawVectors(ctx, slot, [s, s], ox, oy, vectors[items[i + 1]]);
           continue;
         }
         if (kind === 0) {

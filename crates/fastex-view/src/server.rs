@@ -41,6 +41,7 @@ use crossbeam_channel::Sender;
 use fastex_display::graphics::{
     Affine, Drawn, DrawnKind, FillRule, ImageFormat, ImageRef, StrokeStyle, TransformIndex,
 };
+use fastex_display::pattern::DrawnPattern;
 use fastex_display::runs::{Run, runs};
 use fastex_display::shading::GradientKind;
 use fastex_display::spans::SpanTable;
@@ -232,9 +233,15 @@ fn vector(drawn: &Drawn, origin: (i32, i32), glyphs: &dyn GlyphSource) -> serde_
         DrawnKind::Image { image, width, height } => {
             o.insert("image".into(), json!([image_id(image), width, height]));
         }
-        DrawnKind::Shape(shape) => {
+        DrawnKind::Shape(shape, pattern) => {
             o.insert("d".into(), json!(shape.to_svg_path()));
-            o.insert("fill".into(), json!(shape.fill.map(|r| r == FillRule::EvenOdd)));
+            let fill = shape.fill.filter(|_| shape.pattern.is_none() || pattern.is_some());
+            o.insert("fill".into(), json!(fill.map(|rule| rule == FillRule::EvenOdd)));
+            if let Some(DrawnPattern { tile, matrix }) = pattern {
+                let drawn: Vec<serde_json::Value> = tile.drawn().iter().map(|d| vector(d, (0, 0), glyphs)).collect();
+                let pattern = json!({"m": matrix.0, "w": tile.width, "h": tile.height, "vectors": drawn});
+                o.insert("pattern".into(), pattern);
+            }
             if let Some(stroke) = &shape.stroke {
                 o.insert("stroke".into(), stroke_value(stroke));
             }

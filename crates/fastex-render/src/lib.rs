@@ -5,6 +5,7 @@ use std::fmt::Write;
 use std::rc::Rc;
 
 use fastex_display::graphics::{self, Affine, DrawnClip, DrawnKind, ImageFormat, ImageRef, PdfPart, Shape};
+use fastex_display::pattern::DrawnPattern;
 use fastex_display::shading::{Gradient, GradientKind};
 use fastex_display::state::Opacity;
 use fastex_display::{Color, FaceId, GlyphId, GlyphSource, Outline, Page, PathCommand, SP_PER_BP, SP_PER_INCH};
@@ -170,10 +171,23 @@ impl Rasterizer {
         let background = page.background.unwrap_or(Color::Gray(1.0)).to_rgb();
         pixmap.fill(tiny_skia::Color::from_rgba(background[0], background[1], background[2], 1.0).unwrap());
         let scale = options.dpi / SP_PER_INCH;
-        let device = Affine::scale(scale, scale);
+        self.draw(page, glyphs, options, &Affine::scale(scale, scale), &mut pixmap);
+        pixmap
+    }
+
+    /// Draws `page`, whose points `device` maps to pixels, onto `pixmap`.
+    fn draw(
+        &mut self,
+        page: &Page,
+        glyphs: &dyn GlyphSource,
+        options: RasterOptions,
+        device: &Affine,
+        pixmap: &mut Pixmap,
+    ) {
+        let (width, height) = (pixmap.width(), pixmap.height());
         let mut outside_groups: Vec<(Pixmap, Opacity)> = Vec::new();
         for drawn in page.drawn() {
-            let mask = self.clip_mask(&drawn.clips, &device, width, height);
+            let mask = self.clip_mask(&drawn.clips, device, width, height);
             if !drawn.clips.is_empty() && mask.is_none() {
                 continue;
             }
@@ -190,11 +204,11 @@ impl Rasterizer {
             match drawn.kind {
                 DrawnKind::GroupStart => {
                     let inside = Pixmap::new(width, height).expect("the page has this size");
-                    outside_groups.push((std::mem::replace(&mut pixmap, inside), drawn.fill_opacity));
+                    outside_groups.push((std::mem::replace(pixmap, inside), drawn.fill_opacity));
                 }
                 DrawnKind::GroupEnd => {
                     let (outside, opacity) = outside_groups.pop().expect("every group that ends has begun");
-                    let inside = std::mem::replace(&mut pixmap, outside);
+                    let inside = std::mem::replace(pixmap, outside);
                     let paint = PixmapPaint { opacity: opacity.get(), ..PixmapPaint::default() };
                     pixmap.draw_pixmap(0, 0, inside.as_ref(), &paint, Transform::identity(), None);
                 }
@@ -242,12 +256,23 @@ impl Rasterizer {
                         pixmap.fill_path(&PathBuilder::from_rect(rect), &paint, FillRule::Winding, skia(&m), mask);
                     }
                 }
-                DrawnKind::Placeholder { width: w, height: h } => outline(&mut pixmap, w, h),
-                DrawnKind::Shape(shape) => {
+                DrawnKind::Placeholder { width: w, height: h } => outline(pixmap, w, h),
+                DrawnKind::Shape(shape, pattern) => {
                     let Some(path) = shape_path(shape) else { continue };
-                    if let Some(rule) = shape.fill {
+                    let rule = shape.fill.map(fill_rule);
+                    if let (Some(rule), Some(_)) = (rule, shape.pattern) {
+                        let tile = pattern.and_then(|pattern| self.tile(&pattern, glyphs, options, &m));
+                        if let Some((tile, place)) = tile {
+                            let quality = tiny_skia::FilterQuality::Bilinear;
+                            let opacity = drawn.fill_opacity.get();
+                            let shader =
+                                tiny_skia::Pattern::new(tile.as_ref(), SpreadMode::Repeat, quality, opacity, place);
+                            let paint = Paint { shader, anti_alias: true, ..Paint::default() };
+                            pixmap.fill_path(&path, &paint, rule, skia(&m), mask);
+                        }
+                    } else if let Some(rule) = rule {
                         let shaded = shape.gradient.as_ref().and_then(|g| gradient_paint(g, drawn.fill_opacity));
-                        pixmap.fill_path(&path, shaded.as_ref().unwrap_or(&paint), fill_rule(rule), skia(&m), mask);
+                        pixmap.fill_path(&path, shaded.as_ref().unwrap_or(&paint), rule, skia(&m), mask);
                     }
                     if let Some(style) = &shape.stroke {
                         let stroke_paint = paint_for(style.color, drawn.stroke_opacity);
@@ -272,7 +297,7 @@ impl Rasterizer {
                         (h as f64 * mean_scale(&m)).round().max(1.0) as u32,
                     );
                     let Some(bitmap) = self.image(image, pixels) else {
-                        outline(&mut pixmap, w, h);
+                        outline(pixmap, w, h);
                         continue;
                     };
                     let mut place =
@@ -303,7 +328,26 @@ impl Rasterizer {
                 }
             }
         }
-        pixmap
+    }
+
+    /// The tile of a pattern for a shape that `device` maps to pixels, and how the tile's
+    /// pixels map to the units of the shape.
+    fn tile(
+        &mut self,
+        pattern: &DrawnPattern,
+        glyphs: &dyn GlyphSource,
+        options: RasterOptions,
+        device: &Affine,
+    ) -> Option<(Pixmap, Transform)> {
+        const LARGEST: f64 = 4096.0;
+        let page = pattern.tile;
+        let [a, b, c, d, _, _] = device.then(&pattern.matrix).0;
+        let pixels = |length: i32, scale: f64| (length as f64 * scale).round().clamp(1.0, LARGEST);
+        let (width, height) = (pixels(page.width, a.hypot(b)), pixels(page.height, c.hypot(d)));
+        let mut pixmap = Pixmap::new(width as u32, height as u32)?;
+        let device = Affine::scale(width / page.width as f64, height / page.height as f64);
+        self.draw(page, glyphs, RasterOptions { snap_rules: false, ..options }, &device, &mut pixmap);
+        Some((pixmap, skia(&pattern.matrix.then(&device.inverse()?))))
     }
 
     fn clip_mask(&mut self, clips: &[DrawnClip], device: &Affine, width: u32, height: u32) -> Option<Mask> {
@@ -574,8 +618,27 @@ pub fn svg_gradient(id: &str, gradient: &Gradient) -> String {
     }
 }
 
+fn svg_pattern(id: &str, pattern: &DrawnPattern, glyphs: &dyn GlyphSource) -> String {
+    let tile = pattern.tile;
+    let [width, height] = [tile.width, tile.height].map(|length| length as f64 / SP_PER_BP);
+    let transform = svg_matrix(&pattern.matrix.then(&Affine::scale(SP_PER_BP, SP_PER_BP)));
+    let content = svg_content(tile, glyphs, &format!("{id}-"));
+    format!(
+        r#"<pattern id="{id}" patternUnits="userSpaceOnUse" width="{width}" height="{height}" patternTransform="{transform}">{content}</pattern>"#
+    )
+}
+
 /// Standalone SVG of a page, in big points, with each glyph outline and clip defined once.
 pub fn render_svg(page: &Page, glyphs: &dyn GlyphSource) -> String {
+    let (w, h) = (page.width as f64 / SP_PER_BP, page.height as f64 / SP_PER_BP);
+    let content = svg_content(page, glyphs, "");
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w:.3}pt\" height=\"{h:.3}pt\" viewBox=\"0 0 {w:.3} {h:.3}\">\n<rect width=\"100%\" height=\"100%\" fill=\"#fff\"/>\n{content}</svg>\n"
+    )
+}
+
+/// What `page` draws, with `prefix` before every id.
+fn svg_content(page: &Page, glyphs: &dyn GlyphSource, prefix: &str) -> String {
     let to_bp = Affine::scale(1.0 / SP_PER_BP, 1.0 / SP_PER_BP);
     let mut defs = String::new();
     let mut body = String::new();
@@ -599,7 +662,7 @@ pub fn render_svg(page: &Page, glyphs: &dyn GlyphSource) -> String {
             let id = clip_ids
                 .entry(key)
                 .or_insert_with(|| {
-                    let id = format!("c{next}");
+                    let id = format!("{prefix}c{next}");
                     let inherit = parent.as_ref().map_or(String::new(), |p| format!(r#" clip-path="url(#{p})""#));
                     let _ = writeln!(
                         defs,
@@ -624,7 +687,7 @@ pub fn render_svg(page: &Page, glyphs: &dyn GlyphSource) -> String {
             DrawnKind::Glyph { font, glyph, paint } => {
                 let Some(instance) = glyphs.font(font) else { continue };
                 let Some(outline) = glyphs.outline(instance.face, glyph) else { continue };
-                let id = format!("g{}-{}", instance.face.0, glyph.0);
+                let id = format!("{prefix}g{}-{}", instance.face.0, glyph.0);
                 if defined.insert(id.clone()) {
                     let _ = writeln!(defs, r#"<path id="{id}" d="{}"/>"#, outline.to_svg_path());
                 }
@@ -646,11 +709,18 @@ pub fn render_svg(page: &Page, glyphs: &dyn GlyphSource) -> String {
                 0.2 * SP_PER_BP,
                 svg_matrix(&m)
             ),
-            DrawnKind::Shape(shape) => {
-                let paint = match &shape.gradient {
-                    None => fill.clone(),
-                    Some(gradient) => {
-                        let id = format!("s{gradients}");
+            DrawnKind::Shape(shape, pattern) => {
+                let paint = match (&shape.gradient, pattern) {
+                    (None, None) if shape.pattern.is_some() => "none".to_string(),
+                    (None, None) => fill.clone(),
+                    (None, Some(pattern)) => {
+                        let id = format!("{prefix}s{gradients}");
+                        gradients += 1;
+                        let _ = writeln!(defs, "{}", svg_pattern(&id, &pattern, glyphs));
+                        format!("url(#{id})")
+                    }
+                    (Some(gradient), _) => {
+                        let id = format!("{prefix}s{gradients}");
                         gradients += 1;
                         let _ = writeln!(defs, "{}", svg_gradient(&id, gradient));
                         format!("url(#{id})")
@@ -682,10 +752,7 @@ pub fn render_svg(page: &Page, glyphs: &dyn GlyphSource) -> String {
             false => writeln!(body, "<g{clip}{opacity}>{element}</g>"),
         };
     }
-    let (w, h) = (page.width as f64 / SP_PER_BP, page.height as f64 / SP_PER_BP);
-    format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w:.3}pt\" height=\"{h:.3}pt\" viewBox=\"0 0 {w:.3} {h:.3}\">\n<rect width=\"100%\" height=\"100%\" fill=\"#fff\"/>\n<defs>\n{defs}</defs>\n{body}</svg>\n"
-    )
+    format!("<defs>\n{defs}</defs>\n{body}")
 }
 
 #[cfg(test)]

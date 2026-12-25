@@ -72,6 +72,11 @@ impl<'a> Parser<'a> {
         Parser { data, pos: 0 }
     }
 
+    /// What has not been read.
+    pub fn rest(&self) -> &'a [u8] {
+        &self.data[self.pos..]
+    }
+
     fn skip_space(&mut self) {
         while let Some(&b) = self.data.get(self.pos) {
             if b == b'%' {

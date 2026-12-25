@@ -313,6 +313,13 @@ function svgInk() {
           ? `<radialGradient id="${id}" gradientUnits="userSpaceOnUse" cx="${x1}" cy="${y1}" r="${g.r}" fx="${x0}" fy="${y0}">${stops}</radialGradient>`
           : `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}">${stops}</linearGradient>`);
         fill = `url(#${id})`;
+      } else if (v.pattern) {
+        const id = "vp" + paintServers++;
+        const { m, w, h, vectors } = v.pattern;
+        const place = [m[0] * UNIT, m[1] * UNIT, m[2] * UNIT, m[3] * UNIT, m[4], m[5]].map(n => +n.toPrecision(7));
+        pending.push(`<pattern id="${id}" patternUnits="userSpaceOnUse" width="${w / UNIT}" height="${h / UNIT}"` +
+          ` patternTransform="matrix(${place.join(" ")})">${vectorMarkup(vectors, pending)}</pattern>`);
+        fill = `url(#${id})`;
       }
     }
     let a = ` fill="${fill}"` + (v.fill ? ` fill-rule="evenodd"` : "");

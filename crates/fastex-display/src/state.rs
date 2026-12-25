@@ -83,7 +83,7 @@ impl Place {
     }
 
     /// The number of the object that is the dictionary.
-    fn number(&self, objects: &mut Objects) -> Option<i32> {
+    pub(crate) fn number(&self, objects: &mut Objects) -> Option<i32> {
         let Some(name) = &self.name else { return Some(self.number) };
         match objects.get(self.number)?.get(name)? {
             Object::Reference(number) => Some(*number),
@@ -153,7 +153,8 @@ fn read(dictionary: &Object) -> (Parameters, Vec<String>) {
 /// no object has.
 pub const CATALOG: i32 = 0;
 
-/// The texts of PDF objects by their numbers.
+/// The texts of PDF objects by their numbers. A stream is its dictionary, the word
+/// `stream`, the end of a line and the content.
 pub type ObjectTexts = HashMap<i32, Rc<[u8]>>;
 
 /// Reads PDF objects by their numbers, each at most once.
@@ -167,7 +168,7 @@ impl<'a> Objects<'a> {
         Objects { text, read: HashMap::new() }
     }
 
-    fn get(&mut self, number: i32) -> Option<Rc<Object>> {
+    pub(crate) fn get(&mut self, number: i32) -> Option<Rc<Object>> {
         let text = &mut self.text;
         let read = || {
             let text = text(number)?;
@@ -175,6 +176,15 @@ impl<'a> Objects<'a> {
             Some(Rc::new(object))
         };
         self.read.entry(number).or_insert_with(read).clone()
+    }
+
+    /// The dictionary and the content of the stream with this number.
+    pub(crate) fn stream(&mut self, number: i32) -> Option<(Rc<Object>, Vec<u8>)> {
+        let text = (self.text)(number)?;
+        let mut parser = Parser::new(&text);
+        let dictionary = parser.object()?;
+        let content = parser.rest().trim_ascii_start().strip_prefix(b"stream\n")?;
+        Some((Rc::new(dictionary), content.to_vec()))
     }
 
     fn follow(&mut self, object: &Object) -> Option<Rc<Object>> {
@@ -226,12 +236,21 @@ impl<'a> Objects<'a> {
     }
 }
 
+/// Whether the page refers to objects.
+pub fn refers_to_objects(page: &Page) -> bool {
+    !page.states.is_empty() || !page.patterns.is_empty()
+}
+
 /// Reads what `pages` have in `objects`, and leaves a page alone that has nothing new.
 pub fn read_objects(pages: &mut [Arc<Page>], objects: &mut Objects) {
-    for page in pages.iter_mut().filter(|page| !page.states.is_empty()) {
+    for page in pages.iter_mut().filter(|page| refers_to_objects(page)) {
         let states = page.resolved_states(objects);
         if states != page.states {
             Arc::make_mut(page).states = states;
+        }
+        let patterns = page.resolved_patterns(objects);
+        if patterns != page.patterns {
+            Arc::make_mut(page).patterns = patterns;
         }
     }
 }
@@ -292,7 +311,7 @@ impl Page {
     }
 
     /// The page's states with those read that are in `objects`.
-    fn resolved_states(&self, objects: &mut Objects) -> Vec<State> {
+    pub(crate) fn resolved_states(&self, objects: &mut Objects) -> Vec<State> {
         let mut resolved: Vec<State> = Vec::with_capacity(self.states.len());
         for state in &self.states {
             let before = state.before.0.checked_sub(1).map(|i| resolved[i as usize].parameters).unwrap_or_default();

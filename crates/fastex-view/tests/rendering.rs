@@ -238,3 +238,30 @@ dark pixels at the edges of the picture do not count for much. And that is all.}
 fn layers_that_are_off_are_not_drawn() {
     assert_renders_like_pdftex(&[("layers.tex", LAYERS.to_string())], true);
 }
+
+const PATTERNS: &str = r"\documentclass{article}
+\usepackage{tikz}
+\usetikzlibrary{patterns,patterns.meta}
+\begin{document}
+\begin{tikzpicture}[line width=2pt]
+  \draw[pattern={Lines[angle=45,distance=12pt,line width=4pt]}] (0,0) rectangle (3,2);
+  \draw[pattern={Dots[distance=12pt,radius=3pt]},pattern color=blue] (4.5,1) circle[radius=1];
+  \fill[pattern={Hatch[angle=30,distance=14pt,line width=3pt,xshift=3pt]},pattern color=black!80,opacity=.8] (6,0) rectangle (9,2);
+  \begin{scope}[shift={(1,-3)},rotate=20,scale=1.5]
+    \draw[pattern={Stars[points=5,distance=16pt,radius=6pt]},pattern color=red!50!black] (0,0) rectangle (3,1);
+  \end{scope}
+\end{tikzpicture}
+
+\sbox0{\tikz\fill[pattern={Lines[angle=60,distance=9pt,line width=4pt]}] (0,0) rectangle (4,1);}%
+\immediate\pdfxform resources{\the\pdfpageresources}0 \pdfrefxform\pdflastxform\ \pdfrefxform\pdflastxform
+
+{\bfseries Some more words for some more ink on this page, which should not depend on how large letters are
+placed. Some more words for some more ink on this page, in a second line and in a third one, so that a few
+dark pixels at the edges of the picture do not count for much. And that is all.}
+\end{document}
+";
+
+#[test]
+fn tiling_patterns_are_drawn_like_pdftoppm_draws_them() {
+    assert_renders_like_pdftex(&[("patterns.tex", PATTERNS.to_string())], false);
+}
