@@ -1,7 +1,10 @@
 //! Open editor buffers, kept in sync with full and incremental `didChange` events.
 
 use anyhow::{Result, bail};
-use lsp_types::{Position, PositionEncodingKind, TextDocumentContentChangeEvent};
+use lsp_types::{PositionEncodingKind, TextDocumentContentChangeEvent};
+use memchr::memchr2;
+
+use crate::source::byte_column;
 
 /// How the client counts characters within a line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,9 +36,7 @@ pub fn apply_change(text: &mut String, change: &TextDocumentContentChangeEvent, 
         text.clone_from(&change.text);
         return Ok(());
     };
-    let start = offset(text, range.start, encoding);
-    let end = offset(text, range.end, encoding);
-    if start > end {
+    if range.start > range.end {
         bail!(
             "change range ends before it starts: {}:{} to {}:{}",
             range.start.line,
@@ -44,46 +45,38 @@ pub fn apply_change(text: &mut String, change: &TextDocumentContentChangeEvent, 
             range.end.character
         );
     }
+    let first = line_start(text, 0, range.start.line);
+    let last = line_start(text, first, range.end.line - range.start.line);
+    let start = place_in_line(text, first, range.start.character, encoding);
+    let end = place_in_line(text, last, range.end.character, encoding);
     text.replace_range(start..end, &change.text);
     Ok(())
 }
 
-/// The byte offset of `position`, clamped to the end of its line and of the text as
-/// the protocol requires.
-pub fn offset(text: &str, position: Position, encoding: Encoding) -> usize {
+/// Where the line starts that is `lines` after the one that starts at `from`, or the end
+/// of the text if it has fewer.
+fn line_start(text: &str, from: usize, lines: u32) -> usize {
     let bytes = text.as_bytes();
-    let mut line_start = 0;
-    let mut line = 0;
-    while line < position.line {
-        let Some(next) = next_line_start(bytes, line_start) else {
-            return text.len();
-        };
-        line_start = next;
-        line += 1;
+    let mut start = from;
+    for _ in 0..lines {
+        let Some(length) = memchr2(b'\n', b'\r', &bytes[start..]) else { return text.len() };
+        let end = start + length;
+        start = end + if bytes[end..].starts_with(b"\r\n") { 2 } else { 1 };
     }
-    let line_end =
-        bytes[line_start..].iter().position(|&b| b == b'\n' || b == b'\r').map_or(text.len(), |i| line_start + i);
-    let mut units = 0;
-    for (index, ch) in text[line_start..line_end].char_indices() {
-        if units >= position.character {
-            return line_start + index;
-        }
-        units += match encoding {
-            Encoding::Utf8 => ch.len_utf8() as u32,
-            Encoding::Utf16 => ch.len_utf16() as u32,
-        };
-    }
-    line_end
+    start
 }
 
-fn next_line_start(bytes: &[u8], from: usize) -> Option<usize> {
-    let i = from + bytes[from..].iter().position(|&b| b == b'\n' || b == b'\r')?;
-    if bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n') { Some(i + 2) } else { Some(i + 1) }
+/// The byte offset of `character` in the line that starts at `line_start`, clamped to the
+/// end of the line as the protocol requires.
+fn place_in_line(text: &str, line_start: usize, character: u32, encoding: Encoding) -> usize {
+    let rest = &text[line_start..];
+    let line = &rest[..memchr2(b'\n', b'\r', rest.as_bytes()).unwrap_or(rest.len())];
+    line_start + byte_column(line, character, encoding) as usize
 }
 
 #[cfg(test)]
 mod tests {
-    use lsp_types::Range;
+    use lsp_types::{Position, Range};
 
     use super::*;
 
@@ -120,6 +113,14 @@ mod tests {
         assert_eq!(text, "ab!");
         apply_change(&mut text, &edit((5, 0), (5, 0), "\nnew"), Encoding::Utf16).unwrap();
         assert_eq!(text, "ab!\nnew");
+    }
+
+    #[test]
+    fn a_range_that_ends_before_it_starts_is_refused() {
+        let mut text = "ab\ncd".to_string();
+        assert!(apply_change(&mut text, &edit((1, 1), (0, 1), ""), Encoding::Utf16).is_err());
+        assert!(apply_change(&mut text, &edit((1, 1), (1, 0), ""), Encoding::Utf16).is_err());
+        assert_eq!(text, "ab\ncd");
     }
 
     #[test]
