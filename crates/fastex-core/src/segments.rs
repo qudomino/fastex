@@ -605,7 +605,22 @@ impl Engine {
             self.end_segment(false);
             self.begin_segment();
             self.keep_place_after_paragraph();
+        } else if self.has_read_a_line_of_preamble() {
+            self.cut_segment();
         }
+    }
+
+    /// Whether the engine is between two commands of the root file, before anything is
+    /// typeset, and has read on in that file since the segment began.
+    fn has_read_a_line_of_preamble(&self) -> bool {
+        self.in_open == 1
+            && self.mode == codes::VMODE as i32
+            && !self.typeset_anything()
+            && self.between_commands_of_a_file()
+            && self.segments.start.as_ref().is_some_and(|start| {
+                let now = places_in_files(&self.input_stack, &self.cur).last();
+                now.zip(start.places.last()).is_some_and(|((now, _), then)| !now.same(then))
+            })
     }
 
     /// Ends the segment in progress; `begin_segment` must follow. `in_call` says that it

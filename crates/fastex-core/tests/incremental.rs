@@ -1478,6 +1478,66 @@ fn a_warning_that_shows_the_line_being_read_shows_an_edit_of_the_rest_of_it() {
     });
 }
 
+/// Edits the preamble of a document again and again, and compares each re-run with a run
+/// from the start. The commands of the packages after the edit are nearly all there are.
+#[test]
+fn packages_after_an_edit_in_the_preamble_are_taken_over() {
+    const DOCUMENT: &str = "\\documentclass{article}\n\\newlength\\wide\\settowidth\\wide{wide}\n\
+         \\newcommand\\first{one}\n\\usepackage{amsmath}\n\
+         % A comment.\n\\newcommand\\second{two}\n\\usepackage{xcolor}\n\\usepackage{graphicx}\n\
+         \\newcommand\\third{three}\n\\begin{document}\nThe \\first, the \\second and the \\third.\n\n\
+         \\begin{equation}\\text{\\color{red}Red}\\end{equation}\n\\end{document}\n";
+    const EDITS: [(&str, &str); 8] = [
+        ("{one}", "{another}"),
+        ("{two}\n", "{two}\n\\newcommand\\further{an added line}\n"),
+        ("% A comment.\n", ""),
+        ("{two}", "{\\further}"),
+        ("\\newcommand\\first", "\n\\newcommand\\unused{}\\newcommand\\first"),
+        ("{three}", "{\\textbf{three}}"),
+        ("{another}\n", "{another}%\n"),
+        ("\\newcommand\\unused{}", ""),
+    ];
+    with_deep_stack(|| {
+        let mut case = Case {
+            name: "preamble",
+            files: BTreeMap::from([("preamble.tex".into(), DOCUMENT.into())]),
+            edited: "preamble.tex".into(),
+            paragraphs: Vec::new(),
+            section: LATEX_SECTION,
+            format: Some(format("pdflatex.ini", "pdflatex")),
+            records_provenance: true,
+            comes_and_goes: None,
+            output_directory: "",
+        };
+        let places_in_preamble = |e: &Engine| -> Vec<u64> {
+            e.places_to_visit.iter().filter(|p| !p.typeset_anything()).map(EngineCheckpoint::steps).collect()
+        };
+        let mut e = case.engine();
+        e.enable_display(FontStore::new());
+        e.fix_mark_spacing(1);
+        let mut rec = e.run_recorded(&case.first_line()).unwrap();
+        let steps_of_whole_run = e.steps;
+        for (old, new) in EDITS {
+            let text = case.files.get_mut("preamble.tex").unwrap();
+            let at = text.find(old).unwrap();
+            e.fs.apply_edit("preamble.tex", at..at + old.len(), new.as_bytes()).unwrap();
+            text.replace_range(at..at + old.len(), new);
+            let report = e.rerun_recorded(&mut rec, &["preamble.tex".to_string()]);
+            assert!(3 * report.steps_run < 2 * steps_of_whole_run, "{old:?} to {new:?}: {report:?}");
+            let (expected, store) = fresh_outputs(&case, store_of(&mut e));
+            put_store(&mut e, store);
+            let provenance = e.describe_provenance(&rec.out.provenance);
+            let problems = differences(&expected, &rec.out, &e.span_table(), &provenance);
+            assert!(problems.is_empty(), "{old:?} to {new:?} ({report:?}): {problems:?}");
+            let mut fresh = case.engine();
+            fresh.run_recorded(&case.first_line()).unwrap();
+            let (places, expected) = (places_in_preamble(&e), places_in_preamble(&fresh));
+            let reached = if report.cut_off.is_some() { places.len() } else { expected.len() };
+            assert_eq!(places, expected[..reached], "{old:?} to {new:?}: {report:?}");
+        }
+    });
+}
+
 /// `\\count201` keeps the runs apart, so that every paragraph is taken over or run again.
 #[test]
 fn line_numbers_of_a_text_that_a_paragraph_begins_do_not_depend_on_lines_before_it() {

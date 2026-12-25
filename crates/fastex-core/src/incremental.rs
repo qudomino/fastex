@@ -403,7 +403,7 @@ impl Engine {
     /// Whether nothing is left to do before the file read next is read on, apart from
     /// tokens already read from it: a command that looks ahead for an optional argument
     /// leaves one behind.
-    fn between_commands_of_a_file(&self) -> bool {
+    pub(crate) fn between_commands_of_a_file(&self) -> bool {
         let mut levels = std::iter::once(&self.cur).chain(self.input_stack.iter().rev());
         let next = levels.find(|l| match l {
             InputLevel::Backed { .. } => false,
@@ -454,7 +454,7 @@ impl Engine {
         self.places_to_visit.push(place);
     }
 
-    fn typeset_anything(&self) -> bool {
+    pub(crate) fn typeset_anything(&self) -> bool {
         self.page.contents != EMPTY || self.dvi.total_pages + self.pdf.total_pages > 0
     }
 

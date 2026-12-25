@@ -104,7 +104,7 @@ LaTeX's `\begin` stores the line number in a macro, with `\edef`. Such a macro i
 
 Some edits never lead back to a recorded state. If a page break moves, all later ones may move too, and a new section changes a counter for the rest of the document. For these edits, the re-run takes over those parts of the recorded run that the edit does not affect (`segments.rs`, `reuse.rs`).
 
-**What a segment is.** A recorded run is cut into segments after paragraphs, at marks and where a page is shipped out. For each segment the engine records
+**What a segment is.** A recorded run is cut into segments after paragraphs, at marks, where a page is shipped out and, before anything is typeset, between two commands of the main file. For each segment the engine records
 
 - which locations it read before writing them, where a local assignment of the value that a location already has counts as a read, since e-TeX leaves it out,
 - which locations the page builder read in the calls that the segment made. These are kept apart, since a run that takes the segment over calls the page builder itself,
