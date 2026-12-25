@@ -5,7 +5,7 @@ use crate::expand::CondEntry;
 use crate::font::Font;
 use crate::group::SaveStack;
 use crate::input::{FileSystem, InputLevel};
-use crate::interrupt::StopRequest;
+use crate::interrupt::{Reprieve, StopRequest};
 use crate::primitives::{ETEX_PRIMITIVES, PRIMITIVES};
 use crate::print::{Out, Selector};
 use crate::state::{Glue, LEVEL_ONE, Level, Loc, Meaning, State};
@@ -167,8 +167,10 @@ pub struct Engine {
     pub display: Option<Box<crate::display::DisplayOutput>>,
     pub math: crate::math::MathState,
     pub interrupt: Option<StopRequest>,
+    pub(crate) reprieve: Option<Reprieve>,
     pub pause_request: Option<StopRequest>,
     pub steps: u64,
+    pub(crate) macro_calls: u64,
     pub line_numbers_read: u64,
     /// How many times `\inputlineno` was read. An `\edef` whose body these reads went
     /// into, and nowhere else, counts them as read only when the body is used.
@@ -352,8 +354,10 @@ impl Engine {
             display: None,
             math: crate::math::MathState::default(),
             interrupt: None,
+            reprieve: None,
             pause_request: None,
             steps: 0,
+            macro_calls: 0,
             line_numbers_read: 0,
             input_line_numbers_scanned: 0,
             pause_at_step: u64::MAX,

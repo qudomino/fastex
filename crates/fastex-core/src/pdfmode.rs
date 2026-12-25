@@ -876,7 +876,7 @@ impl Engine {
                     }
                 }
                 if let Some(d) = self.display.as_deref_mut() {
-                    d.pages.push(std::sync::Arc::new(page));
+                    d.add_page(page);
                 }
             } else if let Some(x) = self.pdf.objs.xform_mut(form) {
                 x.display = Some(Rc::new(page));

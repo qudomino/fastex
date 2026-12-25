@@ -18,10 +18,11 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Instant, SystemTime};
 
 use fastex_core::checkpoint::EngineCheckpoint;
+use fastex_core::display::{DisplayOutput, PageSink};
 use fastex_core::engine::{Engine as Tex, History, Interaction};
 use fastex_core::files::DateTime;
 use fastex_core::format::Format as Dumped;
@@ -293,9 +294,12 @@ impl Session {
         self.document.as_ref().is_some_and(|d| d.recorded.has_idle_work())
     }
 
+    fn display(&mut self) -> &mut DisplayOutput {
+        self.engine.display.as_mut().expect("the session's engine displays its pages")
+    }
+
     fn swap_store(&mut self, store: &mut FontStore) {
-        let display = self.engine.display.as_mut().expect("the session's engine displays its pages");
-        std::mem::swap(&mut display.store, store);
+        std::mem::swap(&mut self.display().store, store);
     }
 
     /// Does `work` with `store` lent to the engine for its pages.
@@ -304,6 +308,21 @@ impl Session {
         let done = catch_unwind(AssertUnwindSafe(|| work(self)));
         self.swap_store(store);
         done.unwrap_or_else(|payload| resume_unwind(payload))
+    }
+
+    /// As [`Session::with_store`], and hands each page over as soon as it is made. Once one
+    /// has changed what is shown, the run may stop for a newer edit.
+    fn showing_pages<T>(
+        &mut self,
+        job: &Job,
+        requests: &Requests,
+        store: &mut FontStore,
+        work: impl FnOnce(&mut Session) -> T,
+    ) -> T {
+        self.display().on_page = job.on_page.clone().map(|show| requests.stop_after_a_change(show));
+        let done = self.with_store(store, work);
+        self.display().on_page = None;
+        done
     }
 }
 
@@ -318,6 +337,36 @@ struct SettlingRun {
     disk: Disk,
 }
 
+/// What the host may ask of a build.
+#[derive(Clone, Default)]
+pub struct Requests {
+    /// A newer edit waits to be built.
+    pub newer_edit: Arc<AtomicBool>,
+    /// The build is to stop at once. A run looks at this only once a newer edit waits, and
+    /// sets it when it has shown a changed page.
+    pub stop: Arc<AtomicBool>,
+}
+
+impl Requests {
+    /// Has `engine` heed the requests. Once a newer edit waits, a run may do as much more
+    /// work as `last`, the last complete one, took, so that it ends unless it is much longer.
+    fn apply_to(&self, engine: &mut Tex, last: Option<u64>) {
+        engine.set_interrupt(self.newer_edit.clone());
+        if let Some(work) = last {
+            engine.set_reprieve(work, self.stop.clone());
+        }
+    }
+
+    fn stop_after_a_change(&self, show: PageSink) -> PageSink {
+        let stop = self.stop.clone();
+        Arc::new(move |index, page, store| {
+            let changed = show(index, page, store);
+            stop.fetch_or(changed, Ordering::Relaxed);
+            changed
+        })
+    }
+}
+
 /// The engines for one format.
 struct Engines {
     /// Holds the run whose pages were built last.
@@ -326,6 +375,8 @@ struct Engines {
     settling: Option<SettlingRun>,
     /// An engine whose run is of no more use, but still takes up memory.
     done_with: Option<Session>,
+    /// The work of the last run that reached the end of its document.
+    work_of_last_run: Option<u64>,
 }
 
 enum Built {
@@ -456,16 +507,12 @@ impl Sessions {
         })
     }
 
-    pub fn build(
-        &mut self,
-        job: &Job,
-        format: &Dumped,
-        sites: &FormatSites,
-        interrupt: &Arc<AtomicBool>,
-        done: &mut Done,
-    ) {
+    pub fn build(&mut self, job: &mut Job, format: &Dumped, sites: &FormatSites, requests: &Requests, done: &mut Done) {
         let started = Instant::now();
         let main_path = job.dir.join(&job.main);
+        let last_objects = self.objects.entry(main_path.clone()).or_default();
+        job.on_page = job.on_page.take().map(|show| completing_pages(show, last_objects.clone()));
+        let job = &*job;
         if self.engines.get(&job.format).is_some_and(|e| e.shown.exporter.is_some() != job.language) {
             self.engines.remove(&job.format);
         }
@@ -476,10 +523,11 @@ impl Sessions {
             shown: Session::new(format, scratch, job.format, sites),
             settling: None,
             done_with: None,
+            work_of_last_run: None,
         });
         let latest = self.carried.entry(main_path.clone()).or_default();
         let another = |session: &Session| session.another(format, scratch, job.format, sites);
-        let built = catch_unwind(AssertUnwindSafe(|| engines.build(job, latest, another, interrupt, &mut done.store)));
+        let built = catch_unwind(AssertUnwindSafe(|| engines.build(job, latest, another, requests, &mut done.store)));
         done.start = started.elapsed();
         let built = match built {
             Ok(built) => built,
@@ -495,13 +543,16 @@ impl Sessions {
         }
         let session = &mut engines.shown;
         let document = session.document.as_ref().expect("a recorded document");
+        if !document.recorded.out.fatal {
+            engines.work_of_last_run = Some(document.recorded.work);
+        }
         done.run = match &built {
             Built::Edited(report) => report.rerun + report.marking + report.compare + report.splice,
             _ => done.start,
         };
         done.start = done.start.saturating_sub(done.run);
         publish(done, &document.recorded.out, &session.engine, &built);
-        complete_pages(done, &document.recorded.out, self.objects.entry(main_path).or_default());
+        complete_pages(done, &document.recorded.out, last_objects);
         if self.verify && !matches!(built, Built::Started) {
             let inputs = Inputs::of(job, &document.given);
             let fresh = catch_unwind(AssertUnwindSafe(|| from_scratch(format, job, &inputs, session, &mut done.store)));
@@ -566,36 +617,37 @@ impl Engines {
         job: &Job,
         latest: &CarriedFiles,
         another: impl FnOnce(&Session) -> Session,
-        interrupt: &Arc<AtomicBool>,
+        requests: &Requests,
         store: &mut FontStore,
     ) -> Built {
-        self.shown.engine.set_interrupt(interrupt.clone());
+        requests.apply_to(&mut self.shown.engine, self.work_of_last_run);
         let Session { engine, document, .. } = &mut self.shown;
         let last = document.as_mut().filter(|d| d.is_of(job) && d.disk.unchanged());
-        let Some(document) = last else { return self.start(job, latest, store) };
+        let Some(document) = last else { return self.start(job, latest, requests, store) };
         let mut inputs = Inputs::of(job, &document.given);
         let edited = !document.has_texts_of(&inputs) || !document.changed(&inputs).is_empty();
         if document.unsettled && !edited {
             inputs = Inputs::of(job, latest);
             if !document.can_be_rerun_with(engine, &inputs) {
-                return self.settle(job, latest, another, interrupt, store);
+                return self.settle(job, latest, another, requests, store);
             }
             document.given = latest.clone();
         }
-        match self.shown.with_store(store, |shown| rebuild(shown, job, &inputs)) {
+        match self.shown.showing_pages(job, requests, store, |shown| rebuild(shown, job, &inputs)) {
             Rebuilt::Done(report) => Built::Edited(report),
             Rebuilt::Interrupted => Built::Interrupted,
-            Rebuilt::NeedsRunFromStart => self.start(job, latest, store),
+            Rebuilt::NeedsRunFromStart => self.start(job, latest, requests, store),
         }
     }
 
-    fn start(&mut self, job: &Job, given: &CarriedFiles, store: &mut FontStore) -> Built {
+    fn start(&mut self, job: &Job, given: &CarriedFiles, requests: &Requests, store: &mut FontStore) -> Built {
         self.settling = None;
+        requests.apply_to(&mut self.shown.engine, self.work_of_last_run);
         let Session { engine, start, document, .. } = &mut self.shown;
         *document = None;
         let inputs = Inputs::of(job, given);
         engine.restart_with(start, inputs.file_system(job)).expect(NO_FILES_OPEN);
-        let recorded = self.shown.with_store(store, |shown| shown.engine.run_recorded(&job.main));
+        let recorded = self.shown.showing_pages(job, requests, store, |shown| shown.engine.run_recorded(&job.main));
         let Some(recorded) = recorded else { return Built::Interrupted };
         let mut disk = Disk::default();
         disk.update(job, &self.shown.engine.fs, &recorded.reads, &inputs.texts);
@@ -610,12 +662,12 @@ impl Engines {
         job: &Job,
         latest: &CarriedFiles,
         another: impl FnOnce(&Session) -> Session,
-        interrupt: &Arc<AtomicBool>,
+        requests: &Requests,
         store: &mut FontStore,
     ) -> Built {
         let (mut session, given, inputs, mut disk, recording) = match self.settling.take() {
             Some(SettlingRun { mut session, given, inputs, held_up, disk }) if disk.unchanged() => {
-                session.engine.set_pause_request(Some(interrupt.clone().into()));
+                session.engine.set_pause_request(Some(requests.newer_edit.clone().into()));
                 let recording = session.with_store(store, |s| s.engine.go_on_recording(held_up));
                 (session, given, inputs, disk, recording)
             }
@@ -624,7 +676,7 @@ impl Engines {
                 let mut session = free.unwrap_or_else(|| another(&self.shown));
                 session.document = None;
                 session.engine.interrupt = None;
-                session.engine.set_pause_request(Some(interrupt.clone().into()));
+                session.engine.set_pause_request(Some(requests.newer_edit.clone().into()));
                 let inputs = Inputs::of(job, latest);
                 session.engine.restart_with(&session.start, inputs.file_system(job)).expect(NO_FILES_OPEN);
                 let recording = session.with_store(store, |s| s.engine.start_recording(&job.main));
@@ -642,14 +694,14 @@ impl Engines {
         };
         disk.update(job, &session.engine.fs, &recorded.reads, &inputs.texts);
         session.engine.set_pause_request(None);
-        session.engine.set_interrupt(interrupt.clone());
+        requests.apply_to(&mut session.engine, self.work_of_last_run);
         let now = Inputs::of(job, &given);
         session.document = Some(Document::of(job, given, inputs, recorded, disk));
         self.done_with = Some(std::mem::replace(&mut self.shown, session));
-        match self.shown.with_store(store, |shown| rebuild(shown, job, &now)) {
+        match self.shown.showing_pages(job, requests, store, |shown| rebuild(shown, job, &now)) {
             Rebuilt::Done(report) => Built::Settled(report.restored.is_some().then_some(report)),
             Rebuilt::Interrupted => Built::Interrupted,
-            Rebuilt::NeedsRunFromStart => self.start(job, latest, store),
+            Rebuilt::NeedsRunFromStart => self.start(job, latest, requests, store),
         }
     }
 }
@@ -735,6 +787,17 @@ fn complete_pages(done: &mut Done, out: &RunOutputs, last: &mut ObjectTexts) {
     }
     let mut text = |number| out.objects_of_pages.get(&number).or_else(|| last.get(&number)).cloned();
     read_objects(&mut done.pages, &mut Objects::new(&mut text));
+}
+
+/// Reads from `objects`, those of the last complete run, what the run that makes a page may
+/// write only at its end, before `show` gets the page.
+fn completing_pages(show: PageSink, objects: ObjectTexts) -> PageSink {
+    Arc::new(move |index, page, store| {
+        let mut page = page.clone();
+        let mut text = |number| objects.get(&number).cloned();
+        read_objects(std::slice::from_mut(&mut page), &mut Objects::new(&mut text));
+        show(index, &page, store)
+    })
 }
 
 fn millis(d: std::time::Duration) -> String {
@@ -824,10 +887,13 @@ fn differences(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::Ordering;
 
     use super::*;
     use crate::fastex::{Loaded, load_or_dump};
+    use crate::server::{Pages, Report, Snapshot};
+    use fastex_lsp::{Project, Settings};
+    use std::sync::Mutex;
+    use tokio::sync::watch;
 
     /// A document that shows what the run before it wrote, as LaTeX's do with references.
     const REFERS_BACK: &str = "\\newread\\last \\newwrite\\next \\def\\pages{??}\n\\openin\\last=pages.tex \
@@ -840,8 +906,8 @@ mod tests {
         format: Box<Dumped>,
         sites: Arc<FormatSites>,
         store: Option<FontStore>,
-        /// Whether something else waits to be built.
-        wanted: Arc<AtomicBool>,
+        requests: Requests,
+        on_page: Option<PageSink>,
         dir: tempfile::TempDir,
     }
 
@@ -853,7 +919,7 @@ mod tests {
             };
             let sessions = Sessions { verify: true, ..Sessions::new(dir.path().to_path_buf()) };
             let store = Some(FontStore::default());
-            Preview { sessions, format, sites, store, wanted: Arc::default(), dir }
+            Preview { sessions, format, sites, store, requests: Requests::default(), on_page: None, dir }
         }
 
         fn build(&mut self, text: &str) -> Done {
@@ -863,7 +929,7 @@ mod tests {
         }
 
         fn build_with_errors(&mut self, text: &str) -> Done {
-            let job = Job {
+            let mut job = Job {
                 dir: self.dir.path().to_path_buf(),
                 main: "main.tex".to_string(),
                 buffers: vec![(self.dir.path().join("main.tex"), Arc::from(text))],
@@ -871,10 +937,11 @@ mod tests {
                 output_directory: None,
                 bibliographies: Vec::new(),
                 store: FontStore::default(),
+                on_page: self.on_page.clone(),
                 language: true,
             };
             let mut done = Done::with_store(self.store.take().unwrap());
-            self.sessions.build(&job, &self.format, &self.sites, &self.wanted, &mut done);
+            self.sessions.build(&mut job, &self.format, &self.sites, &self.requests, &mut done);
             self.store = Some(std::mem::take(&mut done.store));
             done
         }
@@ -916,10 +983,10 @@ mod tests {
         let first = preview.build(&document("one"));
         assert_eq!((shown(&first), settled(&first)), ("Shown: one of ?? pages.", false));
 
-        preview.wanted.store(true, Ordering::Relaxed);
+        preview.requests.newer_edit.store(true, Ordering::Relaxed);
         assert!(matches!(preview.build(&document("one")).outcome, Outcome::Interrupted));
         assert!(preview.commands_settled().is_some());
-        preview.wanted.store(false, Ordering::Relaxed);
+        preview.requests.newer_edit.store(false, Ordering::Relaxed);
 
         let edited = preview.build(&document("two"));
         assert_eq!((shown(&edited), settled(&edited)), ("Shown: two of ?? pages.", false));
@@ -940,14 +1007,14 @@ mod tests {
         let mut settled_so_far = 0;
         for edit in 1..64 {
             let text = document(&format!("edit {edit}"));
-            preview.wanted.store(false, Ordering::Relaxed);
+            preview.requests.newer_edit.store(false, Ordering::Relaxed);
             let edited = preview.build(&text);
             assert!(how(&edited).starts_with("re-ran from paragraph end "), "{}", how(&edited));
             assert_eq!(shown(&edited), format!("Shown: edit {edit} of ?? pages."));
 
             let pauses_at_once = edit % 2 == 1;
-            preview.wanted.store(pauses_at_once, Ordering::Relaxed);
-            let wanted = preview.wanted.clone();
+            preview.requests.newer_edit.store(pauses_at_once, Ordering::Relaxed);
+            let wanted = preview.requests.newer_edit.clone();
             let at = std::thread::spawn(move || {
                 (0..1u64 << edit).for_each(|_| std::thread::yield_now());
                 wanted.store(true, Ordering::Relaxed);
@@ -961,7 +1028,7 @@ mod tests {
                 settled_so_far = commands;
                 continue;
             }
-            preview.wanted.store(false, Ordering::Relaxed);
+            preview.requests.newer_edit.store(false, Ordering::Relaxed);
             let built = if matches!(built.outcome, Outcome::Interrupted) {
                 let built = preview.build(&text);
                 assert!(how(&built).starts_with("re-ran from paragraph end "), "the run is lost: {}", how(&built));
@@ -974,6 +1041,12 @@ mod tests {
             return;
         }
         panic!("the document does not settle");
+    }
+
+    /// A document that reads what the last run wrote after a paragraph, from whose end it
+    /// can be run again.
+    fn after_a_paragraph(words: &str) -> String {
+        format!("A title.\n\n{}", document(words))
     }
 
     #[test]
@@ -996,7 +1069,6 @@ mod tests {
     #[test]
     fn a_changed_file_that_was_read_before_is_settled_by_a_rerun() {
         let mut preview = Preview::new();
-        let after_a_paragraph = |words: &str| format!("A title.\n\n{}", document(words));
         let long = after_a_paragraph("one").replace("\\eject\n", "\\eject\\null\\vfill\\eject\n");
         preview.build(&after_a_paragraph("one"));
         assert!(settled(&preview.build(&after_a_paragraph("one"))));
@@ -1011,6 +1083,160 @@ mod tests {
         assert!(settled(&last));
     }
 
+    /// A preview of `after_a_paragraph("one")` that has settled.
+    fn settled_preview() -> Preview {
+        let mut preview = Preview::new();
+        preview.build(&after_a_paragraph("one"));
+        assert!(settled(&preview.build(&after_a_paragraph("one"))));
+        preview.rest();
+        preview
+    }
+
+    #[test]
+    fn edits_are_shown_although_newer_ones_always_wait() {
+        let mut preview = settled_preview();
+        preview.requests.newer_edit.store(true, Ordering::Relaxed);
+        let longer = after_a_paragraph("two\\vfill\\eject\\null\\vfill\\eject");
+        let edited = preview.build(&longer);
+        assert!(how(&edited).starts_with("re-ran from paragraph end "), "{}", how(&edited));
+        assert!(!settled(&edited));
+        assert!(settled(&preview.build(&longer)), "the pages with the new number");
+        assert!(shown(&preview.build(&after_a_paragraph("three"))).starts_with("Shown: three of "));
+    }
+
+    #[test]
+    fn an_endless_loop_gives_way_to_a_newer_edit_after_the_work_of_a_run() {
+        for endless in ["\\def\\x{\\x}\\x", "\\def\\x{\\relax\\x}\\x"] {
+            let mut preview = settled_preview();
+            let work_of_a_run = preview.sessions.engines[&Format::Plain].shown.document.as_ref().unwrap().recorded.work;
+            preview.requests.newer_edit.store(true, Ordering::Relaxed);
+            let words = "Some words that end in a loop. ";
+            assert!(matches!(
+                preview.build(&after_a_paragraph(&format!("{words}{endless}"))).outcome,
+                Outcome::Interrupted
+            ));
+            let work = preview.sessions.engines[&Format::Plain].shown.engine.work();
+            assert!((work_of_a_run..=2 * work_of_a_run).contains(&work), "{work}, a whole run {work_of_a_run}");
+            let corrected = preview.build(&after_a_paragraph(words));
+            assert_eq!(shown(&corrected), format!("Shown: {words} of {} pages.", corrected.pages.len()));
+        }
+    }
+
+    #[test]
+    fn a_build_stops_at_once_if_there_is_no_complete_run_or_the_host_says_so() {
+        let mut preview = Preview::new();
+        preview.requests.newer_edit.store(true, Ordering::Relaxed);
+        assert!(matches!(preview.build(&document("one")).outcome, Outcome::Interrupted));
+
+        let mut preview = settled_preview();
+        preview.requests.newer_edit.store(true, Ordering::Relaxed);
+        preview.requests.stop.store(true, Ordering::Relaxed);
+        assert!(matches!(preview.build(&after_a_paragraph("two")).outcome, Outcome::Interrupted));
+    }
+
+    #[test]
+    fn a_build_gives_way_to_a_newer_edit_once_it_has_shown_a_changed_page() {
+        for (changed, newer_edit, finishes) in [(false, true, true), (true, false, true), (true, true, false)] {
+            let mut preview = settled_preview();
+            preview.on_page = Some(Arc::new(move |_, _, _| changed));
+            preview.requests.newer_edit.store(newer_edit, Ordering::Relaxed);
+            let built = preview.build(&after_a_paragraph("two\\global\\advance\\hsize by-9pt"));
+            assert_eq!(matches!(built.outcome, Outcome::Finished { .. }), finishes, "{changed}, {newer_edit}");
+        }
+    }
+
+    /// Edits a document of fifty short pages, most builds of which are stopped after some
+    /// of their pages, and compares what a client is shown with the pages made.
+    #[test]
+    fn pages_shown_early_are_those_of_a_run_and_give_way_to_those_of_the_last() {
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        let mut below = |n: usize| {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) as usize % n
+        };
+        let mut preview = Preview::new();
+        let mut pages = Pages::default();
+        let (publish, shown) = watch::channel(Arc::new(Snapshot::default()));
+        let hashes = || shown.borrow().page_hashes();
+        let mut words: Vec<String> = (0..50).map(|i| format!("Page {i}.")).collect();
+        let report = |done: &Done| Report {
+            engine: "fastex",
+            elapsed: done.run,
+            errors: Vec::new(),
+            warnings: Vec::new(),
+            log: String::new(),
+            bibliography_log: String::new(),
+            success: true,
+            sources: None,
+        };
+        let project = Project {
+            main: PathBuf::from("main.tex"),
+            buffers: Default::default(),
+            settings: Ok(Settings::default()),
+            generation: 1,
+            reformats: None,
+        };
+        let (mut stopped, mut replaced_at_the_end) = (0, 0);
+        for edit in 0..120 {
+            let at = below(words.len());
+            match below(4) {
+                0 if words.len() < 60 => words.insert(at, format!("New {edit}.")),
+                1 if words.len() > 40 => drop(words.remove(at)),
+                _ => words[at] = format!("Edit {edit}."),
+            }
+            let text: String = words.iter().map(|w| format!("{w}\n\n\\vfill\\eject\n")).collect();
+            let before = hashes();
+            let made = Arc::new(Mutex::new(Vec::new()));
+            let stop_after = if [0, 119].contains(&edit) { usize::MAX } else { 1 + below(50) };
+            preview.on_page = Some({
+                let (show, made, requests) =
+                    (pages.sink(Path::new("main.tex"), &publish), made.clone(), preview.requests.clone());
+                Arc::new(move |index, page, store| {
+                    let changed = show(index, page, store);
+                    let mut made = made.lock().unwrap();
+                    made.push((index, page.content_hash()));
+                    if made.len() == stop_after {
+                        requests.stop.store(true, Ordering::Relaxed);
+                        requests.newer_edit.store(true, Ordering::Relaxed);
+                    }
+                    changed
+                })
+            });
+            preview.requests.stop.store(false, Ordering::Relaxed);
+            preview.requests.newer_edit.store(false, Ordering::Relaxed);
+            let done = preview.build(&format!("{text}\\bye\n"));
+            let made = std::mem::take(&mut *made.lock().unwrap());
+            if matches!(done.outcome, Outcome::Interrupted) {
+                let mut expected = before;
+                for (index, hash) in made {
+                    match expected.get_mut(index) {
+                        Some(place) => *place = hash,
+                        None => expected.push(hash),
+                    }
+                }
+                assert_eq!(hashes(), expected, "edit {edit}");
+                stopped += 1;
+                continue;
+            }
+            assert_eq!(done.errors, Vec::<String>::new(), "edit {edit}");
+            let last: Vec<u64> = done.pages.iter().map(|page| page.content_hash()).collect();
+            assert!(
+                made.iter().all(|&(index, hash)| last[index] == hash),
+                "edit {edit}: a page of the run is taken back"
+            );
+            replaced_at_the_end += usize::from(hashes() != last);
+            pages.store = preview.store.take().unwrap();
+            let snapshot = pages.snapshot_of_pages(&done.pages, report(&done), &shown.borrow());
+            preview.store = Some(std::mem::take(&mut pages.store));
+            publish.send_replace(Arc::new(snapshot.built_from(&project)));
+            assert_eq!((hashes(), shown.borrow().is_partial()), (last, false), "edit {edit}");
+        }
+        assert!(
+            stopped > 40 && replaced_at_the_end > 0,
+            "{stopped} stopped, {replaced_at_the_end} replaced at the end"
+        );
+    }
+
     #[test]
     fn an_edit_that_brings_back_what_was_settled_ends_the_settling_run() {
         let mut preview = Preview::new();
@@ -1019,9 +1245,9 @@ mod tests {
         preview.build(&short);
         assert!(settled(&preview.build(&short)));
         assert!(!settled(&preview.build(&long)));
-        preview.wanted.store(true, Ordering::Relaxed);
+        preview.requests.newer_edit.store(true, Ordering::Relaxed);
         assert!(matches!(preview.build(&long).outcome, Outcome::Interrupted));
-        preview.wanted.store(false, Ordering::Relaxed);
+        preview.requests.newer_edit.store(false, Ordering::Relaxed);
         assert!(settled(&preview.build(&short)));
         assert_eq!(preview.commands_settled(), None);
     }

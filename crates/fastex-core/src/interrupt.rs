@@ -31,12 +31,33 @@ impl From<Arc<AtomicBool>> for StopRequest {
     }
 }
 
+/// How far a run may go on once its interrupt is due.
+pub struct Reprieve {
+    work: u64,
+    revoked: Arc<AtomicBool>,
+    /// The work the run had done when the interrupt was found to be due.
+    due_at: Option<u64>,
+}
+
 impl Engine {
     /// Makes the run end with a fatal error, at its next macro expansion or command,
     /// once `request` is due. The run returns [`Stop::Interrupted`], whatever becomes
     /// of the request afterwards.
     pub fn set_interrupt(&mut self, request: impl Into<StopRequest>) {
         self.interrupt = Some(request.into());
+        self.reprieve = None;
+    }
+
+    /// Lets the run go on for as much as `work` ([`Engine::work`]) after its interrupt is
+    /// due, unless `revoked` is set.
+    pub fn set_reprieve(&mut self, work: u64, revoked: Arc<AtomicBool>) {
+        self.reprieve = Some(Reprieve { work, revoked, due_at: None });
+    }
+
+    /// The work of a run up to here: its commands and macro calls, including those of the
+    /// segments taken over from an earlier run.
+    pub fn work(&self) -> u64 {
+        self.steps + self.macro_calls
     }
 
     /// Makes the run stop before its next command, as [`RunState::HeldUp`], while
@@ -55,12 +76,24 @@ impl Engine {
     #[inline]
     pub(crate) fn check_interrupt(&mut self) -> R<()> {
         match &self.interrupt {
-            Some(request) if request.is_due(self.steps) && self.trial.is_some() => self.spend_on_trial(),
-            Some(request) if request.is_due(self.steps) => {
-                self.fatal_error("*** (job interrupted by its host)");
-                Err(Stop::Interrupted)
-            }
+            Some(request) if request.is_due(self.steps) => self.interrupt_is_due(),
             _ => Ok(()),
         }
+    }
+
+    #[cold]
+    fn interrupt_is_due(&mut self) -> R<()> {
+        if self.trial.is_some() {
+            return self.spend_on_trial();
+        }
+        let work = self.work();
+        if let Some(Reprieve { work: allowed, revoked, due_at }) = &mut self.reprieve
+            && work - *due_at.get_or_insert(work) < *allowed
+            && !revoked.load(Ordering::Relaxed)
+        {
+            return Ok(());
+        }
+        self.fatal_error("*** (job interrupted by its host)");
+        Err(Stop::Interrupted)
     }
 }

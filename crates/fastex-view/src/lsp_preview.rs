@@ -9,7 +9,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow};
 use fastex_lsp::format::Format;
 use fastex_lsp::shadow::{Overlay, ShadowTree};
-use fastex_lsp::{BuildOutcome, Builder, Host, Options, Project, Revealed, Settings};
+use fastex_lsp::{BuildOutcome, Builder, Cancel, Host, Options, Project, Revealed, Settings};
 use tokio::sync::watch;
 
 use crate::bibliography::background::Background;
@@ -52,7 +52,7 @@ impl TexLive {
         project: &Project,
         settings: &Settings,
         format: Format,
-        cancelled: &dyn Fn() -> bool,
+        cancelled: &dyn Fn() -> Cancel,
     ) -> Result<Option<(Result<RunResult>, Overlay)>> {
         let dir = project.dir();
         let next = self.jobs.len();
@@ -71,7 +71,7 @@ impl TexLive {
         let aux = job.out_dir.join(format!("{}.aux", engine.jobname()));
         let aux_before = job.out_dir.join(format!("{}.aux-before-run", engine.jobname()));
         let had_aux = std::fs::copy(&aux, &aux_before).is_ok();
-        match engine.run_cancellable(Output::Dvi, cancelled) {
+        match engine.run_cancellable(Output::Dvi, &|| cancelled() != Cancel::No) {
             Ok(Some(run)) => Ok(Some((Ok(run), overlay))),
             Ok(None) => {
                 restore(&aux_before, &aux, had_aux);
@@ -120,7 +120,6 @@ pub struct PreviewBuilder {
     texlive: TexLive,
     fastex: Option<FastexEngine>,
     pages: Pages,
-    current: Arc<Snapshot>,
     publish: watch::Sender<Arc<Snapshot>>,
     language: bool,
     /// The generation of the last build fastex recorded, until it is exported.
@@ -158,7 +157,6 @@ impl PreviewBuilder {
             choice,
             fastex,
             pages: Pages::default(),
-            current: Arc::new(Snapshot::default()),
             publish,
             language: false,
             recorded: None,
@@ -176,8 +174,7 @@ impl PreviewBuilder {
     fn publish(&mut self, snapshot: Snapshot, project: &Project) -> String {
         let snapshot = Arc::new(snapshot.built_from(project));
         let summary = snapshot.summary();
-        self.current = snapshot.clone();
-        let _ = self.publish.send(snapshot);
+        self.publish.send_replace(snapshot);
         summary
     }
 
@@ -186,7 +183,7 @@ impl PreviewBuilder {
         project: &Project,
         settings: &Settings,
         format: Format,
-        cancelled: &dyn Fn() -> bool,
+        cancelled: &dyn Fn() -> Cancel,
     ) -> Attempt {
         let Some(fastex) = &self.fastex else {
             return Attempt::Failed("fastex is not running".to_string());
@@ -209,6 +206,7 @@ impl PreviewBuilder {
             output_directory: settings.output_directory.clone(),
             bibliographies: bibliography.clone(),
             store: std::mem::take(&mut self.pages.store),
+            on_page: Some(self.pages.sink(&project.main, &self.publish)),
             language: self.language,
         };
         let done: Done = match fastex.build(job, cancelled) {
@@ -248,7 +246,7 @@ impl PreviewBuilder {
             success,
             sources: done.spans.clone().map(|spans| (spans, dir)),
         };
-        let snapshot = self.pages.snapshot_of_pages(&done.pages, report, &self.current);
+        let snapshot = self.pages.snapshot_of_pages(&done.pages, report, &self.publish.borrow());
         let summary = self.publish(snapshot, project);
         if let Some(fastex) = &self.fastex {
             fastex.idle(std::mem::take(&mut self.pages.store));
@@ -285,12 +283,12 @@ impl PreviewBuilder {
         project: &Project,
         settings: &Settings,
         format: Format,
-        cancelled: &dyn Fn() -> bool,
+        cancelled: &dyn Fn() -> Cancel,
     ) -> Result<Option<String>> {
         let Some((run, overlay)) = self.texlive.run(project, settings, format, cancelled)? else {
             return Ok(None);
         };
-        let snapshot = self.pages.snapshot(run, &self.current);
+        let snapshot = self.pages.snapshot(run, &self.publish.borrow());
         let mut summary = self.publish(snapshot, project);
         if !overlay.outside.is_empty() {
             summary.push_str(&format!(
@@ -380,11 +378,11 @@ impl Builder for PreviewBuilder {
         Some(analysis)
     }
 
-    fn build(&mut self, project: &Project, cancelled: &dyn Fn() -> bool) -> BuildOutcome {
+    fn build(&mut self, project: &Project, cancelled: &dyn Fn() -> Cancel) -> BuildOutcome {
         let settings = match &project.settings {
             Ok(settings) => settings,
             Err(error) => {
-                let snapshot = self.pages.snapshot(Err(anyhow!("{error}")), &self.current);
+                let snapshot = self.pages.snapshot(Err(anyhow!("{error}")), &self.publish.borrow());
                 self.publish(snapshot, project);
                 return BuildOutcome::Failed(error.clone());
             }

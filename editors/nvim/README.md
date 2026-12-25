@@ -38,7 +38,7 @@ Pass these as `opts` in lazy.nvim, or to `require("fastex").setup()`.
 | `main` | found | The root document, relative to the project's directory. |
 | `format` | found | `"latex"` or `"plain"`. |
 | `output_directory` | none | Where the PDF goes, relative to the root document. |
-| `debounce_ms` | `80` | How long you must stop typing before a build starts, in milliseconds. |
+| `debounce_ms` | `15` | How long the text must stay unchanged before a build starts, in milliseconds. |
 | `cmd` | `{ "fastex", "lsp" }` | The server's command. |
 | `open` | none | `function(url)` that shows the preview, instead of opening Chrome. |
 | `focus` | none | `function()` that runs after a click in the preview, instead of raising Ghostty. |

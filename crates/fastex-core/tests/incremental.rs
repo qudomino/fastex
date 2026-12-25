@@ -627,6 +627,7 @@ fn marks_out_of_order(rec: &Recorded) -> Option<String> {
     let pair = rec.marks.windows(2).enumerate().find(|(_, w)| {
         w[1].paragraph_end <= w[0].paragraph_end
             || w[1].segments <= w[0].segments
+            || w[1].work <= w[0].work
             || w[1].out.log < w[0].out.log
             || w[1].out.dvi < w[0].out.dvi
     })?;
@@ -756,6 +757,12 @@ fn check_edit_sequence(
                 problems.join("\n")
             ));
         }
+    }
+    let mut fresh = case.engine();
+    fresh.enable_display(FontStore::new());
+    let work = fresh.run_recorded(&case.first_line()).expect("not interrupted").work;
+    if rec.work != work {
+        return Err(format!("{} (seed {seed:#x}): a run takes {work}, but {} is recorded", case.name, rec.work));
     }
     Ok(())
 }
@@ -1780,6 +1787,29 @@ fn an_interrupted_run_says_so_after_the_flag_is_cleared() {
         stopped
     });
     assert_eq!(stopped, Err(Stop::Interrupted));
+}
+
+#[test]
+fn a_run_whose_interrupt_is_due_goes_on_for_the_work_it_is_allowed() {
+    with_deep_stack(|| {
+        let case = generated("allowed", docs::plain_document(60, 5), PLAIN_SECTION, None);
+        let run = |interrupt: u64, allowed: Option<(u64, bool)>| {
+            let mut e = case.engine();
+            e.set_interrupt(StopRequest::AfterCommands(interrupt));
+            if let Some((work, revoked)) = allowed {
+                e.set_reprieve(work, Arc::new(AtomicBool::new(revoked)));
+            }
+            let ended = e.run_recorded("allowed").is_some();
+            (ended, e.work())
+        };
+        let (ended, whole) = run(u64::MAX, None);
+        assert!(ended);
+        let (ended, due) = run(100, None);
+        assert!(!ended && due < whole / 10, "{due} of {whole}");
+        assert_eq!(run(100, Some((whole / 2, false))), (false, due + whole / 2));
+        assert_eq!(run(100, Some((whole / 2, true))), (false, due));
+        assert_eq!(run(100, Some((whole - due / 2, false))), (true, whole), "a run longer than the work allowed");
+    });
 }
 
 fn insert_a_comment_line_before_an_environment(closing: &str) -> RerunReport {

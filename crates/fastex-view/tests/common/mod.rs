@@ -298,6 +298,13 @@ impl Server {
         }
     }
 
+    /// Waits until the text of `path` as it is now has been built and no further build
+    /// is wanted: only then does the server answer a request for formatting.
+    pub fn wait_until_built(&mut self, path: &Path) {
+        let options = json!({"tabSize": 4, "insertSpaces": true});
+        self.request_reply("textDocument/formatting", json!({"textDocument": {"uri": uri(path)}, "options": options}));
+    }
+
     /// Waits for the server to send a request of this kind.
     pub fn wait_for_request(&mut self, method: &str) -> Value {
         loop {
@@ -405,6 +412,17 @@ impl Preview {
     /// Waits for the next build to reach the viewer and returns its `doc` message.
     pub async fn next_build(&mut self) -> Value {
         self.sent.clear();
+        let before = self.generation;
+        loop {
+            let doc = self.next_doc().await;
+            if self.generation > before {
+                return doc;
+            }
+        }
+    }
+
+    /// Waits for the next `doc` message, which may show pages of a build that is running.
+    pub async fn next_doc(&mut self) -> Value {
         loop {
             let next = tokio::time::timeout(BUILD_WAIT, self.socket.next())
                 .await
@@ -438,8 +456,12 @@ impl Preview {
                 self.sent.push(value.clone());
             }
             if value["t"] == "doc" {
+                self.generation = value["gen"].as_u64().unwrap();
                 self.pages =
                     value["pages"].as_array().unwrap().iter().map(|h| h.as_str().unwrap().to_string()).collect();
+                if value["partial"] == true {
+                    return value;
+                }
                 self.page_store.retain(|h, _| self.pages.contains(h));
                 let used: HashSet<String> = self
                     .page_store
@@ -448,10 +470,7 @@ impl Preview {
                     .map(|r| r[0].as_str().unwrap().to_string())
                     .collect();
                 self.runs.retain(|k, _| used.contains(k));
-                if value["gen"].as_u64().unwrap() > self.generation {
-                    self.generation = value["gen"].as_u64().unwrap();
-                    return value;
-                }
+                return value;
             }
         }
     }
@@ -631,6 +650,13 @@ pub async fn until(preview: &mut Preview, wanted: &[&str]) -> usize {
         assert!(Instant::now() < deadline, "no build shows {wanted:?}; the last shows {shown}");
     }
     unreachable!()
+}
+
+/// Waits until the preview shows all of `words`, on pages of a running build if need be.
+pub async fn until_shown(preview: &mut Preview, words: &[&str]) {
+    while !words.iter().all(|w| text(preview).contains(w)) {
+        preview.next_doc().await;
+    }
 }
 
 /// Waits until no more builds arrive and returns how many did.

@@ -60,6 +60,8 @@ pub struct Mark {
     /// The state apart from the position, the line numbers and the PDF objects.
     pub state: H128,
     pub lines: H128,
+    /// The work of the run up to here ([`Engine::work`]).
+    pub work: u64,
     pub line_numbers_read: u64,
     /// The line being read of each open text, with the file's number as in
     /// [`PrintedLine`].
@@ -116,6 +118,8 @@ pub struct Recorded {
     pub marks: Vec<Mark>,
     pub out: RunOutputs,
     pub reads: Vec<FileRead>,
+    /// The work of the run from the start of the document to its end ([`Engine::work`]).
+    pub work: u64,
     pub line_numbers_read: u64,
     pub interrupted: Option<InterruptedRerun>,
     pub segments: Vec<Segment>,
@@ -530,6 +534,7 @@ impl Engine {
             position: position_key(hashes.input, hashes.positions),
             state: hashes.beside_mark(),
             lines: hashes.lines,
+            work: self.work(),
             line_numbers_read: self.line_numbers_read,
             lines_read: self.lines_read(),
             paragraph_end: self.paragraph_ends_seen,
@@ -618,6 +623,7 @@ impl Engine {
             marks,
             out: self.run_outputs(result.is_err()),
             reads: self.fs.reads_since(0),
+            work: self.work(),
             line_numbers_read: self.line_numbers_read,
             interrupted: None,
             segments: std::mem::take(&mut self.segments.done),
@@ -1121,6 +1127,7 @@ impl Engine {
         let mut reads = self.fs.reads_since(0);
         reads.extend_from_slice(&rec.reads[old.reads..]);
         let line_numbers_read = n.line_numbers_read + (rec.line_numbers_read - old_marks[o].line_numbers_read);
+        let work = n.work + (rec.work - old_marks[o].work);
 
         debug_assert_eq!(segments.len(), n.segments);
         for s in &mut later_segments {
@@ -1132,6 +1139,7 @@ impl Engine {
         let segments_before = old_marks[o].segments;
         let segments_now = n.segments;
 
+        let work_shift = n.work as i64 - old_marks[o].work as i64;
         let lines_shift = n.line_numbers_read as i64 - old_marks[o].line_numbers_read as i64;
         let paragraph_shift = n.paragraph_end as i64 - old_marks[o].paragraph_end as i64;
         let mut marks: Vec<Mark> =
@@ -1143,6 +1151,7 @@ impl Engine {
         marks.push(n);
         for m in later {
             let out = rebase(&m.out, &old, &new, &rec.out.written);
+            let work = (m.work as i64 + work_shift) as u64;
             let line_numbers_read = (m.line_numbers_read as i64 + lines_shift) as u64;
             let paragraph_end = (m.paragraph_end as i64 + paragraph_shift) as u64;
             let segments = m.segments - segments_before + segments_now;
@@ -1150,6 +1159,7 @@ impl Engine {
             let lines_read = m.lines_read_moved(&moves).collect();
             marks.push(Mark {
                 out,
+                work,
                 line_numbers_read,
                 lines_read,
                 paragraph_end,
@@ -1178,6 +1188,7 @@ impl Engine {
                 provenance,
             },
             reads,
+            work,
             line_numbers_read,
             interrupted: None,
             segments,

@@ -620,6 +620,7 @@ impl Engine {
             self.pdf.last_link = self.pdf.objs.make_again(objects).unwrap_or(self.pdf.last_link);
         }
         self.steps += effect.steps;
+        self.macro_calls += effect.macro_calls;
         self.line_numbers_read += effect.line_numbers_read;
         self.paragraph_ends_seen += effect.paragraph_ends;
         self.segments.loses_identities = true;

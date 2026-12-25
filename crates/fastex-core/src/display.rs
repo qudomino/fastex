@@ -9,6 +9,10 @@ use rustc_hash::FxHashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
+/// Takes a page, with its index and the store of its fonts. Returns whether that
+/// changes what is shown.
+pub type PageSink = Arc<dyn Fn(usize, &Arc<Page>, &FontStore) -> bool + Send + Sync>;
+
 pub struct DisplayOutput {
     pub converter: Converter,
     pub store: FontStore,
@@ -16,6 +20,8 @@ pub struct DisplayOutput {
     pub pages: Vec<Arc<Page>>,
     pub errors: Vec<String>,
     pub pdf_objects: WrittenObjects,
+    /// Gets each page as soon as it is made.
+    pub on_page: Option<PageSink>,
     stream_snapshot: Option<(usize, Rc<PageStream>)>,
 }
 
@@ -30,6 +36,14 @@ pub struct DisplayMark {
 impl DisplayOutput {
     pub fn carried_state(&self) -> String {
         self.stream.as_ref().map(|s| s.carried_state()).unwrap_or_default()
+    }
+
+    pub(crate) fn add_page(&mut self, page: Page) {
+        let page = Arc::new(page);
+        if let Some(on_page) = &self.on_page {
+            on_page(self.pages.len(), &page, &self.store);
+        }
+        self.pages.push(page);
     }
 
     pub fn mark(&mut self) -> DisplayMark {
@@ -68,6 +82,7 @@ impl Engine {
             pages: Vec::new(),
             errors: Vec::new(),
             pdf_objects: Vec::new(),
+            on_page: None,
             stream_snapshot: None,
         }));
     }
@@ -96,7 +111,7 @@ impl Engine {
         let written: FxHashMap<i32, _> = objects.iter().map(|(number, raw)| (*number, raw)).collect();
         let mut text = |number| {
             let data = written.get(&number).filter(|raw| !raw.is_stream && !raw.is_file)?.data.as_ref()?;
-            let text: Rc<[u8]> = self.tokens_to_string(data).into_iter().map(|c| c as u8).collect();
+            let text: Arc<[u8]> = self.tokens_to_string(data).into_iter().map(|c| c as u8).collect();
             read.insert(number, text.clone());
             Some(text)
         };
@@ -122,7 +137,7 @@ impl Engine {
             .filter_map(|&(offset, span)| Some((offset.checked_sub(content.start)?, span.id())))
             .collect();
         match converter.convert_page_with_spans(stream, &mut d.store, &bytes[content], &spans) {
-            Ok(page) => d.pages.push(Arc::new(page)),
+            Ok(page) => d.add_page(page),
             Err(e) => d.errors.push(format!("page {} could not be displayed: {e}", d.pages.len() + 1)),
         }
     }

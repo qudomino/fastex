@@ -1,9 +1,10 @@
 //! The preview server: pushes the pages of each build to browsers and editor
-//! webviews over a WebSocket. A page is a list of placed runs (see [`fastex_display::runs`]), each
+//! webviews over a WebSocket, each as soon as it is made. A page is a list of placed runs (see [`fastex_display::runs`]), each
 //! named by the hash of its position-independent content. Each connection tracks
 //! which fonts, glyph outlines, runs and pages its client holds, so a rebuild sends
 //! only the runs that are new; a client keeps the DOM of every run it already shows
-//! and only moves it.
+//! and only moves it. It forgets pages and runs that are no longer shown when a `doc`
+//! message comes that is not `partial`, that is, when a build has ended.
 //!
 //! The same socket carries source-map queries from the client. Each carries an
 //! `id` that its reply repeats:
@@ -23,11 +24,11 @@
 //! The server also sends `{"t":"reveal","gen":…,"targets":[…]}` without being asked,
 //! when the client is to show the position the editor named; `targets` is never empty.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -38,6 +39,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Json, Response};
 use axum::routing::get;
 use crossbeam_channel::Sender;
+use fastex_core::display::PageSink;
 use fastex_display::graphics::{
     Affine, Drawn, DrawnKind, FillRule, ImageFormat, ImageRef, StrokeStyle, TransformIndex,
 };
@@ -72,7 +74,7 @@ struct PageEntry {
     images: HashMap<String, ImageRef>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Snapshot {
     generation: u64,
     ok: bool,
@@ -82,6 +84,9 @@ pub struct Snapshot {
     log: Arc<str>,
     engine: &'static str,
     pages: Vec<Arc<PageEntry>>,
+    /// The pages of a run that has not ended yet, or was interrupted. Everything else is
+    /// from the last run that ended.
+    early: BTreeSet<usize>,
     tex_ms: f64,
     convert_ms: f64,
     source_map: Arc<SourceMap>,
@@ -153,9 +158,47 @@ impl Snapshot {
         self
     }
 
+    #[cfg(test)]
+    pub fn page_hashes(&self) -> Vec<u64> {
+        self.pages.iter().map(|page| page.hash).collect()
+    }
+
+    /// Whether pages of a run that has not ended are among those shown.
+    pub fn is_partial(&self) -> bool {
+        !self.early.is_empty()
+    }
+
     fn keep_pages_of(&mut self, previous: &Snapshot) {
         self.pages = previous.pages.clone();
         self.source_map = previous.source_map.clone();
+        self.early = previous.early.clone();
+    }
+
+    /// Puts a page that a run of `document` has just made at its place. Returns whether
+    /// that changes what is shown.
+    fn show_early(self: &mut Arc<Snapshot>, document: &Path, index: usize, page: Arc<PageEntry>) -> bool {
+        let is_of_another = self.document.as_deref() != Some(document);
+        let pages = if is_of_another { &[][..] } else { &self.pages };
+        if index > pages.len() || pages.get(index).is_some_and(|shown| shown.hash == page.hash) {
+            return false;
+        }
+        if is_of_another {
+            let document = Some(document.to_path_buf());
+            let generation = self.generation;
+            *self = Arc::new(Snapshot { generation, ok: true, engine: "fastex", document, ..Snapshot::default() });
+        }
+        let shown = Arc::make_mut(self);
+        match shown.pages.get_mut(index) {
+            Some(place) => *place = page,
+            None => shown.pages.push(page),
+        }
+        shown.early.insert(index);
+        true
+    }
+
+    /// The source behind a point. For a page of a run that has not ended it is not known yet.
+    fn inverse(&self, page: usize, x: i32, y: i32) -> Option<SourceLocation> {
+        (!self.early.contains(&page)).then(|| self.source_map.inverse(page, x, y)).flatten()
     }
 }
 
@@ -347,13 +390,21 @@ pub struct Pages {
     /// itself borrows it for the run, so that font ids stay stable across builds.
     pub store: FontStore,
     converter: Converter,
+    preparer: Arc<Mutex<Preparer>>,
+    generation: u64,
+}
+
+/// Makes from pages what the clients get, reusing what was made for earlier ones.
+#[derive(Default)]
+struct Preparer {
     path_cache: HashMap<(FaceId, GlyphId), Arc<str>>,
     run_cache: HashMap<u64, Weak<str>>,
     page_cache: HashMap<u64, Arc<PageEntry>>,
     /// The pages of the last build by address. Holding a page keeps its address from being
     /// used again, so an engine's page that a build took over is found without reading it.
     prepared: HashMap<usize, (Arc<Page>, Prepared)>,
-    generation: u64,
+    /// The pages of the build that is running or was interrupted, in the same way.
+    early: HashMap<usize, (Arc<Page>, Prepared)>,
 }
 
 impl Pages {
@@ -438,15 +489,39 @@ impl Pages {
         );
     }
 
+    /// Publishes each page of the next build of `document` as soon as it is made. Clients
+    /// take the latest snapshot, so pages that are ready together are sent together.
+    pub fn sink(&self, document: &Path, publish: &watch::Sender<Arc<Snapshot>>) -> PageSink {
+        let (document, publish, preparer) = (document.to_path_buf(), publish.clone(), self.preparer.clone());
+        preparer.lock().unwrap_or_else(PoisonError::into_inner).early.clear();
+        Arc::new(move |index, page, store| {
+            let entry = preparer.lock().unwrap_or_else(PoisonError::into_inner).prepare_early(page, store);
+            publish.send_if_modified(|shown| shown.show_early(&document, index, entry))
+        })
+    }
+
     /// Puts `pages` into `snapshot` and returns their line boxes.
     fn fill(&mut self, snapshot: &mut Snapshot, pages: &[Arc<Page>]) -> Vec<LineBoxes> {
+        self.preparer.lock().unwrap_or_else(PoisonError::into_inner).fill(snapshot, pages, &self.store)
+    }
+}
+
+impl Preparer {
+    fn prepare_early(&mut self, page: &Arc<Page>, store: &FontStore) -> Arc<PageEntry> {
+        let made = self.prepare(page, store);
+        let entry = made.entry.clone();
+        self.early.insert(Arc::as_ptr(page) as usize, (page.clone(), made));
+        entry
+    }
+
+    fn fill(&mut self, snapshot: &mut Snapshot, pages: &[Arc<Page>], store: &FontStore) -> Vec<LineBoxes> {
         let mut page_cache = HashMap::new();
         let mut prepared = HashMap::with_capacity(pages.len());
         let mut line_boxes = Vec::with_capacity(pages.len());
         for page in pages {
             let address = Arc::as_ptr(page) as usize;
-            let known = self.prepared.get(&address).map(|(_, known)| known.clone());
-            let made = known.unwrap_or_else(|| self.prepare(page));
+            let known = self.prepared.get(&address).or_else(|| self.early.get(&address));
+            let made = known.map(|(_, known)| known.clone()).unwrap_or_else(|| self.prepare(page, store));
             let entry = made.entry.clone();
             line_boxes.push(made.line_boxes.clone());
             prepared.insert(address, (page.clone(), made));
@@ -455,13 +530,14 @@ impl Pages {
         }
         self.page_cache = page_cache;
         self.prepared = prepared;
+        self.early.clear();
         self.run_cache.retain(|_, body| body.strong_count() > 0);
         line_boxes
     }
 
-    fn prepare(&mut self, page: &Page) -> Prepared {
+    fn prepare(&mut self, page: &Page, store: &FontStore) -> Prepared {
         let hash = page.content_hash();
-        let line_boxes = line_boxes(page, &self.store);
+        let line_boxes = line_boxes(page, store);
         if let Some(entry) = self.page_cache.get(&hash) {
             return Prepared { entry: entry.clone(), line_boxes };
         }
@@ -471,10 +547,10 @@ impl Pages {
         for drawn in page.drawn() {
             match drawn.kind {
                 DrawnKind::Glyph { font, glyph, .. } => {
-                    if let Some(instance) = self.store.font(font) {
+                    if let Some(instance) = store.font(font) {
                         fonts.insert(font, instance);
                         let key = (instance.face, glyph);
-                        glyphs.entry(key).or_insert_with(|| self.glyph_path(key));
+                        glyphs.entry(key).or_insert_with(|| self.glyph_path(key, store));
                     }
                 }
                 DrawnKind::Image { image, .. } => {
@@ -483,11 +559,11 @@ impl Pages {
                 _ => {}
             }
         }
-        let page_runs = runs(page, &self.store);
+        let page_runs = runs(page, store);
         let entry = Arc::new(PageEntry {
             hash,
             head: page_head(page, hash, &page_runs).into(),
-            runs: page_runs.iter().map(|run| (run.hash, self.run_body(page, run))).collect(),
+            runs: page_runs.iter().map(|run| (run.hash, self.run_body(page, run, store))).collect(),
             fonts: fonts.into_iter().collect(),
             glyphs: glyphs.into_iter().collect(),
             images,
@@ -495,17 +571,17 @@ impl Pages {
         Prepared { entry, line_boxes }
     }
 
-    fn glyph_path(&mut self, (face, glyph): (FaceId, GlyphId)) -> Arc<str> {
+    fn glyph_path(&mut self, (face, glyph): (FaceId, GlyphId), store: &FontStore) -> Arc<str> {
         let path = self.path_cache.entry((face, glyph));
-        let read = || self.store.outline(face, glyph).map(|o| o.to_svg_path()).unwrap_or_default().into();
+        let read = || store.outline(face, glyph).map(|o| o.to_svg_path()).unwrap_or_default().into();
         path.or_insert_with(read).clone()
     }
 
-    fn run_body(&mut self, page: &Page, run: &Run) -> Arc<str> {
+    fn run_body(&mut self, page: &Page, run: &Run, store: &FontStore) -> Arc<str> {
         if let Some(body) = self.run_cache.get(&run.hash).and_then(Weak::upgrade) {
             return body;
         }
-        let body = run_body(page, run, &self.store).into();
+        let body = run_body(page, run, store).into();
         self.run_cache.insert(run.hash, Arc::downgrade(&body));
         body
     }
@@ -553,6 +629,7 @@ fn doc_value(s: &Snapshot) -> serde_json::Value {
         "t": "doc",
         "gen": s.generation,
         "ok": s.ok,
+        "partial": s.is_partial(),
         "pages": s.pages.iter().map(|p| hex(p.hash)).collect::<Vec<_>>(),
         "errors": s.errors,
         "warnings": s.warnings,
@@ -581,7 +658,7 @@ fn answer(
     let mut reply = match query["t"].as_str() {
         Some(kind @ ("inverse" | "open")) => {
             let page = usize::try_from(int("page")?).map_err(|_| "`page` counts from 0".to_string())?;
-            let source = s.source_map.inverse(page, int("x")? as i32, int("y")? as i32);
+            let source = s.inverse(page, int("x")? as i32, int("y")? as i32);
             let reply = json!({ "t": kind, "gen": s.generation, "source": source });
             if let Some(source) = source.filter(|_| kind == "open") {
                 let _ = clicks.send(source);
@@ -614,7 +691,7 @@ async fn inverse(
     let x = number(&query, "x").map_err(bad)?;
     let y = number(&query, "y").map_err(bad)?;
     let s = snapshots.borrow().clone();
-    Ok(Json(json!({ "t": "inverse", "gen": s.generation, "source": s.source_map.inverse(page, x, y) })))
+    Ok(Json(json!({ "t": "inverse", "gen": s.generation, "source": s.inverse(page, x, y) })))
 }
 
 async fn forward(
@@ -724,8 +801,10 @@ impl ClientState {
             }
         }
         messages.push(doc_value(snapshot).to_string());
-        self.pages = snapshot.pages.iter().map(|p| p.hash).collect();
-        self.runs = snapshot.pages.iter().flat_map(|p| p.runs.iter().map(|&(run, _)| run)).collect();
+        if !snapshot.is_partial() {
+            self.pages = snapshot.pages.iter().map(|p| p.hash).collect();
+            self.runs = snapshot.pages.iter().flat_map(|p| p.runs.iter().map(|&(run, _)| run)).collect();
+        }
         messages
     }
 
@@ -757,12 +836,13 @@ async fn serve_client(mut socket: WebSocket, preview: Preview) {
     let mut shown: Arc<Snapshot> = Arc::default();
     loop {
         let snapshot = snapshots.borrow_and_update().clone();
-        if snapshot.generation > 0 {
+        if snapshot.generation > 0 || !snapshot.pages.is_empty() {
             let mut messages = Vec::new();
             let wanted = cue.borrow().clone();
-            if snapshot.generation != shown.generation {
+            if !Arc::ptr_eq(&snapshot, &shown) {
                 messages = state.messages_for(&snapshot);
-                reveal_due |= wanted.as_ref().is_some_and(|cue| cue.is_newer_than(&shown));
+                let has_ended = snapshot.generation != shown.generation;
+                reveal_due |= has_ended && wanted.as_ref().is_some_and(|cue| cue.is_newer_than(&shown));
                 shown = snapshot;
             }
             if std::mem::take(&mut reveal_due) {
@@ -894,7 +974,7 @@ mod tests {
         assert!(Arc::ptr_eq(&boxes(&before, 1), &boxes(&after, 1)), "the page was read again");
         assert!(!Arc::ptr_eq(&boxes(&before, 0), &boxes(&after, 0)));
         assert_eq!([0, 1].map(|page| line(&after, page)), [Some(7), Some(8)]);
-        assert_eq!(pages.prepared.len(), 2, "pages of earlier builds are let go");
+        assert_eq!(pages.preparer.lock().unwrap().prepared.len(), 2, "pages of earlier builds are let go");
     }
 
     #[test]
