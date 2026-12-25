@@ -104,6 +104,11 @@ impl MacroRef {
             && self.hash == o.hash
             && (!self.holds_line_number || self.toks == o.toks)
     }
+
+    /// Whether the two have different texts that hold line numbers, whose use is counted.
+    pub fn differs_by_line_number(&self, o: &MacroRef) -> bool {
+        self.holds_line_number && o.holds_line_number && self.flags == o.flags && !self.same_text(o)
+    }
 }
 
 impl std::ops::Deref for MacroRef {
@@ -1792,6 +1797,12 @@ impl State {
     /// Whether `loc` holds this very value at this level, asked without reading it.
     pub fn holds(&self, loc: Loc, value: &Value, level: Level) -> bool {
         self.held(loc).is_some_and(|(now, level_now)| level_now == level && now.same(value))
+    }
+
+    /// What the hash of the state changes by if `loc` holds `value` at `level` instead of
+    /// what it holds now.
+    pub fn hash_change(&self, loc: Loc, value: &Value, level: Level) -> H128 {
+        current_term(&self.eqtb, loc) ^ value_term(&self.eqtb, loc, value, level)
     }
 
     /// What `loc` holds, asked without reading it, or `None` for a font not loaded.
