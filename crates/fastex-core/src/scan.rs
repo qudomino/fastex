@@ -1592,12 +1592,12 @@ impl Engine {
                 | codes::NORMAL_DEVIATE_CODE
                 | codes::PDF_MATCH_CODE
                 | codes::PDF_LAST_MATCH_CODE
-                | codes::PDF_MDFIVE_SUM_CODE
-                | codes::PDF_FILE_SIZE_CODE
                 | codes::PDF_FILE_MOD_DATE_CODE
-                | codes::PDF_FILE_DUMP_CODE
         ) {
             self.segments.uses(Uses::OUTSIDE);
+        }
+        if matches!(c, codes::PDF_MDFIVE_SUM_CODE | codes::PDF_FILE_SIZE_CODE | codes::PDF_FILE_DUMP_CODE) {
+            self.uses_text_of_files();
         }
         if let Some(text) = self.pdf_convert(c)? {
             self.segments.uses(Uses::OUTSIDE);
@@ -1830,6 +1830,9 @@ impl Engine {
         let s = self.align_state;
         self.align_state = 1_000_000;
         loop {
+            self.uses_text_of_files();
+            self.uses_read_stream(m, true);
+            self.note_text_of_read_stream(m);
             self.note_first_read(m);
             self.begin_file_reading(FileName::Read(m as u8 + 1), Source::None)?;
             let mut line = Vec::new();

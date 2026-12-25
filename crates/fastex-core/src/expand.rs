@@ -728,7 +728,6 @@ impl Engine {
                     self.scanner_status = s;
                 }
                 codes::IF_EOF_CODE => {
-                    self.uses_files();
                     self.scan_int()?;
                     if self.cur_val < 0 || (self.cur_val > 15 && self.cur_val != 18) {
                         self.print_err("Bad number");
@@ -740,7 +739,7 @@ impl Engine {
                         self.int_error(v)?;
                         self.cur_val = 0;
                     }
-                    b = self.cur_val != 18 && self.read_files[self.cur_val as usize].is_none();
+                    b = self.cur_val != 18 && self.is_at_end_of_read_stream(self.cur_val as usize);
                 }
                 codes::IF_TRUE_CODE => b = true,
                 codes::IF_FALSE_CODE => b = false,
@@ -966,7 +965,9 @@ impl Engine {
     }
 
     pub fn start_input(&mut self) -> R<()> {
-        self.uses_files();
+        if self.job_name.is_none() {
+            self.segments.uses(Uses::OUTSIDE);
+        }
         let name = self.scan_file_name()?;
         let found = self.fs.find(&name).and_then(|f| self.fs.read(&f).map(|data| (f, data)));
         let Some((full, data)) = found else {

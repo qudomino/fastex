@@ -445,9 +445,13 @@ impl Engine {
         let last = self.places_to_visit.last().filter(|p| p.typeset_anything());
         let far = last.is_none_or(|p| self.st.journal_len().saturating_sub(p.journal_len()) >= JOURNAL_BETWEEN_PLACES);
         if far {
-            let place = self.checkpoint();
-            self.places_to_visit.push(place);
+            self.keep_place();
         }
+    }
+
+    pub(crate) fn keep_place(&mut self) {
+        let place = self.checkpoint();
+        self.places_to_visit.push(place);
     }
 
     fn typeset_anything(&self) -> bool {
@@ -465,9 +469,8 @@ impl Engine {
         while r == Ok(RunState::Paused) && self.steps == self.pause_at_step {
             self.pause_at_step = match self.in_open {
                 1 if self.between_commands_of_a_file() => {
-                    self.cut_segment();
-                    let place = self.checkpoint();
-                    self.places_to_visit.push(place);
+                    self.end_segment_at_place();
+                    self.keep_place();
                     u64::MAX
                 }
                 1 if self.mode != codes::HMODE as i32 => self.steps + 1,

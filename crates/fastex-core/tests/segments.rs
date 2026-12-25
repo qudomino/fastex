@@ -179,8 +179,7 @@ fn a_segment_that_depends_on_state_outside_the_locations_is_marked() {
             "\\deadcycles=0 ",
             "\\setbox0\\hbox{\\botmark}",
             "\\immediate\\openout3=x.tmp \\immediate\\closeout3 ",
-            "\\openin3=x.tmp \\closein3 ",
-            "\\ifeof3 \\fi",
+            "\\message{\\pdffilemoddate{read-by-a-segment.tex}}",
             "\\font\\another=cmr5 ",
             "\\hyphenation{ab-cd}",
             "\\count255=\\pdfuniformdeviate 5 ",
@@ -188,6 +187,11 @@ fn a_segment_that_depends_on_state_outside_the_locations_is_marked() {
             "\\batchmode ",
             "\\undefinedcommand",
             "\\showthe\\count1 ",
+        ];
+        let asking_about_files = [
+            "\\openin3=x.tmp \\closein3 ",
+            "\\openin3=read-by-a-segment \\read3 to\\line \\ifeof3 \\fi",
+            "\\setbox0\\hbox{\\pdffilesize{read-by-a-segment.tex}\\pdfmdfivesum file{read-by-a-segment.tex}}",
             "\\input read-by-a-segment ",
         ];
         let (_, plain) = run("", "A paragraph.\\par");
@@ -198,6 +202,10 @@ fn a_segment_that_depends_on_state_outside_the_locations_is_marked() {
         for body in always_run {
             let (_, segments) = run("", &format!("A {body} paragraph.\\par"));
             assert!(count(&segments, Uses::OUTSIDE) > baseline, "{body}");
+        }
+        for body in asking_about_files {
+            let (_, segments) = run("", &format!("A {body} paragraph.\\par"));
+            assert_eq!(count(&segments, Uses::OUTSIDE), baseline, "{body}");
         }
         for (body, uses) in [
             ("\\message{x}", Uses::PRINTER),

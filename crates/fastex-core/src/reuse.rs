@@ -2,7 +2,7 @@
 //! rules are in `docs/core-design.md` ("Reuse of unaffected segments").
 
 use crate::codes;
-use crate::engine::{Engine, R};
+use crate::engine::{Engine, R, ReadFile};
 use crate::group::SaveStack;
 use crate::hash::H128;
 use crate::input::{FileSystem, InputLevel, Source};
@@ -12,7 +12,7 @@ use crate::page::PageBuilder;
 use crate::print::PrintedUpTo;
 use crate::provenance::{ProvenanceLog, ProvenanceMark};
 use crate::reads::{self, ReadSet};
-use crate::segments::{Effect, Place, Segment, Uses};
+use crate::segments::{Effect, Place, ReadStream, Segment, Uses, places_in_files};
 use crate::spans::{LineShift, SourcePos, Spans, moved_through, moves_by_file};
 use crate::state::{Glue, Level, Loc, MacroRef, Meaning, State, Value};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -421,6 +421,7 @@ impl Engine {
         let mut provenance = 0..0;
         let mut after: Option<usize> = None;
         let mut calls_page_builder = false;
+        let mut at_place = false;
         while let Some(i) = self.next_to_take_over(&mut run, after) {
             let segment = run.segments[i].clone().expect("a segment found to be taken over");
             if !self.page_builder_goes_on(&segment.effect) {
@@ -436,8 +437,9 @@ impl Engine {
             if calls_page_builder {
                 break;
             }
-            if segment.marked && self.pause_at_paragraph_ends && self.chosen_paragraph_end() {
-                self.paused = true;
+            at_place = segment.ends_at_place && self.keeps_places;
+            self.paused = segment.marked && self.pause_at_paragraph_ends && self.chosen_paragraph_end();
+            if at_place || self.paused {
                 break;
             }
             self.check_interrupt()?;
@@ -452,7 +454,9 @@ impl Engine {
             self.build_page()?;
         } else {
             self.begin_segment();
-            if !self.paused {
+            if at_place {
+                self.keep_place();
+            } else if !self.paused {
                 self.segments.nothing_to_take_over();
             }
         }
@@ -482,7 +486,22 @@ impl Engine {
             uses.has(Uses::LINE_NUMBERS) && !self.lines_being_read().eq(s.effect.lines.iter().copied());
         let other_objects = s.effect.objects.as_ref().is_some_and(|o| !self.pdf.objs.would_make_same(o));
         let depends_on_change = read_other_lines || other_objects || run.differing.meets(&s.effect.reads);
-        (!depends_on_change && self.has_room_for_stretched_fonts(&s.effect.stretched)).then_some(found)
+        let goes_on = !depends_on_change
+            && self.has_room_for_stretched_fonts(&s.effect.stretched)
+            && self.finds_read_streams(&s.effect.read_streams)
+            && self.fs.answers_as_before(&s.effect.questions);
+        goes_on.then_some(found)
+    }
+
+    /// Whether the streams for `\read` are as a segment found those that it depends on.
+    fn finds_read_streams(&self, streams: &[ReadStream]) -> bool {
+        streams.iter().all(|s| match (&s.before, &self.read_files[s.stream]) {
+            (None, _) | (Some(None), None) => true,
+            (Some(Some(then)), Some(now)) => {
+                (&then.path, then.pos) == (&now.path, now.pos) && self.fs.is_same_text(&then.data, &now.data)
+            }
+            _ => false,
+        })
     }
 
     /// Whether the boxes that the segment put back when it ended earlier groups are also
@@ -500,9 +519,8 @@ impl Engine {
             None => self.segments.surroundings_at_start(),
             Some(i) => run.effects.get(i + 1).map(|next| next.surroundings),
         };
-        let texts = self.open_texts().into_iter();
         Here {
-            places: texts.map(|(data, pos)| Place { data, pos }).collect(),
+            places: places_in_files(&self.input_stack, &self.cur).map(|(place, _)| place).collect(),
             surroundings: surroundings.unwrap_or_else(|| self.surroundings_hash()),
             waiting: list_hash(&self.cur_list),
             loaded: self.loaded_hash(),
@@ -616,6 +634,15 @@ impl Engine {
         }
         for w in &effect.written {
             self.out.writes[w.stream].as_mut().expect("a stream that was open then").extend_from_slice(&w.text);
+        }
+        self.fs.read_again(&effect.questions);
+        for s in &effect.read_streams {
+            let after = s.after.as_ref().map(|then| {
+                let open = self.read_files[s.stream].as_ref().filter(|_| !s.opened).map(|now| now.data.clone());
+                let data = open.or_else(|| self.fs.contents(&then.path)).expect("a file that has the same text");
+                ReadFile { data, ..then.clone() }
+            });
+            self.read_files[s.stream] = after;
         }
         if let Some(objects) = &effect.objects {
             self.pdf.last_link = self.pdf.objs.make_again(objects).unwrap_or(self.pdf.last_link);

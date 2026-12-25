@@ -2,6 +2,7 @@ use crate::cmd::Cmd;
 use crate::codes::{self, DIMEN_VAL, GLUE_VAL, INT_VAL, MU_VAL};
 use crate::cs::{CsName, Frozen};
 use crate::engine::{Engine, History, Interaction, R, RELAX_CHR, Stop};
+use crate::input::AskedOfFile;
 use crate::print::{REGISTER_FLAG, Selector};
 use crate::scan::{SPACE_TOKEN, other_token};
 use crate::segments::Uses;
@@ -470,7 +471,6 @@ impl Engine {
                 self.define(Loc::Meaning(p), m, global(a));
             }
             Cmd::READ_TO_CS => {
-                self.segments.uses(Uses::OUTSIDE);
                 let j = self.cur_chr;
                 self.scan_int()?;
                 let n = self.cur_val;
@@ -918,22 +918,23 @@ impl Engine {
     }
 
     fn open_or_close_in(&mut self) -> R<()> {
-        self.uses_files();
         let c = self.cur_chr;
         self.scan_four_bit_int()?;
         let n = self.cur_val as usize;
+        self.uses_read_stream(n, false);
         self.read_files[n] = None;
         if c != 0 {
             self.scan_optional_equals()?;
             let name = self.scan_file_name()?;
             if let Some(found) = self.fs.find(&name)
-                && let Some(data) = self.fs.read(&found)
+                && let Some(data) = self.fs.read_to_ask(AskedOfFile::Existence, &found)
             {
                 if self.prov.enabled {
                     let (site, end) = (self.prov_site(), self.read_position());
                     self.note_open(&found, crate::provenance::OpenKind::Read, site, end);
                 }
                 self.read_files[n] = Some(crate::engine::ReadFile { path: found.into(), data, pos: 0 });
+                self.has_opened_read_stream(n);
             }
         }
         Ok(())

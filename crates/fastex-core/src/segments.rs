@@ -5,9 +5,9 @@
 use crate::checkpoint::{Conditions, Grouping, Input, Scanner, Sink};
 use crate::cmd::Cmd;
 use crate::codes;
-use crate::engine::{Engine, ScannerStatus};
+use crate::engine::{Engine, ReadFile, ScannerStatus};
 use crate::hash::H128;
-use crate::input::{InputLevel, Source};
+use crate::input::{AskedOfFile, FileQuestion, InputLevel, Source};
 use crate::nest::ListState;
 use crate::node::{BoxNode, InsNode, Node, list_hash};
 use crate::pdfobj::{LinkObjects, ObjectsBefore};
@@ -100,6 +100,16 @@ pub(crate) struct Printed {
     pub file_offset: usize,
 }
 
+/// What a segment did with a stream for `\read`.
+pub(crate) struct ReadStream {
+    pub stream: usize,
+    /// The stream as the segment found it, if it depends on that.
+    pub before: Option<Option<ReadFile>>,
+    pub after: Option<ReadFile>,
+    /// It opened the file that the stream has after it.
+    pub opened: bool,
+}
+
 /// What a segment added to a file that was open for `\write`.
 pub(crate) struct WrittenToStream {
     pub stream: usize,
@@ -154,6 +164,8 @@ pub struct Effect {
     pub(crate) badness: i32,
     pub(crate) printed: Option<Printed>,
     pub(crate) written: Box<[WrittenToStream]>,
+    pub(crate) questions: Box<[FileQuestion]>,
+    pub(crate) read_streams: Box<[ReadStream]>,
     /// What it did with objects of the PDF file.
     pub(crate) objects: Option<Box<LinkObjects>>,
     /// The epochs of the state in which it ran.
@@ -179,6 +191,8 @@ pub struct Segment {
     pub(crate) provenance: (ProvenanceMark, ProvenanceMark),
     /// A mark was taken where the segment ends.
     pub(crate) marked: bool,
+    /// The run took a checkpoint for [`Engine::places_to_visit`] where the segment ends.
+    pub(crate) ends_at_place: bool,
     /// A later segment changed the last entry this one made in the provenance record.
     pub(crate) provenance_changed: bool,
 }
@@ -225,9 +239,12 @@ pub struct Segments {
     output: bool,
     contributions: Vec<Box<[Node]>>,
     boxes_put_back: Vec<(Loc, Rc<BoxNode>)>,
+    read_streams: Vec<ReadStream>,
     waiting: usize,
     loaded: Option<H128>,
     conditionals_kept: usize,
+    /// The fewest files that were being read at once.
+    pub(crate) files_kept: usize,
     page_builder_call: Option<PageBuilderCall>,
     pub(crate) page_builder_reads: Vec<Loc>,
     /// The run has taken segments over, after which it need not have the very same values
@@ -251,7 +268,11 @@ fn insertion_registers(ins: &InsNode) -> [Loc; 4] {
     [Loc::Count(n), Loc::Dimen(n), Loc::Skip(n), Loc::Box(n)]
 }
 
-fn open_texts<'a>(input_stack: &'a [InputLevel], cur: &'a InputLevel) -> impl Iterator<Item = (Place, i32)> + 'a {
+/// The place and the line at which each file being read is.
+pub(crate) fn places_in_files<'a>(
+    input_stack: &'a [InputLevel],
+    cur: &'a InputLevel,
+) -> impl Iterator<Item = (Place, i32)> + 'a {
     input_stack.iter().chain(std::iter::once(cur)).filter_map(|level| match level {
         InputLevel::File(f) => match &f.source {
             Source::Text { data, pos } => Some((Place { data: data.clone(), pos: *pos }, f.line)),
@@ -463,7 +484,7 @@ impl Engine {
     /// command loop.
     pub(crate) fn begin_segment(&mut self) {
         self.settle_scratch_state();
-        let (places, lines): (Vec<Place>, Vec<i32>) = open_texts(&self.input_stack, &self.cur).unzip();
+        let (places, lines): (Vec<Place>, Vec<i32>) = places_in_files(&self.input_stack, &self.cur).unzip();
         let start = Start {
             surroundings: self.surroundings_hash(),
             waiting: list_hash(&self.cur_list),
@@ -493,18 +514,21 @@ impl Engine {
         r.may_take_over = true;
         r.uses = if scanned_tokens { Uses::OUTSIDE } else { Uses::default() };
         r.conditionals_kept = self.cond_stack.len();
+        r.files_kept = self.in_open;
         r.page_builder_call = None;
         r.page_builder_reads.clear();
         r.due = false;
         r.output = false;
         r.contributions.clear();
         r.boxes_put_back.clear();
+        r.read_streams.clear();
         r.waiting = self.cur_list.len();
+        self.fs.begin_noting_questions();
     }
 
     /// The line being read of each open text.
     pub(crate) fn lines_being_read(&self) -> impl Iterator<Item = i32> + '_ {
-        open_texts(&self.input_stack, &self.cur).map(|(_, line)| line)
+        places_in_files(&self.input_stack, &self.cur).map(|(_, line)| line)
     }
 
     /// Forgets the segment in progress and what it read, as when a checkpoint has been
@@ -558,8 +582,9 @@ impl Engine {
         {
             uses.add(Uses::LINE_NUMBERS);
         }
-        let (places, _): (Vec<Place>, Vec<i32>) = open_texts(&self.input_stack, &self.cur).unzip();
-        if places.len() != start.places.len() || self.reads_scanned_tokens() || self.lists.pack_begin_line != 0 {
+        let (places, _): (Vec<Place>, Vec<i32>) = places_in_files(&self.input_stack, &self.cur).unzip();
+        let ends_in_another_text = places.len() != start.places.len() || self.segments.files_kept < self.in_open;
+        if ends_in_another_text || self.reads_scanned_tokens() || self.lists.pack_begin_line != 0 {
             uses.add(Uses::OUTSIDE);
         }
         let objects = match self.pdf.objs.link_objects_since(&start.objects) {
@@ -597,6 +622,7 @@ impl Engine {
                 .collect()
         };
         let waiting = self.segments.waiting.min(self.cur_list.len());
+        let read_streams = self.take_read_streams();
         let effect = Effect {
             output: self.segments.output,
             ends_in_call: in_call,
@@ -617,6 +643,8 @@ impl Engine {
             badness: self.last_badness,
             printed,
             written,
+            questions: self.fs.take_questions(),
+            read_streams,
             objects,
             epochs: start.epoch..=epoch,
             steps: self.steps - start.steps,
@@ -633,6 +661,7 @@ impl Engine {
             call_sites: (start.call_site, self.spans.call_site),
             provenance: (start.provenance, self.prov.mark()),
             marked: false,
+            ends_at_place: false,
             provenance_changed: false,
         });
     }
@@ -663,6 +692,58 @@ impl Engine {
         if let Some(s) = self.segments.done.last_mut() {
             s.marked = true;
         }
+    }
+
+    /// Ends the segment in progress where the run takes a checkpoint to visit later.
+    pub(crate) fn end_segment_at_place(&mut self) {
+        self.cut_segment();
+        if let Some(s) = self.segments.done.last_mut() {
+            s.ends_at_place = true;
+        }
+    }
+
+    /// Notes that a stream for `\read` is used, before it changes. `depends` says that the
+    /// command depends on what the stream was, not only on what it becomes.
+    pub(crate) fn uses_read_stream(&mut self, stream: usize, depends: bool) {
+        if !self.segments.recording || self.trial.is_some() {
+            return;
+        }
+        let used = &mut self.segments.read_streams;
+        if used.iter().all(|s| s.stream != stream) {
+            let before = depends.then(|| self.read_files[stream].clone());
+            used.push(ReadStream { stream, before, after: None, opened: false });
+        }
+    }
+
+    pub(crate) fn is_at_end_of_read_stream(&mut self, stream: usize) -> bool {
+        self.uses_read_stream(stream, true);
+        self.read_files[stream].is_none()
+    }
+
+    /// Notes that the segment has just opened the file that the stream has now.
+    pub(crate) fn has_opened_read_stream(&mut self, stream: usize) {
+        if let Some(used) = self.segments.read_streams.iter_mut().find(|s| s.stream == stream) {
+            used.opened = true;
+        }
+    }
+
+    /// Notes that the text of the file open as `stream` is read.
+    pub(crate) fn note_text_of_read_stream(&self, stream: usize) {
+        let opened = self.segments.read_streams.iter().any(|s| s.stream == stream && s.opened);
+        if let Some(file) = self.read_files[stream].as_ref().filter(|_| opened) {
+            self.fs.note_contents(AskedOfFile::Text, &file.path, &Some(file.data.clone()));
+        }
+    }
+
+    fn take_read_streams(&mut self) -> Box<[ReadStream]> {
+        let mut used = std::mem::take(&mut self.segments.read_streams);
+        for s in &mut used {
+            s.after = self.read_files[s.stream].clone();
+            if let Some(file) = s.after.as_ref().filter(|_| s.opened) {
+                self.fs.note_contents(AskedOfFile::Text, &file.path, &Some(file.data.clone()));
+            }
+        }
+        used.into()
     }
 
     /// Notes that the last entry of the provenance record is changed, after which the

@@ -7,7 +7,7 @@ use crate::print::Selector;
 use crate::state::Meaning;
 use crate::token::{CsId, TokList, Token};
 use fastex_kpse::{Format, Kpse};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ops::Range;
@@ -177,6 +177,8 @@ pub struct FileSystem {
     content_hashes: RefCell<HashesByAddress>,
     reads: RefCell<Vec<FileRead>>,
     lookups: RefCell<Vec<Lookup>>,
+    /// What the segment in progress has asked, if there is one.
+    questions: RefCell<Option<Vec<FileQuestion>>>,
     /// Files are looked up, but read as if they were empty.
     looks_up_only: bool,
 }
@@ -194,6 +196,21 @@ pub(crate) struct LookupsAside {
 pub struct Lookup {
     pub key: String,
     pub found: Option<String>,
+}
+
+/// A question of the document about files, with the answer that it got.
+#[derive(Clone)]
+pub(crate) enum FileQuestion {
+    WhatIsFound(Lookup),
+    Contents { file: String, asked: AskedOfFile, text: Option<Rc<[u8]>> },
+}
+
+/// What an answer about a file depends on.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum AskedOfFile {
+    Existence,
+    Size,
+    Text,
 }
 
 #[derive(Clone, Debug)]
@@ -300,6 +317,7 @@ impl FileSystem {
             content_hashes: RefCell::default(),
             reads: RefCell::default(),
             lookups: RefCell::default(),
+            questions: RefCell::default(),
             looks_up_only: false,
         }
     }
@@ -380,6 +398,12 @@ impl FileSystem {
     }
 
     fn cached(&self, key: String, find: impl FnOnce() -> Option<String>) -> Option<String> {
+        let found = self.found_before_or(key.clone(), find);
+        self.note_question(|| FileQuestion::WhatIsFound(Lookup { key, found: found.clone() }));
+        found
+    }
+
+    fn found_before_or(&self, key: String, find: impl FnOnce() -> Option<String>) -> Option<String> {
         if let Some(r) = self.found.borrow().get(&key) {
             return r.clone();
         }
@@ -502,6 +526,19 @@ impl FileSystem {
 
     pub fn written_overlays_since(&self, mark: usize) -> impl Iterator<Item = &str> {
         self.written_overlays[mark..].iter().map(|(name, _)| name.as_str())
+    }
+
+    /// Fails if `text` of the open file `name` is neither what the job was given under that
+    /// name nor a text that it has written there.
+    pub(crate) fn check_unreplaced(&self, name: &str, text: &Rc<[u8]>) -> Result<(), AnchorError> {
+        let given_and_written =
+            self.written_overlays.iter().filter(|(n, _)| n == name).map(|(_, before)| before.as_ref());
+        let mut texts = given_and_written.chain([self.overlay.get(name)]).flatten().peekable();
+        if texts.peek().is_none() || texts.any(|t| Rc::ptr_eq(t, text)) {
+            Ok(())
+        } else {
+            Err(AnchorError::UntrackedChange { file: name.to_string() })
+        }
     }
 
     pub fn overlay_before_written_since(&self, name: &str, mark: usize) -> Option<Rc<[u8]>> {
@@ -643,13 +680,87 @@ impl FileSystem {
     }
 
     pub fn read(&self, found: &str) -> Option<Rc<[u8]>> {
+        self.read_to_ask(AskedOfFile::Text, found)
+    }
+
+    /// Reads a file for a document that only asks this about it.
+    pub(crate) fn read_to_ask(&self, asked: AskedOfFile, found: &str) -> Option<Rc<[u8]>> {
         if self.looks_up_only {
             return self.exists(found).then(|| Rc::from(&[][..]));
         }
         let data = self.read_unlogged(found);
+        self.note_contents(asked, found, &data);
         let written = self.written_by_job(found);
         self.reads.borrow_mut().push(FileRead { name: found.to_string(), data: data.clone(), written });
         data
+    }
+
+    pub(crate) fn note_contents(&self, asked: AskedOfFile, file: &str, text: &Option<Rc<[u8]>>) {
+        self.note_question(|| FileQuestion::Contents { file: file.to_string(), asked, text: text.clone() });
+    }
+
+    fn note_question(&self, question: impl FnOnce() -> FileQuestion) {
+        if let Some(questions) = self.questions.borrow_mut().as_mut() {
+            questions.push(question());
+        }
+    }
+
+    /// Notes the questions asked from here on, for a segment that begins.
+    pub(crate) fn begin_noting_questions(&self) {
+        self.questions.borrow_mut().get_or_insert_default().clear();
+    }
+
+    pub(crate) fn set_questions_aside(&self) -> Option<Vec<FileQuestion>> {
+        self.questions.take()
+    }
+
+    pub(crate) fn take_questions_back(&self, questions: Option<Vec<FileQuestion>>) {
+        self.questions.replace(questions);
+    }
+
+    /// The different questions asked since they are noted.
+    pub(crate) fn take_questions(&self) -> Box<[FileQuestion]> {
+        let mut asked = FxHashSet::default();
+        let mut questions = self.questions.borrow_mut().as_mut().map(std::mem::take).unwrap_or_default();
+        questions.retain(|question| match question {
+            FileQuestion::WhatIsFound(lookup) => asked.insert((lookup.key.clone(), None)),
+            FileQuestion::Contents { file, asked: what, .. } => asked.insert((file.clone(), Some(*what))),
+        });
+        questions.into()
+    }
+
+    /// Whether the questions have the same answers now.
+    pub(crate) fn answers_as_before(&self, questions: &[FileQuestion]) -> bool {
+        let being_noted = self.set_questions_aside();
+        let same = questions.iter().all(|question| match question {
+            FileQuestion::WhatIsFound(lookup) => self.look_up_again(&lookup.key).as_ref() == Some(&lookup.found),
+            FileQuestion::Contents { file, asked, text } => {
+                let now = self.read_unlogged(file);
+                match asked {
+                    AskedOfFile::Existence => text.is_some() == now.is_some(),
+                    AskedOfFile::Size => text.as_ref().map(|t| t.len()) == now.map(|t| t.len()),
+                    AskedOfFile::Text => match (text, now) {
+                        (Some(then), Some(now)) => self.is_same_text(then, &now),
+                        (then, now) => then.is_none() && now.is_none(),
+                    },
+                }
+            }
+        });
+        self.take_questions_back(being_noted);
+        same
+    }
+
+    pub(crate) fn is_same_text(&self, a: &Rc<[u8]>, b: &Rc<[u8]>) -> bool {
+        Rc::ptr_eq(a, b) || a.len() == b.len() && self.content_hash(a) == self.content_hash(b)
+    }
+
+    /// Logs the reads of a segment that asked these questions.
+    pub(crate) fn read_again(&self, questions: &[FileQuestion]) {
+        for question in questions {
+            if let FileQuestion::Contents { file, asked, .. } = question {
+                self.read_to_ask(*asked, file);
+            }
+        }
     }
 
     pub fn reads_mark(&self) -> usize {
@@ -898,6 +1009,7 @@ impl Engine {
         }
         self.pop_input();
         self.in_open -= 1;
+        self.segments.files_kept = self.segments.files_kept.min(self.in_open);
         if read_a_file {
             self.file_ended();
         }

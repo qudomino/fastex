@@ -1,5 +1,5 @@
 use crate::codes;
-use crate::input::FileSystem;
+use crate::input::{AskedOfFile, FileSystem};
 use md5::{Digest, Md5};
 
 fn bytes(s: &[u32]) -> Vec<u8> {
@@ -52,20 +52,22 @@ fn unescape_hex(s: &[u8]) -> Vec<u8> {
 pub fn convert(code: u32, arg: &[u32], file: bool, fs: &FileSystem) -> Vec<u32> {
     let a = bytes(arg);
     let name = String::from_utf8_lossy(&a).into_owned();
-    let read = || fs.find(&name).and_then(|f| fs.read(&f));
+    let read = |asked| fs.find(&name).and_then(|f| fs.read_to_ask(asked, &f));
     match code {
         codes::PDF_ESCAPE_STRING_CODE => chars(&escape_string(&a)),
         codes::PDF_ESCAPE_NAME_CODE => chars(&escape_name(&a)),
         codes::PDF_ESCAPE_HEX_CODE => hex_upper(&a),
         codes::PDF_UNESCAPE_HEX_CODE => chars(&unescape_hex(&a)),
         codes::PDF_MDFIVE_SUM_CODE => {
-            let data = if file { read().map(|d| d.to_vec()) } else { Some(a.clone()) };
+            let data = if file { read(AskedOfFile::Text).map(|d| d.to_vec()) } else { Some(a.clone()) };
             match data {
                 Some(d) => hex_upper(&Md5::digest(&d)),
                 None => Vec::new(),
             }
         }
-        codes::PDF_FILE_SIZE_CODE => read().map(|d| chars(d.len().to_string().as_bytes())).unwrap_or_default(),
+        codes::PDF_FILE_SIZE_CODE => {
+            read(AskedOfFile::Size).map(|d| chars(d.len().to_string().as_bytes())).unwrap_or_default()
+        }
         codes::PDF_FILE_MOD_DATE_CODE => fs
             .find(&name)
             .and_then(|found| modification_time(fs, &found))
