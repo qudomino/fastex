@@ -285,10 +285,21 @@ pub struct ImageRef {
     /// Absolute path of the file.
     pub path: String,
     pub format: ImageFormat,
-    /// Page of a PDF image, from 1.
+    /// Which part of a PDF file this is.
+    pub part: Option<PdfPart>,
+}
+
+/// A rectangle of a page of a PDF file as a viewer shows it, turned by the page's
+/// `/Rotate`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+pub struct PdfPart {
+    /// Counted from 1.
     pub page: u32,
-    pub pixel_width: u32,
-    pub pixel_height: u32,
+    /// The distances from the left and top edges of the page's `/MediaBox`.
+    pub left: Sp,
+    pub top: Sp,
+    pub width: Sp,
+    pub height: Sp,
 }
 
 /// A reusable group of items, such as a pdfTeX form XObject, whose local origin is

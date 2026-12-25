@@ -15,7 +15,7 @@ use crate::segments::Uses;
 use crate::state::FontExpansionField;
 use crate::token::TokList;
 use fastex_display::annotation::{self, Border};
-use fastex_display::graphics::{Canvas, Group, ImageRef, Matrix, is_transparency_group, user_to_device};
+use fastex_display::graphics::{Canvas, Group, ImageRef, Matrix, PdfPart, is_transparency_group, user_to_device};
 use fastex_display::{FontId, GlyphId, Page};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -2179,30 +2179,15 @@ impl Engine {
             self.pdf.page_group_val = self.pdf.transparent_page_group;
         }
         if let (Some(canvas), Some(page)) = (s.canvas.as_mut(), s.page.as_mut()) {
-            let reference = ImageRef {
-                path: img.path.clone(),
-                format: img.format,
-                page: img.page as u32,
-                pixel_width: img.width.max(0) as u32,
-                pixel_height: img.height.max(0) as u32,
-            };
-            let (w, h) = (dims.width, dims.height + dims.depth);
+            let part = (img.format == fastex_display::graphics::ImageFormat::Pdf).then(|| {
+                let sideways = img.rotate == 90 || img.rotate == 270;
+                let (width, height) = if sideways { (img.height, img.width) } else { (img.width, img.height) };
+                PdfPart { page: img.page as u32, left: img.left, top: img.top, width, height }
+            });
+            let reference = ImageRef { path: img.path.clone(), format: img.format, part };
             canvas.save();
-            let (ux, uy) = (s.cur_h - s.origin_h, s.origin_v - s.cur_v);
-            if img.rotate != 0 {
-                let (cx, cy) = (ux as f64 / fastex_display::SP_PER_BP, uy as f64 / fastex_display::SP_PER_BP);
-                let (wb, hb) = (w as f64 / fastex_display::SP_PER_BP, h as f64 / fastex_display::SP_PER_BP);
-                let m = match img.rotate {
-                    90 => Matrix([0.0, -1.0, 1.0, 0.0, cx, cy + hb]),
-                    180 => Matrix([-1.0, 0.0, 0.0, -1.0, cx + wb, cy + hb]),
-                    _ => Matrix([0.0, 1.0, -1.0, 0.0, cx + wb, cy]),
-                };
-                canvas.concat(m);
-                let (iw, ih) = if img.rotate == 180 { (w, h) } else { (h, w) };
-                canvas.image(page, reference, 0, 0, iw, ih);
-            } else {
-                canvas.image(page, reference, ux, uy, w, h);
-            }
+            let (x, y) = (s.cur_h - s.origin_h, s.origin_v - s.cur_v);
+            canvas.image(page, reference, x, y, dims.width, dims.height + dims.depth);
             canvas.restore();
         }
         Ok(())

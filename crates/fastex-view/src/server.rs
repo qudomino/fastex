@@ -643,8 +643,9 @@ async fn image(
         ImageFormat::Png => std::fs::read(&image.path).ok().map(|b| ("image/png", b)),
         ImageFormat::Jpeg => std::fs::read(&image.path).ok().map(|b| ("image/jpeg", b)),
         ImageFormat::Pdf => {
-            let px = |sp: u32| ((sp as f64 / fastex_display::SP_PER_INCH * 192.0).round() as u32).clamp(1, 4096);
-            let pixmap = fastex_render::rasterise_pdf(&image, px(image.pixel_width), px(image.pixel_height))?;
+            let part = image.part.as_ref()?;
+            let px = |sp: i32| ((sp as f64 / fastex_display::SP_PER_INCH * 192.0).round() as u32).clamp(1, 4096);
+            let pixmap = fastex_render::rasterise_pdf(&image.path, part, px(part.width), px(part.height))?;
             pixmap.encode_png().ok().map(|b| ("image/png", b))
         }
         ImageFormat::Jbig2 => None,

@@ -23,7 +23,7 @@ The [timings](docs/timings.md) compare fastex with pdfLaTeX, and show how soon t
 
 ## Installation
 
-You need macOS or Linux, a recent stable [Rust](https://rustup.rs) toolchain, and [TeX Live](https://tug.org/texlive/) with its programs on the `PATH`. fastex uses TeX Live's packages and fonts, and its `biber` for documents with `biblatex`.
+You need macOS or Linux, a recent stable [Rust](https://rustup.rs) toolchain, and [TeX Live](https://tug.org/texlive/) with its programs on the `PATH`. fastex uses TeX Live's packages and fonts, and its `biber` for documents with `biblatex`. To show the PDF files that a document includes, the preview also needs `pdftocairo`, which is part of [Poppler](https://poppler.freedesktop.org).
 
 Clone this repository, and in it run:
 

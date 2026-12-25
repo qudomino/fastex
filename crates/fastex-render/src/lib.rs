@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::fmt::Write;
 use std::rc::Rc;
 
-use fastex_display::graphics::{self, Affine, DrawnClip, DrawnKind, ImageFormat, ImageRef, Shape};
+use fastex_display::graphics::{self, Affine, DrawnClip, DrawnKind, ImageFormat, ImageRef, PdfPart, Shape};
 use fastex_display::shading::{Gradient, GradientKind};
 use fastex_display::state::Opacity;
 use fastex_display::{Color, FaceId, GlyphId, GlyphSource, Outline, Page, PathCommand, SP_PER_BP, SP_PER_INCH};
@@ -47,7 +47,7 @@ pub fn page_pixels(page: &Page, dpi: f64) -> (u32, u32) {
 #[derive(Default)]
 pub struct Rasterizer {
     paths: HashMap<(FaceId, GlyphId), Option<Path>>,
-    images: HashMap<(String, u32, u32, u32), Option<Rc<Pixmap>>>,
+    images: HashMap<(ImageRef, u32, u32), Option<Rc<Pixmap>>>,
 }
 
 fn commands_path(commands: &[PathCommand]) -> Option<Path> {
@@ -325,7 +325,7 @@ impl Rasterizer {
 
     fn image(&mut self, image: &ImageRef, (width, height): (u32, u32)) -> Option<Rc<Pixmap>> {
         let size = if image.format == ImageFormat::Pdf { (width, height) } else { (0, 0) };
-        let key = (image.path.clone(), image.page, size.0, size.1);
+        let key = (image.clone(), size.0, size.1);
         self.images.entry(key).or_insert_with(|| decode_image(image, width, height).map(Rc::new)).clone()
     }
 }
@@ -436,7 +436,7 @@ fn decode_image(image: &ImageRef, width: u32, height: u32) -> Option<Pixmap> {
     match image.format {
         ImageFormat::Png => decode_png(&std::fs::read(&image.path).ok()?),
         ImageFormat::Jpeg => decode_jpeg(&std::fs::read(&image.path).ok()?),
-        ImageFormat::Pdf => rasterise_pdf(image, width, height),
+        ImageFormat::Pdf => rasterise_pdf(&image.path, image.part.as_ref()?, width, height),
         ImageFormat::Jbig2 => None,
     }
 }
@@ -481,30 +481,22 @@ pub fn decode_jpeg(data: &[u8]) -> Option<Pixmap> {
     pixmap_from_rgba(w as u32, h as u32, &pixels)
 }
 
-/// A page of a PDF image at `width` × `height` pixels, rasterised by poppler's
-/// `pdftoppm` when it is installed.
-pub fn rasterise_pdf(image: &ImageRef, width: u32, height: u32) -> Option<Pixmap> {
-    let dir = std::env::temp_dir().join(format!("fastex-pdf-images-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).ok()?;
-    let stem = dir.join(format!("{}-{}x{}", image.page, width, height));
-    let page = image.page.to_string();
-    let status = std::process::Command::new("pdftoppm")
-        .args(["-png", "-singlefile", "-f", &page, "-l", &page])
-        .args(["-scale-to-x", &width.to_string(), "-scale-to-y", &height.to_string()])
-        .arg(&image.path)
-        .arg(&stem)
+/// A part of a PDF file at `width` × `height` pixels, transparent where the page draws
+/// nothing. Poppler's `pdftocairo` draws it, when it is installed.
+pub fn rasterise_pdf(path: &str, part: &PdfPart, width: u32, height: u32) -> Option<Pixmap> {
+    let per_sp = [width as f64 / part.width as f64, height as f64 / part.height as f64];
+    let [x_resolution, y_resolution] = per_sp.map(|scale| (scale * SP_PER_INCH).to_string());
+    let [left, top] = [part.left as f64 * per_sp[0], part.top as f64 * per_sp[1]].map(|at| at.round().to_string());
+    let page = part.page.to_string();
+    let output = std::process::Command::new("pdftocairo")
+        .args(["-png", "-transp", "-singlefile", "-f", &page, "-l", &page])
+        .args(["-rx", &x_resolution, "-ry", &y_resolution, "-x", &left, "-y", &top])
+        .args(["-W", &width.to_string(), "-H", &height.to_string(), path, "-"])
         .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .status()
+        .output()
         .ok()?;
-    if !status.success() {
-        return None;
-    }
-    let file = stem.with_extension("png");
-    let data = std::fs::read(&file).ok()?;
-    let _ = std::fs::remove_file(&file);
-    decode_png(&data)
+    output.status.success().then(|| decode_png(&output.stdout))?
 }
 
 /// Luminance in 0..=255 with the weights poppler uses for `pdftoppm -gray`.

@@ -459,6 +459,16 @@ pub(crate) fn read(data: &[u8], mut info: ImageInfo, req: &PdfRequest) -> Result
     info.orig_y = bp2int(c_float(b.y1.min(b.y2)));
     info.height = bp2int(c_float((b.y2 - b.y1).abs()));
     info.rotate = attrs.rotate;
+    let media = attrs.media;
+    let (left, right) = (b.x1 - media.x1, media.x2 - b.x2);
+    let (bottom, top) = (b.y1 - media.y1, media.y2 - b.y2);
+    let (left, top) = match attrs.rotate {
+        90 => (bottom, left),
+        180 => (right, bottom),
+        270 => (top, right),
+        _ => (left, top),
+    };
+    (info.left, info.top) = (bp2int(left), bp2int(top));
     let group = dict.as_ref().and_then(|d| d.get::<Object>(b"Group")).filter(|o| !matches!(o, Object::Null(_)));
     info.has_group = group.is_some();
     info.pdf_write = write_steps(&doc, &attrs, dict.as_ref(), group.as_ref());
