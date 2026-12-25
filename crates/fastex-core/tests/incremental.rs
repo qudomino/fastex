@@ -25,6 +25,7 @@ use fastex_display::spans::SpanTable;
 use fastex_font::FontStore;
 use fastex_kpse::Kpse;
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -1321,6 +1322,17 @@ fn a_file_opened_for_read_is_known_by_its_name_and_not_only_its_text() {
 
 const SIMILAR_PARAGRAPHS: usize = 60;
 
+/// The part of `before` in which it differs from `after`, and what is there instead. Both
+/// are ASCII.
+fn change_between<'a>(before: &str, after: &'a str) -> (Range<usize>, &'a str) {
+    let same =
+        |a: &mut dyn Iterator<Item = u8>, b: &mut dyn Iterator<Item = u8>| a.zip(b).take_while(|(a, b)| a == b).count();
+    let start = same(&mut before.bytes(), &mut after.bytes());
+    let (before, after) = (&before[start..], &after[start..]);
+    let end = same(&mut before.bytes().rev(), &mut after.bytes().rev());
+    (start..start + before.len() - end, &after[..after.len() - end])
+}
+
 /// Edits a document that begins with `setup` and goes on with paragraphs that `command` is
 /// in, checks the re-run against a run from scratch and returns its report. `edit` gives
 /// what to replace in `setup`, and by what.
@@ -1370,7 +1382,10 @@ fn edit_beside_similar_paragraphs(
     let mut changed = vec!["similar.tex".to_string()];
     for (name, before, after) in others.iter().filter(|(_, before, after)| *before != Some(after)) {
         match before {
-            Some(before) => e.fs.apply_edit(name, 0..before.len(), after.as_bytes()).unwrap(),
+            Some(before) => {
+                let (at, new) = change_between(before, after);
+                e.fs.apply_edit(name, at, new.as_bytes()).unwrap();
+            }
             None => e.fs.add_overlay(name.to_string(), after.as_bytes().into()),
         }
         case.files.insert(name.to_string(), after.to_string());
@@ -1470,13 +1485,20 @@ fn paragraphs_made_before_the_rest_of_an_edited_line_is_read_are_taken_over() {
 
 #[test]
 fn a_warning_that_shows_the_line_being_read_shows_an_edit_of_the_rest_of_it() {
-    const SETUP: &str = "First words.\n\n\\tracingnesting=2 \\def\\following{Some words.\\par\\input opens \
-         Some words.\\endgroup\\par Some words.\\par}\\def\\look{\\futurelet\\next\\following}\n\
-         \\look and one more.";
+    const SETUP: &str = "First words.\n\n\\count201=1 \\tracingnesting=2 \\def\\following{Some words.\\par \
+         Some words.\\endgroup\\par Some words.\\par}\\def\\look{\\futurelet\\next\\following}%\n\
+         \\begingroup\\input ends ";
+    const ENDS: &str = "Some words.\n\n\\look and one more.\n";
     with_deep_stack(|| {
-        let others = [("opens.tex", Some("\\begingroup%\n"), "\\begingroup%\n")];
+        let edited = ENDS.replace("one more", "another");
         let plain = Some(format("pdfetex.ini", "pdftex"));
-        edit_beside_similar_paragraphs(SETUP, ("one more", "another"), "", plain, &others);
+        edit_beside_similar_paragraphs(
+            SETUP,
+            ("\\count201=1", "\\count201=1"),
+            "",
+            plain,
+            &[("ends.tex", Some(ENDS), &edited)],
+        );
     });
 }
 
