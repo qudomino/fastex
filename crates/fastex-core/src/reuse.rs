@@ -635,6 +635,9 @@ impl Engine {
         for w in &effect.written {
             self.out.writes[w.stream].as_mut().expect("a stream that was open then").extend_from_slice(&w.text);
         }
+        if effect.splits_a_box {
+            self.forget_last_split();
+        }
         self.fs.read_again(&effect.questions);
         for s in &effect.read_streams {
             let after = s.after.as_ref().map(|then| {

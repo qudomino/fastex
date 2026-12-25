@@ -140,6 +140,8 @@ pub struct Effect {
     pub uses: Uses,
     pub reads: ReadSet,
     pub writes: Box<[Written]>,
+    /// It did a `\vsplit`, which left no marks and discarded nothing.
+    pub(crate) splits_a_box: bool,
     /// The stretched fonts that it asked for, and made if the run did not have them.
     pub(crate) stretched: Box<[u16]>,
     /// The boxes it put back by ending groups that began before it.
@@ -237,6 +239,7 @@ pub struct Segments {
     /// Horizontal mode was entered, or a page shipped, since the last segment ended.
     due: bool,
     output: bool,
+    pub(crate) splits_a_box: bool,
     contributions: Vec<Box<[Node]>>,
     boxes_put_back: Vec<(Loc, Rc<BoxNode>)>,
     read_streams: Vec<ReadStream>,
@@ -519,6 +522,7 @@ impl Engine {
         r.page_builder_reads.clear();
         r.due = false;
         r.output = false;
+        r.splits_a_box = false;
         r.contributions.clear();
         r.boxes_put_back.clear();
         r.read_streams.clear();
@@ -625,6 +629,7 @@ impl Engine {
         let read_streams = self.take_read_streams();
         let effect = Effect {
             output: self.segments.output,
+            splits_a_box: self.segments.splits_a_box,
             ends_in_call: in_call,
             uses,
             reads: record.reads,

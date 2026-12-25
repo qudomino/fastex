@@ -1558,7 +1558,6 @@ impl Engine {
         s.usize(p.best_break);
         s.i32(p.least_cost);
         s.i32(p.best_size);
-        s.i32(p.best_height_plus_depth);
         s.usize(p.class_marks.len());
         for (class, marks) in &p.class_marks {
             s.i32(*class);

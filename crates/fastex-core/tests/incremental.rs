@@ -312,6 +312,21 @@ fn chapters(edited: usize) -> Case {
     }
 }
 
+/// Paragraphs that split boxes, of which some have marks or leave discarded items, and that
+/// show what the last split has left.
+fn splitting_boxes() -> Case {
+    let commands = [
+        "\\setbox200\\vbox{\\hbox{a}\\vskip3pt\\hbox{b}}\\setbox201\\vsplit200 to 5pt \\copy201 ",
+        "\\setbox200\\vbox{\\mark{one}\\hbox{a}\\mark{two}\\marks4{three}\\vskip3pt\\hbox{b}}\\setbox201\\vsplit200 to 9pt ",
+        "[\\splitfirstmark,\\splitbotmark,\\splitbotmarks4,\\botmark] ",
+        "\\setbox201\\vsplit202 to 5pt ",
+        "{\\savingvdiscards=1 \\setbox200\\vbox{\\hbox{a}\\vskip7pt\\penalty9\\hbox{b}}\\global\\setbox201\\vsplit200 to 9pt}",
+        "\\setbox201\\vbox{\\splitdiscards\\hbox{c}}\\message{\\the\\ht201}",
+        "\\mark{mark \\the\\ht201}\\marks4{a mark of the page}",
+    ];
+    with_commands_in_paragraphs("splitting", 37, &commands)
+}
+
 /// Paragraphs that write to a file, which one of them ends and begins again.
 fn writing_notes() -> Case {
     let mut text = String::from("\\input plain\n\\newcount\\notes \\immediate\\openout3=notes\n\n");
@@ -919,6 +934,7 @@ fn plain_cases() -> Vec<Case> {
         repeating_assignments(),
         writing_notes(),
         stretching_lines("stretching", "", None),
+        splitting_boxes(),
         asking_about_files("asking", ""),
         asking_about_files("askingout", "out"),
         chapters(1),
@@ -1334,6 +1350,17 @@ fn paragraphs_that_write_to_a_file_are_taken_over() {
     assert!(report.segments_taken_over < SIMILAR_PARAGRAPHS / 2, "they write to another file: {report:?}");
     after(("\\immediate\\openout3=notes", ""), "\\immediate\\write3{A note.}");
     after(("First words.", "\\immediate\\openout4=other "), "\\immediate\\write4{A note.}");
+}
+
+#[test]
+fn paragraphs_that_split_boxes_are_taken_over() {
+    const SETUP: &str = "\\input plain\n\nFirst words.\n\n\\dimen200=5pt \\count201=1 ";
+    const SPLIT: &str = "\\setbox0\\vbox{\\hbox{a}\\vskip3pt\\hbox{b}}\\setbox1\\vsplit0 to\\dimen200 \\copy1 ";
+    let after = |edit| with_deep_stack(move || edit_before_similar_paragraphs(SETUP, edit, SPLIT, None));
+    let report = after(("\\count201=1", "\\count201=2"));
+    assert!(report.segments_taken_over > SIMILAR_PARAGRAPHS / 2, "{report:?}");
+    let report = after(("\\dimen200=5pt", "\\dimen200=99pt"));
+    assert!(report.segments_taken_over < SIMILAR_PARAGRAPHS / 2, "they split elsewhere: {report:?}");
 }
 
 #[test]
