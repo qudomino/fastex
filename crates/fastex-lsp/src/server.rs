@@ -461,13 +461,13 @@ fn refresh(sender: &Sender<Message>, supported: [bool; 2]) {
 
 static REFRESHES: AtomicU64 = AtomicU64::new(0);
 
-/// Asks the client to show `source` and to put the cursor there.
 /// Has the editor show a warning.
 fn warn(sender: &Sender<Message>, message: String) {
     let params = ShowMessageParams { typ: MessageType::WARNING, message };
     let _ = sender.send(Notification::new(ShowMessage::METHOD.to_string(), params).into());
 }
 
+/// Asks the client to show `source` and to put the cursor there.
 fn show_document(sender: &Sender<Message>, session: &Session, source: &SourceLocation) {
     static SHOWN: AtomicU64 = AtomicU64::new(0);
     let Some(uri) = session.uris.get(&source.file).cloned().or_else(|| Url::from_file_path(&source.file).ok()) else {
