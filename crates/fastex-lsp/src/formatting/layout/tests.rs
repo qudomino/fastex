@@ -370,6 +370,16 @@ fn no_line_of_a_paragraph_begins_with_the_end_of_an_argument() {
 }
 
 #[test]
+fn a_name_that_is_too_long_for_a_line_is_indented_as_an_argument() {
+    let words = ["word"; 14].join(" ");
+    let names = |count| ["some name"].repeat(count).join(" ");
+    check(
+        &format!("\\infer{{{words} \\label{{{}}}}}\n", names(12)),
+        &format!("\\infer{{{words}\n  \\label{{{}\n    {}}}}}\n", names(7), names(5)),
+    );
+}
+
+#[test]
 fn a_comment_behind_what_begins_a_table_stays_there() {
     for between in ["", "\\hline\n"] {
         let indented = if between.is_empty() { String::new() } else { format!("  {between}") };

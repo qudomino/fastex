@@ -635,7 +635,11 @@ impl Reader<'_, '_> {
                     }
                 }
             }
-            FrameKind::Name | FrameKind::Bracket => here.depth += 1,
+            FrameKind::Name => {
+                here.depth += 1;
+                here.command = self.arguments.get(&f).map(|argument| argument.command).or(here.command);
+            }
+            FrameKind::Bracket => here.depth += 1,
             FrameKind::Conditional => {}
             FrameKind::Environment { .. } | FrameKind::Display => {
                 let head = structure.head(f);
