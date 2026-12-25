@@ -187,7 +187,7 @@ pub struct Provenance {
     current_catcodes: Option<u32>,
     pub(crate) name_site: Option<(CsId, SourcePos)>,
     pub(crate) message_start: Option<(bool, usize)>,
-    /// The macros called in the formula being made that have not led to an atom yet.
+    /// The macros called in the formulas being made that have not led to an atom yet.
     math_calls: Vec<MathCall>,
     /// The input level at which a macro began this formula, or that of the cell if a template
     /// did, until an atom comes from an argument, or a macro is called from a file.
@@ -710,6 +710,8 @@ impl Engine {
         let display = codes::MMODE as i32;
         let numbers_display = self.lists.nest.last().is_some_and(|below| below.mode == display);
         self.note(Event::Math { at, entering: false, display: self.mode == display || numbers_display });
+        let nest = self.lists.nest.len() - usize::from(numbers_display);
+        self.prov.math_calls.retain(|call| call.nest < nest);
     }
 
     /// Records a group's beginning or end when the innermost file read is part of

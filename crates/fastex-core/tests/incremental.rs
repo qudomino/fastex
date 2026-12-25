@@ -1257,6 +1257,27 @@ fn reading_a_document_again_after_each_edit_adds_no_source_positions_it_had() {
     });
 }
 
+#[test]
+fn a_macro_that_ends_a_formula_does_not_count_as_called_in_the_next() {
+    with_deep_stack(|| {
+        let text =
+            "\\input plain\n\\def\\switch{$\\hskip20pt\\relax}\n$\\switch\\par\n\\switch\n99$\n\n\\end\n".to_string();
+        let at = text.find("99").unwrap();
+        let mut case = generated("switch", Generated { text, paragraph_starts: vec![at] }, PLAIN_SECTION, None);
+        let mut e = case.engine();
+        e.enable_display(FontStore::new());
+        e.fix_mark_spacing(1);
+        let mut rec = e.run_recorded("switch").unwrap();
+        case.files.get_mut(&case.edited).unwrap().replace_range(at..at + 2, "7");
+        e.fs.apply_edit(&case.edited, at..at + 2, b"7").unwrap();
+        let report = e.rerun_recorded(&mut rec, std::slice::from_ref(&case.edited));
+        assert!(report.restored.is_some(), "{report:?}");
+        let (expected, _) = fresh_outputs(&case, store_of(&mut e));
+        let problems = differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+    });
+}
+
 /// Puts `inserted`, which logs `message`, before a paragraph that a re-run takes over, and
 /// checks that catching up after a later edit agrees with what that re-run recorded.
 fn catch_up_after_taking_over(inserted: &'static str, message: &'static str) {
