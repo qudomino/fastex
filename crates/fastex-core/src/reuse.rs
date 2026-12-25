@@ -510,7 +510,7 @@ impl Engine {
         let other_objects = s.effect.objects.as_ref().is_some_and(|o| !self.pdf.objs.would_make_same(o));
         let depends_on_change = read_other_lines || other_objects || run.differing.meets(&s.effect.reads);
         let goes_on = !depends_on_change
-            && self.has_room_for_stretched_fonts(&s.effect.stretched)
+            && self.has_room_for_fonts(&s.effect.fonts_loaded, &s.effect.stretched)
             && self.finds_read_streams(&s.effect.read_streams)
             && self.fs.answers_as_before(&s.effect.questions);
         goes_on.then_some(found)
@@ -620,6 +620,10 @@ impl Engine {
     fn apply(&mut self, run: &mut EarlierRun, segment: &Segment, provenance: &mut Range<usize>) {
         let effect = &*segment.effect;
         run.differing.counterparts.epochs_passed.extend(effect.epochs.clone());
+        if !effect.fonts_loaded.is_empty() {
+            effect.fonts_loaded.iter().for_each(|font| self.load_font(font));
+            self.segments.loaded = None;
+        }
         self.have_stretched_fonts(&effect.stretched);
         for w in &effect.writes {
             if let Some(m) = macro_in(&w.value) {

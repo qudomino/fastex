@@ -6,6 +6,7 @@ use crate::checkpoint::{Conditions, Grouping, Input, Scanner, Sink};
 use crate::cmd::Cmd;
 use crate::codes;
 use crate::engine::{Engine, MAX_IN_OPEN, ReadFile, ScannerStatus};
+use crate::font::LoadedFont;
 use crate::hash::H128;
 use crate::input::{AskedOfFile, FileLevel, FileQuestion, InputLevel, LineState, Source};
 use crate::nest::ListState;
@@ -176,6 +177,7 @@ pub struct Effect {
     pub(crate) splits_a_box: bool,
     /// The stretched fonts that it asked for, and made if the run did not have them.
     pub(crate) stretched: Box<[u16]>,
+    pub(crate) fonts_loaded: Box<[Rc<LoadedFont>]>,
     /// The boxes it put back by ending groups that began before it.
     pub(crate) boxes_put_back: Box<[(Loc, Rc<BoxNode>)]>,
     /// The surroundings it started from, as a hash without positions and line numbers.
@@ -292,8 +294,9 @@ pub struct Segments {
     contributions: Vec<Box<[Node]>>,
     boxes_put_back: Vec<(Loc, Rc<BoxNode>)>,
     read_streams: Vec<ReadStream>,
+    fonts_loaded: Vec<Rc<LoadedFont>>,
     waiting: usize,
-    loaded: Option<H128>,
+    pub(crate) loaded: Option<H128>,
     /// The fewest conditionals there have been since a text began or ended.
     conditionals_kept: usize,
     conditionals: OpenedIn,
@@ -668,6 +671,7 @@ impl Engine {
         r.contributions.clear();
         r.boxes_put_back.clear();
         r.read_streams.clear();
+        r.fonts_loaded.clear();
         r.waiting = self.cur_list.len();
         self.fs.begin_noting_questions();
     }
@@ -778,7 +782,8 @@ impl Engine {
                 None
             }
         };
-        if uses.has(Uses::OUTSIDE) {
+        let fonts_loaded: Box<[_]> = std::mem::take(&mut self.segments.fonts_loaded).into();
+        if uses.has(Uses::OUTSIDE) || !fonts_loaded.is_empty() {
             self.segments.loaded = None;
         }
         let printed = (self.out.term.len() > start.term || self.out.log.len() > start.log).then(|| Printed {
@@ -816,6 +821,7 @@ impl Engine {
             reads: record.reads,
             writes: record.writes,
             stretched: record.stretched,
+            fonts_loaded,
             boxes_put_back: std::mem::take(&mut self.segments.boxes_put_back).into(),
             surroundings: start.surroundings,
             waiting: start.waiting,
@@ -929,6 +935,17 @@ impl Engine {
         let opened = self.segments.read_streams.iter().any(|s| s.stream == stream && s.opened);
         if let Some(file) = self.read_files[stream].as_ref().filter(|_| opened) {
             self.fs.note_contents(AskedOfFile::Text, &file.path, &Some(file.data.clone()));
+        }
+    }
+
+    /// Notes that a font is about to be loaded. pdfTeX numbers fonts in the order in which
+    /// they are made, of which the record does not keep how loaded and stretched ones mix.
+    pub(crate) fn note_font_loaded(&mut self, font: &Rc<LoadedFont>) {
+        if self.st.fonts_made.has_asked_in_segment() {
+            self.segments.uses(Uses::OUTSIDE);
+        }
+        if self.segments.recording {
+            self.segments.fonts_loaded.push(font.clone());
         }
     }
 

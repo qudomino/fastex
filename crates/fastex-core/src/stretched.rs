@@ -16,7 +16,7 @@
 use crate::arith::Arith;
 use crate::engine::{Engine, R};
 use crate::fmtfile::{Load, Loaded, Reader, Save, Writer};
-use crate::font::{FONT_MAX, FONT_MEM_SIZE, Font};
+use crate::font::{FONT_MAX, FONT_MEM_SIZE, Font, LoadedFont};
 use crate::hash::{Domain, H128, Stream, h3};
 use crate::hz::NON_EXISTENT_PATH;
 use crate::segments::Uses;
@@ -182,6 +182,10 @@ impl FontsMade {
         fonts.0.into_iter().for_each(|m| self.put(m));
     }
 
+    pub(crate) fn has_asked_in_segment(&self) -> bool {
+        !self.asked_in_segment.is_empty()
+    }
+
     pub(crate) fn take_asked_in_segment(&mut self) -> Vec<u16> {
         std::mem::take(&mut self.asked_in_segment)
     }
@@ -320,13 +324,16 @@ impl Engine {
         Ok(())
     }
 
-    pub(crate) fn has_room_for_stretched_fonts(&self, fonts: &[u16]) -> bool {
-        if fonts.iter().all(|&k| self.st.fonts_made.has(k as usize)) {
+    /// Whether the run can load the fonts `loaded` and make those of the `stretched` ones
+    /// that it does not have yet.
+    pub(crate) fn has_room_for_fonts(&self, loaded: &[Rc<LoadedFont>], stretched: &[u16]) -> bool {
+        if loaded.is_empty() && stretched.iter().all(|&k| self.st.fonts_made.has(k as usize)) {
             return true;
         }
-        let new = || fonts.iter().map(|&k| k as usize).filter(|&k| !self.st.fonts_made.has(k));
-        let words: usize = new().map(|k| self.fonts[k].mem_words).sum();
-        self.st.fonts_made.len() + new().count() < FONT_MAX && self.font_memory_used() + words < FONT_MEM_SIZE
+        let new = stretched.iter().map(|&k| k as usize).filter(|&k| !self.st.fonts_made.has(k));
+        let words = loaded.iter().map(|l| l.font.mem_words).chain(new.map(|k| self.fonts[k].mem_words));
+        let (count, words) = words.fold((0, 0), |(count, sum), words| (count + 1, sum + words));
+        self.st.fonts_made.len() + count < FONT_MAX && self.font_memory_used() + words < FONT_MEM_SIZE
     }
 
     /// Makes those of the stretched fonts that the run does not have yet, for which there

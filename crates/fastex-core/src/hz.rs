@@ -259,6 +259,7 @@ impl Engine {
             k = if self.font_expansion(f, FontExpansionField::AutoExpand) != 0 {
                 self.stretch_for_list(f, e)?
             } else {
+                self.segments.uses(Uses::OUTSIDE);
                 let null_cs = self.cs.null_cs();
                 self.read_font_info(null_cs, &s, "", size)?
             };

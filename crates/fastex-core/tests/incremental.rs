@@ -368,6 +368,21 @@ fn beginning_files() -> Case {
     case
 }
 
+/// Paragraphs that load fonts, some of which have been loaded before, and change them.
+fn loading_fonts() -> Case {
+    let commands = [
+        "\\advance\\dimen205 by 1pt \\font\\new=cmr7 at \\dimen205 \\new ",
+        "\\font\\new=cmr7 \\message{\\fontname\\new}",
+        "\\font\\new=cmr7 at \\dimen205 \\hyphenchar\\new=-1 \\fontdimen2\\new=4pt ",
+        "\\ifdim\\dimen205<8pt \\dimen205=8pt \\else \\ifdim\\dimen205>14pt \\dimen205=9pt \\fi\\fi ",
+        "\\font\\other=cmti8 at \\dimen205 \\fontdimen20\\other=1pt {\\other Words.} ",
+        "\\message{\\the\\hyphenchar\\new, \\the\\fontdimen2\\new}",
+        "\\setbox1\\vbox{Words. \\font\\new=cmbx9 scaled \\count205 \\new Bold.}\\advance\\count205 by 100 ",
+        "\\ifnum\\count205<500 \\count205=900 \\fi ",
+    ];
+    with_commands_in_paragraphs("loading", 44, &commands)
+}
+
 /// `beginning_files` in a file that another one begins.
 fn beginning_files_within_another() -> Case {
     let mut case = beginning_files();
@@ -1014,6 +1029,7 @@ fn plain_cases() -> Vec<Case> {
         stretching_lines("stretching", "", None),
         splitting_boxes(),
         looking_ahead(),
+        loading_fonts(),
         beginning_files(),
         beginning_files_within_another(),
         asking_about_files("asking", ""),
@@ -1609,6 +1625,22 @@ fn edits_of_a_preamble_take_packages_over(files: BTreeMap<String, String>, edite
             assert_eq!(places, expected[..reached], "{old:?} to {new:?}: {report:?}");
         }
     });
+}
+
+#[test]
+fn paragraphs_that_load_fonts_are_taken_over_after_the_same_fonts() {
+    const SETUP: &str = "\\input plain\n\nFirst words.\n\n\\dimen202=5pt \\count201=1 More words.";
+    const LOADED_BEFORE: &str = "\\font\\new=cmr7 ";
+    const NEW: &str = "\\advance\\dimen202 by 1sp \\font\\new=cmr7 at \\dimen202 \\hyphenchar\\new=-1 \\new ";
+    let after = |edit, command: &'static str| {
+        with_deep_stack(move || edit_before_similar_paragraphs(SETUP, edit, command, None))
+    };
+    for command in [LOADED_BEFORE, NEW] {
+        let report = after(("\\count201=1", "\\count201=2"), command);
+        assert!(report.segments_taken_over > SIMILAR_PARAGRAPHS / 2, "{command}: {report:?}");
+        let report = after(("\\count201=1", "\\font\\another=cmr5 at 6pt"), command);
+        assert!(report.segments_taken_over < SIMILAR_PARAGRAPHS / 2, "{command} after another font: {report:?}");
+    }
 }
 
 /// `\\count201` keeps the runs apart, so that every paragraph is taken over or run again.

@@ -159,6 +159,13 @@ fn unquoted(s: &str) -> String {
     s.chars().filter(|&c| c != '"').collect()
 }
 
+/// A font as it is when it has been loaded.
+pub(crate) struct LoadedFont {
+    defaults: FontDefaults,
+    content: H128,
+    pub font: Font,
+}
+
 fn content_hash(data: &[u8], name: &str, area: &str, size: i32) -> H128 {
     let mut h = h2(size as u32 as u64, data.len() as u64);
     for chunk in data.chunks(8) {
@@ -229,9 +236,17 @@ impl Engine {
         self.fonts.load(font);
     }
 
+    pub(crate) fn load_font(&mut self, loaded: &LoadedFont) {
+        let f = self.st.load_font(loaded.defaults.clone(), loaded.content);
+        self.add_loaded_font(f, loaded.font.clone());
+    }
+
     pub fn new_font(&mut self, global: bool) -> R<()> {
-        self.segments.uses(Uses::OUTSIDE);
+        if self.trial.is_some() {
+            self.segments.uses(Uses::OUTSIDE);
+        }
         if self.job_name.is_none() {
+            self.segments.uses(Uses::OUTSIDE);
             self.open_log_file();
         }
         let (u, t) = self.begin_font_definition(global)?;
@@ -440,9 +455,11 @@ impl Engine {
             skew_char: self.int_par(codes::DEFAULT_SKEW_CHAR_CODE),
             id_text: "".into(),
         };
-        self.segments.uses(Uses::OUTSIDE);
-        let f = self.st.load_font(defaults, content);
-        self.add_loaded_font(f, Font::from_metrics(name.to_string(), area.to_string(), m, f));
+        let f = self.fonts.loaded().len();
+        let font = Font::from_metrics(name.to_string(), area.to_string(), m, f);
+        let loaded = Rc::new(LoadedFont { defaults, content, font });
+        self.note_font_loaded(&loaded);
+        self.load_font(&loaded);
         self.list_stretched_fonts_like(f);
         Ok(f)
     }
