@@ -202,7 +202,7 @@ The language server can ask what a command does if the document's own calls do n
 - a hash of the surroundings, which are those of a segment without the input stack, and of which files are open
 - the files it looked for, and what was found
 
-At any place where all this is the same, a trial would do the same, so an earlier result is used there. This also holds for a trial that was cut short by a limit. An interrupted trial has no result. The check needs a visit to the place, in which all known results are checked together.
+At any place where all this is the same, a trial would do the same, so an earlier result is used there. This also holds for a trial that was cut short by a limit. An interrupted trial has no result. The check needs a visit to the place, in which all known results are checked together. The export of a build does this for every result the language server was given for an earlier one.
 
 A trial that used state for which reads are not recorded (see [What always runs again](#reuse-of-unaffected-segments)) holds only at the checkpoint where it was run. An error, a new font and most commands that write to the PDF file count as such. Files do not, since the record of a trial has them (`Engine::uses_files`).
 

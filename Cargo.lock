@@ -408,6 +408,7 @@ dependencies = [
  "fastex-record",
  "lsp-server",
  "lsp-types",
+ "memchr",
  "rustc-hash",
  "serde",
  "serde_json",
