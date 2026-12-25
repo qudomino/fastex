@@ -130,6 +130,12 @@ impl Place {
         self.pos == o.pos && self.version == o.version && self.text.is(&o.text)
     }
 
+    /// Whether the other one is the same position in an equal text.
+    pub(crate) fn is_in_equal_text(&self, o: &Place) -> bool {
+        let identity = |place: &Place| place.text.0.borrow().identity(place.version);
+        self.is_same(o) || self.pos == o.pos && identity(self) == identity(o)
+    }
+
     /// Whether the text has not been edited since this place was made or last followed.
     pub fn is_latest(&self) -> bool {
         self.version == self.text.version()

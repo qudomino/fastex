@@ -125,7 +125,9 @@ Some edits never lead back to a recorded state. If a page break moves, all later
 
 Taking a segment over writes the values it left and gives its material to the page builder again, since the page may break elsewhere now. If the page builder would ship a page or report an error earlier than it did in the recorded run, it is put back as it was and the segment runs.
 
-**What always runs again.** These are the output routine, the last segment, which ends with the run, and every segment that used state for which reads are not recorded, such as marks, page totals or the random number generator, or that opened, closed or read a file. The engine notes this with `Uses::OUTSIDE`. If you add a way to read state that is not a location, note it there too, or segments will be taken over wrongly. For the same reason, do not keep a result computed from locations outside the table: a segment that uses it would read them without a record. The engine therefore works out the interword space of a font, for example, whenever it is needed.
+**What always runs again.** These are the output routine, the last segment, which ends with the run, and every segment that used state for which reads are not recorded, such as marks, page totals, the random number generator or the time at which a file was changed, that opened or closed a file for `\write`, or that ended in another file than it began in. A `\vsplit` that leaves marks or discarded items is among them, but any other one is on record. The engine notes this with `Uses::OUTSIDE`. If you add a way to read state that is not a location, note it there too, or segments will be taken over wrongly. For the same reason, do not keep a result computed from locations outside the table: a segment that uses it would read them without a record. The engine therefore works out the interword space of a font, for example, whenever it is needed.
+
+**Questions about files.** A segment records which files it looked for and what it found, and what it asked of a file: whether it is there, how long it is, or its text. A run takes the segment over if every answer is still the same, so a segment that only asks whether a file exists does not depend on its text. For a stream of `\read`, the segment also records the file and position at which it found the stream, if it read from it or asked whether it had ended, and those at which it left it.
 
 **Links and destinations.** A link takes the next object number of the PDF file when it is read, and a destination asks whether one of its name has been made. A segment that did nothing else with objects is taken over if its links get the same numbers and all its destinations are still new. Every other use of objects makes it run again. The rest of what pdfTeX does for a link or destination, such as setting its place and nesting, it does when the page is shipped, which always runs again.
 
@@ -185,7 +187,7 @@ The language server can ask what a command does if the document's own calls do n
 
 **Visits.** `Engine::visit` goes to a checkpoint and comes back. Unlike a restore, it does not abandon the later checkpoints. It undoes the journal back to the checkpoint and afterwards puts the values back, so its cost grows with the number of journal entries in between. All output produced so far is set aside during a visit. So is the record of the open [segment](#reuse-of-unaffected-segments), so that nothing the visit reads or writes counts as part of the run.
 
-**Places to visit.** Marks alone are not enough, since no paragraph ends in a preamble. A recorded run with a provenance record therefore takes extra checkpoints: one after each file that the root document reads in the preamble, and later one after a paragraph whenever the journal has grown by 50,000 entries. Each lies at the start of a segment. Re-runs do not start from them.
+**Places to visit.** Marks alone are not enough, since no paragraph ends in a preamble. A recorded run with a provenance record therefore takes extra checkpoints: one after each file that the root document reads in the preamble, and later one after a paragraph whenever the journal has grown by 50,000 entries. Each lies at the start of a segment. A re-run that takes over a segment before such a checkpoint takes the checkpoint again. Re-runs do not start from them.
 
 **Limits.** A trial (`Engine::run_trial`) runs on the engine's thread while that has nothing else to do.
 
@@ -204,7 +206,7 @@ The language server can ask what a command does if the document's own calls do n
 
 At any place where all this is the same, a trial would do the same, so an earlier result is used there. This also holds for a trial that was cut short by a limit. An interrupted trial has no result. The check needs a visit to the place, in which all known results are checked together. The export of a build does this for every result the language server was given for an earlier one.
 
-A trial that used state for which reads are not recorded (see [What always runs again](#reuse-of-unaffected-segments)) holds only at the checkpoint where it was run. An error, a new font and most commands that write to the PDF file count as such. Files do not, since the record of a trial has them (`Engine::uses_files`).
+A trial that used state for which reads are not recorded (see [What always runs again](#reuse-of-unaffected-segments)) holds only at the checkpoint where it was run. An error, a new font and most commands that write to the PDF file count as such. So does the text of a file, which a trial reads as empty. Opening and closing files does not, since the record of a trial has it (`Engine::uses_files`).
 
 ## Known differences from pdfTeX
 
@@ -214,6 +216,7 @@ pdfTeX's output depends on its memory layout, or on memory it never initialised,
 - A file that is still being written, such as the log, reads as empty. In pdfTeX it reads as the blocks that the C library has passed on by then, usually whole multiples of 4096 bytes, so a file shorter than that also reads as empty.
 - pdfTeX never sets the checksum in the DVI file of a font made by `autoexpand` or `\pdfcopyfont`, and writes what happens to be in memory. fastex writes zeros.
 - With font expansion, pdfTeX leaves the glue of a line uninitialised if the line's expansion ratio rounds to zero. fastex sets no glue.
+- With font expansion and protrusion, pdfTeX reads the word of memory after a ligature node if the ligature stands at either end of a line and its font has the internal number 6. fastex treats such a font as any other.
 - `\pdfappendkern` and `\pdfprependkern` insert a kern before an empty discretionary at the end of the list. pdfTeX does so only if the discretionary follows the node it calls `prev_tail`. fastex has no such pointer and tests only for the discretionary.
 
 ## Rules for native accelerators

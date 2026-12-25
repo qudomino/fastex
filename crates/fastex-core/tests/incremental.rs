@@ -13,6 +13,7 @@ use fastex_core::format::Format;
 use fastex_core::incremental::{CatchUp, Recorded, Recording, RerunReport, RunOutputs, first_differing_page};
 use fastex_core::input::FileSystem;
 use fastex_core::interrupt::StopRequest;
+use fastex_core::maincontrol::RunState;
 use fastex_core::node::{BoxKind, BoxNode};
 use fastex_core::provenance::Event;
 use fastex_core::reads;
@@ -23,7 +24,7 @@ use fastex_core::trial::TrialLimits;
 use fastex_display::spans::SpanTable;
 use fastex_font::FontStore;
 use fastex_kpse::Kpse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -45,11 +46,15 @@ struct Case {
     section: &'static str,
     format: Option<Rc<Format>>,
     records_provenance: bool,
+    /// Another file, which is made, changed and removed between edits.
+    comes_and_goes: Option<String>,
+    output_directory: &'static str,
 }
 
 impl Case {
     fn file_system(&self) -> FileSystem {
         let mut fs = FileSystem::new(work_dir());
+        fs.set_output_directory(self.output_directory);
         for (name, text) in &self.files {
             fs.add_overlay(name.clone(), Rc::from(text.as_bytes()));
         }
@@ -91,6 +96,8 @@ fn generated(name: &'static str, g: Generated, section: &'static str, format: Op
         section,
         format,
         records_provenance: true,
+        comes_and_goes: None,
+        output_directory: "",
     }
 }
 
@@ -113,6 +120,8 @@ fn story() -> Case {
         section: "\\centerline{\\bf TITLE}\n\n",
         format: None,
         records_provenance: true,
+        comes_and_goes: None,
+        output_directory: "",
     }
 }
 
@@ -140,6 +149,8 @@ fn observing_line_numbers() -> Case {
         section: PLAIN_SECTION,
         format: None,
         records_provenance: true,
+        comes_and_goes: None,
+        output_directory: "",
     }
 }
 
@@ -190,6 +201,8 @@ fn with_commands_in_paragraphs(name: &'static str, seed: u64, commands: &[&str])
         section: PLAIN_SECTION,
         format: None,
         records_provenance: true,
+        comes_and_goes: None,
+        output_directory: "",
     }
 }
 
@@ -251,6 +264,29 @@ fn stretching_lines(name: &'static str, output: &str, format: Option<Rc<Format>>
     Case { format, ..case }
 }
 
+/// Paragraphs that ask about files, one of which others write. Another comes and goes.
+fn asking_about_files(name: &'static str, output_directory: &'static str) -> Case {
+    let commands = [
+        "\\input lines ",
+        "\\openin5=lines ",
+        "\\read5 to\\line \\line ",
+        "\\ifeof5 \\message{closed}\\else \\message{open}\\fi",
+        "\\openin6=fragment.tex \\ifeof6 None. \\else \\read6 to\\line \\line\\fi ",
+        "\\setbox0\\hbox{\\global\\advance\\count200 by 0\\pdffilesize{lines.tex} }",
+        "\\ifodd\\count200 \\closein5 \\else \\global\\advance\\count200 by 1 \\fi ",
+        "\\message{[\\pdfmdfivesum file{made.tmp}\\pdffiledump length 4 {fragment.tex}]}",
+        "\\openin6=made.tmp \\ifeof6 \\message{absent}\\else \\message{there}\\fi \\closein6 ",
+        "\\immediate\\openout3=made.tmp \\immediate\\write3{Made \\the\\count200.}",
+        "\\immediate\\closeout3 ",
+        "\\message{[\\pdffilesize{made.tmp}]}\\openin6=made.tmp \\ifeof6 \\else \\input made.tmp \\fi ",
+    ];
+    let mut case = with_commands_in_paragraphs(name, 36, &commands);
+    let inside =
+        |file: &str| if output_directory.is_empty() { file.into() } else { format!("{output_directory}/{file}") };
+    case.files.insert("lines.tex".into(), (0..40).map(|i| format!("Line {i}\n")).collect());
+    Case { comes_and_goes: Some(inside("fragment.tex")), output_directory, ..case }
+}
+
 fn chapters(edited: usize) -> Case {
     let g1 = docs::plain_document(40, 41);
     let g2 = docs::plain_document(40, 42);
@@ -272,7 +308,24 @@ fn chapters(edited: usize) -> Case {
         section: PLAIN_SECTION,
         format: None,
         records_provenance: true,
+        comes_and_goes: None,
+        output_directory: "",
     }
+}
+
+/// Paragraphs that split boxes, of which some have marks or leave discarded items, and that
+/// show what the last split has left.
+fn splitting_boxes() -> Case {
+    let commands = [
+        "\\setbox200\\vbox{\\hbox{a}\\vskip3pt\\hbox{b}}\\setbox201\\vsplit200 to 5pt \\copy201 ",
+        "\\setbox200\\vbox{\\mark{one}\\hbox{a}\\mark{two}\\marks4{three}\\vskip3pt\\hbox{b}}\\setbox201\\vsplit200 to 9pt ",
+        "[\\splitfirstmark,\\splitbotmark,\\splitbotmarks4,\\botmark] ",
+        "\\setbox201\\vsplit202 to 5pt ",
+        "{\\savingvdiscards=1 \\setbox200\\vbox{\\hbox{a}\\vskip7pt\\penalty9\\hbox{b}}\\global\\setbox201\\vsplit200 to 9pt}",
+        "\\setbox201\\vbox{\\splitdiscards\\hbox{c}}\\message{\\the\\ht201}",
+        "\\mark{mark \\the\\ht201}\\marks4{a mark of the page}",
+    ];
+    with_commands_in_paragraphs("splitting", 37, &commands)
 }
 
 /// Paragraphs that write to a file, which one of them ends and begins again.
@@ -304,6 +357,8 @@ fn writing_notes() -> Case {
         section: PLAIN_SECTION,
         format: None,
         records_provenance: true,
+        comes_and_goes: None,
+        output_directory: "",
     }
 }
 
@@ -327,6 +382,8 @@ fn pdf_plain(format: Rc<Format>) -> Case {
         section: PLAIN_SECTION,
         format: Some(format),
         records_provenance: true,
+        comes_and_goes: None,
+        output_directory: "",
     }
 }
 
@@ -353,6 +410,8 @@ fn latex_corpus(format: Rc<Format>) -> Case {
         section: LATEX_SECTION,
         format: Some(format),
         records_provenance: true,
+        comes_and_goes: None,
+        output_directory: "",
     }
 }
 
@@ -428,6 +487,8 @@ fn latex_features(format: Rc<Format>) -> Case {
         section: LATEX_SECTION,
         format: Some(format),
         records_provenance: true,
+        comes_and_goes: None,
+        output_directory: "",
     }
 }
 
@@ -463,6 +524,8 @@ fn linked_chapters(format: Rc<Format>) -> Case {
         section: "TITLE\n\n",
         format: Some(format),
         records_provenance: true,
+        comes_and_goes: None,
+        output_directory: "",
     }
 }
 
@@ -475,9 +538,7 @@ impl Case {
             files: BTreeMap::from([(file.clone(), text)]),
             edited: file,
             paragraphs: self.paragraphs.iter().map(|p| p + start.len()).collect(),
-            section: self.section,
-            format: self.format.clone(),
-            records_provenance: self.records_provenance,
+            ..self.clone()
         }
     }
 }
@@ -749,6 +810,7 @@ fn check_edit_sequence(
     if rec.out.pages.len() < 2 {
         return Err(format!("{}: the document should ship several pages, not {}", case.name, rec.out.pages.len()));
     }
+    let mut changed = BTreeSet::from([case.edited.clone()]);
     for i in 0..edits {
         let kind = EDIT_KINDS[rng.below(EDIT_KINDS.len() as u64) as usize];
         let current = case.files[&case.edited].clone();
@@ -765,6 +827,14 @@ fn check_edit_sequence(
             return Ok(());
         }
         case.files.insert(case.edited.clone(), next);
+        let another = case.comes_and_goes.clone().map(|name| {
+            let text = (rng.below(4) > 0).then(|| format!("Another text of {} words.\n", rng.below(3)));
+            let before = match &text {
+                Some(text) => case.files.insert(name.clone(), text.clone()),
+                None => case.files.remove(&name),
+            };
+            (name, before, text)
+        });
         let trouble = |e: String| format!("{} (seed {seed:#x}), before edit {}: {e}", case.name, i + 1);
         let idle = rec.interrupted.is_none();
         if idle {
@@ -795,16 +865,26 @@ fn check_edit_sequence(
             e.prov.forget_unused(&rec.out.provenance, std::iter::empty());
         }
         e.fs.apply_edit(&case.edited, edit.range.clone(), edit.insert.as_bytes()).map_err(|err| err.to_string())?;
+        let mut comes_or_goes = false;
+        if let Some((name, before, text)) = another {
+            comes_or_goes = before.is_some() != text.is_some();
+            if let Some(text) = text.filter(|text| before.is_some_and(|before| before != *text)) {
+                e.fs.replace_base(&name, text.as_bytes().into());
+                changed.insert(name);
+            }
+        }
         if builds == Builds::Interrupted && i + 1 < edits && typing.below(3) > 0 {
             let before_edit = rec.work * edit.range.start as u64 / case.files[&case.edited].len() as u64;
             e.set_interrupt(StopRequest::AfterCommands(before_edit + typing.below(rec.work / 3)));
         }
-        let report = e.rerun_recorded(&mut rec, std::slice::from_ref(&case.edited));
+        let names: Vec<String> = changed.iter().cloned().collect();
+        let report = if comes_or_goes { RerunReport::default() } else { e.rerun_recorded(&mut rec, &names) };
         e.interrupt = None;
         if report.interrupted {
             tally.interrupted += 1;
             continue;
         }
+        changed = BTreeSet::from([case.edited.clone()]);
         record(tally, kind, &report);
         if let Some(problem) = marks_out_of_order(&rec) {
             return Err(format!("{} (seed {seed:#x}), re-running edit {} {report:?}: {problem}", case.name, i + 1));
@@ -900,6 +980,9 @@ fn plain_cases() -> Vec<Case> {
         repeating_assignments(),
         writing_notes(),
         stretching_lines("stretching", "", None),
+        splitting_boxes(),
+        asking_about_files("asking", ""),
+        asking_about_files("askingout", "out"),
         chapters(1),
         chapters(2),
         reported_chapters("chap1.tex"),
@@ -1166,6 +1249,8 @@ fn edit_before_reader(setup: &str, edit: &str, reader: &str, records_provenance:
         section: PLAIN_SECTION,
         format: None,
         records_provenance,
+        comes_and_goes: None,
+        output_directory: "",
     };
     let mut e = case.engine();
     e.enable_display(FontStore::new());
@@ -1245,14 +1330,28 @@ const SIMILAR_PARAGRAPHS: usize = 60;
 const SHOWN_LAST: &str = "\\message{\\the\\count201}";
 
 /// Edits a document that begins with `setup`, goes on with paragraphs that `command` is
-/// in and closes with `end`, checks the re-run against a run from scratch and returns its report. `edit` gives
-/// what to replace in `setup`, and by what.
+/// in and closes with `end`, checks the re-run against a run from scratch and returns its
+/// report. `edit` gives what to replace in `setup`, and by what.
 fn edit_before_similar_paragraphs(
     setup: &str,
     edit: (&str, &str),
     command: &str,
     end: &str,
     format: Option<Rc<Format>>,
+) -> RerunReport {
+    edit_beside_similar_paragraphs(setup, edit, command, end, format, &[])
+}
+
+/// Like `edit_before_similar_paragraphs`, for a document with other files, which are given
+/// with their names and their texts before and after the edit. One without a text before
+/// is made by the edit.
+fn edit_beside_similar_paragraphs(
+    setup: &str,
+    edit: (&str, &str),
+    command: &str,
+    end: &str,
+    format: Option<Rc<Format>>,
+    others: &[(&str, Option<&str>, &str)],
 ) -> RerunReport {
     let words = "Some words that fill a paragraph of this document. ".repeat(6);
     let paragraph = format!("Before it {command}and after it. {words}\n\n");
@@ -1265,7 +1364,12 @@ fn edit_before_similar_paragraphs(
         section: PLAIN_SECTION,
         format,
         records_provenance: true,
+        comes_and_goes: None,
+        output_directory: "",
     };
+    for (name, before, _) in others {
+        case.files.extend(before.map(|text| (name.to_string(), text.to_string())));
+    }
     let mut e = case.engine();
     e.enable_display(FontStore::new());
     e.fix_mark_spacing(1);
@@ -1273,7 +1377,16 @@ fn edit_before_similar_paragraphs(
     let at = text.find(edit.0).unwrap();
     e.fs.apply_edit("similar.tex", at..at + edit.0.len(), edit.1.as_bytes()).unwrap();
     case.files.insert("similar.tex".into(), text.replacen(edit.0, edit.1, 1));
-    let report = e.rerun_recorded(&mut rec, &["similar.tex".to_string()]);
+    let mut changed = vec!["similar.tex".to_string()];
+    for (name, before, after) in others.iter().filter(|(_, before, after)| *before != Some(after)) {
+        match before {
+            Some(before) => e.fs.apply_edit(name, 0..before.len(), after.as_bytes()).unwrap(),
+            None => e.fs.add_overlay(name.to_string(), after.as_bytes().into()),
+        }
+        case.files.insert(name.to_string(), after.to_string());
+        changed.push(name.to_string());
+    }
+    let report = e.rerun_recorded(&mut rec, &changed);
     let (expected, _) = fresh_outputs(&case, store_of(&mut e));
     let problems = differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
     assert!(problems.is_empty(), "{command} after {edit:?} ({report:?}): {problems:?}");
@@ -1367,6 +1480,57 @@ fn paragraphs_that_write_to_a_file_are_taken_over() {
 }
 
 #[test]
+fn paragraphs_that_split_boxes_are_taken_over() {
+    const SETUP: &str = "\\input plain\n\nFirst words.\n\n\\dimen200=5pt \\count201=1 ";
+    const SPLIT: &str = "\\setbox0\\vbox{\\hbox{a}\\vskip3pt\\hbox{b}}\\setbox1\\vsplit0 to\\dimen200 \\copy1 ";
+    let after = |edit| with_deep_stack(move || edit_before_similar_paragraphs(SETUP, edit, SPLIT, SHOWN_LAST, None));
+    let report = after(("\\count201=1", "\\count201=2"));
+    assert!(report.segments_taken_over > SIMILAR_PARAGRAPHS / 2, "{report:?}");
+    let report = after(("\\dimen200=5pt", "\\dimen200=99pt"));
+    assert!(report.segments_taken_over < SIMILAR_PARAGRAPHS / 2, "they split elsewhere: {report:?}");
+}
+
+#[test]
+fn paragraphs_that_ask_about_files_are_taken_over_if_the_answers_are_the_same() {
+    const SETUP: &str = "\\input plain\n\nFirst words.\n\n\\count201=1 \\openin7=lines ";
+    const INPUT: &str = "\\input fragment ";
+    const EXISTENCE: &str = "\\openin5=fragment \\ifeof5 Nothing. \\else Something. \\fi\\closein5 ";
+    const SIZE: &str = "\\setbox0\\hbox{\\pdffilesize{fragment.tex}}\\hbox to\\wd0{}";
+    const FIRST_LINE: &str = "\\openin5=fragment \\read5 to\\line \\line ";
+    const NEXT_LINE: &str = "\\read7 to\\line \\line ";
+    let lines: String = (0..100).map(|i| format!("Line {i}\n")).collect();
+    with_deep_stack(move || {
+        let taken_over = |edit, command: &str, before, after| {
+            let others = [("fragment.tex", before, after), ("lines.tex", Some(&*lines), &*lines)];
+            let report = edit_beside_similar_paragraphs(SETUP, edit, command, SHOWN_LAST, None, &others);
+            println!("{command} after {edit:?}: {report:?}");
+            report.segments_taken_over > SIMILAR_PARAGRAPHS / 2
+        };
+        let unrelated = ("\\count201=1", "\\count201=2");
+        let (text, as_long, longer) = ("Some words.\n", "More words.\n", "Some more words.\n");
+        for command in [INPUT, EXISTENCE, SIZE, FIRST_LINE, NEXT_LINE] {
+            assert!(taken_over(unrelated, command, Some(text), text), "{command}");
+        }
+        for command in [INPUT, FIRST_LINE] {
+            assert!(!taken_over(unrelated, command, Some(text), as_long), "{command}: another text");
+        }
+        for command in [EXISTENCE, SIZE] {
+            assert!(taken_over(unrelated, command, Some(text), as_long), "{command}: another text of the same size");
+        }
+        assert!(taken_over(unrelated, EXISTENCE, Some(text), longer), "it is there in either case");
+        assert!(!taken_over(unrelated, SIZE, Some(text), longer), "another size");
+        for command in [EXISTENCE, SIZE] {
+            assert!(!taken_over(unrelated, command, None, text), "{command}: a file that was not there");
+        }
+        for edit in
+            [("\\openin7=lines ", "\\openin7=lines \\read7 to\\line "), ("\\openin7=lines", "\\openin7=fragment")]
+        {
+            assert!(!taken_over(edit, NEXT_LINE, Some(&lines), &lines), "{edit:?}: another place or file");
+        }
+    });
+}
+
+#[test]
 fn another_text_in_a_written_file_counts_only_if_it_is_read_later() {
     const SETUP: &str = "\\input plain\n\nFirst words.\n\n\\immediate\\openout3=notes \
          \\immediate\\write3{A note.}\\immediate\\closeout3 ";
@@ -1453,6 +1617,8 @@ fn edit_stretched_lines(output: &str, command: &str, edit: (&str, &str)) -> Reru
         section: PLAIN_SECTION,
         format: None,
         records_provenance: true,
+        comes_and_goes: None,
+        output_directory: "",
     };
     let mut e = case.engine();
     e.enable_display(FontStore::new());
@@ -1567,6 +1733,8 @@ fn insert_a_line(text_before_bye: &str) -> (RerunReport, Vec<String>) {
             section: PLAIN_SECTION,
             format: None,
             records_provenance: true,
+            comes_and_goes: None,
+            output_directory: "",
         };
         let mut e = case.engine();
         e.enable_display(FontStore::new());
@@ -2085,6 +2253,8 @@ fn a_rerun_goes_on_from_one_interrupted_after_it_read_a_replaced_file() {
                 section: case.section,
                 format: None,
                 records_provenance: true,
+                comes_and_goes: None,
+                output_directory: "",
             };
             let (expected, _) = fresh_outputs(&now, store_of(&mut e));
             let record = e.describe_provenance(&rec.out.provenance);
@@ -2147,6 +2317,8 @@ fn insert_a_comment_line_before_an_environment(closing: &str) -> RerunReport {
             section: LATEX_SECTION,
             format: Some(latex),
             records_provenance: true,
+            comes_and_goes: None,
+            output_directory: "",
         };
         let mut e = case.engine();
         e.enable_display(FontStore::new());
@@ -2350,6 +2522,8 @@ fn a_state_after_material_taken_over_is_the_one_after_running_it() {
                 section: PLAIN_SECTION,
                 format: Some(format.clone()),
                 records_provenance: true,
+                comes_and_goes: None,
+                output_directory: "",
             };
             let mut e = case.engine();
             e.enable_display(FontStore::new());
@@ -2449,6 +2623,8 @@ fn a_re_run_is_not_cut_off_while_it_holds_equal_material_from_another_place() {
                 section: PLAIN_SECTION,
                 format: Some(format.clone()),
                 records_provenance: true,
+                comes_and_goes: None,
+                output_directory: "",
             };
             let mut e = case.engine();
             e.enable_display(FontStore::new());
@@ -2580,7 +2756,15 @@ fn differences_with_other_values(
             e.st.write_value(loc, other, level);
         }
     }
-    match catch_unwind(AssertUnwindSafe(|| e.resume())) {
+    let run_on = AssertUnwindSafe(|| {
+        loop {
+            match e.resume() {
+                Ok(RunState::Paused) => e.pause_at_step = u64::MAX,
+                r => return r,
+            }
+        }
+    });
+    match catch_unwind(run_on) {
         Ok(r) => {
             let got = e.run_outputs(r.is_err());
             differences(expected, &got, &e.span_table(), &e.describe_provenance(&got.provenance))
@@ -2667,6 +2851,8 @@ fn reading_state() -> Case {
         section: PLAIN_SECTION,
         format: None,
         records_provenance: true,
+        comes_and_goes: None,
+        output_directory: "",
     }
 }
 

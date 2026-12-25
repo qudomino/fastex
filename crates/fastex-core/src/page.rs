@@ -47,7 +47,6 @@ pub struct PageBuilder {
     pub best_break: usize,
     pub least_cost: i32,
     pub best_size: i32,
-    pub best_height_plus_depth: i32,
     pub class_marks: BTreeMap<i32, MarkSet>,
     pub output_can_end: bool,
 }
@@ -516,12 +515,12 @@ impl Engine {
         }
         let depth = p.depth;
         let pm = Rc::make_mut(p);
-        let q = self.vert_break(&mut pm.list, w, depth)?;
+        let (q, mut kept) = self.vert_break(&mut pm.list, w, depth)?;
         let q_penalty = q.map(|k| match pm.list[k] {
             Node::Penalty(v) => Some(v),
             _ => None,
         });
-        self.page.ins[at].height += self.page.best_height_plus_depth;
+        self.page.ins[at].height += kept;
         if self.int_par(codes::TRACING_PAGES_CODE) > 0 {
             self.begin_diagnostic();
             self.print_nl("% split");
@@ -529,7 +528,7 @@ impl Engine {
             self.print_raw(" to ");
             self.print_scaled(w);
             self.print_char(b',' as u32);
-            self.print_scaled(self.page.best_height_plus_depth);
+            self.print_scaled(kept);
             self.print_raw(" p=");
             match q_penalty {
                 None => self.print_int(EJECT_PENALTY),
@@ -539,10 +538,9 @@ impl Engine {
             self.end_diagnostic(false);
         }
         if count != 1000 {
-            self.page.best_height_plus_depth =
-                self.ar.x_over_n(self.page.best_height_plus_depth, 1000).wrapping_mul(count);
+            kept = self.ar.x_over_n(kept, 1000).wrapping_mul(count);
         }
-        self.page_so_far[0] -= self.page.best_height_plus_depth;
+        self.page_so_far[0] -= kept;
         let r = &mut self.page.ins[at];
         r.split_up = true;
         r.broken_ptr = q;
@@ -555,10 +553,13 @@ impl Engine {
         Ok(())
     }
 
-    pub fn vert_break(&mut self, list: &mut [Node], h: i32, d: i32) -> R<Option<usize>> {
+    /// Where to break a vertical list to get a box of height `h` and depth at most `d`,
+    /// if not at its end, and the height and depth of the part before that.
+    pub fn vert_break(&mut self, list: &mut [Node], h: i32, d: i32) -> R<(Option<usize>, i32)> {
         let mut prev = 0usize;
         let mut least_cost = AWFUL_BAD;
         let mut best_place = None;
+        let mut best_height_plus_depth = 0;
         let mut active = [0i32; 7];
         let mut prev_dp = 0;
         let mut idx = 0;
@@ -633,10 +634,10 @@ impl Engine {
                         if b <= least_cost {
                             best_place = (idx < list.len()).then_some(idx);
                             least_cost = b;
-                            self.page.best_height_plus_depth = cur_height + prev_dp;
+                            best_height_plus_depth = cur_height + prev_dp;
                         }
                         if b == AWFUL_BAD || pi <= EJECT_PENALTY {
-                            return Ok(best_place);
+                            return Ok((best_place, best_height_plus_depth));
                         }
                     }
                     if matches!(list[idx], Node::Glue(_) | Node::Kern { .. }) {
@@ -712,6 +713,7 @@ impl Engine {
                 Node::Whatsit(_) | Node::Mark(_) | Node::Ins(_) => out.push(p),
                 Node::Glue(_) | Node::Kern { .. } | Node::Penalty(_) => {
                     if save_discards {
+                        self.segments.uses(Uses::OUTSIDE);
                         self.lists.split_discards.push(p);
                     }
                 }
@@ -721,9 +723,9 @@ impl Engine {
         Ok(out)
     }
 
-    pub fn vsplit(&mut self, n: usize, h: i32) -> R<BoxRef> {
-        self.segments.uses(Uses::OUTSIDE);
-        let v = self.st.eqtb.box_register(n).clone();
+    /// Forgets the marks and discarded items that the last `\vsplit` left.
+    pub(crate) fn forget_last_split(&mut self) {
+        self.segments.splits_a_box = true;
         self.lists.split_discards.clear();
         self.page.class_marks.retain(|_, m| {
             m[SPLIT_FIRST_MARK] = None;
@@ -732,6 +734,11 @@ impl Engine {
         });
         self.cur_mark[SPLIT_FIRST_MARK] = None;
         self.cur_mark[SPLIT_BOT_MARK] = None;
+    }
+
+    pub fn vsplit(&mut self, n: usize, h: i32) -> R<BoxRef> {
+        let v = self.st.eqtb.box_register(n).clone();
+        self.forget_last_split();
         let Some(v) = v else { return Ok(None) };
         if v.kind != BoxKind::V {
             self.print_err("");
@@ -750,10 +757,11 @@ impl Engine {
             Err(v) => v.list.clone(),
         };
         let d = self.st.eqtb.dimen(codes::SPLIT_MAX_DEPTH_CODE);
-        let q = self.vert_break(&mut list, h, d)?.unwrap_or(list.len());
+        let q = self.vert_break(&mut list, h, d)?.0.unwrap_or(list.len());
         let rest = list.split_off(q);
         for p in &list {
             if let Node::Mark(m) = p {
+                self.segments.uses(Uses::OUTSIDE);
                 if m.class != 0 {
                     let set = self.page.class_marks.entry(m.class).or_default();
                     if set[SPLIT_FIRST_MARK].is_none() {
