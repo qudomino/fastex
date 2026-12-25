@@ -4,12 +4,13 @@ use std::collections::HashMap;
 use std::fmt::Write;
 use std::rc::Rc;
 
-use fastex_display::graphics::{self, Affine, DrawnClip, DrawnKind, ImageFormat, ImageRef, Shape};
+use fastex_display::graphics::{self, Affine, DrawnClip, DrawnKind, ImageFormat, ImageRef, PdfPart, Shape};
 use fastex_display::shading::{Gradient, GradientKind};
+use fastex_display::state::Opacity;
 use fastex_display::{Color, FaceId, GlyphId, GlyphSource, Outline, Page, PathCommand, SP_PER_BP, SP_PER_INCH};
 use tiny_skia::{
     FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Mask, Paint, Path, PathBuilder, Pixmap, PixmapPaint,
-    Point, RadialGradient, Rect, SpreadMode, Stroke, StrokeDash, Transform,
+    Point, RadialGradient, Rect, Shader, SpreadMode, Stroke, StrokeDash, Transform,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -46,7 +47,7 @@ pub fn page_pixels(page: &Page, dpi: f64) -> (u32, u32) {
 #[derive(Default)]
 pub struct Rasterizer {
     paths: HashMap<(FaceId, GlyphId), Option<Path>>,
-    images: HashMap<(String, u32, u32, u32), Option<Rc<Pixmap>>>,
+    images: HashMap<(ImageRef, u32, u32), Option<Rc<Pixmap>>>,
 }
 
 fn commands_path(commands: &[PathCommand]) -> Option<Path> {
@@ -70,21 +71,22 @@ fn shape_path(shape: &Shape) -> Option<Path> {
     commands_path(&shape.commands)
 }
 
-fn paint_for(color: Color) -> Paint<'static> {
-    let [r, g, b] = color.to_rgb();
-    let mut paint = Paint::default();
-    paint.set_color_rgba8((r * 255.0).round() as u8, (g * 255.0).round() as u8, (b * 255.0).round() as u8, 255);
-    paint.anti_alias = true;
-    paint
+fn paint_for(color: Color, opacity: Opacity) -> Paint<'static> {
+    let [r, g, b] = color.to_rgb().map(|v| (v * 255.0).round() / 255.0);
+    let color = tiny_skia::Color::from_rgba(r, g, b, opacity.get()).expect("components are between 0 and 1");
+    Paint { shader: Shader::SolidColor(color), anti_alias: true, ..Paint::default() }
 }
 
-fn gradient_paint(gradient: &Gradient) -> Option<Paint<'static>> {
+fn gradient_paint(gradient: &Gradient, opacity: Opacity) -> Option<Paint<'static>> {
     let stops: Vec<GradientStop> = gradient
         .focal_stops()
         .into_iter()
         .map(|(offset, color)| {
             let [r, g, b] = color.to_rgb();
-            GradientStop::new(offset, tiny_skia::Color::from_rgba(r, g, b, 1.0).unwrap_or(tiny_skia::Color::BLACK))
+            GradientStop::new(
+                offset,
+                tiny_skia::Color::from_rgba(r, g, b, opacity.get()).unwrap_or(tiny_skia::Color::BLACK),
+            )
         })
         .collect();
     let (x0, y0) = gradient.start();
@@ -169,13 +171,14 @@ impl Rasterizer {
         pixmap.fill(tiny_skia::Color::from_rgba(background[0], background[1], background[2], 1.0).unwrap());
         let scale = options.dpi / SP_PER_INCH;
         let device = Affine::scale(scale, scale);
+        let mut outside_groups: Vec<(Pixmap, Opacity)> = Vec::new();
         for drawn in page.drawn() {
             let mask = self.clip_mask(&drawn.clips, &device, width, height);
             if !drawn.clips.is_empty() && mask.is_none() {
                 continue;
             }
             let mask = mask.as_ref();
-            let paint = paint_for(drawn.color);
+            let paint = paint_for(drawn.color, drawn.fill_opacity);
             let m = device.then(&drawn.matrix);
             let axis_aligned = m.0[1].abs() < 1e-9 && m.0[2].abs() < 1e-9;
             let outline = |pixmap: &mut Pixmap, w: i32, h: i32| {
@@ -185,6 +188,16 @@ impl Rasterizer {
                 }
             };
             match drawn.kind {
+                DrawnKind::GroupStart => {
+                    let inside = Pixmap::new(width, height).expect("the page has this size");
+                    outside_groups.push((std::mem::replace(&mut pixmap, inside), drawn.fill_opacity));
+                }
+                DrawnKind::GroupEnd => {
+                    let (outside, opacity) = outside_groups.pop().expect("every group that ends has begun");
+                    let inside = std::mem::replace(&mut pixmap, outside);
+                    let paint = PixmapPaint { opacity: opacity.get(), ..PixmapPaint::default() };
+                    pixmap.draw_pixmap(0, 0, inside.as_ref(), &paint, Transform::identity(), None);
+                }
                 DrawnKind::Glyph { font, glyph, paint: glyph_paint } => {
                     let Some(instance) = glyphs.font(font) else {
                         continue;
@@ -201,7 +214,8 @@ impl Rasterizer {
                             pixmap.fill_path(path, &paint, FillRule::Winding, skia(&t), mask);
                         }
                         if let Some(style) = glyph_paint.stroke_in(&instance) {
-                            pixmap.stroke_path(path, &paint_for(style.color), &stroke_for(&style, &t), skia(&t), mask);
+                            let paint = paint_for(style.color, drawn.stroke_opacity);
+                            pixmap.stroke_path(path, &paint, &stroke_for(&style, &t), skia(&t), mask);
                         }
                         continue;
                     }
@@ -232,13 +246,14 @@ impl Rasterizer {
                 DrawnKind::Shape(shape) => {
                     let Some(path) = shape_path(shape) else { continue };
                     if let Some(rule) = shape.fill {
-                        let shaded = shape.gradient.as_ref().and_then(gradient_paint);
+                        let shaded = shape.gradient.as_ref().and_then(|g| gradient_paint(g, drawn.fill_opacity));
                         pixmap.fill_path(&path, shaded.as_ref().unwrap_or(&paint), fill_rule(rule), skia(&m), mask);
                     }
                     if let Some(style) = &shape.stroke {
-                        let stroke_paint = paint_for(style.color);
+                        let stroke_paint = paint_for(style.color, drawn.stroke_opacity);
                         let snapped = options.snap_rules
                             && axis_aligned
+                            && drawn.stroke_opacity == Opacity::OPAQUE
                             && straight_stroke_rects(shape, style, &m).is_some_and(|rects| {
                                 for rect in rects {
                                     pixmap.fill_rect(rect, &stroke_paint, Transform::identity(), mask);
@@ -279,7 +294,11 @@ impl Rasterizer {
                             if fy < 0.0 { y1 as f64 } else { y0 as f64 },
                         ]);
                     }
-                    let paint = PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..PixmapPaint::default() };
+                    let paint = PixmapPaint {
+                        quality: tiny_skia::FilterQuality::Bilinear,
+                        opacity: drawn.fill_opacity.get(),
+                        ..PixmapPaint::default()
+                    };
                     pixmap.draw_pixmap(0, 0, bitmap.as_ref().as_ref(), &paint, skia(&place), mask);
                 }
             }
@@ -306,7 +325,7 @@ impl Rasterizer {
 
     fn image(&mut self, image: &ImageRef, (width, height): (u32, u32)) -> Option<Rc<Pixmap>> {
         let size = if image.format == ImageFormat::Pdf { (width, height) } else { (0, 0) };
-        let key = (image.path.clone(), image.page, size.0, size.1);
+        let key = (image.clone(), size.0, size.1);
         self.images.entry(key).or_insert_with(|| decode_image(image, width, height).map(Rc::new)).clone()
     }
 }
@@ -417,7 +436,7 @@ fn decode_image(image: &ImageRef, width: u32, height: u32) -> Option<Pixmap> {
     match image.format {
         ImageFormat::Png => decode_png(&std::fs::read(&image.path).ok()?),
         ImageFormat::Jpeg => decode_jpeg(&std::fs::read(&image.path).ok()?),
-        ImageFormat::Pdf => rasterise_pdf(image, width, height),
+        ImageFormat::Pdf => rasterise_pdf(&image.path, image.part.as_ref()?, width, height),
         ImageFormat::Jbig2 => None,
     }
 }
@@ -462,30 +481,22 @@ pub fn decode_jpeg(data: &[u8]) -> Option<Pixmap> {
     pixmap_from_rgba(w as u32, h as u32, &pixels)
 }
 
-/// A page of a PDF image at `width` × `height` pixels, rasterised by poppler's
-/// `pdftoppm` when it is installed.
-pub fn rasterise_pdf(image: &ImageRef, width: u32, height: u32) -> Option<Pixmap> {
-    let dir = std::env::temp_dir().join(format!("fastex-pdf-images-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).ok()?;
-    let stem = dir.join(format!("{}-{}x{}", image.page, width, height));
-    let page = image.page.to_string();
-    let status = std::process::Command::new("pdftoppm")
-        .args(["-png", "-singlefile", "-f", &page, "-l", &page])
-        .args(["-scale-to-x", &width.to_string(), "-scale-to-y", &height.to_string()])
-        .arg(&image.path)
-        .arg(&stem)
+/// A part of a PDF file at `width` × `height` pixels, transparent where the page draws
+/// nothing. Poppler's `pdftocairo` draws it, when it is installed.
+pub fn rasterise_pdf(path: &str, part: &PdfPart, width: u32, height: u32) -> Option<Pixmap> {
+    let per_sp = [width as f64 / part.width as f64, height as f64 / part.height as f64];
+    let [x_resolution, y_resolution] = per_sp.map(|scale| (scale * SP_PER_INCH).to_string());
+    let [left, top] = [part.left as f64 * per_sp[0], part.top as f64 * per_sp[1]].map(|at| at.round().to_string());
+    let page = part.page.to_string();
+    let output = std::process::Command::new("pdftocairo")
+        .args(["-png", "-transp", "-singlefile", "-f", &page, "-l", &page])
+        .args(["-rx", &x_resolution, "-ry", &y_resolution, "-x", &left, "-y", &top])
+        .args(["-W", &width.to_string(), "-H", &height.to_string(), path, "-"])
         .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .status()
+        .output()
         .ok()?;
-    if !status.success() {
-        return None;
-    }
-    let file = stem.with_extension("png");
-    let data = std::fs::read(&file).ok()?;
-    let _ = std::fs::remove_file(&file);
-    decode_png(&data)
+    output.status.success().then(|| decode_png(&output.stdout))?
 }
 
 /// Luminance in 0..=255 with the weights poppler uses for `pdftoppm -gray`.
@@ -537,6 +548,10 @@ fn stroke_attributes(s: &graphics::StrokeStyle) -> String {
         let _ = write!(attrs, r#" stroke-dasharray="{}" stroke-dashoffset="{}""#, dash.join(" "), s.dash_phase);
     }
     attrs
+}
+
+fn opacity_attribute(name: &str, opacity: Opacity) -> String {
+    if opacity == Opacity::OPAQUE { String::new() } else { format!(r#" {name}="{:.4}""#, opacity.get()) }
 }
 
 /// An SVG paint server for `gradient`, in the user space of the element it fills.
@@ -598,6 +613,14 @@ pub fn render_svg(page: &Page, glyphs: &dyn GlyphSource) -> String {
         let fill = css(drawn.color);
         let m = to_bp.then(&drawn.matrix);
         let element = match drawn.kind {
+            DrawnKind::GroupStart => {
+                let _ = writeln!(body, "<g{}>", opacity_attribute("opacity", drawn.fill_opacity));
+                continue;
+            }
+            DrawnKind::GroupEnd => {
+                body.push_str("</g>\n");
+                continue;
+            }
             DrawnKind::Glyph { font, glyph, paint } => {
                 let Some(instance) = glyphs.font(font) else { continue };
                 let Some(outline) = glyphs.outline(instance.face, glyph) else { continue };
@@ -646,14 +669,18 @@ pub fn render_svg(page: &Page, glyphs: &dyn GlyphSource) -> String {
                 svg_matrix(&m)
             ),
         };
-        match parent {
-            None => {
-                let _ = writeln!(body, "{element}");
+        let clip = parent.map(|id| format!(r#" clip-path="url(#{id})""#)).unwrap_or_default();
+        let opacity = match drawn.kind {
+            DrawnKind::Image { .. } => opacity_attribute("opacity", drawn.fill_opacity),
+            _ => {
+                opacity_attribute("fill-opacity", drawn.fill_opacity)
+                    + &opacity_attribute("stroke-opacity", drawn.stroke_opacity)
             }
-            Some(id) => {
-                let _ = writeln!(body, r#"<g clip-path="url(#{id})">{element}</g>"#);
-            }
-        }
+        };
+        let _ = match clip.is_empty() && opacity.is_empty() {
+            true => writeln!(body, "{element}"),
+            false => writeln!(body, "<g{clip}{opacity}>{element}</g>"),
+        };
     }
     let (w, h) = (page.width as f64 / SP_PER_BP, page.height as f64 / SP_PER_BP);
     format!(

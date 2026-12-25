@@ -1,8 +1,11 @@
 use crate::engine::Engine;
+use crate::pdfobj::WrittenObjects;
 use fastex_display::Page;
+use fastex_display::state::{ObjectTexts, Objects, read_objects};
 use fastex_dvi::Converter;
 use fastex_dvi::convert::PageStream;
 use fastex_font::FontStore;
+use rustc_hash::FxHashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -16,6 +19,7 @@ pub struct DisplayOutput {
     stream: Option<PageStream>,
     pub pages: Vec<Arc<Page>>,
     pub errors: Vec<String>,
+    pub pdf_objects: WrittenObjects,
     /// Gets each page as soon as it is made.
     pub on_page: Option<PageSink>,
     stream_snapshot: Option<(usize, Rc<PageStream>)>,
@@ -25,6 +29,7 @@ pub struct DisplayOutput {
 pub struct DisplayMark {
     pages: usize,
     errors: usize,
+    pdf_objects: usize,
     stream: Option<Rc<PageStream>>,
 }
 
@@ -52,12 +57,13 @@ impl DisplayOutput {
                 Some(s)
             }
         };
-        DisplayMark { pages: self.pages.len(), errors: self.errors.len(), stream }
+        DisplayMark { pages: self.pages.len(), errors: self.errors.len(), pdf_objects: self.pdf_objects.len(), stream }
     }
 
     pub fn rollback(&mut self, m: &DisplayMark) {
         self.pages.truncate(m.pages);
         self.errors.truncate(m.errors);
+        self.pdf_objects.truncate(m.pdf_objects);
         self.stream = m.stream.as_deref().cloned();
         self.stream_snapshot = m.stream.clone().map(|s| (m.pages + m.errors, s));
     }
@@ -75,6 +81,7 @@ impl Engine {
             stream: None,
             pages: Vec::new(),
             errors: Vec::new(),
+            pdf_objects: Vec::new(),
             on_page: None,
             stream_snapshot: None,
         }));
@@ -92,6 +99,28 @@ impl Engine {
         }
         w.extend(d.store.warnings.iter().cloned());
         w
+    }
+
+    /// Reads what `pages`, which begin with those of this engine, have in PDF objects that
+    /// may have been written after them, and returns the texts of these objects.
+    pub(crate) fn read_objects_of_pages(&mut self, pages: &mut [Arc<Page>], objects: &WrittenObjects) -> ObjectTexts {
+        let mut read = ObjectTexts::new();
+        if pages.iter().all(|page| page.states.is_empty()) {
+            return read;
+        }
+        let written: FxHashMap<i32, _> = objects.iter().map(|(number, raw)| (*number, raw)).collect();
+        let mut text = |number| {
+            let data = written.get(&number).filter(|raw| !raw.is_stream && !raw.is_file)?.data.as_ref()?;
+            let text: Rc<[u8]> = self.tokens_to_string(data).into_iter().map(|c| c as u8).collect();
+            read.insert(number, text.clone());
+            Some(text)
+        };
+        read_objects(pages, &mut Objects::new(&mut text));
+        if let Some(d) = self.display.as_deref_mut() {
+            let own = d.pages.len();
+            d.pages.clone_from_slice(&pages[..own]);
+        }
+        read
     }
 
     pub(crate) fn display_page(&mut self, content: std::ops::Range<usize>) {

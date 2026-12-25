@@ -169,6 +169,28 @@ async fn edits_arrive_as_run_diffs() {
     server.shutdown();
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_preview_cannot_draw_is_reported_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let main = root.join("blend.tex");
+    let text = "\\documentclass{article}\n\\pdfpageresources{/ExtGState <</blend <</BM /Multiply>>>>}\n\
+        \\begin{document}\nText \\pdfliteral{q /blend gs 0 0 9 9 re f Q}\n\\end{document}\n";
+    std::fs::write(&main, text).unwrap();
+    let (mut server, url) = Server::start(&root, json!({"debounceMs": 10}));
+    let mut preview = Preview::connect(&url).await;
+    server.open(&main, text);
+    preview.next_build().await;
+    until_quiet(&mut preview).await;
+    server.change(&main, 2, json!([{"text": text.replace("Text", "More text")}]));
+    preview.next_build().await;
+    until_quiet(&mut preview).await;
+    server.drain_logs();
+    let shown = &server.shown;
+    assert!(shown.len() == 1 && shown[0].contains("blend mode") && shown[0].contains("page 1"), "{shown:?}");
+    server.shutdown();
+}
+
 fn percentile(sorted: &[f64], p: f64) -> f64 {
     let index = ((sorted.len() - 1) as f64 * p).round() as usize;
     sorted[index]

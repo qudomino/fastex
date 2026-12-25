@@ -335,6 +335,9 @@ pub fn run(sources: &[PathBuf], dpi: f64, work_dir: &Path, options: RasterOption
         };
         for (index, page) in pages.iter().enumerate() {
             let number = index + 1;
+            for what in page.not_drawn() {
+                eprintln!("{stem}: page {number}: not drawn: {what}");
+            }
             let base = work_dir.join(format!("{stem}-p{number}"));
             let reference = rasterise_reference(&pdf, number, dpi, &base.with_extension("ref.pgm"))?;
             let pixmap = rasterizer.render_into(page, &store, options, reference.width as u32, reference.height as u32);

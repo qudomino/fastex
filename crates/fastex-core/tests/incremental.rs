@@ -1212,6 +1212,23 @@ fn paragraphs_that_write_to_a_file_are_taken_over() {
 }
 
 #[test]
+fn pages_keep_the_opacities_that_the_end_of_the_document_defines() {
+    const SETUP: &str = "\\pdfoutput=1 Opening words.\n\n\\def\\half{.5}\\pdfobj reserveobjnum \\count200=\\pdflastobj \
+        \\edef\\next{\\pdfpageresources{/ExtGState \\the\\count200 \\space 0 R}}\\next \
+        \\def\\bye{\\par\\vfill\\eject \\immediate\\pdfobj useobjnum\\count200 {<</half<</ca \\half>>>>}\\end}\n\n\
+        First words.\n\n Second words.";
+    const TRANSPARENT: &str = "\\pdfliteral{q /half gs 0 0 m 9 9 l S Q}";
+    with_deep_stack(|| {
+        let plain = format("pdfetex.ini", "pdftex");
+        let after = |edit| edit_before_similar_paragraphs(SETUP, edit, TRANSPARENT, Some(plain.clone()));
+        let report = after(("First", "The first"));
+        assert!(report.cut_off.is_some(), "{report:?}");
+        after(("half{.5}", "half{.25}"));
+        after(("First words.", "\\pdfobj{<<>>}"));
+    });
+}
+
+#[test]
 fn paragraphs_with_links_and_destinations_are_taken_over() {
     const SETUP: &str = "\\pdfoutput=1 Opening words.\n\n\\count201=1 First words.";
     const LINK: &str = "\\pdfstartlink goto name{here}a link\\pdfendlink ";
