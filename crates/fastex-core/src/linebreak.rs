@@ -22,8 +22,27 @@ const ACTIVE: u32 = 0;
 const WIDTHS: usize = 8;
 
 /// The total protrusion at a line's two ends, with the characters that protrude
-/// at the left and at the right, as (font, character).
-type Protrusion = (i32, Option<(u32, u32)>, Option<(u32, u32)>);
+/// at the left and at the right.
+type Protrusion = (i32, [Option<MarginChar>; 2]);
+
+#[derive(Clone, Copy)]
+struct MarginChar {
+    font: u32,
+    c: u32,
+    is_ligature: bool,
+}
+
+impl MarginChar {
+    fn of(n: Option<&Node>) -> Option<MarginChar> {
+        let (font, c) = crate::hz::protrusion_char(n)?;
+        Some(MarginChar { font, c, is_ligature: matches!(n, Some(Node::Ligature(_))) })
+    }
+
+    fn char(self) -> (u32, u32) {
+        (self.font, self.c)
+    }
+}
+
 const FONT_STRETCH: usize = 6;
 const FONT_SHRINK: usize = 7;
 
@@ -1098,25 +1117,26 @@ impl Engine {
     }
 
     fn expansion_shortfall(&mut self, b: &mut Breaker, rn: &ActiveNode, mut shortfall: i32) -> R<i32> {
-        let mut margins = (None, None);
+        let mut margins = [None, None];
         if b.protrude_chars > 1 {
-            let (pw, lp, rp) = self.total_pw(b, rn)?;
+            let (pw, chars) = self.total_pw(b, rn)?;
             shortfall += pw;
-            margins = (lp, rp);
+            margins = chars;
         }
         if b.adjust_spacing > 1 && shortfall != 0 {
             let (mut mk_stretch, mut mk_shrink) = (0, 0);
             if b.protrude_chars > 1 {
-                for ch in [margins.0, margins.1].into_iter().flatten() {
-                    let k = self.subst_font(ch.0, ch.1, 1000)?;
-                    if k != ch.0 {
-                        mk_stretch += self.char_pw(Some(ch), crate::hz::LEFT_SIDE)
-                            - self.char_pw(Some((k, ch.1)), crate::hz::LEFT_SIDE);
+                for m in margins.into_iter().flatten() {
+                    // cal_margin_kern_var hands char_pw the character inside a ligature
+                    // node as if it were a node, for which char_pw answers zero.
+                    let pw = if m.is_ligature { 0 } else { self.char_pw(Some(m.char()), crate::hz::LEFT_SIDE) };
+                    let k = self.subst_font(m.font, m.c, 1000)?;
+                    if k != m.font {
+                        mk_stretch += pw - self.char_pw(Some((k, m.c)), crate::hz::LEFT_SIDE);
                     }
-                    let k = self.subst_font(ch.0, ch.1, -1000)?;
-                    if k != ch.0 {
-                        mk_shrink += self.char_pw(Some((k, ch.1)), crate::hz::LEFT_SIDE)
-                            - self.char_pw(Some(ch), crate::hz::LEFT_SIDE);
+                    let k = self.subst_font(m.font, m.c, -1000)?;
+                    if k != m.font {
+                        mk_shrink += self.char_pw(Some((k, m.c)), crate::hz::LEFT_SIDE) - pw;
                     }
                 }
             }
@@ -1142,7 +1162,7 @@ impl Engine {
     }
 
     fn total_pw(&mut self, b: &Breaker, rn: &ActiveNode) -> R<Protrusion> {
-        use crate::hz::{find_protchar_left, find_protchar_right, protrusion_char};
+        use crate::hz::{find_protchar_left, find_protchar_right};
         let list = &b.list;
         let mut l = if rn.break_node == NO_PASSIVE { 0 } else { b.passive[rn.break_node as usize].cur_break };
         let r = if b.cur_p == NULL {
@@ -1160,9 +1180,9 @@ impl Engine {
                 Err(_) => return Err(overflow(self)),
             },
         };
-        let right = protrusion_char(right);
+        let right = MarginChar::of(right);
         let left = match list.get(l) {
-            Some(Node::Disc(d)) if !d.post.is_empty() => protrusion_char(d.post.first()),
+            Some(Node::Disc(d)) if !d.post.is_empty() => MarginChar::of(d.post.first()),
             _ => {
                 if let Some(Node::Disc(d)) = list.get(l) {
                     let n = d.replace_count;
@@ -1174,13 +1194,14 @@ impl Engine {
                     }
                 }
                 match find_protchar_left(list, l, true) {
-                    Ok(n) => protrusion_char(Some(n)),
+                    Ok(n) => MarginChar::of(Some(n)),
                     Err(_) => return Err(overflow(self)),
                 }
             }
         };
-        let pw = self.char_pw(left, crate::hz::LEFT_SIDE) + self.char_pw(right, crate::hz::RIGHT_SIDE);
-        Ok((pw, left, right))
+        let pw = self.char_pw(left.map(MarginChar::char), crate::hz::LEFT_SIDE)
+            + self.char_pw(right.map(MarginChar::char), crate::hz::RIGHT_SIDE);
+        Ok((pw, [left, right]))
     }
 
     fn print_new_break_node(&mut self, b: &Breaker, q: u32, fit_class: u8, break_type: bool) {

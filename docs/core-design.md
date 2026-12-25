@@ -208,6 +208,7 @@ pdfTeX's output depends on its memory layout, or on memory it never initialised,
 - A file that is still being written, such as the log, reads as empty. In pdfTeX it reads as the blocks that the C library has passed on by then, usually whole multiples of 4096 bytes, so a file shorter than that also reads as empty.
 - pdfTeX never sets the checksum in the DVI file of a font made by `autoexpand` or `\pdfcopyfont`, and writes what happens to be in memory. fastex writes zeros.
 - With font expansion, pdfTeX leaves the glue of a line uninitialised if the line's expansion ratio rounds to zero. fastex sets no glue.
+- With font expansion and protrusion, pdfTeX reads the word of memory after a ligature node if the ligature stands at either end of a line and its font has the internal number 6. fastex treats such a font as any other.
 - `\pdfappendkern` and `\pdfprependkern` insert a kern before an empty discretionary at the end of the list. pdfTeX does so only if the discretionary follows the node it calls `prev_tail`. fastex has no such pointer and tests only for the discretionary.
 
 ## Rules for native accelerators
