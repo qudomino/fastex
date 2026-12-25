@@ -122,6 +122,9 @@ pub struct State {
     pub unsupported: Vec<String>,
 }
 
+/// The parameters in force in a state, and what it asks for that is not drawn.
+type ReadState = (Parameters, Vec<String>);
+
 /// Leaves out where the parameters come from.
 impl Hash for State {
     fn hash<H: Hasher>(&self, state: &mut H) {
@@ -180,13 +183,15 @@ pub type ObjectTexts = HashMap<i32, Content>;
 pub struct Objects<'a> {
     content: &'a mut dyn FnMut(i32) -> Option<Content>,
     read: HashMap<i32, Option<Rc<Object>>>,
+    /// Which layers and combinations of layers are shown.
+    shown: HashMap<i32, bool>,
     /// The patterns and forms that are being read, which must not contain themselves.
     open: Vec<i32>,
 }
 
 impl<'a> Objects<'a> {
     pub fn new(content: &'a mut dyn FnMut(i32) -> Option<Content>) -> Objects<'a> {
-        Objects { content, read: HashMap::new(), open: Vec::new() }
+        Objects { content, read: HashMap::new(), shown: HashMap::new(), open: Vec::new() }
     }
 
     /// Runs `read` on what the object with this number contains.
@@ -257,6 +262,15 @@ impl<'a> Objects<'a> {
     /// Whether what belongs to the layer or to the combination of layers with this number
     /// is shown.
     fn shows(&mut self, number: i32) -> bool {
+        if let Some(&shown) = self.shown.get(&number) {
+            return shown;
+        }
+        let shown = self.read_whether_shown(number);
+        self.shown.insert(number, shown);
+        shown
+    }
+
+    fn read_whether_shown(&mut self, number: i32) -> bool {
         let Some(dictionary) = self.get(number) else { return true };
         let Some(members) = dictionary.get(b"OCGs") else { return self.shows_layer(number) };
         let mut members = match members {
@@ -289,10 +303,11 @@ pub fn refers_to_objects(page: &Page) -> bool {
 /// Reads what `pages` have in `objects`, and leaves a page alone that has nothing new.
 pub fn read_objects(pages: &mut [Arc<Page>], objects: &mut Objects) {
     for page in pages.iter_mut().filter(|page| refers_to_objects(page)) {
-        let (states, masks) = page.resolved_states(objects);
-        if states != page.states || masks != page.masks {
-            let page = Arc::make_mut(page);
-            (page.states, page.masks) = (states, masks);
+        let (states, masks) = page.read_states(objects);
+        let is_known =
+            |(state, read): (&State, &ReadState)| (state.parameters, &state.unsupported) == (read.0, &read.1);
+        if masks != page.masks || !page.states.iter().zip(&states).all(is_known) {
+            Arc::make_mut(page).set_states(states, masks);
         }
         let patterns = page.resolved_patterns(objects);
         if patterns != page.patterns {
@@ -309,7 +324,8 @@ impl Page {
 
     /// Reads what this page has in `objects`.
     pub(crate) fn resolve(&mut self, objects: &mut Objects) {
-        (self.states, self.masks) = self.resolved_states(objects);
+        let (states, masks) = self.read_states(objects);
+        self.set_states(states, masks);
         self.patterns = self.resolved_patterns(objects);
     }
 
@@ -375,13 +391,20 @@ impl Page {
         state.is_none_or(|s| s.before == StateIndex::INITIAL && matches!(s.source, Source::Read(_)))
     }
 
-    /// The page's states with those read that are in `objects`, and their masks.
-    fn resolved_states(&self, objects: &mut Objects) -> (Vec<State>, Vec<Mask>) {
-        let mut resolved: Vec<State> = Vec::with_capacity(self.states.len());
+    fn set_states(&mut self, states: Vec<ReadState>, masks: Vec<Mask>) {
+        for (state, read) in self.states.iter_mut().zip(states) {
+            (state.parameters, state.unsupported) = read;
+        }
+        self.masks = masks;
+    }
+
+    /// What the page's states are with those read that are in `objects`, and their masks.
+    fn read_states(&self, objects: &mut Objects) -> (Vec<ReadState>, Vec<Mask>) {
+        let mut resolved: Vec<ReadState> = Vec::with_capacity(self.states.len());
         let mut masks = Vec::new();
         let mut dictionaries: HashMap<&Place, Option<Rc<Object>>> = HashMap::new();
         for state in &self.states {
-            let before = state.before.0.checked_sub(1).map(|i| resolved[i as usize].parameters).unwrap_or_default();
+            let before = state.before.0.checked_sub(1).map(|i| resolved[i as usize].0).unwrap_or_default();
             let (set, unsupported) = match &state.source {
                 Source::Read(set) => (*set, state.unsupported.clone()),
                 Source::StrokeForFill => (before.stroke_for_fill(), Vec::new()),
@@ -405,7 +428,7 @@ impl Page {
                     (Parameters { hidden, ..Parameters::default() }, Vec::new())
                 }
             };
-            resolved.push(State { parameters: set.after(before), unsupported, ..state.clone() });
+            resolved.push((set.after(before), unsupported));
         }
         (resolved, masks)
     }
@@ -507,8 +530,8 @@ mod tests {
             page.resolve(&mut Objects::new(&mut text));
             assert_eq!(opacities(page, state), [Some(0.5), Some(0.25)]);
             assert_eq!(page.states[state.0 as usize - 1].unsupported, ["blend mode of a graphics state (/BM)"]);
-            let (missing, _) = page.resolved_states(&mut Objects::new(&mut |_| None));
-            assert_eq!(missing[state.0 as usize - 1].parameters.stroke_opacity, None);
+            let (missing, _) = page.read_states(&mut Objects::new(&mut |_| None));
+            assert_eq!(missing[state.0 as usize - 1].0.stroke_opacity, None);
         }
     }
 }
