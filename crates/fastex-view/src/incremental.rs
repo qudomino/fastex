@@ -507,9 +507,12 @@ impl Sessions {
         })
     }
 
-    pub fn build(&mut self, job: &Job, format: &Dumped, sites: &FormatSites, requests: &Requests, done: &mut Done) {
+    pub fn build(&mut self, job: &mut Job, format: &Dumped, sites: &FormatSites, requests: &Requests, done: &mut Done) {
         let started = Instant::now();
         let main_path = job.dir.join(&job.main);
+        let last_objects = self.objects.entry(main_path.clone()).or_default();
+        job.on_page = job.on_page.take().map(|show| completing_pages(show, last_objects.clone()));
+        let job = &*job;
         if self.engines.get(&job.format).is_some_and(|e| e.shown.exporter.is_some() != job.language) {
             self.engines.remove(&job.format);
         }
@@ -549,7 +552,7 @@ impl Sessions {
         };
         done.start = done.start.saturating_sub(done.run);
         publish(done, &document.recorded.out, &session.engine, &built);
-        complete_pages(done, &document.recorded.out, self.objects.entry(main_path).or_default());
+        complete_pages(done, &document.recorded.out, last_objects);
         if self.verify && !matches!(built, Built::Started) {
             let inputs = Inputs::of(job, &document.given);
             let fresh = catch_unwind(AssertUnwindSafe(|| from_scratch(format, job, &inputs, session, &mut done.store)));
@@ -786,6 +789,17 @@ fn complete_pages(done: &mut Done, out: &RunOutputs, last: &mut ObjectTexts) {
     read_objects(&mut done.pages, &mut Objects::new(&mut text));
 }
 
+/// Reads from `objects`, those of the last complete run, what the run that makes a page may
+/// write only at its end, before `show` gets the page.
+fn completing_pages(show: PageSink, objects: ObjectTexts) -> PageSink {
+    Arc::new(move |index, page, store| {
+        let mut page = page.clone();
+        let mut text = |number| objects.get(&number).cloned();
+        read_objects(std::slice::from_mut(&mut page), &mut Objects::new(&mut text));
+        show(index, &page, store)
+    })
+}
+
 fn millis(d: std::time::Duration) -> String {
     format!("{:.1} ms", d.as_secs_f64() * 1e3)
 }
@@ -915,7 +929,7 @@ mod tests {
         }
 
         fn build_with_errors(&mut self, text: &str) -> Done {
-            let job = Job {
+            let mut job = Job {
                 dir: self.dir.path().to_path_buf(),
                 main: "main.tex".to_string(),
                 buffers: vec![(self.dir.path().join("main.tex"), Arc::from(text))],
@@ -927,7 +941,7 @@ mod tests {
                 language: true,
             };
             let mut done = Done::with_store(self.store.take().unwrap());
-            self.sessions.build(&job, &self.format, &self.sites, &self.requests, &mut done);
+            self.sessions.build(&mut job, &self.format, &self.sites, &self.requests, &mut done);
             self.store = Some(std::mem::take(&mut done.store));
             done
         }

@@ -111,7 +111,7 @@ impl Engine {
         let written: FxHashMap<i32, _> = objects.iter().map(|(number, raw)| (*number, raw)).collect();
         let mut text = |number| {
             let data = written.get(&number).filter(|raw| !raw.is_stream && !raw.is_file)?.data.as_ref()?;
-            let text: Rc<[u8]> = self.tokens_to_string(data).into_iter().map(|c| c as u8).collect();
+            let text: Arc<[u8]> = self.tokens_to_string(data).into_iter().map(|c| c as u8).collect();
             read.insert(number, text.clone());
             Some(text)
         };

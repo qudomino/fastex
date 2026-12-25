@@ -114,16 +114,16 @@ fn read(dictionary: &Object) -> (Parameters, Vec<String>) {
 }
 
 /// The texts of PDF objects by their numbers.
-pub type ObjectTexts = HashMap<i32, Rc<[u8]>>;
+pub type ObjectTexts = HashMap<i32, Arc<[u8]>>;
 
 /// Reads PDF objects by their numbers, each at most once.
 pub struct Objects<'a> {
-    text: &'a mut dyn FnMut(i32) -> Option<Rc<[u8]>>,
+    text: &'a mut dyn FnMut(i32) -> Option<Arc<[u8]>>,
     read: HashMap<i32, Option<Rc<Object>>>,
 }
 
 impl<'a> Objects<'a> {
-    pub fn new(text: &'a mut dyn FnMut(i32) -> Option<Rc<[u8]>>) -> Objects<'a> {
+    pub fn new(text: &'a mut dyn FnMut(i32) -> Option<Arc<[u8]>>) -> Objects<'a> {
         Objects { text, read: HashMap::new() }
     }
 
@@ -290,7 +290,7 @@ mod tests {
                 7 => b"<</ca .5>>",
                 _ => return None,
             };
-            Some(Rc::from(text))
+            Some(Arc::from(text))
         };
         for (page, state) in [(&mut page, line), (&mut outer, line.moved(offset))] {
             page.states = page.resolved_states(&mut Objects::new(&mut text));
