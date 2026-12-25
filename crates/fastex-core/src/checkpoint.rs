@@ -20,6 +20,7 @@ use crate::print::{MAX_ERROR_LINE, PrintedLine, Selector};
 use crate::segments::Segments;
 use crate::spans::{SpansAside, SpansMark};
 use crate::state::{Checkpoint, Glue, Left, Level, RecordAside};
+use crate::text::{EditedBefore, Place, Text};
 use crate::token::{CsId, TokList, Token, token_bytes};
 use crate::tounicode::GlyphUnicodeMap;
 use crate::trie::HyphCheckpoint;
@@ -757,12 +758,12 @@ impl Engine {
         let mut input_stack = cp.input.input_stack.clone();
         for level in input_stack.iter_mut().chain(std::iter::once(&mut cur)) {
             if let InputLevel::File(f) = level
-                && let Source::Text { data, pos } = &mut f.source
+                && let Source::Text(place) = &mut f.source
             {
-                (*data, *pos) = self.fs.current_version(data, *pos)?;
-                if let FileName::File(name) = &f.name
-                    && let Some(latest) = self.fs.overlay_before_written_since(name, cp.files.written_overlays)
-                    && !Rc::ptr_eq(&latest, data)
+                let FileName::File(name) = &f.name else { unreachable!("only files have a text") };
+                *place = place_before_edits(name, place)?;
+                if let Some(latest) = self.fs.overlay_before_written_since(name, cp.files.written_overlays)
+                    && !latest.is(place.text())
                 {
                     return Err(RestoreError::Anchor(AnchorError::UntrackedChange { file: name.to_string() }));
                 }
@@ -770,7 +771,7 @@ impl Engine {
         }
         let mut read_files = cp.files.read_files.clone();
         for r in read_files.iter_mut().flatten() {
-            (r.data, r.pos) = self.fs.current_version(&r.data, r.pos)?;
+            r.place = place_before_edits(&r.path, &r.place)?;
         }
         Ok(OpenFiles { cur, input_stack, read_files })
     }
@@ -1063,6 +1064,14 @@ impl Engine {
         self.lists.lr_save = l.lr_save.clone();
         self.lists.align = l.align.clone();
     }
+}
+
+fn place_before_edits(file: &str, place: &Place) -> Result<Place, AnchorError> {
+    place.before_edits().map_err(|EditedBefore { edit_start }| AnchorError::EditBeforePosition {
+        file: file.to_string(),
+        edit_start,
+        position: place.pos(),
+    })
 }
 
 pub(crate) struct Sink(Xxh3);
@@ -1358,7 +1367,7 @@ impl Engine {
                 s.bool(f.eof_seen);
                 match &f.source {
                     Source::None => s.u32(0),
-                    Source::Text { .. } => s.u32(1),
+                    Source::Text(_) => s.u32(1),
                     Source::Pseudo(lines) => {
                         s.u32(2);
                         s.usize(lines.len());
@@ -1373,25 +1382,25 @@ impl Engine {
 
     /// Each open text with its read position: the input stack's files, innermost last, then
     /// the files open for `\read`.
-    pub fn open_texts(&self) -> Vec<(Rc<[u8]>, usize)> {
+    pub(crate) fn open_texts(&self) -> Vec<Place> {
         let levels = self.input_stack.iter().chain(std::iter::once(&self.cur));
         let inputs = levels.filter_map(|level| match level {
             InputLevel::File(f) => match &f.source {
-                Source::Text { data, pos } => Some((data.clone(), *pos)),
+                Source::Text(place) => Some(place.clone()),
                 _ => None,
             },
             _ => None,
         });
-        let reads = self.read_files.iter().flatten().map(|r| (r.data.clone(), r.pos));
+        let reads = self.read_files.iter().flatten().map(|r| r.place.clone());
         inputs.chain(reads).collect()
     }
 
     /// Identifies the text each of `texts` has left to read, so that a position after an
     /// edit hashes as the same position before it.
-    pub fn positions_hash(&self, texts: &[(Rc<[u8]>, usize)]) -> H128 {
+    pub(crate) fn positions_hash(&self, texts: &[Place]) -> H128 {
         let mut s = Sink::new("positions");
-        for (data, pos) in texts {
-            let (origin, remaining) = self.fs.suffix_identity(data, *pos);
+        for place in texts {
+            let (origin, remaining) = place.identity_of_text_left();
             s.h(origin);
             s.usize(remaining);
         }
@@ -1511,7 +1520,7 @@ impl Engine {
     fn written_hash(&self) -> H128 {
         let mut s = Sink::new("written");
         for name in self.files_found_written() {
-            s.h(self.fs.overlay.get(name).map_or(H128::default(), |text| self.fs.content_hash(text)));
+            s.h(self.fs.overlay(name).map_or(H128::default(), Text::identity));
         }
         s.finish()
     }

@@ -59,7 +59,7 @@ impl CarriedFiles {
         let written: BTreeMap<&str, &Rc<[u8]>> = run.written.iter().map(|w| (w.name.as_str(), &w.data)).collect();
         let mut read = HashMap::new();
         for r in run.reads.iter().filter(|r| !r.written) {
-            read.entry(bare(&r.name)).or_insert(&r.data);
+            read.entry(bare(&r.name)).or_insert_with(|| r.bytes());
         }
         let mut settled = true;
         self.written_if_missing.retain(|name| written.contains_key(name.as_str()));
@@ -97,6 +97,7 @@ impl CarriedFiles {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fastex_core::text::Text;
 
     /// Runs a document that looks for the files `wanted` and then writes `written`.
     fn run(carried: &mut CarriedFiles, wanted: &[&str], written: &[(&str, &str)]) -> bool {
@@ -104,9 +105,11 @@ mod tests {
         let mut looked_for = HashSet::new();
         for name in wanted {
             match carried.iter().find(|(n, _)| n == name) {
-                Some((_, data)) => {
-                    reads.push(FileRead { name: format!("./{name}"), data: Some(data.clone()), written: false })
-                }
+                Some((_, data)) => reads.push(FileRead {
+                    name: format!("./{name}"),
+                    text: Some(Text::new(data.clone()).at(0)),
+                    written: false,
+                }),
                 None => {
                     looked_for.insert(name.to_string());
                 }

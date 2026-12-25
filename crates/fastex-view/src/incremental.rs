@@ -142,7 +142,7 @@ impl Disk {
         self.read = read.iter().map(|p| stamp(p)).collect();
         for name in fs.unused_candidates_since(self.lookups_seen) {
             let path = job.dir.join(&name);
-            let installed = fs.overlay.contains_key(&name) || fs.overlay.contains_key(&format!("./{name}"));
+            let installed = fs.overlay(&name).or_else(|| fs.overlay(&format!("./{name}"))).is_some();
             if !installed && !path.exists() {
                 self.absent.insert(path);
             }
@@ -221,7 +221,7 @@ impl Document {
                     && l.found.as_deref() != Some(name.as_str())
             };
             let found_another = engine.fs.lookups().iter().any(names_another);
-            Some((name.clone(), read.data.clone().filter(|_| !found_another)?))
+            Some((name.clone(), read.bytes().filter(|_| !found_another)?))
         });
         read.collect()
     }
@@ -605,7 +605,7 @@ fn leave(carried: &mut CarriedFiles, document: &mut Document, fs: &FileSystem) -
     let read = reads.iter().filter(|r| r.name.ends_with(".bbl"));
     (!out.fatal).then(|| Traces {
         written: out.written.iter().filter(|w| Traces::concerns(&w.name)).map(|w| shared(&w.name, &w.data)).collect(),
-        read: read.filter_map(|r| Some(shared(&r.name, r.data.as_ref()?))).collect(),
+        read: read.filter_map(|r| Some(shared(&r.name, &r.bytes()?))).collect(),
         settled,
     })
 }
@@ -746,7 +746,7 @@ fn try_rebuild(session: &mut Session, job: &Job, inputs: &Inputs) -> Option<Rebu
         let (range, text) = difference(&doc.installed[&names[0]], new);
         engine.fs.apply_edit(&names[0], range, &text).ok()?;
         for name in names {
-            let now = engine.fs.overlay.get(name).cloned().unwrap_or_else(|| new.clone());
+            let now = engine.fs.overlay(name).map_or_else(|| new.clone(), |text| text.bytes());
             doc.installed.insert(name.clone(), now);
         }
     }

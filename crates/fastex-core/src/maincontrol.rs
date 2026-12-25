@@ -927,13 +927,13 @@ impl Engine {
             self.scan_optional_equals()?;
             let name = self.scan_file_name()?;
             if let Some(found) = self.fs.find(&name)
-                && let Some(data) = self.fs.read(&found)
+                && let Some(text) = self.fs.read(&found)
             {
                 if self.prov.enabled {
                     let (site, end) = (self.prov_site(), self.read_position());
                     self.note_open(&found, crate::provenance::OpenKind::Read, site, end);
                 }
-                self.read_files[n] = Some(crate::engine::ReadFile { path: found.into(), data, pos: 0 });
+                self.read_files[n] = Some(crate::engine::ReadFile { path: found.into(), place: text.at(0) });
             }
         }
         Ok(())

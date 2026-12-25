@@ -24,7 +24,7 @@ fn terminal_after(name: &str, body: &str) -> String {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("expansion-depth");
     std::fs::create_dir_all(&dir).unwrap();
     let mut fs = FileSystem::new(&dir);
-    fs.overlay.insert(format!("{name}.tex"), Rc::from(format!("{PRELUDE}{body}\n\\end\n").as_bytes()));
+    fs.add_overlay(format!("{name}.tex"), Rc::from(format!("{PRELUDE}{body}\n\\end\n").as_bytes()));
     let mut e = Engine::new(fs);
     e.interaction = Interaction::Nonstop;
     let _ = e.run(&format!("{name}.tex"));

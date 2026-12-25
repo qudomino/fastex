@@ -3,11 +3,12 @@
 //! position is in `docs/core-design.md` ("Source spans").
 
 use crate::engine::Engine;
-use crate::input::{InputLevel, TextEdit};
+use crate::input::InputLevel;
 use fastex_display::SpanId;
 use fastex_display::spans::{FileIndex, SourceSpan, SpanTable};
 use rustc_hash::FxHashMap;
 use std::num::NonZeroU32;
+use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -262,12 +263,11 @@ impl Spans {
     }
 
     /// Moves every position through `edits`.
-    pub(crate) fn follow_edits(&mut self, edits: &[TextEdit]) {
+    pub(crate) fn follow_edits(&mut self, edits: &[LineShift]) {
         for edit in edits {
-            let moved = LineShift::new(edit);
             for (file, name) in self.files.iter().enumerate() {
-                if moved.concerns(name) {
-                    self.places.follow(file, &moved, |span, pos| self.positions[span.0 as usize - 1] = pos);
+                if edit.concerns(name) {
+                    self.places.follow(file, edit, |span, pos| self.positions[span.0 as usize - 1] = pos);
                 }
             }
         }
@@ -285,10 +285,14 @@ impl Spans {
 }
 
 fn line_and_column(text: &[u8], at: usize) -> (u32, u32) {
-    let before = &text[..at.min(text.len())];
-    let line = before.iter().filter(|&&b| b == b'\n').count() as u32 + 1;
-    let column = before.iter().rev().take_while(|&&b| b != b'\n').count() as u32;
-    (line, column)
+    after((1, 0), &text[..at])
+}
+
+/// The line and column at the end of `text`, which begins at `start`.
+fn after((line, column): (u32, u32), text: &[u8]) -> (u32, u32) {
+    let lines = text.iter().filter(|&&b| b == b'\n').count() as u32;
+    let last = text.iter().rev().take_while(|&&b| b != b'\n').count() as u32;
+    (line + lines, if lines == 0 { column + last } else { last })
 }
 
 fn same_file(a: &str, b: &str) -> bool {
@@ -299,7 +303,7 @@ fn same_file(a: &str, b: &str) -> bool {
 /// text. Positions before the edit, and those inside it, stay put.
 #[derive(Clone)]
 pub struct LineShift {
-    file: String,
+    file: Rc<str>,
     end: (u32, u32),
     new_end: (u32, u32),
     /// Whether the edit removes nothing.
@@ -307,12 +311,14 @@ pub struct LineShift {
 }
 
 impl LineShift {
-    pub fn new(edit: &TextEdit) -> LineShift {
+    /// The move that replacing `range` of `from`, the text of `file`, by `new` makes.
+    pub fn new(file: &str, from: &[u8], range: Range<usize>, new: &[u8]) -> LineShift {
+        let start = line_and_column(from, range.start);
         LineShift {
-            file: edit.file.clone(),
-            end: line_and_column(&edit.from, edit.range.end),
-            new_end: line_and_column(&edit.to, edit.range.start + edit.new_len),
-            inserts: edit.range.is_empty(),
+            file: file.into(),
+            end: after(start, &from[range.clone()]),
+            new_end: after(start, new),
+            inserts: range.is_empty(),
         }
     }
 
@@ -348,9 +354,8 @@ impl LineShift {
 }
 
 /// The moves that `edits` make in each of `files`, in the order of their numbers.
-pub(crate) fn moves_by_file(files: &[Rc<str>], edits: &[TextEdit]) -> Vec<Vec<LineShift>> {
-    let moves: Vec<LineShift> = edits.iter().map(LineShift::new).collect();
-    files.iter().map(|name| moves.iter().filter(|m| m.concerns(name)).cloned().collect()).collect()
+pub(crate) fn moves_by_file(files: &[Rc<str>], edits: &[LineShift]) -> Vec<Vec<LineShift>> {
+    files.iter().map(|name| edits.iter().filter(|m| m.concerns(name)).cloned().collect()).collect()
 }
 
 fn moves_of(moves: &[Vec<LineShift>], file: u32) -> &[LineShift] {
@@ -441,14 +446,7 @@ mod tests {
         let edit = |from: &str, range: std::ops::Range<usize>, new: &str| {
             let mut to = from.to_string();
             to.replace_range(range.clone(), new);
-            let edit = TextEdit {
-                file: "main.tex".to_string(),
-                from: Rc::from(from.as_bytes()),
-                to: Rc::from(to.as_bytes()),
-                range,
-                new_len: new.len(),
-            };
-            (edit, to)
+            (LineShift::new("main.tex", from.as_bytes(), range, new.as_bytes()), to)
         };
         let text = "a\nbcd ef\nghijk lm\n\n  n\n";
         let mut current = text.to_string();
@@ -457,7 +455,7 @@ mod tests {
         {
             let (edit, to) = edit(&current, range, new);
             current = to;
-            places = places.map(|place| LineShift::new(&edit).apply("main.tex", place));
+            places = places.map(|place| edit.apply("main.tex", place));
             spans.follow_edits(&[edit]);
             for (id, place) in ids.into_iter().zip(places) {
                 assert_eq!(spans.get(id), Some(place), "after an edit to {current:?}");
@@ -475,13 +473,7 @@ mod tests {
         let (one, two, later) = (pos(main, 1, 2), pos(main, 1, 6), pos(main, 1, 10));
         let [one, two, later] = [one, two, later].map(|place| spans.intern(place, Side::Start));
         assert!(!spans.same_place(one, two));
-        spans.follow_edits(&[TextEdit {
-            file: "main.tex".to_string(),
-            from: Rc::from(&b"a one two later"[..]),
-            to: Rc::from(&b"a later"[..]),
-            range: 2..10,
-            new_len: 0,
-        }]);
+        spans.follow_edits(&[LineShift::new("main.tex", b"a one two later", 2..10, b"")]);
         assert!(one != later && spans.same_place(one, later));
         assert!(!spans.same_place(two, later));
     }
@@ -493,18 +485,11 @@ mod tests {
         let between = pos(main, 1, 4);
         let [end, start] = [Side::End, Side::Start].map(|side| spans.intern(between, side));
         assert!(end != start && spans.same_place(end, start));
-        let edit = |from: &'static [u8], to: &'static [u8], range: std::ops::Range<usize>, new_len| TextEdit {
-            file: "main.tex".to_string(),
-            from: Rc::from(from),
-            to: Rc::from(to),
-            range,
-            new_len,
-        };
-        spans.follow_edits(&[edit(b"\\foo.", b"\\foo~~.", 4..4, 2)]);
+        spans.follow_edits(&[LineShift::new("main.tex", b"\\foo.", 4..4, b"~~")]);
         assert_eq!((spans.get(end), spans.get(start)), (Some(between), Some(pos(main, 1, 6))));
         assert_eq!(spans.intern(between, Side::End), end);
         assert_eq!(spans.intern(pos(main, 1, 6), Side::Start), start);
-        spans.follow_edits(&[edit(b"\\foo~~.", b"\\x~~.", 1..4, 1)]);
+        spans.follow_edits(&[LineShift::new("main.tex", b"\\foo~~.", 1..4, b"x")]);
         assert_eq!((spans.get(end), spans.get(start)), (Some(pos(main, 1, 2)), Some(pos(main, 1, 4))));
     }
 
@@ -529,13 +514,7 @@ mod tests {
         let main = spans.file(&Rc::from("main.tex"));
         let first = spans.intern(pos(main, 1, 0), Side::Start);
         let later = spans.intern(pos(main, 3, 2), Side::Start);
-        let edit = TextEdit {
-            file: "./main.tex".to_string(),
-            from: Rc::from(&b"one two\nthree\nfour\n"[..]),
-            to: Rc::from(&b"one two\nthree\nmore\nfour\n"[..]),
-            range: 14..14,
-            new_len: 5,
-        };
+        let edit = LineShift::new("./main.tex", b"one two\nthree\nfour\n", 14..14, b"more\n");
         let table = spans.take();
         spans.put_back(table);
         spans.follow_edits(&[edit]);
