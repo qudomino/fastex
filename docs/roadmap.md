@@ -23,10 +23,6 @@ For a LaTeX book of 300 pages on an Apple M1:
 - **No special handling of packages.** Speed comes from reuse and a faster interpreter, which help every document. A macro may be replaced by native code only if a profile shows that it matters, if the code does exactly what the macro does, tested against it, and if a guard covers everything the macro depends on ([rules](core-design.md#rules-for-native-accelerators)).
 - **Reuse comes first.** It can make an update orders of magnitude faster, while work on the interpreter has made a run about 1.4 to 1.8 times as fast. The interpreter still matters, since every first build depends on it.
 
-## In progress
-
-- **Formatting `.bib` files.** `.tex` files can be [formatted](formatting.md) already.
-
 ## Planned work
 
 1. **Faster updates after edits that move page breaks or change numbers.** In a 133-page article such an edit costs 0.60 to 0.63 of what it would without reusing [parts of the last run](core-design.md#reuse-of-unaffected-segments). Three things remain:

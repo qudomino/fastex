@@ -118,7 +118,16 @@ The other symbols are environments, or groups of several lines in a document wit
 
 A request is answered from a build of exactly the text that is open, and waits for that build if necessary. It fails if the text changes first, if the document cannot be built, or if the document in the preview does not read the file.
 
-When the editor has made the changes and the preview has settled, `reformatted.rs` in `fastex-view` compares the pages with those of the build before. It does not if another edit or a new bibliography came in between.
+When the editor has made the changes and the preview has settled, `reformatted.rs` in `fastex-view` compares the pages with those of the build before. It does not if another edit came in between, or a new bibliography that was made for another reason than the formatting.
+
+`formatting/databases.rs` formats `.bib` files, which needs no build. The tokens come from the reader in `fastex-bib` that also makes bibliographies. BibTeX and biber both take white space in a value for one space, before a style or a field such as `url` gets to see it. White space may therefore change there, but none is added or removed. biber has a reader of its own, which differs from BibTeX's in ways that matter here:
+
+- **Tabs.** biber keeps the tabs in the first line of a value, so a value with such a tab stays as it is.
+- **Comments.** Outside entries, a `%` at the beginning of a word begins a comment for biber. BibTeX reads entries in it as well. They stay as they are.
+- **`@comment`** hides the text in its braces from biber, but not from BibTeX. Entries in it stay too.
+- **Lines that begin like a field or an entry**, such as `year = `, make biber warn of a missing delimiter if they are in a value. No line is made to begin like that.
+
+Nothing is formatted after a place where BibTeX would report an error, or where the two could read different entries.
 
 ### Diagnostics
 
@@ -210,6 +219,5 @@ What BibTeX and biber report is shown where the user can correct it (`bibliograp
 - After a build, headings without a number can be missing from the outline until the trials are done.
 - Most documents need 0.2 to 0.5 GB of memory. The record grows with everything that TeX does, so a manual that draws for minutes, such as that of `circuitikz`, needs 5 to 7 GB, and that of `datatool` needs 10 GB. The setting `languageFeatures` turns off the language features and the record.
 - biber reads databases that are named by a pattern from the disk, without unsaved changes, and a change to them does not start a new run.
-- `.bib` files cannot be formatted yet.
 - Text in arguments that are typeset later, such as a long `\caption` or the body of a `beamer` frame, is indented but not refilled, because the record does not say which of its spaces TeX used in a paragraph.
 - Columns are lined up only by widening spaces that are there, so a table without spaces around its `&` stays as it is.

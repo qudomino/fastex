@@ -1,6 +1,6 @@
 # Formatting
 
-fastex formats a `.tex` file when you ask for it, with `:Fastex format` in Neovim or **Format Document** in VS Code. It changes only spaces and line breaks, and the pages stay the same.
+fastex formats a `.tex` or `.bib` file when you ask for it, with `:Fastex format` in Neovim or **Format Document** in VS Code. It changes only spaces and line breaks, and the pages stay the same.
 
 ```latex
 \begin{itemize}
@@ -25,9 +25,7 @@ becomes
 \end{align*}
 ```
 
-`.bib` files cannot be formatted yet.
-
-## Rules
+## Rules for `.tex` files
 
 - **Lines** have at most 80 columns, or as many as `line-width` says in the project's [`fastex.toml`](../README.md#project-settings).
 - **Paragraphs** are refilled. To keep their line breaks, set `refill-paragraphs = false` in the same file.
@@ -63,9 +61,38 @@ To leave a paragraph or an environment as it is, write `% fastex: format off` on
 
 Each comment needs a line of its own with nothing else on it. If the second one is missing, nothing after the first is formatted, and your editor shows a warning.
 
+## Rules for `.bib` files
+
+```bibtex
+@book{knuth, author={Donald E. Knuth}, title = "The {\TeX}book",
+  note={The first of five volumes. The others describe the programs and the
+fonts.}}
+```
+
+becomes
+
+```bibtex
+@book{knuth,
+  author = {Donald E. Knuth},
+  title  = "The {\TeX}book",
+  note   = {The first of five volumes. The others describe the programs and the
+            fonts.}
+}
+```
+
+- **Fields** have a line each, indented by two spaces, and the `=` signs of an entry are lined up. The closing brace has a line of its own.
+- **Long values** are refilled to the width that lines have in `.tex` files, unless `refill-paragraphs` is `false`. The further lines begin below the first, or four spaces in if that would leave them less than half of the width. A long word, such as a URL, stays whole.
+- **Everything else is kept**: names and their case, the order of the fields, delimiters, commas, blank lines, comments, `@string`, `@preamble` and `@comment`.
+
+The comments that leave parts of a `.tex` file as they are also work here, between entries.
+
+A `.bib` file needs no build and can be formatted on its own. If it contains an error, fastex names the line and changes nothing, but you can still format a selection before that line. A comment inside an entry is such an error, because BibTeX does not allow one.
+
 ## How the pages stay the same
 
-fastex knows from its last build how TeX read each space and line break. It changes one only if TeX ignored it or took it for an ordinary space, and adds one only before an argument, where TeX skips it. Verbatim text and listings therefore stay as they are, and so does text that TeX did not reach. If the document does not build, fastex cannot format it.
+In a `.tex` file, fastex knows from its last build how TeX read each space and line break. It changes one only if TeX ignored it or took it for an ordinary space, and adds one only before an argument, where TeX skips it. Verbatim text and listings therefore stay as they are, and so does text that TeX did not reach. If the document does not build, fastex cannot format it.
+
+In a `.bib` file, BibTeX and biber take white space in a value for one space, so a line break may stand in its place. biber keeps a tab in the first line of a value, so fastex leaves such a value alone.
 
 After formatting, fastex compares the new pages in the preview with the old ones. If they differ, your editor shows a warning, and you can undo the change. The pages are not compared if you edit the document before the preview is up to date.
 

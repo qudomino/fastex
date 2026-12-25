@@ -198,8 +198,7 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
                             language.take(finished, &connection.sender, &mut session);
                         }
                         if language.enabled && FORMATTING_REQUESTS.contains(&request.method.as_str()) {
-                            language.formatting.push(request);
-                            language.format(&connection.sender, &mut session);
+                            language.asked_to_format(request, &connection.sender, &mut session);
                             continue;
                         }
                         let response = respond(&request, &options, &session, &language);
@@ -317,6 +316,16 @@ impl Language {
         self.format(sender, session);
     }
 
+    /// Takes a request for formatting, and answers it at once if it is about a `.bib` file.
+    fn asked_to_format(&mut self, request: Request, sender: &Sender<Message>, session: &mut Session) {
+        if formatting_target(&request).is_ok_and(|(path, _)| path.extension().is_some_and(|e| e == "bib")) {
+            answer_formatting(request, None, session, sender);
+        } else {
+            self.formatting.push(request);
+            self.format(sender, session);
+        }
+    }
+
     /// Answers the requests for formatting if the last build was one of the text as it is
     /// now, or if there is nothing to build.
     fn format(&mut self, sender: &Sender<Message>, session: &mut Session) {
@@ -336,18 +345,7 @@ impl Language {
             _ => return,
         };
         for request in std::mem::take(&mut self.formatting) {
-            let formatted = || answer_formatting(&request, &index, session);
-            let response = match answered(&request, formatted) {
-                Ok((edits, warning, formatted)) => {
-                    if let Some(warning) = warning {
-                        warn(sender, warning);
-                    }
-                    session.formatted = Some(formatted);
-                    Response::new_ok(request.id, edits)
-                }
-                Err(Failure(code, message)) => Response::new_err(request.id, code as i32, message),
-            };
-            let _ = sender.send(response.into());
+            answer_formatting(request, Some(&index), session, sender);
         }
     }
 
@@ -550,33 +548,56 @@ fn answered<T>(request: &Request, answer: impl FnOnce() -> Result<T, Failure>) -
     })
 }
 
-/// The edits a request for formatting asks for, a warning to go with them, and what the
-/// document then reads.
-fn answer_formatting(
-    request: &Request,
-    index: &Index,
-    session: &Session,
-) -> Result<(serde_json::Value, Option<String>, Formatted), Failure> {
+/// The file that a request for formatting is about, and the range if it is not all of it.
+fn formatting_target(request: &Request) -> Result<(PathBuf, Option<Range>), Failure> {
     let (document, range) = if request.method == FORMATTING_REQUESTS[0] {
         (parse::<DocumentFormattingParams>(request)?.text_document, None)
     } else {
         let params: DocumentRangeFormattingParams = parse(request)?;
         (params.text_document, Some(params.range))
     };
+    Ok((path_of(&document.uri)?, range))
+}
+
+/// Answers a request for formatting. `index` is that of a build of the text as it is now;
+/// a `.bib` file needs none.
+fn answer_formatting(request: Request, index: Option<&Index>, session: &mut Session, sender: &Sender<Message>) {
+    let response = match answered(&request, || format_document(&request, index, session)) {
+        Ok((edits, warning, formatted)) => {
+            if let Some(warning) = warning {
+                warn(sender, warning);
+            }
+            session.formatted = Some(formatted);
+            Response::new_ok(request.id, edits)
+        }
+        Err(Failure(code, message)) => Response::new_err(request.id, code as i32, message),
+    };
+    let _ = sender.send(response.into());
+}
+
+/// The edits a request for formatting asks for, a warning to go with them, and what the
+/// document then reads.
+fn format_document(
+    request: &Request,
+    index: Option<&Index>,
+    session: &Session,
+) -> Result<(serde_json::Value, Option<String>, Formatted), Failure> {
+    let (path, range) = formatting_target(request)?;
     let failed = |why: String| Failure(ErrorCode::RequestFailed, why);
-    let path = path_of(&document.uri)?;
-    if path.extension().is_some_and(|e| e == "bib") {
-        return Err(failed("fastex formats TeX sources, but no .bib files yet".to_string()));
-    }
     let text = session.documents.get(&path).ok_or_else(|| failed(format!("{} is not open", path.display())))?;
     let settings = session.settings_for(&path).map_err(failed)?;
     let style = formatting::Style {
         refill: settings.refill_paragraphs.unwrap_or(true),
         width: settings.line_width.map_or(formatting::Style::default().width, |width| width.get() as usize),
     };
-    let file = index.file_id(&path);
-    let doc = Doc::new(&path, text.clone(), file.and_then(|f| index.text(f)), file, session.encoding);
-    let (edits, warning) = formatting::edits(index, &doc, style, range).map_err(failed)?;
+    let file = index.and_then(|index| index.file_id(&path));
+    let built = index.zip(file).and_then(|(index, file)| index.text(file));
+    let doc = Doc::new(&path, text.clone(), built, file, session.encoding);
+    let (edits, warning) = match index {
+        Some(index) => formatting::edits(index, &doc, style, range),
+        None => formatting::database_edits(&doc, style, range),
+    }
+    .map_err(failed)?;
     let text = formatting::applied(&doc, &edits);
     Ok((json!(edits), warning, Formatted { path, text, generation: session.generation }))
 }

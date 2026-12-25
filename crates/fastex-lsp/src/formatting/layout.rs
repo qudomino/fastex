@@ -16,18 +16,13 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::analysis::MathClass;
 
+use super::{Change, NOINDENT, OFF, Style, line_ending};
 use rows::Placed;
 use structure::{FrameKind, Structure};
 use words::{Filler, Source, White, Word};
 
 /// The indentation of a level, and the width of a tab at the start of a line.
 const STEP: usize = 2;
-
-/// The comment that leaves the paragraph or environment after it as it is.
-const OFF: &str = "fastex: format off";
-
-/// The comments around lines that stay as they are. latexindent has the same ones.
-const NOINDENT: [&str; 2] = [r"\begin{noindent}", r"\end{noindent}"];
 
 /// What the run showed of a command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -173,30 +168,8 @@ impl Line {
     }
 }
 
-/// A replacement of white space.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Change {
-    pub range: Range<usize>,
-    pub text: String,
-}
-
 /// A place in the source: a line and a token of it, both counted from 0.
 pub type Place = (usize, usize);
-
-/// How a source is to be formatted.
-#[derive(Clone, Copy, Debug)]
-pub struct Style {
-    /// Whether paragraphs are refilled.
-    pub refill: bool,
-    /// The column that lines are to end before.
-    pub width: usize,
-}
-
-impl Default for Style {
-    fn default() -> Style {
-        Style { refill: true, width: 80 }
-    }
-}
 
 /// The changes that format `lines`, or with `range` the paragraphs and environments that
 /// touch those lines (from 0, the last included).
@@ -612,19 +585,7 @@ impl<'a> Layout<'a> {
 
     /// What `white_space` becomes when a line with this indentation begins behind it.
     fn line_break(&self, white_space: &Range<usize>, indent: usize) -> String {
-        format!("{}{}", self.line_ending(white_space), " ".repeat(indent))
-    }
-
-    /// The line ending to use for a line end in place of `white_space`: the one in it, or
-    /// that of the line it is on.
-    fn line_ending(&self, white_space: &Range<usize>) -> &'a str {
-        let rest = &self.text[white_space.start..];
-        let ending = |text: &'a str| match text.find(['\r', '\n']) {
-            Some(at) if text[at..].starts_with("\r\n") => Some("\r\n"),
-            Some(at) => Some(&text[at..at + 1]),
-            None => None,
-        };
-        ending(rest).or_else(|| ending(self.text)).unwrap_or("\n")
+        format!("{}{}", line_ending(self.text, white_space), " ".repeat(indent))
     }
 
     /// The width on one line of the text from token `open` to token `close`.

@@ -86,7 +86,6 @@ If you also use latexmk with an `$out_dir`, set `output-directory` to the same d
 ## Limitations
 
 - LuaLaTeX and XeLaTeX are not supported.
-- `.bib` files cannot be formatted yet.
 - An edit that changes the numbering, such as a new section, takes longer to appear than one inside a paragraph.
 - The language features start once the first build has finished. They need 0.2 to 0.5 GB of memory for most documents, but 5 to 10 GB for some large manuals.
 - `\today` keeps the date of the first build until you restart the server.

@@ -127,10 +127,11 @@ pub struct PreviewBuilder {
     recorded: Option<u64>,
     /// The root document built last.
     main: PathBuf,
-    /// The pages of fastex's last build, and those of the last one after which the
-    /// document had settled.
+    /// The pages of fastex's last build, those of the last one after which the document had
+    /// settled, and those of such a build before the text was formatted.
     built: reformatted::Built,
     settled: reformatted::Built,
+    unformatted: reformatted::Built,
     documents: HashMap<PathBuf, Document>,
     background: Option<Background>,
     /// The good bibliographies, for the PDFs.
@@ -165,6 +166,7 @@ impl PreviewBuilder {
             main: PathBuf::new(),
             built: reformatted::Built::default(),
             settled: reformatted::Built::default(),
+            unformatted: reformatted::Built::default(),
             documents: HashMap::new(),
             background: None,
             good: Shared::default(),
@@ -258,6 +260,7 @@ impl PreviewBuilder {
             self.built = reformatted::Built {
                 generation: project.generation,
                 main: project.main.clone(),
+                buffers: project.buffers.clone(),
                 bibliography,
                 pages: done.pages.clone(),
                 spans: done.spans,
@@ -343,14 +346,20 @@ impl Builder for PreviewBuilder {
     }
 
     fn settled(&mut self, project: &Project) -> Option<String> {
-        if self.built.generation != project.generation || !self.documents.get(&self.main)?.settling.is_settled() {
+        let Document { bibliographies, settling } = self.documents.get(&self.main)?;
+        if self.built.generation != project.generation || !settling.is_settled() {
             return None;
         }
-        let built = std::mem::take(&mut self.built);
-        let before = std::mem::replace(&mut self.settled, built);
-        let same_inputs = (&before.main, &before.bibliography) == (&self.settled.main, &self.settled.bibliography);
-        let comparable = same_inputs && project.reformats == Some(before.generation);
-        comparable.then(|| self.settled.warning(&before)).flatten()
+        let before = std::mem::replace(&mut self.settled, std::mem::take(&mut self.built));
+        if project.reformats == Some(before.generation) {
+            self.unformatted = before;
+        }
+        let (before, after) = (&self.unformatted, &self.settled);
+        let comparable = project.reformats == Some(before.generation)
+            && before.main == after.main
+            && (before.bibliography == after.bibliography
+                || bibliographies.differ_only_by_edits(&before.bibliography, &before.buffers));
+        comparable.then(|| after.warning(before)).flatten()
     }
 
     fn record_for_language_features(&mut self) {

@@ -432,17 +432,69 @@ fn a_file_that_the_document_does_not_read_is_refused() {
     assert!(reply["error"]["message"].as_str().unwrap().contains("other.tex"), "{reply}");
 }
 
+const BIBLIOGRAPHY: &str =
+    "@book{key, author={Ann  Author}, title =\n{A \u{1F600} Title}, year=2001 }\n\n@book{b, title={B}}\n";
+const FORMATTED: &str = "@book{key,
+  author = {Ann Author},
+  title  = {A \u{1F600} Title},
+  year   = 2001
+}
+
+@book{b,
+  title = {B}
+}
+";
+
 #[test]
-fn a_bibliography_is_refused_with_and_without_a_document() {
-    let bib = "@book{a,\n title = {A}}\n";
-    for files in [vec![("refs.bib", bib)], vec![("refs.bib", bib), ("main.tex", &with_body("a\n"))]] {
+fn a_bibliography_is_formatted_with_and_without_a_document() {
+    for files in [vec![("refs.bib", BIBLIOGRAPHY)], vec![("refs.bib", BIBLIOGRAPHY), ("main.tex", &with_body("a\n"))]] {
         let mut fixture = Fixture::new(&files);
         let path = fixture.root.join("refs.bib");
-        fixture.server.open(&path, bib);
-        let params = fixture.document("refs.bib");
-        let reply = fixture.server.request_reply("textDocument/formatting", params);
-        assert_eq!(reply["error"]["code"], -32803, "{reply}");
+        fixture.server.open(&path, BIBLIOGRAPHY);
+        assert_eq!(fixture.format("refs.bib", BIBLIOGRAPHY), FORMATTED);
+        assert_eq!(fixture.server.shown, Vec::<String>::new());
     }
+}
+
+#[test]
+fn the_pages_show_the_same_bibliography_after_formatting() {
+    let main = with_body("\\cite{key}\n\\bibliographystyle{plain}\n\\bibliography{refs}\n");
+    let bibliography = BIBLIOGRAPHY.replace("\u{1F600} ", "");
+    let mut fixture = Fixture::new(&[("refs.bib", &bibliography), ("main.tex", &main)]);
+    let path = fixture.root.join("refs.bib");
+    fixture.server.open(&path, &bibliography);
+    fixture.server.wait_for_log("fastex: BibTeX made");
+    fixture.server.drain_for(QUIET);
+    let edits = fixture.edits("refs.bib");
+    fixture.make("refs.bib", &edits);
+    fixture.server.wait_for_log("fastex: BibTeX made");
+    fixture.server.drain_for(QUIET);
+    assert_eq!(fixture.server.shown, Vec::<String>::new());
+}
+
+#[test]
+fn a_range_formats_the_entries_it_touches() {
+    let mut fixture = Fixture::new(&[("refs.bib", BIBLIOGRAPHY)]);
+    let path = fixture.root.join("refs.bib");
+    fixture.server.open(&path, BIBLIOGRAPHY);
+    let mut params = fixture.document("refs.bib");
+    params["range"] = json!({"start": {"line": 1, "character": 3}, "end": {"line": 1, "character": 3}});
+    let edits = fixture.server.request("textDocument/rangeFormatting", params);
+    let expected = FORMATTED.replace("@book{b,\n  title = {B}\n}", "@book{b, title={B}}");
+    assert_eq!(apply(BIBLIOGRAPHY, &edits), expected);
+}
+
+#[test]
+fn a_bibliography_with_an_error_is_refused() {
+    let bibliography = "@book{a, title={A}}\n@book{b, title={B} year=1}\n";
+    let mut fixture = Fixture::new(&[("refs.bib", bibliography)]);
+    let path = fixture.root.join("refs.bib");
+    fixture.server.open(&path, bibliography);
+    let params = fixture.document("refs.bib");
+    let reply = fixture.server.request_reply("textDocument/formatting", params);
+    assert_eq!(reply["error"]["code"], -32803, "{reply}");
+    let message = reply["error"]["message"].as_str().unwrap();
+    assert!(message.contains("refs.bib") && message.contains("line 2"), "{reply}");
 }
 
 #[test]
