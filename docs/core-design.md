@@ -105,7 +105,7 @@ Some edits never lead back to a recorded state. If a page break moves, all later
 
 **What a segment is.** A recorded run is cut into segments after paragraphs, at marks and where a page is shipped out. For each segment the engine records
 
-- which locations it read before writing them,
+- which locations it read before writing them, where a local assignment of the value that a location already has counts as a read, since e-TeX leaves it out,
 - which values it left behind,
 - what it passed to the page builder, what it printed, and what it wrote to open files at once (`\immediate\write`),
 - how many links and which destinations it made, and

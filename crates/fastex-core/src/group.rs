@@ -443,10 +443,14 @@ impl Engine {
             return;
         }
         let (same, level) = self.st.compare_with(loc, &v);
-        if self.st.group_outlasts_segment_start(self.cur_level) || (self.prov.enabled && v.may_be_assigned_already()) {
+        let leaves_as_is = same && self.etex_ex;
+        if leaves_as_is
+            || self.st.group_outlasts_segment_start(self.cur_level)
+            || (self.prov.enabled && v.may_be_assigned_already())
+        {
             self.st.note_read(loc);
         }
-        if same && self.etex_ex {
+        if leaves_as_is {
             self.assign_trace(loc, "reassigning");
             return;
         }

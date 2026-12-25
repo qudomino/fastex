@@ -1,6 +1,6 @@
 mod common;
 
-use common::{Preview, Server, assert_exact, until_quiet};
+use common::{Preview, Server, assert_exact, text, until_quiet};
 use serde_json::{Value, json};
 
 const WORDS: &[&str] =
@@ -139,6 +139,38 @@ async fn incremental_preview_builds_equal_builds_from_scratch() {
 async fn incremental_preview_builds_with_expanded_and_letterspaced_fonts_equal_builds_from_scratch() {
     let opening = ["\\textls[200]{Letterspaced words} open the document.", ""];
     edit_and_verify("microtype.tex", latex_with(80, &["\\usepackage{microtype}"], &opening), 10).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_register_set_to_the_value_it_has_keeps_that_value_after_an_edit_gave_it_another() {
+    for language_features in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let path = root.join("register.tex");
+        let (mut lines, _) = plain(40);
+        let (set, set_again) = (lines.len() / 4, lines.len() / 2);
+        lines.insert(set, "\\count200=5".into());
+        lines.insert(set_again, "\\count200=5".into());
+        lines.insert(lines.len() - 1, "The register holds \\the\\count200.".into());
+        let source = lines.join("\n") + "\n";
+        std::fs::write(&path, &source).unwrap();
+        let options = json!({"debounceMs": 0, "languageFeatures": language_features});
+        let (mut server, url) = Server::start_with(&root, options, &["--engine", "fastex"]);
+        let mut preview = Preview::connect(&url).await;
+        server.open(&path, &source);
+        preview.next_build().await;
+        until_quiet(&mut preview).await;
+        let (start, end) = ("\\count200=".len(), lines[set].len());
+        let range = json!({"start": {"line": set, "character": start}, "end": {"line": set, "character": end}});
+        server.change(&path, 2, json!([{"range": range, "text": "7"}]));
+        let doc = preview.next_build().await;
+        server.drain_logs();
+        let built = server.logs.iter().rev().find(|l| l.starts_with("fastex: built ")).unwrap();
+        assert!(built.contains("re-ran from paragraph end"), "{built}");
+        assert!(text(&preview).contains("Theregisterholds5."), "language features {language_features}");
+        assert_exact(&doc);
+        server.shutdown();
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

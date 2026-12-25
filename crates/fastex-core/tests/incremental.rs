@@ -946,6 +946,46 @@ const SHOWN_STATE: &[(&str, &str, &str)] = &[
     ("column of the terminal", "\\message{a rather long message, which moves the column}", "\\message{x}"),
 ];
 
+/// Kinds of state, each with an edit that changes it, an assignment of the value that it has
+/// without the edit, and text that shows it.
+const ASSIGNED_STATE: &[(&str, &str, &str, &str)] = &[
+    ("meaning", "\\def\\probe{changed}", "\\let\\probe\\same ", "\\message{\\probe}"),
+    ("integer parameter", "\\showboxdepth=77", "\\showboxdepth=5 ", "\\message{\\the\\showboxdepth}"),
+    ("dimension parameter", "\\overfullrule=7pt", "\\overfullrule=5pt ", "\\message{\\the\\overfullrule}"),
+    ("glue parameter", "\\tabskip=7pt", "\\tabskip=0pt ", "\\message{\\the\\tabskip}"),
+    ("token parameter", "\\everydisplay{\\relax}", "\\everydisplay{}", "\\message{\\the\\everydisplay}"),
+    ("\\count", "\\count200=7", "\\count200=0 ", "\\message{\\the\\count200}"),
+    ("\\count by \\advance", "\\count200=7", "\\count200=1 \\advance\\count200 by -1 ", "\\message{\\the\\count200}"),
+    ("\\dimen", "\\dimen200=7pt", "\\dimen200=0pt ", "\\message{\\the\\dimen200}"),
+    ("\\skip", "\\skip200=7pt plus 1fil", "\\skip200=\\skip201 ", "\\message{\\the\\skip200}"),
+    ("\\muskip", "\\muskip200=7mu", "\\muskip200=0mu ", "\\message{\\the\\muskip200}"),
+    ("\\toks", "\\toks200={changed}", "\\toks200=\\toks201 ", "\\message{\\the\\toks200}"),
+    ("void \\box", "\\setbox200\\hbox{changed}", "\\setbox200\\box201 ", "\\ifvoid200 \\message{void}\\fi"),
+    ("box dimension", "\\wd202=7pt", "\\wd202=1pt ", "\\message{\\the\\wd202}"),
+    ("\\catcode", "\\catcode`\\?=13 \\gdef?{!}", "\\catcode`\\?=12 ", "\\message{?}"),
+    ("\\lccode", "\\lccode`\\?=`x", "\\lccode`\\?=0 ", "\\lowercase{\\message{?}}"),
+    ("\\uccode", "\\uccode`\\?=`x", "\\uccode`\\?=0 ", "\\uppercase{\\message{?}}"),
+    ("\\sfcode", "\\sfcode`\\!=2000", "\\sfcode`\\!=3000 ", "\\message{\\the\\sfcode`\\!}"),
+    ("\\mathcode", "\\mathcode`\\!=`x", "\\mathcode`\\!=\"5021 ", "\\message{\\the\\mathcode`\\!}"),
+    ("\\delcode", "\\delcode`\\!=0", "\\delcode`\\!=-1 ", "\\message{\\the\\delcode`\\!}"),
+    ("math font", "\\textfont13=\\tenbf", "\\textfont13=\\nullfont ", "\\message{\\fontname\\textfont13}"),
+    (
+        "font dimension",
+        "\\fontdimen2\\unused=20pt",
+        "\\fontdimen2\\unused=1pt ",
+        "\\message{\\the\\fontdimen2\\unused}",
+    ),
+    ("\\hyphenchar", "\\hyphenchar\\unused=-1", "\\hyphenchar\\unused=45 ", "\\message{\\the\\hyphenchar\\unused}"),
+    ("\\skewchar", "\\skewchar\\unused=7", "\\skewchar\\unused=-1 ", "\\message{\\the\\skewchar\\unused}"),
+    ("global assignment", "\\count200=7", "\\global\\count200=0 ", "\\message{\\the\\count200}"),
+    (
+        "assignment in a group left open",
+        "\\count200=7",
+        "\\begingroup\\count200=0 ",
+        "\\message{\\the\\count200}\\endgroup\\message{\\the\\count200}",
+    ),
+];
+
 /// Inserts `edit` between `setup` and a paragraph that `reader` is in, and returns how the
 /// re-run differs from a build from scratch.
 fn edit_before_reader(setup: &str, edit: &str, reader: &str, records_provenance: bool) -> (RerunReport, Vec<String>) {
@@ -1006,6 +1046,32 @@ fn a_segment_that_shows_state_an_edit_changed_runs_again() {
     let changes = SHOWN_STATE.iter().map(|&(kind, edit, reader)| (kind, edit, reader.to_string()));
     let failures = differences_after_changes_of_state(SETUP, changes);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn a_segment_that_assigned_the_value_already_there_runs_again_once_an_edit_changed_it() {
+    const SETUP: &str = "\\def\\same{x}\\let\\probe\\same \\font\\unused=cmr7 scaled 1234 \\fontdimen2\\unused=1pt \
+         \\showboxdepth=5 \\delcode`\\!=-1 \\setbox202\\hbox{}\\wd202=1pt ";
+    let changes = ASSIGNED_STATE.iter().map(|&(kind, edit, assignment, shown)| {
+        let words = "Words between the assignment and what shows it. ".repeat(6);
+        (kind, edit, format!("{assignment}{words}\\par\n{words}\\par\n{words}{shown}"))
+    });
+    let failures = differences_after_changes_of_state(SETUP, changes);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn a_group_whose_assignment_changed_nothing_is_not_taken_over_once_its_end_would_print_a_trace() {
+    const REPEATED: &str = "\\tracingrestores=1 {\\count200=0 }\\tracingrestores=0 ";
+    with_deep_stack(|| {
+        for records_provenance in [true, false] {
+            let (report, problems) = edit_before_reader("", "\\count200=7", REPEATED, records_provenance);
+            assert!(
+                report.restored.is_none() || problems.is_empty(),
+                "{records_provenance} ({report:?}): {problems:?}"
+            );
+        }
+    });
 }
 
 #[test]
