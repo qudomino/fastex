@@ -1667,6 +1667,41 @@ fn an_edit_is_followed_after_catching_up_past_paragraphs_that_were_taken_over() 
 }
 
 #[test]
+fn paragraphs_begun_within_a_line_that_an_edit_replaces_by_the_same_have_their_new_places() {
+    const LAST_LINE: &str =
+        "\\def\\following{One.\\par Two.\\par}\\futurelet\\next\\following $$x+y$$ Three.\\par Four.";
+    const FIRST_LINES: [&str; 3] =
+        ["Some words\nand others.\n", "Some words and others.\n", "Some\nwords\nand others.\n"];
+    const BEFORE: &str = "\\input plain\n\nFirst words.\n\n";
+    let text = |first_lines| format!("{BEFORE}{first_lines}{LAST_LINE}\n\n{SHOWN_LAST}Last words.\n\n\\bye\n");
+    with_deep_stack(move || {
+        for edits in (0..9).map(|i| [FIRST_LINES[i / 3], FIRST_LINES[i % 3]]) {
+            let mut case = Case {
+                files: BTreeMap::from([("replaced.tex".into(), text(FIRST_LINES[0]))]),
+                edited: "replaced.tex".into(),
+                ..with_commands_in_paragraphs("replaced", 1, &[""])
+            };
+            let mut e = case.engine();
+            e.enable_display(FontStore::new());
+            e.fix_mark_spacing(1);
+            let mut rec = e.run_recorded("replaced").unwrap();
+            for first_lines in edits {
+                let now = &case.files["replaced.tex"];
+                let replaced = BEFORE.len()..now.find(LAST_LINE).unwrap() + LAST_LINE.len();
+                e.fs.apply_edit("replaced.tex", replaced, format!("{first_lines}{LAST_LINE}").as_bytes()).unwrap();
+                case.files.insert("replaced.tex".into(), text(first_lines));
+                let report = e.rerun_recorded(&mut rec, &["replaced.tex".into()]);
+                let (expected, store) = fresh_outputs(&case, store_of(&mut e));
+                put_store(&mut e, store);
+                let problems =
+                    differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+                assert!(problems.is_empty(), "{edits:?} ({report:?}): {}", problems.join("\n"));
+            }
+        }
+    });
+}
+
+#[test]
 fn paragraphs_that_split_boxes_are_taken_over() {
     const SETUP: &str = "\\input plain\n\nFirst words.\n\n\\dimen200=5pt \\count201=1 ";
     const SPLIT: &str = "\\setbox0\\vbox{\\hbox{a}\\vskip3pt\\hbox{b}}\\setbox1\\vsplit0 to\\dimen200 \\copy1 ";

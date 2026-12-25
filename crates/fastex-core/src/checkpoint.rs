@@ -1385,15 +1385,12 @@ impl Engine {
         }
     }
 
-    /// Each open text with its read position: the input stack's files, innermost last, then
+    /// What each open text has left to read: the input stack's files, innermost last, then
     /// the files open for `\read`.
     pub(crate) fn open_texts(&self) -> Vec<Place> {
         let levels = self.input_stack.iter().chain(std::iter::once(&self.cur));
         let inputs = levels.filter_map(|level| match level {
-            InputLevel::File(f) => match &f.source {
-                Source::Text(place) => Some(place.clone()),
-                _ => None,
-            },
+            InputLevel::File(f) => f.unread_text(),
             _ => None,
         });
         let reads = self.read_files.iter().flatten().map(|r| r.place.clone());

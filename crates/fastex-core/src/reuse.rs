@@ -12,9 +12,7 @@ use crate::page::PageBuilder;
 use crate::print::PrintedUpTo;
 use crate::provenance::{ProvenanceLog, ProvenanceMark};
 use crate::reads::{self, ReadSet};
-use crate::segments::{
-    self, Effect, OpenedIn, ReadStream, Segment, StreamChange, Uses, places_in_files, rests_of_lines,
-};
+use crate::segments::{self, Effect, OpenedIn, ReadStream, Segment, StreamChange, Uses, rests_of_lines, unread_texts};
 use crate::spans::{LineShift, Spans, moved_through, moves_by_file};
 use crate::state::{Glue, Level, Loc, MacroRef, Meaning, State, Value};
 use crate::text::Place;
@@ -520,7 +518,7 @@ struct PageBefore {
 
 /// The present state in the terms in which segments are compared.
 struct Here {
-    places: Vec<Place>,
+    unread: Vec<Place>,
     rests_of_lines: Vec<H128>,
     surroundings: H128,
     waiting: H128,
@@ -553,8 +551,8 @@ impl Engine {
         let mut at_place = false;
         let mut must_stop = false;
         while let Some(i) = self.next_to_take_over(&mut run, after) {
-            let places: Vec<Place> = places_in_files(&self.input_stack, &self.cur).map(|(place, _)| place).collect();
-            let segment = run.reusable[i].as_ref().expect("a segment found to be taken over").taken_over_at(&places);
+            let segment = run.reusable[i].as_ref().expect("a segment found to be taken over");
+            let segment = segment.taken_over_at(&self.input_stack, &self.cur);
             if !self.page_builder_goes_on(&segment.effect) {
                 break;
             }
@@ -604,7 +602,7 @@ impl Engine {
     /// is the segment that the run has just taken over, if any.
     fn next_to_take_over(&mut self, run: &mut EarlierRun, after: Option<usize>) -> Option<usize> {
         let here = self.here(run, after);
-        let starting_here = run.starting_at.get(&here.places.last()?.pos());
+        let starting_here = run.starting_at.get(&here.unread.last()?.pos());
         let staying = run.staying.get(&here.surroundings);
         let before = self.before();
         let reached: Vec<_> = segments::text_files(&self.input_stack, &self.cur).map(FileLevel::reached).collect();
@@ -612,7 +610,7 @@ impl Engine {
         let may_be_next = |i: usize| {
             let Some(s) = &run.reusable[i] else { return false };
             let e = &s.effect;
-            s.starts_at(&here.places, &reached)
+            s.starts_at(&here.unread, &reached)
                 && s.call_sites.0 == self.spans.call_site
                 && (e.surroundings, e.waiting, e.loaded) == (here.surroundings, here.waiting, here.loaded)
                 && e.rests_of_lines.iter().zip(&here.rests_of_lines).all(|(then, now)| then.is_none_or(|t| t == *now))
@@ -666,7 +664,7 @@ impl Engine {
             Some(i) => run.segments.get(i + 1).map(|next| next.effect.surroundings),
         };
         Here {
-            places: places_in_files(&self.input_stack, &self.cur).map(|(place, _)| place).collect(),
+            unread: unread_texts(&self.input_stack, &self.cur).collect(),
             rests_of_lines: rests_of_lines(&self.input_stack, &self.cur).map(|rest| rest.text).collect(),
             surroundings: surroundings.unwrap_or_else(|| self.surroundings_hash()),
             waiting: list_hash(&self.cur_list),

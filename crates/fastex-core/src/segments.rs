@@ -132,22 +132,25 @@ impl Segment {
         self.start.len() == self.texts_kept && self.stayed_at.last().is_some_and(Option::is_some)
     }
 
-    /// Whether it starts at `places` in the open texts, which have been read as far as
-    /// `reached` says.
-    pub(crate) fn starts_at(&self, places: &[Place], reached: &[Option<SourcePos>]) -> bool {
-        self.start.len() == places.len()
-            && (0..places.len()).all(|i| match self.stayed_at.get(i) {
+    /// Whether it starts where the open texts, which have been read as far as `reached`
+    /// says, go on at `unread`.
+    pub(crate) fn starts_at(&self, unread: &[Place], reached: &[Option<SourcePos>]) -> bool {
+        self.start.len() == unread.len()
+            && (0..unread.len()).all(|i| match self.stayed_at.get(i) {
                 Some(Some(at)) => reached[i] == Some(*at),
-                _ => self.start[i].is_same(&places[i]),
+                _ => self.start[i].is_same(&unread[i]),
             })
     }
 
-    /// The segment as a run that is at `places` takes it over.
-    pub(crate) fn taken_over_at(&self, places: &[Place]) -> Segment {
+    /// The segment as a run with these open texts takes it over.
+    pub(crate) fn taken_over_at(&self, input_stack: &[InputLevel], cur: &InputLevel) -> Segment {
         let mut segment = self.clone();
-        for (i, _) in self.stayed_at.iter().enumerate().filter(|(_, at)| at.is_some()) {
-            Rc::make_mut(&mut segment.start)[i] = places[i].clone();
-            Rc::make_mut(&mut segment.end)[i] = places[i].clone();
+        let places = unread_texts(input_stack, cur).zip(read_up_to(input_stack, cur));
+        for (i, (unread, read)) in
+            places.enumerate().filter(|&(i, _)| self.stayed_at.get(i).is_some_and(Option::is_some))
+        {
+            Rc::make_mut(&mut segment.start)[i] = unread;
+            Rc::make_mut(&mut segment.end)[i] = read;
         }
         segment
     }
@@ -219,7 +222,8 @@ pub struct Segment {
     /// What the page builder read in the calls that the segment made. The effect leaves this
     /// out, since it depends on the page and not on the segment.
     pub page_builder_reads: Rc<ReadSet>,
-    /// The open texts when it started, innermost last, and when it ended.
+    /// What was left of the open texts to read when it started, innermost last, and after
+    /// the lines that had been read when it ended.
     pub(crate) start: Rc<[Place]>,
     pub(crate) end: Rc<[Place]>,
     /// How many of the texts stayed open. It ended the others that were open when it
@@ -249,7 +253,7 @@ struct Start {
     waiting: H128,
     loaded: H128,
     before: Before,
-    places: Rc<[Place]>,
+    unread: Rc<[Place]>,
     lines: Box<[i32]>,
     rests_of_lines: Box<[RestOfLine]>,
     call_site: SourcePos,
@@ -325,15 +329,17 @@ fn insertion_registers(ins: &InsNode) -> [Loc; 4] {
     [Loc::Count(n), Loc::Dimen(n), Loc::Skip(n), Loc::Box(n)]
 }
 
-/// The place and the line at which each file being read is.
-pub(crate) fn places_in_files<'a>(
-    input_stack: &'a [InputLevel],
-    cur: &'a InputLevel,
-) -> impl Iterator<Item = (Place, i32)> + 'a {
+/// Where each open text has been read up to, by whole lines.
+fn read_up_to<'a>(input_stack: &'a [InputLevel], cur: &'a InputLevel) -> impl Iterator<Item = Place> + 'a {
     text_files(input_stack, cur).filter_map(|f| match &f.source {
-        Source::Text(place) => Some((place.clone(), f.line)),
+        Source::Text(place) => Some(place.clone()),
         _ => None,
     })
+}
+
+/// Where in each open text the part begins that has not been read.
+pub(crate) fn unread_texts<'a>(input_stack: &'a [InputLevel], cur: &'a InputLevel) -> impl Iterator<Item = Place> + 'a {
+    text_files(input_stack, cur).filter_map(FileLevel::unread_text)
 }
 
 pub(crate) fn text_files<'a>(
@@ -652,14 +658,13 @@ impl Engine {
     /// command loop.
     pub(crate) fn begin_segment(&mut self) {
         self.settle_scratch_state();
-        let (places, lines): (Vec<Place>, Vec<i32>) = places_in_files(&self.input_stack, &self.cur).unzip();
         let start = Start {
             surroundings: self.surroundings_hash(),
             waiting: list_hash(&self.cur_list),
             loaded: self.loaded_hash(),
             before: self.before(),
-            places: places.into(),
-            lines: lines.into(),
+            unread: unread_texts(&self.input_stack, &self.cur).collect(),
+            lines: text_files(&self.input_stack, &self.cur).map(|f| f.line).collect(),
             rests_of_lines: rests_of_lines(&self.input_stack, &self.cur).collect(),
             call_site: self.spans.call_site,
             outer_call_sites: self.outer_call_sites(),
@@ -788,17 +793,17 @@ impl Engine {
         if record.writes.iter().any(|w| w.value.holds_line_number_from_before(start.epoch)) {
             uses.add(Uses::LINE_NUMBERS);
         }
-        let (places, _): (Vec<Place>, Vec<i32>) = places_in_files(&self.input_stack, &self.cur).unzip();
+        let unread: Vec<Place> = unread_texts(&self.input_stack, &self.cur).collect();
         if self.reads_scanned_tokens() || self.lists.pack_begin_line != 0 || self.fs.asks_about_written_since() {
             uses.add(Uses::OUTSIDE);
         }
         let texts_kept =
             text_files(&self.input_stack, &self.cur).filter(|f| f.index <= self.segments.files_kept).count();
         let mut rests_of_lines: Box<[Option<H128>]> = start.rests_of_lines.iter().map(|rest| Some(rest.text)).collect();
-        let kept = text_files(&self.input_stack, &self.cur).zip(&places).take(texts_kept);
+        let kept = text_files(&self.input_stack, &self.cur).zip(&unread).take(texts_kept);
         for (i, (f, now)) in kept.enumerate() {
             let rest = &start.rests_of_lines[i];
-            if (now.pos(), f.loc, f.state) == (start.places[i].pos(), rest.loc, rest.state) {
+            if (now.pos(), f.loc, f.state) == (start.unread[i].pos(), rest.loc, rest.state) {
                 rests_of_lines[i] = None;
             }
         }
@@ -883,8 +888,8 @@ impl Engine {
             stayed_at,
             effect: Rc::new(effect),
             page_builder_reads,
-            start: start.places,
-            end: places.into(),
+            start: start.unread,
+            end: read_up_to(&self.input_stack, &self.cur).collect(),
             texts_kept,
             outer_call_sites: (ended, begun),
             call_sites: (start.call_site, self.spans.call_site),

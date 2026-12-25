@@ -108,6 +108,15 @@ impl FileLevel {
         (self.span_file != 0).then_some(at)
     }
 
+    /// Where the text begins that the level has not read yet, within the line being read or
+    /// after it. Within a line it may be one character too early, since the one that TeX adds
+    /// at the end counts as part of the text.
+    pub(crate) fn unread_text(&self) -> Option<Place> {
+        let Source::Text(place) = &self.source else { return None };
+        let left_in_line = usize::try_from(self.limit + 1 - self.loc as isize).unwrap_or(0);
+        Some(place.before_last_of_line(left_in_line))
+    }
+
     #[inline]
     fn has_more(&self) -> bool {
         (self.loc as isize) <= self.limit

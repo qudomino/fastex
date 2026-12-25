@@ -79,7 +79,7 @@ If there is no such mark, as when the first build has just written the `.aux` fi
 
 A re-run may stop at a mark if all of the following hold:
 
-- The text left to read is equal, and so is the state, apart from line numbers and the values in the table of equivalents.
+- The text left to read is equal and no edit replaced any of it, not even the rest of the line being read. The state is equal too, apart from line numbers and the values in the table of equivalents.
 - The recorded run reads none of the locations whose values differ before it writes them again (see [Values that nothing reads](#values-that-nothing-reads)).
 - The line numbers are equal, or the recorded run used none after this mark other than by printing one in a box warning, and each of these keeps its number of digits.
 - The recorded run opened no changed file after this mark.
@@ -122,7 +122,7 @@ Some edits never lead back to a recorded state. If a page break moves, all later
 - what was left of the line being read of each open file, if it read on in that line, and
 - a hash of its surroundings: the input, save and condition stacks, the list under construction and the scanner's state.
 
-**When it is taken over.** The re-run keeps a list of the locations whose values differ from those of the recorded run. A segment is taken over if it starts at the same place in the text with the same surroundings, no edit touched the text it read, and it read no location on the list. Where an open file goes on does not matter to a segment that read nothing more of it, as long as the line being read has been read equally far. If it ended groups that began earlier, the boxes it put back must also come from the same places in the source, which the hash of the save stack does not say. The number of lines of the paragraph before it (`\prevgraf`) counts only for a segment that uses it before setting it, as the start of a paragraph does. This is sound because a run takes the recorded steps until it first reads a value that differs, and that read would be in the record.
+**When it is taken over.** The re-run keeps a list of the locations whose values differ from those of the recorded run. A segment is taken over if it starts at the same place in the text with the same surroundings, no edit touched the text it read, and it read no location on the list. That text begins within a line if the segment does. An edit that puts equal text there counts too, since what is typeset from it has other places in the source. Where an open file goes on does not matter to a segment that read nothing more of it, as long as the line being read has been read equally far. If it ended groups that began earlier, the boxes it put back must also come from the same places in the source, which the hash of the save stack does not say. The number of lines of the paragraph before it (`\prevgraf`) counts only for a segment that uses it before setting it, as the start of a paragraph does. This is sound because a run takes the recorded steps until it first reads a value that differs, and that read would be in the record.
 
 Taking a segment over writes the values it left and gives its material to the page builder again, since the page may break elsewhere now. If the page builder would ship a page or report an error earlier than it did in the recorded run, it is put back as it was and the segment runs.
 

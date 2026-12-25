@@ -152,6 +152,21 @@ impl Place {
         crate::input::next_text_line(&self.text.0.borrow().latest, &mut self.pos, out)
     }
 
+    /// The place before the last `count` characters of the line that ends here, not counting
+    /// the spaces at its end.
+    pub(crate) fn before_last_of_line(&self, count: usize) -> Place {
+        if count == 0 {
+            return self.clone();
+        }
+        assert!(self.is_latest(), "only the latest version is kept");
+        let bytes = self.text.bytes();
+        let read = &bytes[..self.pos];
+        let read = read.strip_suffix(b"\n").unwrap_or(read);
+        let read = read.strip_suffix(b"\r").unwrap_or(read);
+        let spaces = read.iter().rev().take_while(|&&b| b == b' ').count();
+        Place { pos: (read.len() - spaces).saturating_sub(count), ..self.clone() }
+    }
+
     /// Moves the place through the edits made since, to the same place in the latest
     /// version. Returns `None` when an edit replaced text around the position, and
     /// otherwise whether some edit came after the position, which changes the text left to
