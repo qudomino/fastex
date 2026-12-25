@@ -28,6 +28,7 @@ use fastex_core::format::Format as Dumped;
 use fastex_core::incremental::{CatchUp, HeldUp, Recorded, Recording, RerunReport, RunOutputs, first_differing_page};
 use fastex_core::input::{FileRead, FileSystem, Lookup};
 use fastex_display::spans::SpanTable;
+use fastex_display::state::{ObjectTexts, Objects, read_objects};
 use fastex_font::FontStore;
 use fastex_lsp::analysis::{Analysis, MeaningInfo};
 use fastex_lsp::format::Format;
@@ -350,6 +351,8 @@ pub struct Sessions {
     last: Option<Format>,
     typeset: TypesetCache,
     carried: HashMap<PathBuf, CarriedFiles>,
+    /// The PDF objects that the pages of each document's last complete run refer to.
+    objects: HashMap<PathBuf, ObjectTexts>,
     verify: bool,
     catches_up: bool,
 }
@@ -363,6 +366,7 @@ impl Sessions {
             last: None,
             typeset: TypesetCache::default(),
             carried: HashMap::new(),
+            objects: HashMap::new(),
             verify,
             catches_up: std::env::var("FASTEX_CATCH_UP").map_or(true, |v| v != "0"),
         }
@@ -497,6 +501,7 @@ impl Sessions {
         };
         done.start = done.start.saturating_sub(done.run);
         publish(done, &document.recorded.out, &session.engine, &built);
+        complete_pages(done, &document.recorded.out, self.objects.entry(main_path).or_default());
         if self.verify && !matches!(built, Built::Started) {
             let inputs = Inputs::of(job, &document.given);
             let fresh = catch_unwind(AssertUnwindSafe(|| from_scratch(format, job, &inputs, session, &mut done.store)));
@@ -721,6 +726,17 @@ fn publish(done: &mut Done, out: &RunOutputs, engine: &Tex, built: &Built) {
     };
 }
 
+/// Reads from the objects of the last complete run what a run that a fatal error ended did
+/// not come to write, such as the opacities that TikZ defines at the end of the document.
+fn complete_pages(done: &mut Done, out: &RunOutputs, last: &mut ObjectTexts) {
+    if !out.fatal {
+        last.clone_from(&out.objects_of_pages);
+        return;
+    }
+    let mut text = |number| out.objects_of_pages.get(&number).or_else(|| last.get(&number)).cloned();
+    read_objects(&mut done.pages, &mut Objects::new(&mut text));
+}
+
 fn millis(d: std::time::Duration) -> String {
     format!("{:.1} ms", d.as_secs_f64() * 1e3)
 }
@@ -841,6 +857,12 @@ mod tests {
         }
 
         fn build(&mut self, text: &str) -> Done {
+            let done = self.build_with_errors(text);
+            assert_eq!(done.errors, [""; 0]);
+            done
+        }
+
+        fn build_with_errors(&mut self, text: &str) -> Done {
             let job = Job {
                 dir: self.dir.path().to_path_buf(),
                 main: "main.tex".to_string(),
@@ -854,7 +876,6 @@ mod tests {
             let mut done = Done::with_store(self.store.take().unwrap());
             self.sessions.build(&job, &self.format, &self.sites, &self.wanted, &mut done);
             self.store = Some(std::mem::take(&mut done.store));
-            assert_eq!(done.errors, [""; 0]);
             done
         }
 
@@ -953,6 +974,23 @@ mod tests {
             return;
         }
         panic!("the document does not settle");
+    }
+
+    #[test]
+    fn an_opacity_defined_at_the_end_is_kept_while_an_error_ends_the_run_early() {
+        const TRANSPARENT: &str = "\\pdfoutput=1 \\pdfobj reserveobjnum \\count200=\\pdflastobj \
+            \\edef\\next{\\pdfpageresources{/ExtGState \\the\\count200 \\space 0 R}}\\next\n\
+            \\pdfliteral{/half gs 0 0 9 9 re f}First words.\n\n\\vfill\\eject Second words\n\n";
+        const DEFINED: &str = "\\immediate\\pdfobj useobjnum\\count200 {<</half<</ca .5>>>>}\\bye\n";
+        let opacity = |done: &Done| {
+            let page = &done.pages[0];
+            page.parameters(page.items[0].state).fill_opacity.map(|o| (o.get() * 100.0).round())
+        };
+        let mut preview = Preview::new();
+        assert_eq!(opacity(&preview.build(&format!("{TRANSPARENT}{DEFINED}"))), Some(50.0));
+        let unfinished = preview.build_with_errors(TRANSPARENT);
+        assert!(unfinished.traces.is_none(), "{}", unfinished.log);
+        assert_eq!(opacity(&unfinished), Some(50.0));
     }
 
     #[test]

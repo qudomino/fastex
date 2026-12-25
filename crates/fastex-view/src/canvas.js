@@ -53,7 +53,10 @@ window.canvasInk = function canvasInk(model, cssPerSp) {
     return gradient;
   }
 
-  function stroke(ctx, p, st) {
+  const opacity = value => value === undefined ? 1 : value;
+
+  function stroke(ctx, p, st, so) {
+    ctx.globalAlpha = opacity(so);
     ctx.strokeStyle = st.c;
     ctx.lineWidth = st.w;
     ctx.lineCap = ["butt", "round", "square"][st.cap] || "butt";
@@ -64,8 +67,28 @@ window.canvasInk = function canvasInk(model, cssPerSp) {
     ctx.stroke(p);
   }
 
-  function drawVectors(ctx, slot, s, ox, oy, list) {
+  function drawVectors(target, slot, s, ox, oy, list) {
+    const groups = [];
+    let ctx = target;
     for (const v of list) {
+      if (v.group === "start") {
+        groups.push({ ctx, opacity: opacity(v.fo) });
+        const canvas = document.createElement("canvas");
+        canvas.width = target.canvas.width;
+        canvas.height = target.canvas.height;
+        ctx = canvas.getContext("2d");
+        continue;
+      }
+      if (v.group === "end") {
+        const drawn = ctx.canvas, outside = groups.pop();
+        ctx = outside.ctx;
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.globalAlpha = outside.opacity;
+        ctx.drawImage(drawn, 0, 0);
+        ctx.restore();
+        continue;
+      }
       const place = m => ctx.setTransform(s * m[0], s * m[1], s * m[2], s * m[3], s * (ox + m[4]), s * (oy + m[5]));
       ctx.save();
       for (const c of v.clips) {
@@ -73,6 +96,7 @@ window.canvasInk = function canvasInk(model, cssPerSp) {
         ctx.clip(shape(c.d), c.eo ? "evenodd" : "nonzero");
       }
       place(v.m);
+      ctx.globalAlpha = opacity(v.fo);
       if (v.glyph) {
         const font = model.fonts.get(v.glyph[0]);
         const p = font && path(font.face, v.glyph[1]);
@@ -83,7 +107,7 @@ window.canvasInk = function canvasInk(model, cssPerSp) {
             ctx.fillStyle = v.f;
             ctx.fill(p);
           }
-          if (v.stroke) stroke(ctx, p, v.stroke);
+          if (v.stroke) stroke(ctx, p, v.stroke, v.so);
         }
       } else if (v.rect) {
         ctx.fillStyle = v.f;
@@ -101,7 +125,7 @@ window.canvasInk = function canvasInk(model, cssPerSp) {
           ctx.fillStyle = paint(ctx, v);
           ctx.fill(p, v.fill ? "evenodd" : "nonzero");
         }
-        if (v.stroke) stroke(ctx, p, v.stroke);
+        if (v.stroke) stroke(ctx, p, v.stroke, v.so);
       }
       ctx.restore();
     }

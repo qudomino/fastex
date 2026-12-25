@@ -3,9 +3,8 @@
 
 use crate::Color;
 use crate::PathCommand;
-use crate::object::{Object, Parser};
+use crate::object::Object;
 use serde::Serialize;
-use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
@@ -138,27 +137,9 @@ impl Hash for Gradient {
     }
 }
 
-/// The shadings named in a resource dictionary's `/Shading` entry. A name maps to
-/// `Err` with the reason when its shading cannot be drawn.
-pub fn shadings_in(resources: &[u8]) -> HashMap<Vec<u8>, Result<Gradient, &'static str>> {
-    let mut parser = Parser::new(resources);
-    let mut out = HashMap::new();
-    while let Some(object) = parser.object() {
-        let Object::Name(key) = object else { continue };
-        if key != b"Shading" {
-            continue;
-        }
-        if let Some(Object::Dict(entries)) = parser.object() {
-            for (name, value) in entries {
-                out.insert(name, gradient(&value));
-            }
-        }
-    }
-    out
-}
-
-fn gradient(shading: &Object) -> Result<Gradient, &'static str> {
-    if matches!(shading, Object::Reference) {
+/// Reads a shading, or says why it cannot be drawn.
+pub(crate) fn gradient(shading: &Object) -> Result<Gradient, &'static str> {
+    if matches!(shading, Object::Reference(_)) {
         return Err("shading given by an indirect reference");
     }
     let kind = match shading.get(b"ShadingType").and_then(Object::number) {
@@ -236,7 +217,7 @@ impl Function {
                 Ok(Function::Stitching { domain: [domain[0], domain[1]], functions, bounds, encode })
             }
             Some(_) => Err("shading function other than exponential or stitching"),
-            None if matches!(object, Object::Reference) => Err("shading function given by an indirect reference"),
+            None if matches!(object, Object::Reference(_)) => Err("shading function given by an indirect reference"),
             None => Err("malformed shading function"),
         }
     }
@@ -301,14 +282,17 @@ impl Function {
 mod tests {
     use super::*;
 
+    fn shading(resources: &[u8], name: &[u8]) -> Result<Gradient, &'static str> {
+        gradient(Object::dictionary(resources).get(b"Shading").and_then(|s| s.get(name)).unwrap())
+    }
+
     #[test]
     fn reads_pgf_horizontal_shading() {
         let resources = b"/Shading << /Sh << /ShadingType 2 /ColorSpace /DeviceRGB /Domain [0.0 100.0] \
             /Coords [0 0.0 100.0 0.0] /Function <</FunctionType 3 /Domain [0.0 100.0] /Functions \
             [<</FunctionType 2 /Domain [0.0 100.0] /C0 [0 0 1] /C1 [1 0 0] /N 1>>] /Bounds [] \
             /Encode [0 1]>> /Extend [false false] >> >>";
-        let shadings = shadings_in(resources);
-        let g = shadings[&b"Sh".to_vec()].as_ref().unwrap();
+        let g = shading(resources, b"Sh").unwrap();
         assert_eq!(g.kind, GradientKind::Axial);
         assert_eq!(g.coords[2], 100.0);
         assert_eq!(g.stops.first().unwrap().1, Color::Rgb(0.0, 0.0, 1.0));
@@ -323,14 +307,13 @@ mod tests {
             /Coords [0 0 0 0 0 2] /Function << /FunctionType 3 /Domain [0 2] /Functions \
             [<< /FunctionType 2 /C0 [0] /C1 [0] /N 1 >> << /FunctionType 2 /C0 [1] /C1 [1] /N 1 >>] \
             /Bounds [1] /Encode [0 1 0 1] >> /Extend [true false] >> >>";
-        let g = shadings_in(resources)[&b"S".to_vec()].clone().unwrap();
+        let g = shading(resources, b"S").unwrap();
         let around = |t: f32| g.stops.iter().filter(|s| (s.0 - t).abs() < 1e-4).map(|s| s.1).collect::<Vec<_>>();
         assert_eq!(around(0.5), vec![Color::Gray(0.0), Color::Gray(1.0)]);
     }
 
     #[test]
     fn indirect_shadings_are_reported() {
-        let shadings = shadings_in(b"/Shading << /A 12 0 R >> /ExtGState << >>");
-        assert!(shadings[&b"A".to_vec()].is_err());
+        assert!(shading(b"/Shading << /A 12 0 R >> /ExtGState << >>", b"A").is_err());
     }
 }

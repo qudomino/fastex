@@ -304,6 +304,19 @@ impl PreviewBuilder {
 }
 
 impl PreviewBuilder {
+    /// The warning that the preview leaves something out that the document asks for, for
+    /// everything that no earlier warning named.
+    fn not_drawn(&mut self) -> Option<String> {
+        let main = self.settled.main.display();
+        let pages = self.settled.pages.iter().zip(1..);
+        let found = pages.flat_map(|(page, number)| page.not_drawn().map(move |what| (what, number)));
+        let new: Vec<String> = found
+            .filter(|(what, _)| self.reported.insert(format!("{main}: {what}")))
+            .map(|(what, page)| format!("{what} on page {page}"))
+            .collect();
+        (!new.is_empty()).then(|| format!("fastex: the preview of {main} does not show everything: {}", new.join(", ")))
+    }
+
     fn take_finished_bibliographies(&mut self) {
         while let Some(finished) = self.background.as_ref().and_then(Background::finished) {
             let (went_well, summary) = finished.summary();
@@ -350,7 +363,7 @@ impl Builder for PreviewBuilder {
         let before = std::mem::replace(&mut self.settled, built);
         let same_inputs = (&before.main, &before.bibliography) == (&self.settled.main, &self.settled.bibliography);
         let comparable = same_inputs && project.reformats == Some(before.generation);
-        comparable.then(|| self.settled.warning(&before)).flatten()
+        comparable.then(|| self.settled.warning(&before)).flatten().or_else(|| self.not_drawn())
     }
 
     fn record_for_language_features(&mut self) {

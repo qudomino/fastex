@@ -27,6 +27,10 @@ pub struct ImageInfo {
     pub color_depth: i32,
     pub orig_x: i32,
     pub orig_y: i32,
+    /// For PDF pages: the distances of the box from the left and top edges of the media
+    /// box, as the page is seen once it is rotated.
+    pub left: i32,
+    pub top: i32,
     /// For PDF pages: whether the page has a transparency group.
     pub has_group: bool,
     /// For PNG: whether it has an alpha channel.
@@ -112,6 +116,8 @@ fn blank(format: ImageFormat, name: &str, path: &str) -> ImageInfo {
         color_depth: 0,
         orig_x: 0,
         orig_y: 0,
+        left: 0,
+        top: 0,
         has_group: false,
         has_alpha: false,
         palette: false,
@@ -391,6 +397,7 @@ mod tests {
         assert_eq!(i.height, crate::pdfimage::bp2int(50.0));
         assert_eq!(i.orig_x, crate::pdfimage::bp2int(10.0));
         assert_eq!(i.rotate, 90);
+        assert_eq!([i.left, i.top], [10.0; 2].map(crate::pdfimage::bp2int));
         assert_eq!(i.pages, 1);
     }
 }
