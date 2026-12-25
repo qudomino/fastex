@@ -6,12 +6,13 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use lsp_types::{Position, Range};
 use memchr::memchr2_iter;
+use rustc_hash::FxHashMap;
 
-use crate::analysis::{Index, Pos};
+use crate::analysis::{CatcodeTable, Index, Pos};
 use crate::documents::Encoding;
 use crate::syntax::{self, LineTok, Tok};
 
@@ -196,6 +197,13 @@ pub fn unit_column(line: &str, column: u32, encoding: Encoding) -> u32 {
     }
 }
 
+/// The tokens of a line, and the tables under which they were made.
+#[derive(Clone)]
+struct LineTokens {
+    tables: Rc<[(u32, CatcodeTable)]>,
+    tokens: Rc<[Tok]>,
+}
+
 /// One document as the language features see it.
 pub struct Doc {
     pub path: PathBuf,
@@ -205,7 +213,10 @@ pub struct Doc {
     pub map: LineMap,
     pub encoding: Encoding,
     /// The tokens of the lines tokenised so far.
-    tokens: RefCell<HashMap<u32, Rc<[Tok]>>>,
+    tokens: RefCell<FxHashMap<u32, LineTokens>>,
+    /// The tokens that lines had in the document before this one, which they still have if
+    /// their tables are the same.
+    earlier: FxHashMap<u32, LineTokens>,
 }
 
 impl Doc {
@@ -215,7 +226,31 @@ impl Doc {
             Some(b) if *b.text != *text.text => LineMap::new(b, &text),
             _ => LineMap::identity(text.lines()),
         };
-        Doc { path: path.to_path_buf(), text, file, map, encoding, tokens: RefCell::default() }
+        Doc {
+            path: path.to_path_buf(),
+            text,
+            file,
+            map,
+            encoding,
+            tokens: RefCell::default(),
+            earlier: FxHashMap::default(),
+        }
+    }
+
+    /// Takes over the tokens of the lines that are also in `before`.
+    pub fn after(mut self, before: &Doc) -> Doc {
+        let map = LineMap::new(&before.text, &self.text);
+        let made = before.tokens.borrow();
+        for (&line, tokens) in before.earlier.iter().chain(made.iter()) {
+            if let Some(line) = map.to_current(line) {
+                self.earlier.insert(line, tokens.clone());
+            }
+        }
+        self
+    }
+
+    pub fn has_tokens(&self) -> bool {
+        !self.earlier.is_empty() || !self.tokens.borrow().is_empty()
     }
 
     pub fn position(&self, line: u32, column: u32) -> Position {
@@ -247,34 +282,34 @@ impl Doc {
     }
 
     /// The catcode tables for a line, as for [`syntax::tokenize`].
-    pub fn tables(&self, index: Option<&Index>, line: u32) -> Vec<(u32, [u8; 256])> {
-        let fallback = || vec![(0, syntax::plain_catcodes())];
-        let (Some(index), Some(file)) = (index, self.file) else { return fallback() };
-        match self.map.to_built(line) {
-            Some(built) => {
-                let tables: Vec<(u32, [u8; 256])> =
-                    index.line_tables(file, built).into_iter().map(|(c, t)| (c, *t)).collect();
-                if tables.is_empty() { fallback() } else { tables }
-            }
+    fn tables(&self, index: Option<&Index>, line: u32) -> Vec<(u32, CatcodeTable)> {
+        static PLAIN: LazyLock<CatcodeTable> = LazyLock::new(|| Arc::new(syntax::plain_catcodes()));
+        let tables = index.zip(self.file).map_or_else(Vec::new, |(index, file)| match self.map.to_built(line) {
+            Some(built) => index.line_tables(file, built),
             None => {
                 let time = index.end_of_line(file, self.map.nearest_built(line));
-                match time.and_then(|t| index.catcodes_at(t)) {
-                    Some(t) => vec![(0, *t)],
-                    None => fallback(),
-                }
+                time.and_then(|t| index.catcodes_at(t)).map(|table| (0, table.clone())).into_iter().collect()
             }
-        }
+        });
+        if tables.is_empty() { vec![(0, PLAIN.clone())] } else { tables }
     }
 
     /// The tokens of `line`; `index` is the one this document was made with.
     pub fn tokens(&self, index: Option<&Index>, line: u32) -> Rc<[Tok]> {
         if let Some(known) = self.tokens.borrow().get(&line) {
-            return known.clone();
+            return known.tokens.clone();
         }
         let tables = self.tables(index, line);
-        let refs: Vec<(u32, &[u8; 256])> = tables.iter().map(|(c, t)| (*c, t)).collect();
-        let tokens: Rc<[Tok]> = syntax::tokenize(self.text.line(line).as_bytes(), &refs).into();
-        self.tokens.borrow_mut().insert(line, tokens.clone());
+        let made = match self.earlier.get(&line) {
+            Some(earlier) if *earlier.tables == *tables => earlier.clone(),
+            _ => {
+                let refs: Vec<(u32, &[u8; 256])> = tables.iter().map(|(column, table)| (*column, &**table)).collect();
+                let tokens = syntax::tokenize(self.text.line(line).as_bytes(), &refs).into();
+                LineTokens { tables: tables.into(), tokens }
+            }
+        };
+        let tokens = made.tokens.clone();
+        self.tokens.borrow_mut().insert(line, made);
         tokens
     }
 

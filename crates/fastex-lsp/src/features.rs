@@ -90,11 +90,16 @@ pub struct Client {
 
 /// The documents read for requests since the last edit or build.
 #[derive(Default)]
-pub struct DocCache(RefCell<HashMap<PathBuf, Rc<Doc>>>);
+pub struct DocCache {
+    docs: RefCell<HashMap<PathBuf, Rc<Doc>>>,
+    /// Those from before, of which the next ones take over the tokens.
+    before: RefCell<HashMap<PathBuf, Rc<Doc>>>,
+}
 
 impl DocCache {
     pub fn clear(&self) {
-        self.0.borrow_mut().clear();
+        let outdated = std::mem::take(&mut *self.docs.borrow_mut());
+        self.before.borrow_mut().extend(outdated.into_iter().filter(|(_, doc)| doc.has_tokens()));
     }
 }
 
@@ -274,14 +279,18 @@ impl<'a> Context<'a> {
     }
 
     pub fn doc(&self, path: &Path) -> Option<Rc<Doc>> {
-        if let Some(known) = self.docs.0.borrow().get(path) {
+        if let Some(known) = self.docs.docs.borrow().get(path) {
             return Some(known.clone());
         }
         let current = self.text_of(path)?;
         let file = self.index.and_then(|i| i.file_id(path));
         let built = self.index.zip(file).and_then(|(i, f)| i.text(f));
-        let doc = Rc::new(Doc::new(path, current, built, file, self.client.encoding));
-        self.docs.0.borrow_mut().insert(path.to_path_buf(), doc.clone());
+        let mut doc = Doc::new(path, current, built, file, self.client.encoding);
+        if let Some(before) = self.docs.before.borrow_mut().remove(path) {
+            doc = doc.after(&before);
+        }
+        let doc = Rc::new(doc);
+        self.docs.docs.borrow_mut().insert(path.to_path_buf(), doc.clone());
         Some(doc)
     }
 
@@ -772,7 +781,7 @@ impl<'a> Context<'a> {
         let lines: Vec<(u32, Rc<[Tok]>)> =
             (line.saturating_sub(CONTEXT_LINES).max(1)..=line).map(|n| (n, doc.tokens(self.index, n))).collect();
         let time = doc.time(index, line, column);
-        let table = time.and_then(|t| index.catcodes_at(t)).copied().unwrap_or_else(syntax::plain_catcodes);
+        let table = time.and_then(|t| index.catcodes_at(t)).map_or_else(syntax::plain_catcodes, |table| **table);
         let is_letter = |c: char| u8::try_from(c).is_ok_and(|c| table[c as usize] == syntax::LETTER);
         for items in arguments::before(&lines, column, is_letter).iter().rev() {
             let Some(argument) = arguments::argument_at_end(items, |call| self.params_of(&doc, call)) else {
@@ -868,7 +877,7 @@ impl<'a> Context<'a> {
     fn complete_names(&self, doc: &Doc, line: u32, column: u32, prefix: &str, replace: Range) -> Vec<CompletionItem> {
         let Some(index) = self.index else { return Vec::new() };
         let Some(time) = doc.time(index, line, column) else { return Vec::new() };
-        let table = index.catcodes_at(time).copied().unwrap_or_else(syntax::plain_catcodes);
+        let table = index.catcodes_at(time).map_or_else(syntax::plain_catcodes, |table| **table);
         let math = index.in_math(time);
         let calls = &index.call_modes;
         let mut items = Vec::new();

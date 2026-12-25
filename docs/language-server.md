@@ -41,6 +41,8 @@ The index drops every assignment that no source position can observe. Most of th
 
 The text layer tokenises each line as TeX would, with the category codes in force where the engine read it, including changes part-way through the line. Text that TeX has not read takes the category codes in force after the nearest line before it that TeX did read.
 
+A line keeps its tokens from one edit or build to the next as long as its text and its category codes are the same. The codes are compared each time, since they can change without the text, for example after a new `\catcode` further up.
+
 ## Commands the document has not used
 
 If the document's own calls do not show what a command does with its argument, the engine tries the command out. It runs it on a dummy argument, as in `\cite{qzxdummy}`, at a place of the last run where the command has the meaning in question, and discards the result ([how this works](core-design.md#trials)). The server reads the record of the trial by the same rules as the document's own calls. The argument is
