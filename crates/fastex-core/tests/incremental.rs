@@ -568,6 +568,36 @@ fn linked_chapters_with_irregular_links(format: Rc<Format>) -> Case {
     }
 }
 
+/// `linked_chapters` with paragraphs that make raw objects, some of which others have
+/// reserved, that refer to them, and that show their numbers.
+fn chapters_with_raw_objects(format: Rc<Format>) -> Case {
+    let case = linked_chapters(format);
+    let mut text = case.files["links.tex"].clone();
+    let commands = [
+        "\\pdfobj{[1 2]}\\message{\\the\\pdflastobj}",
+        "\\pdfobj reserveobjnum \\count210=\\pdflastobj ",
+        "\\pdfobj stream attr{/Kind /Note}{text}\\pdfrefobj\\pdflastobj ",
+        "\\pdfobj reserveobjnum \\count211=\\pdflastobj \\pdfobj{[3]}\\pdfobj useobjnum\\count211{[4]}",
+        "\\message{\\the\\pdflastobj}\\pdfrefobj\\pdflastobj ",
+        "\\pdfobj useobjnum\\count210{[\\the\\count210]}",
+        "\\immediate\\pdfobj{[5]}",
+    ];
+    for c in 0..10 {
+        for (p, command) in commands.iter().enumerate() {
+            let start = format!("Paragraph {}, \\target{{p{c}.{}}}", p + 1, p + 1);
+            assert!(text.contains(&start));
+            text = text.replacen(&start, &format!("{command}{start}"), 1);
+        }
+    }
+    Case {
+        name: "raw",
+        paragraphs: paragraph_starts_after(&text, text.find("\n\n").unwrap() + 2),
+        files: BTreeMap::from([("raw.tex".into(), text)]),
+        edited: "raw.tex".into(),
+        ..case
+    }
+}
+
 struct Fresh {
     out: RunOutputs,
     spans: SpanTable,
@@ -954,6 +984,7 @@ fn pdf_mode_cases() -> Vec<Case> {
         pdf_plain(plain.clone()),
         linked_chapters(plain.clone()),
         linked_chapters_with_irregular_links(plain.clone()),
+        chapters_with_raw_objects(plain.clone()),
         stretching_lines("pdfstretching", "\\pdfoutput=1 ", Some(plain)),
     ]
 }
@@ -1581,6 +1612,26 @@ fn paragraphs_with_links_and_destinations_are_taken_over() {
         let made_before = ("First words.", "\\pdfdest name{p40} xyz \\count201=3 ");
         let report = after(made_before, DESTINATION);
         assert!(report.segments_taken_over > SIMILAR_PARAGRAPHS / 2, "one destination is a duplicate: {report:?}");
+    });
+}
+
+#[test]
+fn paragraphs_that_make_raw_objects_are_taken_over_if_their_numbers_are_the_same() {
+    const SETUP: &str = "\\pdfoutput=1 Opening words.\n\n\\count201=1 \\pdfobj reserveobjnum First words.";
+    const OBJECT: &str = "\\pdfobj{[1]}\\count202=\\pdflastobj ";
+    const RESERVED: &str =
+        "\\pdfobj reserveobjnum \\count202=\\pdflastobj \\pdfobj{[2]}\\pdfobj useobjnum\\count202{[3]}";
+    const SHOWN: &str = "\\ifnum\\count203=30 \\message{\\the\\pdflastobj}\\fi \\global\\advance\\count203 by 1 ";
+    with_deep_stack(|| {
+        let plain = format("pdfetex.ini", "pdftex");
+        let after = |edit, command: &str| edit_before_similar_paragraphs(SETUP, edit, command, Some(plain.clone()));
+        let unrelated = ("\\count201=1", "\\count201=2");
+        for command in [OBJECT.to_string(), RESERVED.to_string(), [SHOWN, RESERVED].concat()] {
+            let report = after(unrelated, &command);
+            assert!(report.segments_taken_over > SIMILAR_PARAGRAPHS / 2, "{command}: {report:?}");
+        }
+        let report = after(("First words.", OBJECT), &[OBJECT, SHOWN].concat());
+        assert!(report.segments_taken_over < SIMILAR_PARAGRAPHS / 2, "the objects have other numbers: {report:?}");
     });
 }
 

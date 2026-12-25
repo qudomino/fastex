@@ -10,7 +10,7 @@ use crate::hash::H128;
 use crate::input::{AskedOfFile, FileQuestion, InputLevel, Source};
 use crate::nest::ListState;
 use crate::node::{BoxNode, InsNode, Node, list_hash};
-use crate::pdfobj::{LinkObjects, ObjectsBefore};
+use crate::pdfobj::{MadeObjects, ObjectsBefore};
 use crate::print::{PrintedLine, PrintedUpTo};
 use crate::provenance::ProvenanceMark;
 use crate::reads::ReadSet;
@@ -169,7 +169,9 @@ pub struct Effect {
     pub(crate) questions: Box<[FileQuestion]>,
     pub(crate) read_streams: Box<[ReadStream]>,
     /// What it did with objects of the PDF file.
-    pub(crate) objects: Option<Box<LinkObjects>>,
+    pub(crate) objects: Option<Box<MadeObjects>>,
+    /// What `\pdflastobj` is after it.
+    pub(crate) last_raw_object: i32,
     /// The epochs of the state in which it ran.
     pub(crate) epochs: RangeInclusive<u32>,
     pub steps: u64,
@@ -288,6 +290,11 @@ pub(crate) fn places_in_files<'a>(
 impl Segments {
     pub fn recording() -> Segments {
         Segments { recording: true, ..Segments::default() }
+    }
+
+    /// Whether the segment in progress has made the PDF object `n`.
+    pub(crate) fn have_made_object(&self, n: i32) -> bool {
+        self.start.as_ref().is_some_and(|start| n > start.objects.highest)
     }
 
     pub fn in_progress(&self) -> bool {
@@ -591,7 +598,7 @@ impl Engine {
         if ends_in_another_text || self.reads_scanned_tokens() || self.lists.pack_begin_line != 0 {
             uses.add(Uses::OUTSIDE);
         }
-        let objects = match self.pdf.objs.link_objects_since(&start.objects) {
+        let objects = match self.pdf.objs.made_since(&start.objects) {
             Some(objects) => (!objects.is_empty()).then(|| Box::new(objects)),
             None => {
                 uses.add(Uses::OUTSIDE);
@@ -651,6 +658,7 @@ impl Engine {
             questions: self.fs.take_questions(),
             read_streams,
             objects,
+            last_raw_object: self.pdf.last_obj,
             epochs: start.epoch..=epoch,
             steps: self.steps - start.steps,
             macro_calls: self.macro_calls - start.macro_calls,

@@ -110,7 +110,7 @@ Some edits never lead back to a recorded state. If a page break moves, all later
 - which locations the page builder read in the calls that the segment made. These are kept apart, since a run that takes the segment over calls the page builder itself,
 - which values it left behind,
 - what it passed to the page builder, what it printed, and what it wrote to open files at once (`\immediate\write`),
-- how many links and which destinations it made, and
+- how many links, which destinations and which raw objects it made, and
 - a hash of its surroundings: the input, save and condition stacks, the list under construction and the scanner's state.
 
 **When it is taken over.** The re-run keeps a list of the locations whose values differ from those of the recorded run. A segment is taken over if it starts at the same place in the text with the same surroundings, no edit touched the text it read, and it read no location on the list. If it ended groups that began earlier, the boxes it put back must also come from the same places in the source, which the hash of the save stack does not say. This is sound because a run takes the recorded steps until it first reads a value that differs, and that read would be in the record.
@@ -121,7 +121,7 @@ Taking a segment over writes the values it left and gives its material to the pa
 
 **Questions about files.** A segment records which files it looked for and what it found, and what it asked of a file: whether it is there, how long it is, or its text. A run takes the segment over if every answer is still the same, so a segment that only asks whether a file exists does not depend on its text. For a stream of `\read`, the segment also records the file and position at which it found the stream, if it read from it or asked whether it had ended, and those at which it left it.
 
-**Links and destinations.** A link takes the next object number of the PDF file when it is read, and a destination asks whether one of its name has been made. A segment that did nothing else with objects is taken over if its links get the same numbers and all its destinations are still new. Every other use of objects makes it run again. The rest of what pdfTeX does for a link or destination, such as setting its place and nesting, it does when the page is shipped, which always runs again.
+**Links, destinations and raw objects.** A link or a `\pdfobj` takes the next object number of the PDF file when it is read, and a destination asks whether one of its name has been made. A segment that did nothing else with objects is taken over if its links and raw objects get the same numbers and all its destinations are still new. It may give an object that it has reserved its contents, and ask for the number of the last object if it has made that one. Every other use of objects makes it run again. The rest of what pdfTeX does for a link or destination, such as setting its place and nesting, it does when the page is shipped, which always runs again.
 
 A segment that uses or stores a line number also runs again if it now starts on another line than when it was recorded, be it through this edit or an earlier one. In LaTeX this is every segment with a `\begin` after an added line.
 

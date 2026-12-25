@@ -106,9 +106,15 @@ impl Entry {
         matches!(self.aux, Aux::Set)
     }
 
-    /// Whether it is as `new_objnum` makes it.
-    fn is_for_a_link(&self) -> bool {
-        self.typ == ObjType::Others && self.status == Status::Fresh && matches!(self.aux, Aux::None)
+    /// What made it, if that is on record and nothing has been done with it since.
+    fn made_by(&self) -> Option<MadeObject> {
+        match (self.typ, &self.aux) {
+            _ if self.status != Status::Fresh => None,
+            (ObjType::Others, Aux::None) => Some(MadeObject::Link),
+            (ObjType::Obj, Aux::None) => Some(MadeObject::Raw(None)),
+            (ObjType::Obj, Aux::Raw(raw)) => Some(MadeObject::Raw(Some(raw.clone()))),
+            _ => None,
+        }
     }
 
     /// Whether two objects of equal hashes, if they are forms, show the same places.
@@ -389,22 +395,42 @@ impl Differing {
 /// How many objects there were at a place in a run, and how often they had been used.
 #[derive(Clone, Copy)]
 pub(crate) struct ObjectsBefore {
-    highest: i32,
+    pub highest: i32,
     uses: usize,
 }
 
-/// What a part of a run did with objects that made links and destinations. A link takes a
-/// number, and a destination asks whether there is one of its name already.
-pub(crate) struct LinkObjects {
+/// An object whose making is on record.
+enum MadeObject {
+    /// The object of a link, which takes a number and nothing else.
+    Link,
+    /// One of `\pdfobj`, with its contents unless it is only reserved.
+    Raw(Option<RawObj>),
+}
+
+/// What a part of a run did with objects that made links, destinations and raw objects. A
+/// destination asks whether there is one of its name already.
+pub(crate) struct MadeObjects {
     highest_before: i32,
-    links: i32,
+    /// How many raw objects there were before, if it made any.
+    raw_before: Option<i32>,
+    made: Box<[MadeObject]>,
     /// The destinations asked for, none of which had been made.
     not_made: Box<[ObjectUse]>,
 }
 
-impl LinkObjects {
+impl MadeObjects {
     pub fn is_empty(&self) -> bool {
-        self.links == 0 && self.not_made.is_empty()
+        self.made.is_empty() && self.not_made.is_empty()
+    }
+
+    pub fn has_raw(&self) -> bool {
+        self.raw_before.is_some()
+    }
+
+    /// The memory that pdfTeX takes for their contents.
+    pub fn memory(&self) -> i32 {
+        let with_contents = self.made.iter().filter(|o| matches!(o, MadeObject::Raw(Some(_))));
+        with_contents.count() as i32 * PDFMEM_OBJ_SIZE
     }
 }
 
@@ -451,25 +477,34 @@ impl PdfObjects {
         ObjectsBefore { highest: self.sys_obj_ptr, uses: self.uses_ever.get() }
     }
 
-    /// What the run has done with objects since `before`, unless it did more than make links
-    /// and destinations without a duplicate.
-    pub(crate) fn link_objects_since(&self, before: &ObjectsBefore) -> Option<LinkObjects> {
+    /// What the run has done with objects since `before`, unless it did more than make links,
+    /// destinations without a duplicate and raw objects.
+    pub(crate) fn made_since(&self, before: &ObjectsBefore) -> Option<MadeObjects> {
         let used = self.uses_ever.get() - before.uses;
-        let not_made: Box<[ObjectUse]> = match &self.uses {
-            _ if used == 0 => Box::default(),
-            Some(uses) => {
-                let uses = uses.borrow();
-                uses[uses.len().checked_sub(used)?..].into()
-            }
+        let uses = self.uses.as_ref().map(RefCell::borrow);
+        let uses = match &uses {
+            _ if used == 0 => &[],
+            Some(uses) => &uses[uses.len().checked_sub(used)?..],
             None => return None,
         };
-        let no_others = not_made.iter().all(|used| self.is_not_made(used))
-            && (before.highest + 1..=self.sys_obj_ptr).all(|n| self.table.get(n).is_some_and(Entry::is_for_a_link));
-        no_others.then(|| LinkObjects {
+        let is_new = |used: &&ObjectUse| matches!(used, ObjectUse::Entry(n) if *n > before.highest);
+        let not_made: Box<[ObjectUse]> = uses.iter().filter(|used| !is_new(used)).cloned().collect();
+        if !not_made.iter().all(|used| self.is_not_made(used)) {
+            return None;
+        }
+        let made: Box<[MadeObject]> =
+            (before.highest + 1..=self.sys_obj_ptr).map(|n| self.table.get(n)?.made_by()).collect::<Option<_>>()?;
+        let raw = made.iter().filter(|o| matches!(o, MadeObject::Raw(_))).count() as i32;
+        Some(MadeObjects {
             highest_before: before.highest,
-            links: self.sys_obj_ptr - before.highest,
+            raw_before: (raw > 0).then(|| self.count(ObjType::Obj) - raw),
+            made,
             not_made,
         })
+    }
+
+    fn count(&self, t: ObjType) -> i32 {
+        self.counts.get(&t).copied().unwrap_or(0)
     }
 
     fn is_not_made(&self, used: &ObjectUse) -> bool {
@@ -478,15 +513,26 @@ impl PdfObjects {
     }
 
     /// Whether what `then` describes would happen again, with the same numbers.
-    pub(crate) fn would_make_same(&self, then: &LinkObjects) -> bool {
-        (then.links == 0 || then.highest_before == self.sys_obj_ptr)
+    pub(crate) fn would_make_same(&self, then: &MadeObjects) -> bool {
+        (then.made.is_empty() || then.highest_before == self.sys_obj_ptr)
+            && then.raw_before.is_none_or(|n| n == self.count(ObjType::Obj))
             && then.not_made.iter().all(|used| self.is_not_made(used))
     }
 
     /// Does what `then` describes. Returns the number of the last link it makes, if any.
-    pub(crate) fn make_again(&mut self, then: &LinkObjects) -> Option<i32> {
+    pub(crate) fn make_again(&mut self, then: &MadeObjects) -> Option<i32> {
         then.not_made.iter().for_each(|used| self.note(used.clone()));
-        (0..then.links).map(|_| self.new_objnum()).last()
+        let mut last_link = None;
+        for object in &then.made {
+            match object {
+                MadeObject::Link => last_link = Some(self.new_objnum()),
+                MadeObject::Raw(raw) => {
+                    let n = self.create_counted(ObjType::Obj);
+                    raw.iter().for_each(|raw| self.set_raw(n, raw.clone()));
+                }
+            }
+        }
+        last_link
     }
 
     /// What has been used since the last call, without repetitions.

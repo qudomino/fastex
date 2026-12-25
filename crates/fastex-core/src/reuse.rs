@@ -649,6 +649,10 @@ impl Engine {
         }
         if let Some(objects) = &effect.objects {
             self.pdf.last_link = self.pdf.objs.make_again(objects).unwrap_or(self.pdf.last_link);
+            self.pdf.mem_ptr += objects.memory();
+            if objects.has_raw() {
+                self.pdf.last_obj = effect.last_raw_object;
+            }
         }
         self.steps += effect.steps;
         self.macro_calls += effect.macro_calls;

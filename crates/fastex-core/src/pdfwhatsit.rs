@@ -747,6 +747,7 @@ impl Engine {
             self.scan_int()?;
             k = self.cur_val;
             if k <= 0 || k > self.pdf.objs.obj_ptr || self.pdf.objs.raw_has_data(k) {
+                self.segments.uses(Uses::OUTSIDE);
                 self.pdf_warning("\\pdfobj", "invalid object number being ignored", true, true);
                 self.pdf.retval = -1;
                 k = -1;
