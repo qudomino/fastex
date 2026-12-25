@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -8,8 +9,8 @@ use anyhow::{Context, Result, bail};
 use crossbeam_channel::{Receiver, Sender};
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types::notification::{
-    DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, LogMessage, Notification as _,
-    PublishDiagnostics, ShowMessage,
+    Cancel as CancelRequest, DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, LogMessage,
+    Notification as _, PublishDiagnostics, ShowMessage,
 };
 use lsp_types::request::{Request as _, ShowDocument, Shutdown};
 use lsp_types::{
@@ -34,7 +35,8 @@ use crate::features::{self, BibFile, Client, DocCache, TOKEN_TYPES};
 use crate::format::Format;
 use crate::formatting;
 use crate::pdf::{PDF_REQUEST, PdfMaker, PdfRuns};
-use crate::requests::Waiting;
+use crate::pending::{Ended, PendingRequests};
+use crate::requests::{self, Waiting};
 use crate::root::{normalise, read_from_disk, root_of};
 use crate::source::{Doc, Text, byte_column, unit_column};
 use crate::trials::NotYet;
@@ -168,9 +170,11 @@ pub fn serve(mut connection: Connection, mut builder: impl Builder, mut options:
         index: None,
         latest: None,
         formatting: Vec::new(),
+        pending: PendingRequests::new(),
         bibs: Vec::new(),
         diagnosed: HashSet::new(),
     };
+    let trial_ended = language.pending.ended.clone();
     let mut pdfs = PdfRuns::new(options.pdf.clone());
     let pdf_finished = pdfs.finished.clone();
     loop {
@@ -180,6 +184,7 @@ pub fn serve(mut connection: Connection, mut builder: impl Builder, mut options:
                 match message {
                     Message::Request(request) => {
                         if request.method == Shutdown::METHOD {
+                            language.give_up_trials(&connection.sender);
                             for response in pdfs.stop() {
                                 connection.sender.send(response.into())?;
                             }
@@ -209,8 +214,12 @@ pub fn serve(mut connection: Connection, mut builder: impl Builder, mut options:
                             language.format(&connection.sender, &mut session);
                             continue;
                         }
-                        let response = respond(&request, &options, &session, &language);
-                        connection.sender.send(response.into())?;
+                        if request.method == PREVIEW_REQUEST {
+                            let response = Response::new_ok(request.id, json!({ "url": options.preview_url }));
+                            connection.sender.send(response.into())?;
+                            continue;
+                        }
+                        language.answer(request, &connection.sender, &session);
                     }
                     Message::Notification(notification) if notification.method == REVEAL_NOTIFICATION => {
                         match session.revealed(notification.params) {
@@ -218,9 +227,16 @@ pub fn serve(mut connection: Connection, mut builder: impl Builder, mut options:
                             Err(error) => log(&connection.sender, MessageType::WARNING, format!("{error:#}")),
                         }
                     }
+                    Message::Notification(notification) if notification.method == CancelRequest::METHOD => {
+                        let pending = requests::cancelled_by(&notification).and_then(|id| language.pending.cancel(&id));
+                        if let Some(pending) = pending {
+                            connection.sender.send(requests::cancelled(pending.request.id).into())?;
+                        }
+                    }
                     Message::Notification(notification) => match session.notify(notification) {
                         Ok(Some(path)) => {
                             language.docs.clear();
+                            language.give_up_trials(&connection.sender);
                             language.give_up_formatting(
                                 ErrorCode::ContentModified,
                                 "the document changed before fastex could format it",
@@ -242,6 +258,10 @@ pub fn serve(mut connection: Connection, mut builder: impl Builder, mut options:
             recv(built) -> finished => {
                 let Ok(finished) = finished else { continue };
                 language.take(finished, &connection.sender, &mut session);
+            }
+            recv(trial_ended) -> ended => {
+                let Ok(ended) = ended else { continue };
+                language.answer_after(ended, &connection.sender, &session);
             }
             recv(pdf_finished) -> finished => {
                 let Ok(finished) = finished else { continue };
@@ -302,6 +322,7 @@ struct Language {
     latest: Option<Finished>,
     /// The requests for formatting that wait for the build of the text as it is now.
     formatting: Vec<Request>,
+    pending: PendingRequests,
     bibs: Vec<BibFile>,
     diagnosed: HashSet<PathBuf>,
 }
@@ -323,7 +344,36 @@ impl Language {
             self.adopt(index, sender, session);
         }
         std::thread::spawn(move || drop(replaced));
+        for pending in self.pending.take_all() {
+            self.answer(pending.request, sender, session);
+        }
         self.format(sender, session);
+    }
+
+    /// Answers `request`, or lets it wait if the answer depends on a trial.
+    fn answer(&mut self, request: Request, sender: &Sender<Message>, session: &Session) {
+        let (response, awaited) = respond(&request, session, self);
+        if let (Some(trial), Some(index)) = (awaited, &self.index) {
+            self.pending.add(request, response, index.clone(), trial);
+        } else {
+            let _ = sender.send(response.into());
+        }
+    }
+
+    fn answer_after(&mut self, trial: Ended, sender: &Sender<Message>, session: &Session) {
+        let Some(pending) = self.pending.take(&trial) else { return };
+        if trial.known {
+            self.answer(pending.request, sender, session);
+        } else {
+            let _ = sender.send(pending.without.into());
+        }
+    }
+
+    /// Answers the requests that wait for trials without those, as their text is gone.
+    fn give_up_trials(&mut self, sender: &Sender<Message>) {
+        for pending in self.pending.take_all() {
+            let _ = sender.send(pending.without.into());
+        }
     }
 
     /// Answers the requests for formatting if the last build was one of the text as it is
@@ -370,6 +420,7 @@ impl Language {
             client: self.client,
             bibs: &self.bibs,
             docs: &self.docs,
+            awaited: Cell::default(),
         }
     }
 
@@ -527,22 +578,18 @@ fn language_capabilities(sync: ServerCapabilities) -> ServerCapabilities {
     }
 }
 
-fn respond(request: &Request, options: &Options, session: &Session, language: &Language) -> Response {
-    if request.method == PREVIEW_REQUEST {
-        return Response::new_ok(request.id.clone(), json!({ "url": options.preview_url }));
-    }
+/// The answer to `request` as far as it is known, and a trial that would tell more.
+fn respond(request: &Request, session: &Session, language: &Language) -> (Response, Option<NotYet>) {
     if !language.enabled {
-        return Response::new_err(
-            request.id.clone(),
-            ErrorCode::MethodNotFound as i32,
-            format!("fastex's language features are off; it does not handle {}", request.method),
-        );
+        let why = format!("fastex's language features are off; it does not handle {}", request.method);
+        return (Response::new_err(request.id.clone(), ErrorCode::MethodNotFound as i32, why), None);
     }
     let context = language.context(session);
-    match answered(request, || answer(request, &context)) {
+    let response = match answered(request, || answer(request, &context)) {
         Ok(value) => Response::new_ok(request.id.clone(), value),
         Err(Failure(code, message)) => Response::new_err(request.id.clone(), code as i32, message),
-    }
+    };
+    (response, context.awaited.take())
 }
 
 /// What `answer` gives for `request`, with a panic in it as a failure.
@@ -910,11 +957,11 @@ impl Scheduler {
     }
 }
 
-/// While the items depend on a trial that goes on, the editor gets a list to ask for again.
+/// Without the trial that the items depend on, the editor gets a list to ask for again.
 fn completion_response(offered: Result<Vec<CompletionItem>, NotYet>) -> CompletionResponse {
     match offered {
         Ok(items) => CompletionResponse::Array(items),
-        Err(NotYet) => CompletionResponse::List(CompletionList { is_incomplete: true, items: Vec::new() }),
+        Err(NotYet { .. }) => CompletionResponse::List(CompletionList { is_incomplete: true, items: Vec::new() }),
     }
 }
 
@@ -1177,8 +1224,9 @@ mod tests {
     }
 
     #[test]
-    fn a_completion_that_waits_for_a_trial_is_to_be_asked_for_again() {
-        assert_eq!(json!(completion_response(Err(NotYet))), json!({"isIncomplete": true, "items": []}));
+    fn a_completion_without_its_trial_is_to_be_asked_for_again() {
+        let not_yet = NotYet { command: 0, origin: Origin::Initial };
+        assert_eq!(json!(completion_response(Err(not_yet))), json!({"isIncomplete": true, "items": []}));
         assert_eq!(json!(completion_response(Ok(Vec::new()))), json!([]));
     }
 }

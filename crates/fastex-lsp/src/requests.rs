@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crossbeam_channel::Receiver;
-use lsp_server::{ErrorCode, Message, RequestId, Response};
+use lsp_server::{ErrorCode, Message, Notification, RequestId, Response};
 use lsp_types::notification::{Cancel, Notification as _};
 use lsp_types::{CancelParams, NumberOrString};
 
@@ -25,7 +25,9 @@ impl Waiting {
                     if let Message::Request(request) = &message {
                         waiting.lock().insert(request.id.clone());
                     }
-                    if let Some(id) = cancelled_by(&message) {
+                    if let Message::Notification(notification) = &message
+                        && let Some(id) = cancelled_by(notification)
+                    {
                         waiting.lock().remove(&id);
                     }
                     if sender.send(message).is_err() {
@@ -42,8 +44,7 @@ impl Waiting {
         if self.lock().remove(id) {
             return Ok(());
         }
-        let why = "the client cancelled the request".to_string();
-        Err(Response::new_err(id.clone(), ErrorCode::RequestCanceled as i32, why))
+        Err(cancelled(id.clone()))
     }
 
     fn lock(&self) -> MutexGuard<'_, HashSet<RequestId>> {
@@ -51,8 +52,12 @@ impl Waiting {
     }
 }
 
-fn cancelled_by(message: &Message) -> Option<RequestId> {
-    let Message::Notification(notification) = message else { return None };
+/// The answer to a request that was cancelled.
+pub(crate) fn cancelled(id: RequestId) -> Response {
+    Response::new_err(id, ErrorCode::RequestCanceled as i32, "the client cancelled the request".to_string())
+}
+
+pub(crate) fn cancelled_by(notification: &Notification) -> Option<RequestId> {
     if notification.method != Cancel::METHOD {
         return None;
     }

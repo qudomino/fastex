@@ -196,9 +196,12 @@ pub trait Trials: Send + Sync {
     fn try_out(&self, command: &str, meaning: &Arc<MeaningInfo>, give_up: &dyn Fn() -> bool) -> Reply;
 }
 
-/// A trial was wanted but has not ended yet, so that it is worth asking again.
+/// No trial of `command`, with the meaning `origin` gives it, has ended yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NotYet;
+pub struct NotYet {
+    pub command: NameId,
+    pub origin: Origin,
+}
 
 type Known = HashMap<(NameId, MeaningId), Option<Arc<Learnt>>>;
 
@@ -219,27 +222,39 @@ impl Findings {
 const COMMANDS_TRIED: usize = 300;
 
 impl Index {
-    /// What a trial of `name` with the meaning `origin` gives it shows, or `None` when
-    /// it cannot be tried. [`NotYet`] when `give_up` returned true before the trial ended.
+    /// What a trial of `command` with the meaning `origin` gives it has shown, or `None`
+    /// when it cannot be tried.
+    pub fn known(&self, command: NameId, origin: Origin) -> Result<Option<Arc<Learnt>>, NotYet> {
+        let Some(id) = self.meaning_id(command, origin) else { return Ok(None) };
+        if let Some(known) = self.findings.known().get(&(command, id)) {
+            return Ok(known.clone());
+        }
+        self.macro_to_try(id).map_or(Ok(None), |_| Err(NotYet { command, origin }))
+    }
+
+    /// What [`Index::known`] gives, after a trial if need be. [`NotYet`] when `give_up`
+    /// returned true before that ended, or when the engine is gone.
     pub fn learnt(
         &self,
-        name: NameId,
+        command: NameId,
         origin: Origin,
         give_up: &dyn Fn() -> bool,
     ) -> Result<Option<Arc<Learnt>>, NotYet> {
-        let Some(id) = self.meaning_id(name, origin) else { return Ok(None) };
-        if let Some(known) = self.findings.known().get(&(name, id)) {
-            return Ok(known.clone());
-        }
-        let macros = self.analysis.meanings[id as usize].as_ref().filter(|m| m.kind == MeaningKind::Macro);
-        let (Some(meaning), Some(trials)) = (macros, &self.analysis.trials) else { return Ok(None) };
-        let found = match trials.try_out(self.analysis.name(name), meaning, give_up) {
+        let known = self.known(command, origin);
+        let (Err(not_yet), Some(id)) = (&known, self.meaning_id(command, origin)) else { return known };
+        let (Some(meaning), Some(trials)) = (self.macro_to_try(id), &self.analysis.trials) else { return known };
+        let found = match trials.try_out(self.analysis.name(command), meaning, give_up) {
             Reply::Learnt(learnt) => Some(learnt),
             Reply::Nowhere => None,
-            Reply::NotNow => return Err(NotYet),
+            Reply::NotNow => return Err(*not_yet),
         };
-        self.findings.known().insert((name, id), found.clone());
+        self.findings.known().insert((command, id), found.clone());
         Ok(found)
+    }
+
+    fn macro_to_try(&self, id: MeaningId) -> Option<&Arc<MeaningInfo>> {
+        self.analysis.trials.as_ref()?;
+        self.analysis.meanings[id as usize].as_ref().filter(|m| m.kind == MeaningKind::Macro)
     }
 
     fn meaning_id(&self, name: NameId, origin: Origin) -> Option<MeaningId> {
@@ -280,11 +295,7 @@ impl Index {
         let mut of_commands = headings::Known::default();
         for call in &calls {
             let command = (call.name, call.origin);
-            let learnt = self.meaning_id(call.name, call.origin).and_then(|id| {
-                let known = self.findings.known();
-                known.get(&(call.name, id)).cloned().flatten()
-            });
-            let Some(learnt) = learnt else { continue };
+            let Ok(Some(learnt)) = self.known(call.name, call.origin) else { continue };
             if let Some(heading) = &learnt.heading {
                 of_commands.numbering.entry(command).or_insert_with(|| heading.clone());
             }

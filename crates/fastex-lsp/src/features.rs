@@ -2,12 +2,11 @@
 //! build ([`Index`]) and the documents as they are now. How each is derived is
 //! in `docs/language-server.md`.
 
-use std::cell::{LazyCell, RefCell};
+use std::cell::{Cell, LazyCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use lsp_types::{
     CompletionItem, CompletionItemKind, CompletionTextEdit, Diagnostic, DiagnosticRelatedInformation,
@@ -60,9 +59,6 @@ const PARTS_SEARCHED: usize = 3;
 const DEFINITION_LEVELS_SEARCHED: usize = 6;
 const DEFINITIONS_SEARCHED: usize = 200;
 
-/// How long a completion waits for the trial of a command it asks about.
-const TRIAL_WAIT: Duration = Duration::from_millis(if cfg!(debug_assertions) { 4000 } else { 40 });
-
 /// How many of the names built from an argument a hover shows.
 const HOVERED_NAMES: usize = 2;
 
@@ -110,6 +106,8 @@ pub struct Context<'a> {
     pub client: Client,
     pub bibs: &'a [BibFile],
     pub docs: &'a DocCache,
+    /// A trial that has not ended and that would tell more for the request.
+    pub awaited: Cell<Option<NotYet>>,
 }
 
 pub(crate) fn url(path: &Path) -> Option<Url> {
@@ -1107,8 +1105,11 @@ impl<'a> Context<'a> {
         if earlier {
             return Ok(None);
         }
-        let asked = Instant::now();
-        index.learnt(command, index.origin_at(command, time), &|| asked.elapsed() > TRIAL_WAIT)
+        let known = index.known(command, index.origin_at(command, time));
+        if let Err(not_yet) = known {
+            self.awaited.set(Some(not_yet));
+        }
+        known
     }
 
     /// The names defined at `time` that `pattern` makes, without its affixes:
@@ -2249,9 +2250,9 @@ mod tests {
         }
     }
 
-    /// What is offered after `\cmd{`, whose definition builds names `r@...`, each time it is
-    /// asked for while the trials end with `replies`.
-    fn offered(replies: &[Reply]) -> Vec<Result<Vec<String>, NotYet>> {
+    /// What is offered after `\cmd{`, whose definition builds names `r@...`, at first and after
+    /// each of the trials, which end with `replies`. `None` while it depends on another trial.
+    fn offered(replies: &[Reply]) -> Vec<Option<Vec<String>>> {
         let info = |kind, csname_patterns| {
             let text = "".into();
             Some(Arc::new(MeaningInfo {
@@ -2297,21 +2298,28 @@ mod tests {
             client: Client { encoding: Encoding::Utf16, snippets: false, images: false, label_offsets: false },
             bibs: &[],
             docs: &DocCache::default(),
+            awaited: Cell::default(),
         };
         let labels = |items: Vec<CompletionItem>| items.into_iter().map(|i| i.label).collect();
-        replies.iter().map(|_| context.completion(&main, Position::new(1, 5)).map(labels)).collect()
+        let mut offered = Vec::new();
+        for _ in replies {
+            let now = context.completion(&main, Position::new(1, 5));
+            if let Err(NotYet { command, origin }) = now {
+                let _ = index.learnt(command, origin, &|| false);
+            }
+            offered.push(now.ok().map(labels));
+        }
+        offered.push(context.completion(&main, Position::new(1, 5)).ok().map(labels));
+        offered
     }
 
     #[test]
     fn an_argument_waits_for_the_trial_and_the_definition_is_used_only_after_it() {
         let nothing_learnt = Reply::Learnt(Arc::default());
         let conclusive = Reply::Learnt(Arc::new(Learnt { conclusive: true, ..Learnt::default() }));
-        let from_definition = Ok(vec!["one".to_string()]);
-        assert_eq!(
-            offered(&[Reply::NotNow, Reply::NotNow, nothing_learnt]),
-            [Err(NotYet), Err(NotYet), from_definition.clone(),]
-        );
-        assert_eq!(offered(&[Reply::NotNow, conclusive]), [Err(NotYet), Ok(Vec::new())]);
-        assert_eq!(offered(&[Reply::Nowhere]), [from_definition]);
+        let from_definition = Some(vec!["one".to_string()]);
+        assert_eq!(offered(&[Reply::NotNow, nothing_learnt]), [None, None, from_definition.clone()]);
+        assert_eq!(offered(&[Reply::NotNow, conclusive]), [None, None, Some(Vec::new())]);
+        assert_eq!(offered(&[Reply::Nowhere]), [None, from_definition]);
     }
 }

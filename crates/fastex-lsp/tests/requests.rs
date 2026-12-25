@@ -3,6 +3,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender};
+use fastex_lsp::analysis::{Analysis, Event, MeaningInfo, MeaningKind, Pos};
+use fastex_lsp::trials::{Learnt, Reply, Trials};
 use fastex_lsp::{BuildOutcome, Builder, Cancel, Options, Pdf, PdfMaker, Project, Settings, serve};
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
 use serde_json::{Value, json};
@@ -18,6 +20,82 @@ impl Builder for Texts {
         self.0.send(project.buffers[Path::new(MAIN)].clone()).unwrap();
         BuildOutcome::Built("nothing".to_string())
     }
+}
+
+/// Makes an analysis of each build in which the command `\cmd` can be tried.
+struct Analyses(Vec<Analysis>);
+
+impl Builder for Analyses {
+    fn build(&mut self, _: &Project, _: &dyn Fn() -> Cancel) -> BuildOutcome {
+        BuildOutcome::Built("nothing".to_string())
+    }
+
+    fn analysis(&mut self, _: &dyn Fn() -> bool) -> Option<Analysis> {
+        self.0.pop()
+    }
+}
+
+/// Trials that end when the test sends their result.
+struct Trying {
+    begun: Sender<()>,
+    results: Receiver<Reply>,
+}
+
+impl Trials for Trying {
+    fn try_out(&self, _: &str, _: &Arc<MeaningInfo>, give_up: &dyn Fn() -> bool) -> Reply {
+        self.begun.send(()).unwrap();
+        while !give_up() {
+            if let Ok(reply) = self.results.recv_timeout(Duration::from_millis(1)) {
+                return reply;
+            }
+        }
+        Reply::NotNow
+    }
+}
+
+const ARGUMENT: &str = "\\def\\r@one{}\n\\cmd{";
+
+/// The analysis of a run of [`ARGUMENT`], in which the name `r@one` is defined.
+fn analysis(trials: Trying) -> Analysis {
+    let info = |text: &str| {
+        Arc::new(MeaningInfo {
+            text: text.into(),
+            kind: MeaningKind::Macro,
+            math_only: false,
+            params: None,
+            register: None,
+            refs: Vec::new(),
+            only_refs: false,
+            csname_patterns: Vec::new(),
+        })
+    };
+    let site = Pos { file: 1, line: 1, column: 4 };
+    let main = PathBuf::from(MAIN);
+    Analysis {
+        complete: true,
+        main: main.clone(),
+        dir: "/nowhere".into(),
+        files: vec![main.clone()],
+        sources: [(main, ARGUMENT.into())].into(),
+        record: [
+            Event::Line { file: 1, line: 1, paragraph: false },
+            Event::Define { name: 1, site, level: 1, meaning: 1, implicit: false },
+            Event::Line { file: 1, line: 2, paragraph: false },
+        ]
+        .into_iter()
+        .collect(),
+        names: ["cmd", "r@one"].map(Arc::from).to_vec(),
+        names_of: vec![0, 1],
+        meanings: vec![Some(info("macro:#1->")), Some(info("macro:->"))],
+        initial: vec![(0, 0)],
+        trials: Some(Arc::new(trials)),
+        ..Analysis::default()
+    }
+}
+
+/// What a trial shows of a command that builds the name `r@` and its argument.
+fn refers() -> Arc<Learnt> {
+    Arc::new(Learnt { patterns: vec![("r@".into(), "".into())], conclusive: true, ..Learnt::default() })
 }
 
 struct NoPdf;
@@ -38,10 +116,30 @@ struct Server {
 
 impl Server {
     fn start() -> Server {
+        let (texts, built) = crossbeam_channel::unbounded();
+        Server::with(Texts(texts), built)
+    }
+
+    /// A server that has indexed a build of [`ARGUMENT`].
+    fn with_index(analysis: Analysis) -> Server {
+        let server = Server::with(Analyses(vec![analysis]), crossbeam_channel::never());
+        server.open(ARGUMENT);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            match server.client.receiver.recv_deadline(deadline).expect("the build is indexed") {
+                Message::Notification(n) if n.method == "textDocument/publishDiagnostics" => return server,
+                Message::Notification(n) if n.params["message"].as_str().is_some_and(|m| m.contains("tried")) => {
+                    return server;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn with(builder: impl Builder, built: Receiver<Arc<str>>) -> Server {
         let (client, connection) = Connection::memory();
         let (release, released) = crossbeam_channel::unbounded();
         let (holding, held) = crossbeam_channel::unbounded();
-        let (texts, built) = crossbeam_channel::unbounded();
         let options = Options {
             debounce: DEBOUNCE,
             settings: Settings::default(),
@@ -53,7 +151,7 @@ impl Server {
             }),
             pdf: Arc::new(NoPdf),
         };
-        std::thread::spawn(move || serve(connection, Texts(texts), options).unwrap());
+        std::thread::spawn(move || serve(connection, builder, options).unwrap());
         let server = Server { client, release, held, built };
         server.request(0, "initialize", json!({"capabilities": {}}));
         server.answer(0);
@@ -93,6 +191,16 @@ impl Server {
 
     fn ask_for_tokens(&self, id: i32) {
         self.request(id, "textDocument/semanticTokens/full", json!({"textDocument": {"uri": uri()}}));
+    }
+
+    fn ask_for_completion(&self, id: i32) {
+        let position = json!({"line": 1, "character": 5});
+        self.request(id, "textDocument/completion", json!({"textDocument": {"uri": uri()}, "position": position}));
+    }
+
+    fn labels(&self, id: i32) -> Vec<String> {
+        let items = self.answer(id).response_result.expect("the request is answered");
+        items.as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap().to_string()).collect()
     }
 
     fn cancel(&self, id: i32) {
@@ -173,4 +281,37 @@ fn a_cancellation_that_comes_after_the_answer_concerns_no_later_request() {
     server.cancel(1);
     server.ask_for_tokens(1);
     assert_eq!(server.lines_with_tokens(1), [0]);
+}
+
+#[test]
+fn a_completion_waits_for_its_trial_and_holds_nothing_else_up() {
+    let (begun, begins) = crossbeam_channel::unbounded();
+    let (end, results) = crossbeam_channel::unbounded();
+    let server = Server::with_index(analysis(Trying { begun, results }));
+    server.ask_for_completion(1);
+    begins.recv().unwrap();
+    server.ask_for_tokens(2);
+    assert_eq!(server.lines_with_tokens(2), [0, 0, 1], "answered while the completion waits");
+    end.send(Reply::Learnt(refers())).unwrap();
+    assert_eq!(server.labels(1), ["one"]);
+    server.ask_for_completion(3);
+    assert_eq!(server.labels(3), ["one"], "without another trial");
+    assert!(begins.is_empty());
+}
+
+#[test]
+fn a_completion_that_waits_ends_with_its_text_or_when_it_is_cancelled() {
+    let (begun, begins) = crossbeam_channel::unbounded();
+    let (_end, results) = crossbeam_channel::unbounded();
+    let server = Server::with_index(analysis(Trying { begun, results }));
+    server.ask_for_completion(1);
+    begins.recv().unwrap();
+    server.cancel(1);
+    let error = server.answer(1).response_result.expect_err("the request was cancelled");
+    assert_eq!(error.code, ErrorCode::RequestCanceled as i32);
+    server.ask_for_completion(2);
+    begins.recv().unwrap();
+    server.change(2, &ARGUMENT.replace("cmd{", "cmd{o"));
+    let list = server.answer(2).response_result.unwrap();
+    assert_eq!(list, json!({"isIncomplete": true, "items": []}), "the editor is to ask again");
 }
