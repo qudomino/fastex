@@ -425,7 +425,12 @@ impl<'a> Context<'a> {
             && !text.is_empty()
             && let Some(command) = token_name(&command.tok).and_then(|c| index.name_id(&c))
             && let Some(time) = doc.time(index, group.open.0, group.open.1)
-            && let Ok(learnt) = self.learnt(command, time, doc, group)
+            && let Ok(learnt) = self.learnt(command, time, doc, group).inspect_err(|&not_yet| {
+                let mut names = (0..).zip(&index.analysis.names);
+                if names.any(|(id, name)| name.contains(text) && index.is_defined_for(id, time)) {
+                    self.awaited.set(Some(not_yet));
+                }
+            })
             && let Some((prefix, suffix)) = self.name_pattern(command, time, learnt.as_deref())
             && let Some(name) = index.name_id(&format!("{prefix}{text}{suffix}"))
             && index.is_defined_for(name, time)
@@ -1020,7 +1025,7 @@ impl<'a> Context<'a> {
         let Some(typed) = TypedItem::at(doc, group, line, column) else { return Ok(Vec::new()) };
         let arguments: Vec<&str> = index.arguments_seen(command);
         let mut out: Vec<CompletionItem> = Vec::new();
-        let learnt = self.learnt(command, time, doc, group)?;
+        let learnt = self.learnt(command, time, doc, group).inspect_err(|&not_yet| self.awaited.set(Some(not_yet)))?;
         let opens = |l: &Arc<Learnt>| !l.files.is_empty() || l.names_databases;
         if !index.opened_files.contains_key(&command)
             && !learnt.as_ref().is_some_and(opens)
@@ -1105,11 +1110,7 @@ impl<'a> Context<'a> {
         if earlier {
             return Ok(None);
         }
-        let known = index.known(command, index.origin_at(command, time));
-        if let Err(not_yet) = known {
-            self.awaited.set(Some(not_yet));
-        }
-        known
+        index.known(command, index.origin_at(command, time))
     }
 
     /// The names defined at `time` that `pattern` makes, without its affixes:

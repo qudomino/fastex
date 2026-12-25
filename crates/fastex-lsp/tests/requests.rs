@@ -327,3 +327,24 @@ fn a_result_that_came_with_the_build_needs_no_trial() {
     assert_eq!(server.labels(1), ["one"]);
     assert!(begins.is_empty());
 }
+
+#[test]
+fn a_hover_waits_for_a_trial_only_if_the_argument_is_part_of_a_defined_name() {
+    let (begun, begins) = crossbeam_channel::unbounded();
+    let (end, results) = crossbeam_channel::unbounded();
+    let server = Server::with_index(analysis(Trying { begun, results }));
+    let hover = |id| {
+        let position = json!({"line": 1, "character": 6});
+        server.request(id, "textDocument/hover", json!({"textDocument": {"uri": uri()}, "position": position}));
+    };
+    server.change(2, &format!("{ARGUMENT}two}}"));
+    hover(1);
+    assert_eq!(server.answer(1).response_result.unwrap(), json!(null));
+    assert!(begins.is_empty());
+    server.change(3, &format!("{ARGUMENT}one}}"));
+    hover(2);
+    begins.recv().unwrap();
+    end.send(Reply::Learnt(refers())).unwrap();
+    let hover = server.answer(2).response_result.unwrap();
+    assert_eq!(hover["contents"]["value"], "```tex\n\\r@one=macro:->\n```");
+}
