@@ -2,12 +2,11 @@
 //! build ([`Index`]) and the documents as they are now. How each is derived is
 //! in `docs/language-server.md`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, LazyCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use lsp_types::{
     CompletionItem, CompletionItemKind, CompletionTextEdit, Diagnostic, DiagnosticRelatedInformation,
@@ -60,9 +59,6 @@ const PARTS_SEARCHED: usize = 3;
 const DEFINITION_LEVELS_SEARCHED: usize = 6;
 const DEFINITIONS_SEARCHED: usize = 200;
 
-/// How long a completion waits for the trial of a command it asks about.
-const TRIAL_WAIT: Duration = Duration::from_millis(if cfg!(debug_assertions) { 4000 } else { 40 });
-
 /// How many of the names built from an argument a hover shows.
 const HOVERED_NAMES: usize = 2;
 
@@ -90,11 +86,16 @@ pub struct Client {
 
 /// The documents read for requests since the last edit or build.
 #[derive(Default)]
-pub struct DocCache(RefCell<HashMap<PathBuf, Rc<Doc>>>);
+pub struct DocCache {
+    docs: RefCell<HashMap<PathBuf, Rc<Doc>>>,
+    /// Those from before, of which the next ones take over the tokens.
+    before: RefCell<HashMap<PathBuf, Rc<Doc>>>,
+}
 
 impl DocCache {
     pub fn clear(&self) {
-        self.0.borrow_mut().clear();
+        let outdated = std::mem::take(&mut *self.docs.borrow_mut());
+        self.before.borrow_mut().extend(outdated.into_iter().filter(|(_, doc)| doc.has_tokens()));
     }
 }
 
@@ -105,6 +106,8 @@ pub struct Context<'a> {
     pub client: Client,
     pub bibs: &'a [BibFile],
     pub docs: &'a DocCache,
+    /// A trial that has not ended and that would tell more for the request.
+    pub awaited: Cell<Option<NotYet>>,
 }
 
 pub(crate) fn url(path: &Path) -> Option<Url> {
@@ -274,14 +277,18 @@ impl<'a> Context<'a> {
     }
 
     pub fn doc(&self, path: &Path) -> Option<Rc<Doc>> {
-        if let Some(known) = self.docs.0.borrow().get(path) {
+        if let Some(known) = self.docs.docs.borrow().get(path) {
             return Some(known.clone());
         }
         let current = self.text_of(path)?;
         let file = self.index.and_then(|i| i.file_id(path));
         let built = self.index.zip(file).and_then(|(i, f)| i.text(f));
-        let doc = Rc::new(Doc::new(path, current, built, file, self.client.encoding));
-        self.docs.0.borrow_mut().insert(path.to_path_buf(), doc.clone());
+        let mut doc = Doc::new(path, current, built, file, self.client.encoding);
+        if let Some(before) = self.docs.before.borrow_mut().remove(path) {
+            doc = doc.after(&before);
+        }
+        let doc = Rc::new(doc);
+        self.docs.docs.borrow_mut().insert(path.to_path_buf(), doc.clone());
         Some(doc)
     }
 
@@ -418,7 +425,12 @@ impl<'a> Context<'a> {
             && !text.is_empty()
             && let Some(command) = token_name(&command.tok).and_then(|c| index.name_id(&c))
             && let Some(time) = doc.time(index, group.open.0, group.open.1)
-            && let Ok(learnt) = self.learnt(command, time, doc, group)
+            && let Ok(learnt) = self.learnt(command, time, doc, group).inspect_err(|&not_yet| {
+                let mut names = (0..).zip(&index.analysis.names);
+                if names.any(|(id, name)| name.contains(text) && index.is_defined_for(id, time)) {
+                    self.awaited.set(Some(not_yet));
+                }
+            })
             && let Some((prefix, suffix)) = self.name_pattern(command, time, learnt.as_deref())
             && let Some(name) = index.name_id(&format!("{prefix}{text}{suffix}"))
             && index.is_defined_for(name, time)
@@ -772,7 +784,7 @@ impl<'a> Context<'a> {
         let lines: Vec<(u32, Rc<[Tok]>)> =
             (line.saturating_sub(CONTEXT_LINES).max(1)..=line).map(|n| (n, doc.tokens(self.index, n))).collect();
         let time = doc.time(index, line, column);
-        let table = time.and_then(|t| index.catcodes_at(t)).copied().unwrap_or_else(syntax::plain_catcodes);
+        let table = time.and_then(|t| index.catcodes_at(t)).map_or_else(syntax::plain_catcodes, |table| **table);
         let is_letter = |c: char| u8::try_from(c).is_ok_and(|c| table[c as usize] == syntax::LETTER);
         for items in arguments::before(&lines, column, is_letter).iter().rev() {
             let Some(argument) = arguments::argument_at_end(items, |call| self.params_of(&doc, call)) else {
@@ -868,7 +880,7 @@ impl<'a> Context<'a> {
     fn complete_names(&self, doc: &Doc, line: u32, column: u32, prefix: &str, replace: Range) -> Vec<CompletionItem> {
         let Some(index) = self.index else { return Vec::new() };
         let Some(time) = doc.time(index, line, column) else { return Vec::new() };
-        let table = index.catcodes_at(time).copied().unwrap_or_else(syntax::plain_catcodes);
+        let table = index.catcodes_at(time).map_or_else(syntax::plain_catcodes, |table| **table);
         let math = index.in_math(time);
         let calls = &index.call_modes;
         let mut items = Vec::new();
@@ -1013,7 +1025,7 @@ impl<'a> Context<'a> {
         let Some(typed) = TypedItem::at(doc, group, line, column) else { return Ok(Vec::new()) };
         let arguments: Vec<&str> = index.arguments_seen(command);
         let mut out: Vec<CompletionItem> = Vec::new();
-        let learnt = self.learnt(command, time, doc, group)?;
+        let learnt = self.learnt(command, time, doc, group).inspect_err(|&not_yet| self.awaited.set(Some(not_yet)))?;
         let opens = |l: &Arc<Learnt>| !l.files.is_empty() || l.names_databases;
         if !index.opened_files.contains_key(&command)
             && !learnt.as_ref().is_some_and(opens)
@@ -1098,8 +1110,7 @@ impl<'a> Context<'a> {
         if earlier {
             return Ok(None);
         }
-        let asked = Instant::now();
-        index.learnt(command, index.origin_at(command, time), &|| asked.elapsed() > TRIAL_WAIT)
+        index.known(command, index.origin_at(command, time))
     }
 
     /// The names defined at `time` that `pattern` makes, without its affixes:
@@ -1743,7 +1754,7 @@ impl<'a> Context<'a> {
             if toks.is_empty() {
                 continue;
             }
-            let time = self.index.and_then(|i| doc.time(i, line, 0));
+            let time = LazyCell::new(|| self.index.and_then(|i| doc.time(i, line, 0)));
             let text = doc.text.line(line);
             for tok in toks.iter() {
                 let typ = match &tok.kind {
@@ -1752,7 +1763,7 @@ impl<'a> Context<'a> {
                     TokKind::Char { cat: syntax::PARAMETER, .. } => Some(7),
                     TokKind::Cs(_) | TokKind::Active(_) => {
                         let name = token_name(tok).unwrap_or_default();
-                        let kind = match (self.index, time) {
+                        let kind = match (self.index, *time) {
                             (Some(index), Some(t)) => {
                                 index.name_id(&name).and_then(|id| self.meaning_at(id, t)).map(|(_, m)| m.kind)
                             }
@@ -2240,15 +2251,16 @@ mod tests {
         }
     }
 
-    /// What is offered after `\cmd{`, whose definition builds names `r@...`, each time it is
-    /// asked for while the trials end with `replies`.
-    fn offered(replies: &[Reply]) -> Vec<Result<Vec<String>, NotYet>> {
+    /// What is offered after `\cmd{`, whose definition builds names `r@...`, at first and after
+    /// each of the trials, which end with `replies`. `None` while it depends on another trial.
+    fn offered(replies: &[Reply]) -> Vec<Option<Vec<String>>> {
         let info = |kind, csname_patterns| {
             let text = "".into();
             Some(Arc::new(MeaningInfo {
                 text,
                 kind,
                 math_only: false,
+                atom: None,
                 params: None,
                 register: None,
                 refs: Vec::new(),
@@ -2288,21 +2300,28 @@ mod tests {
             client: Client { encoding: Encoding::Utf16, snippets: false, images: false, label_offsets: false },
             bibs: &[],
             docs: &DocCache::default(),
+            awaited: Cell::default(),
         };
         let labels = |items: Vec<CompletionItem>| items.into_iter().map(|i| i.label).collect();
-        replies.iter().map(|_| context.completion(&main, Position::new(1, 5)).map(labels)).collect()
+        let mut offered = Vec::new();
+        for _ in replies {
+            let now = context.completion(&main, Position::new(1, 5));
+            if let Err(NotYet { command, origin }) = now {
+                let _ = index.learnt(command, origin, &|| false);
+            }
+            offered.push(now.ok().map(labels));
+        }
+        offered.push(context.completion(&main, Position::new(1, 5)).ok().map(labels));
+        offered
     }
 
     #[test]
     fn an_argument_waits_for_the_trial_and_the_definition_is_used_only_after_it() {
         let nothing_learnt = Reply::Learnt(Arc::default());
         let conclusive = Reply::Learnt(Arc::new(Learnt { conclusive: true, ..Learnt::default() }));
-        let from_definition = Ok(vec!["one".to_string()]);
-        assert_eq!(
-            offered(&[Reply::NotNow, Reply::NotNow, nothing_learnt]),
-            [Err(NotYet), Err(NotYet), from_definition.clone(),]
-        );
-        assert_eq!(offered(&[Reply::NotNow, conclusive]), [Err(NotYet), Ok(Vec::new())]);
-        assert_eq!(offered(&[Reply::Nowhere]), [from_definition]);
+        let from_definition = Some(vec!["one".to_string()]);
+        assert_eq!(offered(&[Reply::NotNow, nothing_learnt]), [None, None, from_definition.clone()]);
+        assert_eq!(offered(&[Reply::NotNow, conclusive]), [None, None, Some(Vec::new())]);
+        assert_eq!(offered(&[Reply::Nowhere]), [None, from_definition]);
     }
 }

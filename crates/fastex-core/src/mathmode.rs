@@ -8,6 +8,7 @@ use crate::lists::{ADDITIONAL, EXACTLY};
 use crate::math::*;
 use crate::node::*;
 use crate::pack::end_lr_type;
+use crate::provenance::MathClass;
 use crate::state::{Glue, Loc};
 use std::rc::Rc;
 
@@ -101,6 +102,23 @@ fn cancel_glue(code: u32, amount: i32, g: &Glue) -> Node {
     Node::Glue(GlueNode::skip_param(spec, code))
 }
 
+/// The class of an atom that a noad of kind `kind` stands for, or of a delimiter.
+pub fn math_class(kind: u8) -> MathClass {
+    match kind {
+        BIN => MathClass::Operator,
+        REL => MathClass::Relation,
+        OPEN | LEFT => MathClass::Opening,
+        CLOSE | RIGHT => MathClass::Closing,
+        PUNCT => MathClass::Punctuation,
+        _ => MathClass::Ordinary,
+    }
+}
+
+/// The class of the atom that a character with the math code `code` makes.
+pub fn class_of_math_code(code: i32) -> MathClass {
+    if code >= codes::VAR_CODE as i32 { MathClass::Ordinary } else { math_class(ORD + (code / 0o10000) as u8) }
+}
+
 impl Engine {
     fn tail_noad_mut(&mut self) -> &mut Noad {
         match self.cur_list.last_mut() {
@@ -110,6 +128,9 @@ impl Engine {
     }
 
     fn tail_append_noad(&mut self, n: Noad) {
+        if self.prov.enabled {
+            self.note_atom(n.kind);
+        }
         self.cur_list.push(Node::Noad(Rc::new(n)));
     }
 
@@ -141,8 +162,7 @@ impl Engine {
 
     pub fn init_math(&mut self) -> R<()> {
         if self.prov.enabled {
-            let at = self.read_position();
-            self.note(crate::provenance::Event::Math { at, entering: true, display: false });
+            self.note_formula_begin();
         }
         self.get_token()?;
         if self.cur_cmd == Cmd::MATH_SHIFT && self.mode > 0 {
@@ -722,6 +742,9 @@ impl Engine {
                 return self.error();
             }
             return self.off_save();
+        }
+        if self.prov.enabled {
+            self.note_atom(t);
         }
         let mut p = Noad { kind: t, ..Noad::new() };
         p.delimiter = self.scan_delimiter(false)?;

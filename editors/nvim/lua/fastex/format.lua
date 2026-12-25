@@ -1,6 +1,5 @@
 local config = require("fastex.config")
 local message = require("fastex.message")
-local preview = require("fastex.preview")
 local server = require("fastex.server")
 
 local M = {}
@@ -13,8 +12,9 @@ end
 
 function M.run(lines)
   local bufnr = vim.api.nvim_get_current_buf()
-  if not preview.is_tex(bufnr) then
-    return message.warn("only TeX buffers can be formatted; this one has filetype `%s`.", vim.bo[bufnr].filetype)
+  if not server.is_source(bufnr) then
+    local problem = "only TeX and BibTeX buffers can be formatted; this one has filetype `%s`."
+    return message.warn(problem, vim.bo[bufnr].filetype)
   end
   if not config.options.language_features then
     return message.warn('formatting needs `language_features = true` in require("fastex").setup().')

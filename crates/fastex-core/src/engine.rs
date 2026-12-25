@@ -9,6 +9,7 @@ use crate::primitives::{ETEX_PRIMITIVES, PRIMITIVES};
 use crate::print::{Out, Selector};
 use crate::state::{Glue, LEVEL_ONE, Level, Loc, Meaning, State};
 use crate::stretched::Fonts;
+use crate::text::Place;
 use crate::token::{CsId, TokList, Token};
 use crate::trie::Hyphenation;
 use rustc_hash::FxHashMap;
@@ -194,6 +195,9 @@ pub struct Engine {
     pub segments: Box<crate::segments::Segments>,
     /// Whether a re-run takes over the segments that a change does not affect.
     pub takes_over_segments: bool,
+    /// Whether a re-run checks, against hashes of the whole table of equivalents, that it
+    /// knows all locations that differ from the recorded run.
+    pub checks_differences: bool,
     pub paused: bool,
     /// The command loop stopped because the host asked it to.
     pub(crate) held_up: bool,
@@ -219,8 +223,7 @@ pub struct Unsupported {
 #[derive(Clone)]
 pub struct ReadFile {
     pub path: Rc<str>,
-    pub data: Rc<[u8]>,
-    pub pos: usize,
+    pub place: Place,
 }
 
 pub const MAX_IN_OPEN: usize = 15;
@@ -374,6 +377,7 @@ impl Engine {
             in_paragraph: false,
             segments: Box::default(),
             takes_over_segments: true,
+            checks_differences: false,
             paused: false,
             held_up: false,
             lineage: crate::checkpoint::Lineage::default(),

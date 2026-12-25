@@ -59,9 +59,9 @@ const FIXED_SEED: i32 = 1_234_567;
 
 fn engine(doc: &Doc) -> Engine {
     let mut fs = FileSystem::new(work_dir());
-    fs.overlay.insert(format!("{}.tex", doc.name), Rc::from(&doc.main[..]));
+    fs.add_overlay(format!("{}.tex", doc.name), Rc::from(&doc.main[..]));
     for (n, d) in &doc.files {
-        fs.overlay.insert(n.clone(), Rc::from(&d[..]));
+        fs.add_overlay(n.clone(), Rc::from(&d[..]));
     }
     let mut e = Engine::new(fs);
     e.interaction = doc.interaction;
@@ -405,9 +405,9 @@ fn any_single_differing_component_changes_the_state_hash() {
         }),
         ("the position in the source text", "positions", |e| {
             if let InputLevel::File(f) = &mut e.cur
-                && let Source::Text { pos, .. } = &mut f.source
+                && let Source::Text(place) = &mut f.source
             {
-                *pos += 1;
+                *place = place.text().at(place.pos() + 1);
             }
         }),
         ("a cond-stack entry", "conditions", |e| e.cond_stack.push(CondEntry { if_limit: 2, cur_if: 0, if_line: 1 })),
@@ -475,9 +475,8 @@ fn an_edit_reaches_every_name_its_text_is_overlaid_under() {
     fs.add_overlay("./a.tex".into(), text.clone());
     fs.add_overlay("/elsewhere/a.tex".into(), text.clone());
     fs.apply_edit("./a.tex", 4..7, b"TWO").unwrap();
-    assert_eq!(&*fs.overlay["/elsewhere/a.tex"], b"one\nTWO\n");
-    assert!(fs.is_same_or_later_version(&text, &fs.overlay["./a.tex"]));
-    assert!(!fs.is_same_or_later_version(&fs.overlay["./a.tex"].clone(), &text));
+    assert_eq!(&*fs.contents("/elsewhere/a.tex").unwrap(), b"one\nTWO\n");
+    assert!(fs.overlay("./a.tex").unwrap().is(fs.overlay("/elsewhere/a.tex").unwrap()));
 }
 
 #[test]
@@ -487,9 +486,9 @@ fn replacing_a_base_text_survives_undoing_the_files_a_run_wrote_over_it() {
     let mark = fs.written_overlay_mark();
     fs.add_written("./x.aux".into(), Rc::from(&b"written"[..]));
     fs.replace_base("./x.aux", Rc::from(&b"new base"[..]));
-    assert_eq!(&*fs.overlay["./x.aux"], b"written");
+    assert_eq!(&*fs.contents("./x.aux").unwrap(), b"written");
     fs.undo_written_overlays(mark);
-    assert_eq!(&*fs.overlay["./x.aux"], b"new base");
+    assert_eq!(&*fs.contents("./x.aux").unwrap(), b"new base");
 }
 
 const EDIT_DOC: &str = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
@@ -579,7 +578,7 @@ fn a_text_replaced_without_apply_edit_refuses_to_restore() {
     assert!(run_until(&mut e, |e| main_file_line(e) == Some(8)));
     let cp = e.checkpoint();
     run_with_pauses(&mut e, None, &[], |_| {}).unwrap();
-    e.fs.overlay.insert(format!("{name}.tex"), Rc::from(EDIT_DOC.replace("ten", "TEN").as_bytes()));
+    e.fs.add_overlay(format!("{name}.tex"), Rc::from(EDIT_DOC.replace("ten", "TEN").as_bytes()));
     let err = e.restore(&cp).unwrap_err();
     assert!(err.to_string().contains("without FileSystem::apply_edit"), "{err}");
 }
@@ -646,7 +645,7 @@ fn engine_from(format: &fastex_core::format::Format, doc: &Doc) -> Engine {
 
 fn doc_fs(doc: &Doc) -> FileSystem {
     let mut fs = FileSystem::new(work_dir());
-    fs.overlay.insert(format!("{}.tex", doc.name), Rc::from(&doc.main[..]));
+    fs.add_overlay(format!("{}.tex", doc.name), Rc::from(&doc.main[..]));
     fs
 }
 

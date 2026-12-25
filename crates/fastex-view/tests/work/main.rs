@@ -27,6 +27,7 @@ const MARGIN: f64 = 0.05;
 
 const SECTIONS: [(&str, usize); 2] = [("short", 10), ("long", 120)];
 const PLACES: [(&str, usize); 3] = [("at the end", 90), ("in the middle", 50), ("at the beginning", 10)];
+const EARLIER_LETTERS: usize = 300;
 const NEW_LINE: &str = "This line is new, and it is long enough to add another one to the page.\n";
 const WORDS: &str = "the a of to and in that every one page line text number reader paragraph formula \
     measure result value section method simple general follows shows depends changes remains between \
@@ -141,9 +142,8 @@ impl Session {
         Ok(before as f64 / 1e6)
     }
 
-    /// The instructions of an edit, by which `new` replaces `old` at the start of a line.
-    async fn edit(&mut self, line: usize, old: &str, new: &str) -> Result<f64, String> {
-        let before = self.count_when_idle()?;
+    /// Replaces `old` by `new` at the start of a line, and waits for the preview.
+    async fn change(&mut self, line: usize, old: &str, new: &str) {
         self.version += 1;
         let end = if old.ends_with('\n') {
             json!({"line": line + 1, "character": 0})
@@ -153,15 +153,35 @@ impl Session {
         let range = json!({"start": {"line": line, "character": 0}, "end": end});
         self.server.change(&self.main, self.version, json!([{"range": range, "text": new}]));
         self.preview.next_build().await;
+    }
+
+    /// The instructions of an edit, by which `new` replaces `old` at the start of a line.
+    async fn edit(&mut self, line: usize, old: &str, new: &str) -> Result<f64, String> {
+        let before = self.count_when_idle()?;
+        self.change(line, old, new).await;
         Ok(self.count_when_idle()? - before)
+    }
+
+    /// The lines of the text on which a paragraph begins.
+    fn paragraphs(&self) -> Vec<usize> {
+        self.text.lines().zip(0..).filter(|(l, _)| l.starts_with("Lines")).map(|(_, n)| n).collect()
+    }
+
+    /// Types a letter into the paragraph in the middle and takes it away again, `count` times.
+    async fn change_back_and_forth(&mut self, count: usize) {
+        let paragraphs = self.paragraphs();
+        let line = paragraphs[paragraphs.len() / 2] + 2;
+        for _ in 0..count {
+            self.change(line, "", "x").await;
+            self.change(line, "x", "").await;
+        }
     }
 
     /// The instructions that it takes each time to replace `old` by `new` at the start of a
     /// line, and back, in `count` paragraphs from `percent` into the document. The later
     /// ones come first, since an edit continues from what was built before its place.
     async fn edits(&mut self, percent: usize, count: usize, old: &str, new: &str) -> Result<Vec<f64>, String> {
-        let paragraphs: Vec<usize> =
-            self.text.lines().zip(0..).filter(|(l, _)| l.starts_with("Lines")).map(|(_, n)| n).collect();
+        let paragraphs = self.paragraphs();
         let first = paragraphs.len() * percent / 100;
         let mut counts = Vec::new();
         for paragraph in paragraphs[first..first + count].iter().rev() {
@@ -208,6 +228,9 @@ async fn measure() -> Result<Vec<(String, f64)>, String> {
         for (place, percent) in PLACES {
             add(size, &format!("a letter {place}"), mean(&session.edits(percent, 3, "", "x").await?));
         }
+        session.change_back_and_forth(EARLIER_LETTERS / 2).await;
+        let letter = mean(&session.edits(50, 3, "", "x").await?);
+        add(size, &format!("a letter in the middle after {EARLIER_LETTERS} others"), letter);
         session.server.shutdown();
         let (mut session, _) = Session::open(&text, Work::Update).await?;
         add(size, "a line in the middle", mean(&session.edits(50, 3, "", NEW_LINE).await?));

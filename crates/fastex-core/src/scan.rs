@@ -1731,7 +1731,11 @@ impl Engine {
                 self.warning_index = w;
                 self.scanner_status = s;
                 let name: String = arg.iter().filter_map(|&c| char::from_u32(c)).collect();
-                let data = if length == 0 { None } else { self.fs.find(&name).and_then(|f| self.fs.read(&f)) };
+                let data = if length == 0 {
+                    None
+                } else {
+                    self.fs.find(&name).and_then(|f| self.fs.read(&f)).map(|text| text.bytes())
+                };
                 let data = data.unwrap_or_else(|| std::rc::Rc::from(&[][..]));
                 let start = (offset as usize).min(data.len());
                 let end = start.saturating_add(length as usize).min(data.len());
@@ -1856,7 +1860,7 @@ impl Engine {
                     return Err(self.fatal_error("*** (cannot \\read from terminal in nonstop modes)"));
                 }
                 Some(rf) => {
-                    let got = crate::input::next_text_line(&rf.data.clone(), &mut rf.pos, &mut line);
+                    let got = rf.place.next_line(&mut line);
                     if !got {
                         self.read_files[m] = None;
                         if self.align_state != 1_000_000 {

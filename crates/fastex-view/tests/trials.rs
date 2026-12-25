@@ -59,22 +59,9 @@ impl Fixture {
         wait_for_trials(&mut self.server);
     }
 
-    /// What [`Fixture::typing_once`] gives, asked for again while it is incomplete, as
-    /// an editor does.
-    fn typing(&mut self, needle: &str, typed: &str) -> Vec<String> {
-        let asked = Instant::now();
-        loop {
-            if let Some(offered) = self.typing_once(needle, typed) {
-                return offered;
-            }
-            assert!(asked.elapsed() < Duration::from_secs(60), "{typed} is never complete");
-        }
-    }
-
     /// What is offered at the end of `typed`, typed on a line of its own before the
-    /// line `needle` is on and taken away again, before any build sees it. `None` when
-    /// the server says that the list is incomplete.
-    fn typing_once(&mut self, needle: &str, typed: &str) -> Option<Vec<String>> {
+    /// line `needle` is on and taken away again.
+    fn typing(&mut self, needle: &str, typed: &str) -> Vec<String> {
         let line = line_of(&self.text, needle);
         self.change(insert(line, 0, &format!("{typed}\n")));
         let position = json!({"line": line, "character": typed.len()});
@@ -86,20 +73,13 @@ impl Fixture {
         offered
     }
 
-    /// What is offered behind the first `before` in the document as it was last built, asked
-    /// for again while it is incomplete.
+    /// What is offered behind the first `before` in the document as it was last built.
     fn offered_behind(&mut self, before: &str) -> Vec<String> {
         let line = line_of(&self.text, before);
         let text = self.text.lines().nth(line as usize).unwrap();
         let position = json!({"line": line, "character": text.find(before).unwrap() + before.len()});
         let params = json!({"textDocument": {"uri": uri(&self.main)}, "position": position});
-        let asked = Instant::now();
-        loop {
-            if let Some(offered) = labels(&self.server.request("textDocument/completion", params.clone())) {
-                return offered;
-            }
-            assert!(asked.elapsed() < Duration::from_secs(60), "what is behind {before} is never complete");
-        }
+        labels(&self.server.request("textDocument/completion", params))
     }
 
     /// The headings among the symbols, indented by their depth.
@@ -130,13 +110,9 @@ impl Fixture {
     }
 }
 
-/// The labels of a completion, or `None` when the server says that it is incomplete.
-fn labels(items: &Value) -> Option<Vec<String>> {
-    if items["isIncomplete"] == true {
-        assert_eq!(items["items"], json!([]));
-        return None;
-    }
-    Some(items.as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap().to_string()).collect())
+fn labels(items: &Value) -> Vec<String> {
+    let items = items.as_array().unwrap_or_else(|| panic!("the list is complete: {items}"));
+    items.iter().map(|i| i["label"].as_str().unwrap().to_string()).collect()
 }
 
 fn wait_for_trials(server: &mut Server) {
@@ -304,7 +280,7 @@ fn commands_that_loop_fail_or_write_do_no_harm() {
         let limit = Duration::from_secs(if cfg!(debug_assertions) { 30 } else { 1 });
         for typed in ["\\forever{", "\\grows{", "\\fails{", "\\dumps{", "\\finishes{"] {
             let asked = Instant::now();
-            assert_eq!(f.typing_once("Here.", typed).unwrap_or_default(), [""; 0], "{typed}");
+            assert_eq!(f.typing("Here.", typed), [""; 0], "{typed}");
             assert!(asked.elapsed() < limit, "{typed} took {:?}", asked.elapsed());
         }
         f.replace_line("Some text.", "Some more text.");

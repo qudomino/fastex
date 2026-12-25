@@ -451,7 +451,10 @@ impl Engine {
         let leaves_as_is = same && self.etex_ex;
         if leaves_as_is
             || self.st.group_outlasts_segment_start(self.cur_level)
-            || (self.prov.enabled && v.may_be_assigned_already())
+            || (self.etex_ex
+                && self.prov.enabled
+                && self.records_assignments_to(loc, self.cur_level)
+                && v.may_be_assigned_already())
         {
             self.st.note_read(loc);
         }

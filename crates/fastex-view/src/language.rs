@@ -10,6 +10,7 @@ use fastex_core::cmd::Cmd;
 use fastex_core::cs::CsName;
 use fastex_core::engine::Engine as Tex;
 use fastex_core::input::FileRead;
+use fastex_core::mathmode::{class_of_math_code, math_class};
 use fastex_core::provenance::{Event, ProvenanceLog, RecordedMeaning};
 use fastex_core::state::Meaning;
 use fastex_core::token::{CsId, Macro};
@@ -18,7 +19,9 @@ use fastex_display::spans::{FileIndex, SpanTable};
 use fastex_display::{FaceId, FontId, FontInstance, GlyphId, GlyphSource, ItemKind, Outline, Page, SP_PER_BP};
 use fastex_font::FontStore;
 use fastex_kpse::{self as kpse, Kpse};
-use fastex_lsp::analysis::{Analysis, Library, MeaningId, MeaningInfo, MeaningKind, NameId, NamePattern, Typeset};
+use fastex_lsp::analysis::{
+    Analysis, Library, MathClass, MeaningId, MeaningInfo, MeaningKind, NameId, NamePattern, Typeset,
+};
 use fastex_lsp::arguments::Params;
 use fastex_lsp::syntax::TokKind;
 
@@ -125,6 +128,14 @@ impl Library for TexLibrary {
     }
 }
 
+fn class_of_character(engine: &Tex, c: u32) -> MathClass {
+    let (math_code, delimiter_code) = engine.st.eqtb.math_codes_unnoted(c);
+    match class_of_math_code(math_code) {
+        MathClass::Opening | MathClass::Closing if delimiter_code < 0 => MathClass::Ordinary,
+        class => class,
+    }
+}
+
 /// The names and meanings seen so far, kept across builds so that a build only
 /// renders the meanings that are new.
 #[derive(Default)]
@@ -177,7 +188,7 @@ impl Exporter {
     }
 
     #[inline]
-    fn name(&mut self, engine: &Tex, cs: CsId) -> Option<NameId> {
+    pub(crate) fn name(&mut self, engine: &Tex, cs: CsId) -> Option<NameId> {
         match self.names_of.get(cs.0 as usize) {
             Some(&name) if name != UNNAMED => Some(name),
             _ => self.add_name(engine, cs),
@@ -205,8 +216,7 @@ impl Exporter {
 
     /// Whether an analysis would give `meaning` as `wanted`.
     pub(crate) fn spells_out_as(&mut self, engine: &mut Tex, meaning: &Meaning, wanted: &MeaningInfo) -> bool {
-        let info = self.spell_out(engine, &RecordedMeaning { meaning: meaning.clone(), text: None });
-        info.kind == wanted.kind && info.text == wanted.text && info.refs == wanted.refs
+        self.spell_out(engine, &RecordedMeaning { meaning: meaning.clone(), text: None }).reads_as(wanted)
     }
 
     fn add_meaning(&mut self, engine: &mut Tex, id: MeaningId) {
@@ -243,8 +253,18 @@ impl Exporter {
         let only_refs = matches!(&m.meaning, Meaning::Macro(mac)
             if mac.toks.len() - (mac.body_start as usize).min(mac.toks.len()) == refs.len());
         let math_only = !matches!(m.meaning, Meaning::Macro(_)) && MATH_ONLY.contains(&cmd);
+        let chr = m.meaning.chr();
+        let atom = match &m.meaning {
+            Meaning::Macro(_) => None,
+            _ if cmd == Cmd::MATH_GIVEN => Some(class_of_math_code(chr as i32)),
+            _ if cmd == Cmd::MATH_COMP || cmd == Cmd::LEFT_RIGHT => Some(math_class(chr as u8)),
+            _ if matches!(cmd, Cmd::CHAR_GIVEN | Cmd::RADICAL | Cmd::MATH_ACCENT | Cmd::VCENTER) => {
+                Some(MathClass::Ordinary)
+            }
+            _ => None,
+        };
         let text = text.into();
-        MeaningInfo { text, kind, math_only, params, register, refs, only_refs, csname_patterns }
+        MeaningInfo { text, kind, math_only, atom, params, register, refs, only_refs, csname_patterns }
     }
 
     /// The control sequences a macro's body names, and the names it builds with
@@ -351,12 +371,10 @@ impl Exporter {
         let mut sources = HashMap::new();
         for r in reads {
             let path = resolve(dir, &r.name);
-            if let Some(data) = &r.data
+            if let Some(bytes) = r.bytes()
                 && path.starts_with(dir)
             {
-                let edits = std::iter::successors(engine.fs.edit_of(data), |edit| engine.fs.edit_of(&edit.to));
-                let data = edits.last().map_or(data, |edit| &edit.to);
-                sources.entry(path).or_insert_with(|| Arc::from(String::from_utf8_lossy(data).as_ref()));
+                sources.entry(path).or_insert_with(|| Arc::from(String::from_utf8_lossy(&bytes).as_ref()));
             }
         }
         Some(Analysis {
@@ -377,10 +395,12 @@ impl Exporter {
             initial: self.initial.clone(),
             initial_sites: self.initial_sites.clone(),
             initial_catcodes: self.initial_catcodes.clone(),
+            math_classes: Some(Arc::new(std::array::from_fn(|c| class_of_character(engine, c as u32)))),
             typeset: None,
             bibliographies: Vec::new(),
             library: self.library.clone(),
             trials: None,
+            tried: HashMap::new(),
         })
     }
 }

@@ -9,15 +9,21 @@ const BUFFER_INCREMENT: usize = 20_000;
 pub(super) struct Input<'a> {
     contents: Cow<'a, [u8]>,
     position: usize,
+    line_start: usize,
 }
 
 impl<'a> Input<'a> {
     pub(super) fn new(contents: Cow<'a, [u8]>) -> Self {
-        Self { contents, position: 0 }
+        Self { contents, position: 0, line_start: 0 }
     }
 
     pub(super) fn at_end(&self) -> bool {
         self.position >= self.contents.len()
+    }
+
+    /// Where the line read last begins.
+    pub(super) fn line_start(&self) -> usize {
+        self.line_start
     }
 
     /// The next line. A carriage return ends a line just as a line feed does,
@@ -26,6 +32,7 @@ impl<'a> Input<'a> {
         if self.at_end() {
             return None;
         }
+        self.line_start = self.position;
         let rest = &self.contents[self.position..];
         let line = &rest[..memchr::memchr2(b'\n', b'\r', rest).unwrap_or(rest.len())];
         self.position += line.len() + 1;
@@ -95,6 +102,10 @@ impl Line {
 
     pub(super) fn current(&self) -> u8 {
         self.bytes.get(self.position).copied().unwrap_or(0)
+    }
+
+    pub(super) fn position(&self) -> usize {
+        self.position
     }
 
     pub(super) fn advance(&mut self) {

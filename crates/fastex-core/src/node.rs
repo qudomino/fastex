@@ -92,6 +92,17 @@ impl GlueNode {
     }
 }
 
+/// Where the first character or rule in `list` comes from.
+pub fn first_span(list: &[Node]) -> Option<Span> {
+    let span = |node: &Node| match node {
+        Node::Char { span, .. } | Node::Rule { span, .. } => Some(*span),
+        Node::Ligature(ligature) => Some(ligature.span),
+        Node::Box(inner) => first_span(&inner.list),
+        _ => None,
+    };
+    list.iter().find_map(span)
+}
+
 /// Whether lists that hash the same also come from the same places in the source, as
 /// `same_place` compares spans, and so typeset to the same display items, apart from those
 /// of the forms they refer to.

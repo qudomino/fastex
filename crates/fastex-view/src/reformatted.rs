@@ -1,5 +1,6 @@
 //! Whether formatting left a document's pages as they were.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -13,6 +14,8 @@ use crate::bibliography::NamedFile;
 pub struct Built {
     pub generation: u64,
     pub main: PathBuf,
+    /// The editor's buffers it was made from.
+    pub buffers: BTreeMap<PathBuf, Arc<str>>,
     /// The bibliographies it read, which are made in the background.
     pub bibliography: Vec<NamedFile>,
     pub pages: Vec<Arc<Page>>,

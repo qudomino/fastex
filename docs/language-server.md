@@ -19,10 +19,12 @@ flowchart TD
 ```
 
 1. **The record** says what happened during the build: which meaning was assigned where, which macros were called, which names were built, which files were read and written, and so on. [The engine design](core-design.md#provenance-record) describes it. After an incremental build it equals the record of a build from scratch.
-2. **The index** (`analysis.rs` in `fastex-lsp`) makes the record searchable. It is built on a thread of its own, after the pages have reached the preview.
+2. **The index** (`analysis.rs` in `fastex-lsp`) makes the record searchable. It is built on a thread of its own, after the pages have reached the preview. If builds are faster than that, the records that a newer one has made out of date are left out.
 3. **The text layer** (`source.rs`, `syntax.rs`) matches the lines that have not changed since the build, wherever they have moved to, and places each changed line after the nearest unchanged one before it.
 
 Requests are answered from the last finished build, also while the next one runs. A build that stops at an error before the end of the document, for example at an unclosed brace, supplies only its diagnostics. The last build that reached the end goes on answering everything else.
+
+Requests and edits are taken in the order in which the editor sent them, so each request is answered from the text it was sent for. The server reads ahead only to learn of cancellations (`requests.rs`). A request that the editor has cancelled before its turn is not worked out, so in fast typing the answers for outdated texts do not hold up the edits after them.
 
 ### Finding a macro's meaning at the cursor
 
@@ -39,6 +41,8 @@ The index drops every assignment that no source position can observe. Most of th
 
 The text layer tokenises each line as TeX would, with the category codes in force where the engine read it, including changes part-way through the line. Text that TeX has not read takes the category codes in force after the nearest line before it that TeX did read.
 
+A line keeps its tokens from one edit or build to the next as long as its text and its category codes are the same. The codes are compared each time, since they can change without the text, for example after a new `\catcode` further up.
+
 ## Commands the document has not used
 
 If the document's own calls do not show what a command does with its argument, the engine tries the command out. It runs it on a dummy argument, as in `\cite{qzxdummy}`, at a place of the last run where the command has the meaning in question, and discards the result ([how this works](core-design.md#trials)). The server reads the record of the trial by the same rules as the document's own calls. The argument is
@@ -48,7 +52,7 @@ If the document's own calls do not show what a command does with its argument, t
 - a key of a `.bib` file, or the name of a database, if the trial wrote it on a line that asks BibTeX or biber for one
 - the title of a heading, if the trial added one to a counter and set others to zero, or made an entry of the PDF outline ([Outline and symbols](#outline-and-symbols))
 
-A completion waits up to 40 ms for its trial. If the engine is busy for longer, the answer is an empty list marked as incomplete, which tells the editor to ask again when more is typed. After each build, the commands to which the document gives an argument are tried as well, for the outline. A result is kept as long as [everything the trial read](core-design.md#trials) is unchanged.
+A trial needs the engine, so it has to wait while a build runs. A request that depends on one stays open until the trial has ended (`pending.rs`), and the server answers everything else in the meantime. A request about an argument that is already written, such as a hover, waits only if the text of the argument is part of a defined name, since the trial could not add anything otherwise. If the text changes first, the request is answered with what is known without the trial. For a completion that is an empty list marked as incomplete, which tells the editor to ask again when more is typed. After each build, the commands to which the document gives an argument are tried as well, for the outline. A result is kept as long as [everything the trial read](core-design.md#trials) is unchanged. The engine checks this after each build, and the results that still hold become part of the new index, so that a request needs no trial. The others are tried again when a request needs them, for example if the page number was read and the trial would now run on another page.
 
 ## Language features
 
@@ -105,17 +109,29 @@ The other symbols are environments, or groups of several lines in a document wit
 
 [Formatting](formatting.md) describes what a formatted file looks like. The layout (`formatting/layout.rs` in `fastex-lsp`) sees lines cut into words and white space, and what begins and ends something. It knows no names. `formatting/facts.rs` takes the following from the record:
 
-- **White space that may change.** Under ordinary category codes and with an `\endlinechar` of 13, a stretch of spaces inside a line gives TeX one space token, and so does a line end. Spaces at the beginning of a line give none. One of the first two may therefore replace the other, but no space is added where there was none. A line stays as it is if TeX read it under other codes, read it twice in different ways, never read it, or copied it to a file and read it back, and also if it contains ignored characters or `^^`. If `\read` took lines of a file, the whole file stays as it is.
+- **White space that may change.** Under ordinary category codes and with an `\endlinechar` of 13, a stretch of spaces inside a line gives TeX one space token, and so does a line end. Spaces at the beginning of a line give none. One of the first two may therefore replace the other. White space is added only before a brace that TeX was seen to read as the beginning of an undelimited argument, where it skips spaces. A line stays as it is if TeX read it under other codes, read it twice in different ways, never read it, or copied it to a file and read it back, and also if it contains ignored characters or `^^`. If `\read` took lines of a file, the whole file stays as it is.
 - **Paragraphs.** The record says where TeX was making a paragraph, and only there are lines refilled. The lines of a preamble, an argument or an alignment are not.
 - **Environments** are begun by commands that another command ends with the same argument. One that keeps no group open, such as `document`, indents nothing.
 - **Displayed equations** are the formulas that TeX displayed. A command such as `\[` counts as their delimiter only if each of its calls begins or ends a formula.
-- **Items.** The command for them comes before all text of its environment, comes there again, always ends the paragraph before it, and mostly has text before and after it. What is found in one list holds for all of them.
-- **Rows** end with the command that stands at the end of every row's line except the last.
+- **Formulas.** The classes of atoms decide where a formula is split: those of characters and primitives come from their codes, and those of macros from the first atom that they were seen to make. A command that made white space of at least an em in a formula, and no atom, separates what is around it. An environment or an argument is a formula if it was begun in one, or if TeX put it into one, as `align` does with its cells.
+- **Items.** A command between paragraphs begins an item if the first material in the next paragraph comes from it, as the label does that `\item` makes. Every call of such a command that did not run inside a paragraph counts, since an empty label leaves nothing to see.
+- **Rows** end with the commands that led TeX to a `\cr`, and `\noalign` tells which commands stand between rows. `\\` also ends lines of paragraphs. A call that TeX read from the file itself ended a row only if the record says so. For one inside an argument the record cannot say it, so it counts only in a formula or beside `&` signs.
 - **Forced line breaks** are calls that added a penalty of −10000 to a paragraph. The line end after them stays.
+
+`layout/columns.rs` chooses the widths of columns that do not all fit. For each column it tries the widths of its cells and keeps, for each place where the next one may begin, the choice with the fewest lines. A cell wider than its column counts as two lines.
 
 A request is answered from a build of exactly the text that is open, and waits for that build if necessary. It fails if the text changes first, if the document cannot be built, or if the document in the preview does not read the file.
 
-When the editor has made the changes and the preview has settled, `reformatted.rs` in `fastex-view` compares the pages with those of the build before. It does not if another edit or a new bibliography came in between.
+When the editor has made the changes and the preview has settled, `reformatted.rs` in `fastex-view` compares the pages with those of the build before. It does not if another edit came in between, or a new bibliography that was made for another reason than the formatting.
+
+`formatting/databases.rs` formats `.bib` files, which needs no build. The tokens come from the reader in `fastex-bib` that also makes bibliographies. BibTeX and biber both take white space in a value for one space, before a style or a field such as `url` gets to see it. White space may therefore change there, but none is added or removed. biber has a reader of its own, which differs from BibTeX's in ways that matter here:
+
+- **Tabs.** biber keeps the tabs in the first line of a value, so a value with such a tab stays as it is.
+- **Comments.** Outside entries, a `%` at the beginning of a word begins a comment for biber. BibTeX reads entries in it as well. They stay as they are.
+- **`@comment`** hides the text in its braces from biber, but not from BibTeX. Entries in it stay too.
+- **Lines that begin like a field or an entry**, such as `year = `, make biber warn of a missing delimiter if they are in a value. No line is made to begin like that.
+
+Nothing is formatted after a place where BibTeX would report an error, or where the two could read different entries.
 
 ### Diagnostics
 
@@ -223,6 +239,5 @@ What BibTeX and biber report is shown where the user can correct it (`bibliograp
 - After a build, headings without a number can be missing from the outline until the trials are done.
 - Most documents need 0.2 to 0.5 GB of memory. The record grows with everything that TeX does, so a manual that draws for minutes, such as that of `circuitikz`, needs 5 to 7 GB, and that of `datatool` needs 10 GB. The setting `languageFeatures` turns off the language features and the record.
 - biber reads databases that are named by a pattern from the disk, without unsaved changes, and a change to them does not start a new run.
-- `.bib` files cannot be formatted yet.
 - Text in arguments that are typeset later, such as a long `\caption` or the body of a `beamer` frame, is indented but not refilled, because the record does not say which of its spaces TeX used in a paragraph.
 - Columns are lined up only by widening spaces that are there, so a table without spaces around its `&` stays as it is.

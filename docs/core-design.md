@@ -31,7 +31,7 @@ Not all state is in locations. Each field of `Engine` is treated in one of four 
 
 ### Read positions after an edit
 
-An edit replaces part of a file's text and gives a new version of it (`FileSystem::apply_edit`). Read positions in checkpoints are moved to the newest version when they are restored. This works as long as every edit starts at or after the read position, which is the end of the last line TeX has loaded. Otherwise the restore is refused and changes nothing.
+An edit replaces part of a file's text and gives a new version of it (`FileSystem::apply_edit`). The engine keeps the newest version and a short record of each edit, but no older versions. A read position names the version it was made in, and the records say where that place is now (`text.rs`). Read positions in checkpoints are moved to the newest version when they are restored. This works as long as every edit starts at or after the read position, which is the end of the last line TeX has loaded. Otherwise the restore is refused and changes nothing.
 
 For comparisons, a read position is identified by the text that is left to read. A position after an edit is thus equal to the same position in the old text, although its line number and offset have changed.
 
@@ -79,18 +79,26 @@ If there is no such mark, as when the first build has just written the `.aux` fi
 
 A re-run may stop at a mark if all of the following hold:
 
-- The state is equal, apart from line numbers, and so is the text left to read.
+- The text left to read is equal, and so is the state, apart from line numbers and the values in the table of equivalents.
+- The recorded run reads none of the locations whose values differ before it writes them again (see [Values that nothing reads](#values-that-nothing-reads)).
 - The line numbers are equal, or the recorded run used none after this mark other than by printing one in a box warning, and each of these keeps its number of digits.
 - The recorded run opened no changed file after this mark.
 - If the recorded run read a file later that it had written itself, both runs have written the same to it so far.
 - The two runs made their fonts in the same order, or the recorded run did not use that order after this mark (see [Stretched fonts](#stretched-fonts)).
-- The two runs agree on which names have the very same macro (see [Reuse of unaffected segments](#reuse-of-unaffected-segments)).
 - What the two runs hold for later pages comes from the same places in the source (see [Source spans](#source-spans)).
 - In DVI mode, the size of the file, which TeX prints in the log, keeps its number of digits.
 
-Equal states and equal input give equal output, so the rest of the recorded run is what this run would have produced. The recorded marks after this point are kept for the next edit, but their checkpoints are not, since they belong to a run that has been undone. While the preview has nothing else to do, `Engine::catch_up` runs on from the cut-off and gives these marks new checkpoints. If it finds that the state or the output differs from the record, the record is dropped. `FASTEX_CATCH_UP=0` leaves this step out, so that a test can count the work of an edit alone.
+From there on the recorded run takes the steps that this run would take, so its rest is what this run would have produced. The recorded marks after this point are kept for the next edit, but their checkpoints are not, since they belong to a run that has been undone. While the preview has nothing else to do, `Engine::catch_up` runs on from the cut-off and gives these marks new checkpoints. If it finds that the state or the output differs from the record, the record is dropped. `FASTEX_CATCH_UP=0` leaves this step out, so that a test can count the work of an edit alone.
 
 pdfTeX's encoding of a DVI page depends on where the page lies in its output buffer. Recorded runs encode each page on its own instead (`DviWriter::relocatable`), so that pages can be moved. The file means the same but can differ from pdfTeX's in size.
+
+### Values that nothing reads
+
+Many edits change a value for good, for example a counter or a macro, that nothing later depends on. To tell, the re-run keeps a list of the locations whose values differ from those of the recorded run, and the record says what each later part of that run read before writing it (see [Reuse of unaffected segments](#reuse-of-unaffected-segments)). A location that is written first no longer matters after that. A value saved for the end of an open group belongs to the save stack, which has to be equal, and a location that a group puts back at its end counts as read there.
+
+The record of a long document is too large to search after every edit. `LastReaders` therefore holds for each location the last segment that reads it, which answers the question for most locations at once. Only for one that is read somewhere later does the re-run walk through the segments to its next use, and it remembers the answer for its later marks.
+
+The state's hash leaves the table of equivalents out, so a location missing from the list would go unnoticed. With `Engine::checks_differences`, which the tests and `FASTEX_VERIFY_INCREMENTAL=1` set, every comparison also checks that the list explains the whole difference between the hashes of the two tables.
 
 ### Line numbers
 
@@ -155,7 +163,7 @@ Whether a stretched font exists already can matter in two other cases. It copies
 The preview relates pages to the source through a number on each displayed item, its *span*. A span stands for a file, a line and a column in a table that the engine fills as it typesets (`spans.rs`).
 
 - **Text read directly from a file** has the position of its first character. A word is one span.
-- **Text made by a macro** has the position of the outermost call, the *call site*. Everything a macro typesets therefore leads to the place where the user called it.
+- **Text made by a macro** has the position of the outermost call, the *call site*. Everything a macro typesets therefore leads to the place where the user called it, also after the macro has looked at the token behind its call.
 - **Some material has no span**, such as fraction bars, radical signs and the mark for an overfull box.
 
 Positions are tracked for each level of the input stack, not for each token, which keeps the cost at one comparison per word and per character on a page. A file opened by a macro has call sites of its own, and when it ends, the call site of that macro is put back.
@@ -170,7 +178,7 @@ Equal positions of the same kind share an entry, so text that is read again, as 
 
 The language server answers from a record that the engine keeps of the run (`provenance.rs`). [The language server's page](language-server.md) says how it is used. The record is off unless the host sets `Engine::prov.enabled`.
 
-**Entries.** The record is a list of what the run did, in order: meanings assigned and restored, changes of category codes, lines loaded, macros called from a file, names built with `\csname`, files opened, read and written, messages, formulas, paragraphs and forced line breaks in them, counters, groups, PDF outline entries, destinations in the PDF, what was added to vertical lists, and changes of `\endlinechar`. The type `Event` in `fastex-record` documents each kind.
+**Entries.** The record is a list of what the run did, in order: meanings assigned and restored, changes of category codes, lines loaded, macros called from a file, names built with `\csname`, files opened, read and written, messages, formulas, the classes of the atoms and the wide spaces that commands make in them, arguments, paragraphs, where their first material comes from and forced line breaks in them, the ends of the rows of alignments, counters, groups, PDF outline entries, destinations in the PDF, what was added to vertical lists, and changes of `\endlinechar`. The type `Event` in `fastex-record` documents each kind.
 
 **Positions.** An entry can have two kinds of position. Its *site* is where the command that caused it stands: the read position if the command came directly from a file, and otherwise the call site. Its *read position* is how far TeX had read in the innermost file.
 
@@ -195,13 +203,13 @@ The language server can ask what a command does if the document's own calls do n
 
 **Where to try a command.** The command must have the meaning asked about at the place. The engine finds this out without going there: the meaning at a checkpoint is the one that the first later change of it in the journal replaced, or the present one if there was no such change. A meaning at a checkpoint never changes, so it is kept as long as the checkpoint is. A command whose meaning is at none of the places is not tried.
 
-**When a result still holds.** A trial starts on an empty page and without errors, so that it does not depend on how full the page is. Its record says what else it depended on:
+**When a result still holds.** A trial starts on an empty page, without errors and as if no page had fixed the magnification, so that it does not depend on how far the pages have come. The marks and the other places to visit lie at different points after a paragraph, which makes no difference to a trial either. Its record says what else it depended on:
 
 - the locations it read before writing them, with the hashes of their values. For a font, these are all locations of the font.
 - a hash of the surroundings, which are those of a segment without the input stack, and of which files are open
 - the files it looked for, and what was found
 
-At any place where all this is the same, a trial would do the same, so an earlier result is used there. This also holds for a trial that was cut short by a limit. An interrupted trial has no result. The check needs a visit to the place, in which all known results are checked together.
+At any place where all this is the same, a trial would do the same, so an earlier result is used there. This also holds for a trial that was cut short by a limit. An interrupted trial has no result. The check needs a visit to the place, in which all known results are checked together. The export of a build does this for every result the language server was given for an earlier one.
 
 A trial that used state for which reads are not recorded (see [What always runs again](#reuse-of-unaffected-segments)) holds only at the checkpoint where it was run. An error, a new font and most commands that write to the PDF file count as such. So does the text of a file, which a trial reads as empty. Opening and closing files does not, since the record of a trial has it (`Engine::uses_files`).
 

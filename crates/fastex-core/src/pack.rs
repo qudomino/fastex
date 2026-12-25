@@ -550,6 +550,9 @@ impl Engine {
                 self.cur_list.push(Node::Box(b));
             } else {
                 let n = crate::math::Noad { nucleus: crate::math::MathField::SubBox(b), ..crate::math::Noad::new() };
+                if self.prov.enabled {
+                    self.note_atom(n.kind);
+                }
                 self.cur_list.push(Node::Noad(Rc::new(n)));
             }
         } else if box_context < codes::SHIP_OUT_FLAG as i32 {

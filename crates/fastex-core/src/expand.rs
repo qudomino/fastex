@@ -288,18 +288,16 @@ impl Engine {
         self.check_interrupt()?;
         self.macro_calls += 1;
         crate::stats::bump(crate::stats::Counter::MacroCall);
-        self.note_call_site();
+        let site = self.note_call_site();
         let save_scanner_status = self.scanner_status;
         let save_warning_index = self.warning_index;
         let cs = self.cur_cs.expect("macros are reached through a control sequence");
-        let from_file = |l: &InputLevel| matches!(l, InputLevel::File(f) if f.span_file != 0);
-        let read_from_file = from_file(&self.cur)
-            || matches!(self.cur, InputLevel::Backed { .. }) && self.input_stack.last().is_some_and(from_file);
-        if self.prov.enabled && read_from_file {
-            let site = self.prov_site();
-            let math = self.mode.unsigned_abs() == codes::MMODE;
-            self.note(crate::provenance::Event::Call { name: cs.0, site, math });
+        let read_from_file = site.is_some() && !matches!(self.cur, InputLevel::Tokens(_));
+        if self.prov.enabled {
+            self.note_call(cs, read_from_file);
         }
+        let follows_atoms = self.prov.enabled && self.mode.unsigned_abs() == codes::MMODE;
+        let from_macro = follows_atoms && self.keep_math_calls_being_read();
         self.warning_index = Some(cs);
         let Meaning::Macro(mac) = self.meaning(cs).clone() else {
             unreachable!("call command without a macro meaning")
@@ -425,6 +423,9 @@ impl Engine {
                     }
                     if is_char(self.cur_tok, Cmd::LEFT_BRACE) || is_char(self.cur_tok, Cmd::RIGHT_BRACE) {
                         if is_char(self.cur_tok, Cmd::LEFT_BRACE) {
+                            if self.prov.enabled && m == 0 && is_match_or_end(toks[r]) {
+                                self.note_argument();
+                            }
                             unbalance = 1;
                             loop {
                                 self.arg_buf.push(self.cur_tok);
@@ -508,6 +509,9 @@ impl Engine {
         }
         let param_start = self.param_stack.len();
         self.begin_macro_list(mac.toks.clone(), r + 1, cs, param_start)?;
+        if follows_atoms {
+            self.note_math_call(cs, from_macro);
+        }
         if arg_count > 0 {
             if self.param_stack.len() + arg_count > crate::engine::PARAM_SIZE {
                 return Err(self.overflow("parameter stack size", crate::engine::PARAM_SIZE));
@@ -969,15 +973,15 @@ impl Engine {
             self.segments.uses(Uses::OUTSIDE);
         }
         let name = self.scan_file_name()?;
-        let found = self.fs.find(&name).and_then(|f| self.fs.read(&f).map(|data| (f, data)));
-        let Some((full, data)) = found else {
+        let found = self.fs.find(&name).and_then(|f| self.fs.read(&f).map(|text| (f, text)));
+        let Some((full, text)) = found else {
             return Err(self.prompt_file_name("input file name", &name, ""));
         };
         if self.prov.enabled {
             let (site, end) = (self.prov_site(), self.read_position());
             self.note_open(&full, crate::provenance::OpenKind::Input, site, end);
         }
-        self.begin_file_reading(FileName::File(full.as_str().into()), Source::Text { data, pos: 0 })?;
+        self.begin_file_reading(FileName::File(full.as_str().into()), Source::Text(text.at(0)))?;
         if self.job_name.is_none() {
             let base = full.rsplit('/').next().unwrap_or(&full);
             let job = match base.rfind('.') {
@@ -1021,9 +1025,8 @@ impl Engine {
             f.state = LineState::NewLine;
             f.line = 1;
             self.line = 1;
-            if let Source::Text { data, pos } = &mut f.source {
-                let data = data.clone();
-                crate::input::next_text_line(&data, pos, &mut f.buf);
+            if let Source::Text(place) = &mut f.source {
+                place.next_line(&mut f.buf);
             }
             Self::firm_up_line(f, elc, inactive);
             if self.prov.enabled && f.span_file != 0 {

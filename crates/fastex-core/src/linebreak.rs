@@ -209,6 +209,9 @@ impl Engine {
     }
 
     pub fn line_break(&mut self, d: bool) -> R<()> {
+        if self.prov.enabled {
+            self.note_beginning();
+        }
         self.lists.pack_begin_line = self.lists.mode_line;
         self.lists.pack_begin_file = self.lists.mode_line_file;
         let mut b = std::mem::take(&mut self.lists.breaker);

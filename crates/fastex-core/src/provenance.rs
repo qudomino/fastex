@@ -6,14 +6,17 @@
 //! registers were stepped, and where destinations and vertical material were
 //! made. The rules are in `docs/core-design.md` ("Provenance record").
 
+use crate::arith::UNITY;
 use crate::codes;
 use crate::cs::CsName;
 use crate::engine::Engine;
-use crate::input::InputLevel;
+use crate::input::{InputLevel, TokenType};
+use crate::mathmode::math_class;
+use crate::node::first_span;
 use crate::pdfobj::Ident as ObjKey;
 use crate::spans::{LineShift, SourcePos, moved_through};
 use crate::state::{LEVEL_ONE, Level, Loc, Meaning};
-use crate::token::CsId;
+use crate::token::{CsId, Token};
 use rustc_hash::FxHashMap;
 use std::borrow::Borrow;
 use std::hash::{Hash, Hasher};
@@ -21,7 +24,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
-pub use fastex_record::{Event, MessageKind, OpenKind, Record};
+pub use fastex_record::{Event, MathClass, MessageKind, OpenKind, Record};
 
 /// A meaning as assigned. A font's meaning names a font a restore may unload,
 /// so its text is kept as it was then.
@@ -184,6 +187,33 @@ pub struct Provenance {
     current_catcodes: Option<u32>,
     pub(crate) name_site: Option<(CsId, SourcePos)>,
     pub(crate) message_start: Option<(bool, usize)>,
+    /// The macros called in the formulas being made that have not led to an atom yet.
+    math_calls: Vec<MathCall>,
+    /// The input level at which a macro began this formula, or that of the cell if a template
+    /// did, until an atom comes from an argument, or a macro is called from a file.
+    formula_level: Option<usize>,
+    /// Since the last macro called from a file, a formula got an atom from an argument.
+    argument_noted: bool,
+    /// The last macro called straight from the text of the alignment row being made.
+    row_call: Option<RowCall>,
+}
+
+struct RowCall {
+    name: CsId,
+    level: usize,
+    /// The token list that it was read from, unless that was a file.
+    list: Option<Rc<[Token]>>,
+}
+
+/// A macro called in a formula, with the input level that its body is read from, or that
+/// of the last macro in its body once nothing else of the body is left.
+struct MathCall {
+    name: CsId,
+    /// How many lists were being made around the formula, which tells it from the formulas
+    /// inside it.
+    nest: usize,
+    level: usize,
+    body: Rc<[Token]>,
 }
 
 impl Provenance {
@@ -196,6 +226,10 @@ impl Provenance {
         self.current_catcodes = None;
         self.name_site = None;
         self.message_start = None;
+        self.math_calls.clear();
+        self.formula_level = None;
+        self.argument_noted = false;
+        self.row_call = None;
     }
 
     /// Adds entries of another record of the same engine, their places passed through `moved`.
@@ -285,18 +319,18 @@ impl Provenance {
 impl Engine {
     /// The site of the command being executed.
     pub(crate) fn prov_site(&self) -> SourcePos {
-        let file_position = |l: &InputLevel| match l {
+        self.site_in_file().unwrap_or(self.spans.call_site)
+    }
+
+    /// The site of the command being executed, if it was read straight from a file.
+    #[inline]
+    pub(crate) fn site_in_file(&self) -> Option<SourcePos> {
+        let level = if self.cur.is_backed_up() { self.input_stack.last()? } else { &self.cur };
+        match level {
             InputLevel::File(f) if f.span_file != 0 => {
                 Some(SourcePos { file: f.span_file, line: f.line as u32, column: f.loc as u32 })
             }
             _ => None,
-        };
-        if let Some(p) = file_position(&self.cur) {
-            return p;
-        }
-        match (&self.cur, self.input_stack.last()) {
-            (InputLevel::Backed { .. }, Some(below)) => file_position(below).unwrap_or(self.spans.call_site),
-            _ => self.spans.call_site,
         }
     }
 
@@ -339,10 +373,24 @@ impl Engine {
         }
     }
 
+    /// Whether the record has an entry for each assignment to `loc` at `level`.
+    pub(crate) fn records_assignments_to(&self, loc: Loc, level: Level) -> bool {
+        match loc {
+            Loc::Meaning(cs) => !self.cs.is_frozen(cs),
+            Loc::Cat(c) => c < 256,
+            Loc::IntPar(p) => p as u32 == codes::END_LINE_CHAR_CODE,
+            Loc::Count(_) => level == LEVEL_ONE && !self.output_active,
+            _ => false,
+        }
+    }
+
     /// Records an assignment `define` just made to `loc`.
     pub(crate) fn note_assignment(&mut self, loc: Loc, level: Level) {
+        if !self.records_assignments_to(loc, level) {
+            return;
+        }
         match loc {
-            Loc::Meaning(cs) if !self.cs.is_frozen(cs) => {
+            Loc::Meaning(cs) => {
                 let site = match self.prov.name_site.take() {
                     Some((named, site)) if named == cs => site,
                     _ => self.prov_site(),
@@ -352,9 +400,9 @@ impl Engine {
                 let meaning = self.prov.meaning(RecordedMeaning { meaning, text });
                 self.note(Event::Define { name: cs.0, site, level, meaning, implicit: false });
             }
-            Loc::Cat(c) if c < 256 => self.note_catcodes(),
-            Loc::IntPar(p) if p as u32 == codes::END_LINE_CHAR_CODE => self.note_line_end(),
-            Loc::Count(register) if level == LEVEL_ONE && !self.output_active => {
+            Loc::Cat(_) => self.note_catcodes(),
+            Loc::IntPar(_) => self.note_line_end(),
+            Loc::Count(register) => {
                 let value = self.st.eqtb.count(register);
                 let (site, end) = (self.prov_site(), self.read_position());
                 let level = self.cur_level;
@@ -441,6 +489,26 @@ impl Engine {
             let (direct, at) = (self.reads_file_directly(), self.read_position());
             self.note(Event::Paragraph { open, direct, at });
         }
+        if !open && self.lists.nest.len() <= 1 {
+            self.forget_noted_argument();
+        }
+    }
+
+    /// Records where the first material in the paragraph being read comes from.
+    pub(crate) fn note_beginning(&mut self) {
+        if !self.output_active
+            && !self.in_alignment()
+            && self.reads_document()
+            && let Some(site) = first_span(&self.cur_list).and_then(|span| self.spans.get(span))
+        {
+            self.note(Event::Beginning { site });
+        }
+    }
+
+    /// Called at the places where a run can be taken up, which must not depend on what was
+    /// noted before them.
+    pub(crate) fn forget_noted_argument(&mut self) {
+        self.prov.argument_noted = false;
     }
 
     /// Records that a penalty of `penalty` ends the line of a paragraph.
@@ -455,11 +523,207 @@ impl Engine {
         }
     }
 
+    fn input_level(&self, level: usize) -> Option<&InputLevel> {
+        self.input_stack.get(level).or_else(|| (level == self.input_stack.len()).then_some(&self.cur))
+    }
+
+    fn is_read(&self, call: &MathCall) -> bool {
+        matches!(self.input_level(call.level), Some(InputLevel::Tokens(t)) if Rc::ptr_eq(&t.toks, &call.body))
+    }
+
+    /// Whether the token being carried out comes from an argument of a macro at input level
+    /// `level` or above it.
+    fn is_from_argument(&self, level: usize) -> bool {
+        let is_argument = |l: &InputLevel| matches!(l, InputLevel::Tokens(t) if t.kind == TokenType::PARAMETER);
+        is_argument(&self.cur) || self.input_stack.iter().skip(level).any(is_argument)
+    }
+
+    /// The kind of token list that the token being carried out comes from.
+    fn list_being_read(&self) -> Option<TokenType> {
+        let level = match &self.cur {
+            InputLevel::Backed { .. } => self.input_stack.last()?,
+            level => level,
+        };
+        match level {
+            InputLevel::Tokens(t) => Some(t.kind),
+            _ => None,
+        }
+    }
+
+    /// The input level that the token being carried out comes from.
+    fn level_being_read(&self) -> usize {
+        self.input_stack.len() - usize::from(matches!(self.cur, InputLevel::Backed { .. }))
+    }
+
+    pub(crate) fn note_alignment(&mut self) {
+        self.prov.row_call = None;
+    }
+
+    /// Records what ended a row, when `\cr` or something like it has just been read.
+    pub(crate) fn note_row_end(&mut self) {
+        if let Some(name) = self.command_in_row() {
+            self.note(Event::Row { name });
+        }
+    }
+
+    /// Records what adds material between rows, when `\noalign` has just been read.
+    pub(crate) fn note_no_align(&mut self) {
+        if let Some(name) = self.command_in_row() {
+            self.note(Event::NoAlign { name });
+        }
+    }
+
+    /// The macro in the text of an alignment that led to the primitive just read, or that
+    /// primitive if it is in the text itself.
+    fn command_in_row(&mut self) -> Option<u32> {
+        if !self.prov.enabled || !self.reads_document() {
+            return None;
+        }
+        let level = self.level_being_read();
+        let called = self.prov.row_call.take();
+        let is_read = |call: &RowCall| match (self.input_level(call.level), &call.list) {
+            (Some(InputLevel::File(_)), None) => true,
+            (Some(InputLevel::Tokens(t)), Some(list)) => Rc::ptr_eq(&t.toks, list),
+            _ => false,
+        };
+        let caller = called.filter(|call| call.level < level && is_read(call));
+        let own = self.cur_cs.filter(|_| self.list_being_read() != Some(TokenType::MACRO));
+        caller.map(|call| call.name).or(own).map(|name| name.0)
+    }
+
+    pub(crate) fn note_call(&mut self, name: CsId, read_from_file: bool) {
+        if self.in_alignment() {
+            let level = self.level_being_read();
+            if self.prov.row_call.as_ref().is_none_or(|call| level <= call.level) {
+                let list = match self.input_level(level) {
+                    Some(InputLevel::Tokens(t)) => Some(t.toks.clone()),
+                    _ => None,
+                };
+                self.prov.row_call = Some(RowCall { name, level, list });
+            }
+        }
+        if read_from_file {
+            self.prov.formula_level = None;
+            self.prov.argument_noted = false;
+            let site = self.prov_site();
+            let math = self.mode.unsigned_abs() == codes::MMODE;
+            self.note(Event::Call { name: name.0, site, math });
+        }
+    }
+
+    pub(crate) fn note_formula_begin(&mut self) {
+        let at = self.read_position();
+        self.note(Event::Math { at, entering: true, display: false });
+        let level = match self.list_being_read() {
+            Some(TokenType::MACRO) => Some(self.input_stack.len()),
+            Some(TokenType::U_TEMPLATE) => {
+                let below = &self.input_stack[..self.level_being_read()];
+                below.iter().rposition(|level| !matches!(level, InputLevel::Backed { .. }))
+            }
+            _ => None,
+        };
+        self.prov.formula_level = level.filter(|_| !self.prov.argument_noted);
+    }
+
+    /// Keeps only the calls whose own bodies led to the macro that is about to be called, and
+    /// says whether that macro is itself called from the body of another.
+    pub(crate) fn keep_math_calls_being_read(&mut self) -> bool {
+        if !self.prov.math_calls.is_empty() {
+            let nest = self.lists.nest.len();
+            let mut calls = std::mem::take(&mut self.prov.math_calls);
+            calls.retain(|call| self.is_read(call) && (call.nest < nest || !self.is_from_argument(call.level)));
+            self.prov.math_calls = calls;
+        }
+        self.list_being_read() == Some(TokenType::MACRO)
+    }
+
+    /// Follows a macro whose body is about to be read in a formula. One that leads to itself is
+    /// followed already.
+    pub(crate) fn note_math_call(&mut self, name: CsId, from_macro: bool) {
+        if from_macro && self.prov.math_calls.is_empty() {
+            return;
+        }
+        let InputLevel::Tokens(body) = &self.cur else { return };
+        let (level, body) = (self.input_stack.len(), body.toks.clone());
+        let mut calls = std::mem::take(&mut self.prov.math_calls);
+        for call in calls.iter_mut().filter(|call| !self.is_read(call)) {
+            (call.level, call.body) = (level, body.clone());
+        }
+        let is_followed = calls.iter().any(|call| call.name == name);
+        if !from_macro && !is_followed {
+            calls.push(MathCall { name, nest: self.lists.nest.len(), level, body });
+        }
+        self.prov.math_calls = calls;
+    }
+
+    /// The macros called in the formula being made that the token being carried out is from.
+    pub(crate) fn math_calls_read(&self) -> Vec<CsId> {
+        let nest = self.lists.nest.len();
+        let calls = self.prov.math_calls.iter().filter(|call| call.nest == nest && self.is_read(call));
+        calls.filter(|call| !self.is_from_argument(call.level)).map(|call| call.name).collect()
+    }
+
+    /// Records that `macros` made white space in a formula, if it is at least an em wide. Its
+    /// width counts in math units if it is `mu` glue.
+    pub(crate) fn note_math_space(&mut self, macros: &[CsId], width: i32, mu: bool) {
+        let em = match mu {
+            true => 18 * UNITY,
+            false => self.font_param(self.cur_font() as usize, codes::QUAD_CODE),
+        };
+        if em > 0 && width >= em {
+            macros.iter().for_each(|name| self.note(Event::WideSpace { name: name.0 }));
+        }
+    }
+
+    /// Records the class of an atom of kind `noad` for the macros that it is the first of.
+    pub(crate) fn note_atom(&mut self, noad: u8) {
+        if !self.prov.math_calls.is_empty() {
+            let nest = self.lists.nest.len();
+            let mut calls = std::mem::take(&mut self.prov.math_calls);
+            for call in calls.iter().filter(|call| call.nest == nest) {
+                if self.is_read(call) && !self.is_from_argument(call.level) {
+                    self.note(Event::Atom { name: call.name.0, class: math_class(noad) });
+                }
+            }
+            calls.retain(|call| call.nest < nest);
+            self.prov.math_calls = calls;
+        }
+        if self.prov.formula_level.is_some_and(|level| self.is_from_argument(level)) {
+            self.prov.formula_level = None;
+            self.prov.argument_noted = true;
+            self.note(Event::MathArgument);
+        }
+    }
+
+    /// Records that a cell of an alignment goes on in the next column.
+    pub(crate) fn note_span(&mut self) {
+        if self.prov.enabled && self.reads_document() {
+            let site = self.prov_site();
+            self.note(Event::Span { site });
+        }
+    }
+
+    /// Records that the left brace just read begins an undelimited argument, if it comes
+    /// straight from a document's file and does not follow a letter.
+    pub(crate) fn note_argument(&mut self) {
+        if let InputLevel::File(f) = &self.cur
+            && f.span_file != 0
+            && f.document
+            && let before = f.loc.checked_sub(2).and_then(|i| f.buf.get(i))
+            && before.is_none_or(|&c| self.st.eqtb.cat(c) != crate::cmd::Cmd::LETTER.0.into())
+        {
+            let at = self.read_position();
+            self.note(Event::Argument { at });
+        }
+    }
+
     pub(crate) fn note_formula_end(&mut self) {
         let at = self.read_position();
         let display = codes::MMODE as i32;
         let numbers_display = self.lists.nest.last().is_some_and(|below| below.mode == display);
         self.note(Event::Math { at, entering: false, display: self.mode == display || numbers_display });
+        let nest = self.lists.nest.len() - usize::from(numbers_display);
+        self.prov.math_calls.retain(|call| call.nest < nest);
     }
 
     /// Records a group's beginning or end when the innermost file read is part of
@@ -519,7 +783,7 @@ impl Engine {
     /// Records that `\read` is about to take the first line of stream `stream`.
     pub(crate) fn note_first_read(&mut self, stream: usize) {
         if self.prov.enabled
-            && let Some(path) = self.read_files[stream].as_ref().filter(|f| f.pos == 0).map(|f| f.path.clone())
+            && let Some(path) = self.read_files[stream].as_ref().filter(|f| f.place.pos() == 0).map(|f| f.path.clone())
         {
             let (site, end) = (self.prov_site(), self.read_position());
             self.note_open(&path, OpenKind::Lines, site, end);
@@ -685,6 +949,13 @@ impl Engine {
                     format!("paragraph {open} direct {direct} at {}", at(p))
                 }
                 Event::LineBreak => "line break".to_string(),
+                Event::Atom { name, class } => format!("atom {class:?} of {}", named(name)),
+                Event::WideSpace { name } => format!("wide space from {}", named(name)),
+                Event::MathArgument => "math argument".to_string(),
+                Event::Row { name } => format!("row ended by {}", named(name)),
+                Event::NoAlign { name } => format!("material between rows from {}", named(name)),
+                Event::Span { site } => format!("span at {}", at(site)),
+                Event::Argument { at: p } => format!("argument at {}", at(p)),
                 Event::LineEnd { value } => format!("line end {value}"),
                 Event::Count { register, value, level, site, end } => {
                     format!("count{register}={value} level {level} at {}..{}", at(site), at(end))
@@ -697,6 +968,7 @@ impl Engine {
                 }
                 Event::Destination { target, site } => format!("destination {target:x} at {}", at(site)),
                 Event::Material { site } => format!("material at {}", at(site)),
+                Event::Beginning { site } => format!("beginning from {}", at(site)),
             };
             lines.push(line);
         }

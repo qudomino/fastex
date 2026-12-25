@@ -2,11 +2,12 @@ use crate::cmd::Cmd;
 use crate::codes;
 use crate::cs::Frozen;
 use crate::engine::{Engine, Interaction, R, STACK_SIZE, ScannerStatus};
-use crate::hash::H128;
 use crate::print::Selector;
 use crate::segments::Uses;
+use crate::spans::LineShift;
 use crate::spans::SourcePos;
 use crate::state::Meaning;
+use crate::text::{Place, Text};
 use crate::token::{CsId, TokList, Token};
 use fastex_kpse::{Format, Kpse};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -16,7 +17,6 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Mutex, OnceLock};
-use xxhash_rust::xxh3::xxh3_128;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct TokenType(pub u8);
@@ -65,7 +65,7 @@ impl FileName {
 #[derive(Clone)]
 pub enum Source {
     None,
-    Text { data: Rc<[u8]>, pos: usize },
+    Text(Place),
     Pseudo(VecDeque<Vec<u32>>),
 }
 
@@ -131,6 +131,16 @@ pub enum InputLevel {
 }
 
 impl InputLevel {
+    /// Whether it holds tokens that TeX has read once and is to read again.
+    #[inline]
+    pub fn is_backed_up(&self) -> bool {
+        match self {
+            InputLevel::Backed { .. } => true,
+            InputLevel::Tokens(t) => t.kind == TokenType::BACKED_UP,
+            InputLevel::File(_) => false,
+        }
+    }
+
     pub fn terminal() -> InputLevel {
         InputLevel::File(Box::new(FileLevel {
             buf: Vec::new(),
@@ -167,22 +177,15 @@ impl InputLevel {
     }
 }
 
-/// Content hashes keyed by the address of the bytes hashed, each kept with those
-/// bytes so that the address cannot be reused while the entry exists.
-type HashesByAddress = FxHashMap<usize, (Rc<[u8]>, H128)>;
-
 pub struct FileSystem {
     pub cwd: PathBuf,
-    pub overlay: FxHashMap<String, Rc<[u8]>>,
+    overlay: FxHashMap<String, Text>,
     found: RefCell<FxHashMap<String, Option<String>>>,
-    contents: RefCell<FxHashMap<String, Rc<[u8]>>>,
+    contents: RefCell<FxHashMap<String, Text>>,
     pub kpse: Option<Kpse>,
     output_directory: Option<String>,
-    edits: Vec<TextEdit>,
-    edit_from: FxHashMap<usize, usize>,
-    edit_to: FxHashMap<usize, usize>,
-    written_overlays: Vec<(String, Option<Rc<[u8]>>)>,
-    content_hashes: RefCell<HashesByAddress>,
+    edits: Vec<LineShift>,
+    written_overlays: Vec<(String, Option<Text>)>,
     reads: RefCell<Vec<FileRead>>,
     lookups: RefCell<Vec<Lookup>>,
     /// What the segment in progress has asked, if there is one.
@@ -214,7 +217,12 @@ pub struct Lookup {
 #[derive(Clone)]
 pub(crate) enum FileQuestion {
     WhatIsFound(Lookup),
-    Contents { file: String, asked: AskedOfFile, text: Option<Rc<[u8]>> },
+    /// With the start of the version that the file had.
+    Contents {
+        file: String,
+        asked: AskedOfFile,
+        text: Option<Place>,
+    },
 }
 
 /// What an answer about a file depends on.
@@ -225,25 +233,19 @@ pub(crate) enum AskedOfFile {
     Text,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct FileRead {
     pub name: String,
-    pub data: Option<Rc<[u8]>>,
+    /// The start of the version that was read.
+    pub text: Option<Place>,
     /// Whether the job wrote the file it read.
     pub written: bool,
 }
 
-pub struct TextEdit {
-    pub file: String,
-    pub from: Rc<[u8]>,
-    pub to: Rc<[u8]>,
-    pub range: Range<usize>,
-    pub new_len: usize,
-}
-
-impl TextEdit {
-    pub fn shift(&self, pos: usize) -> Option<usize> {
-        (pos >= self.range.end).then(|| pos - self.range.len() + self.new_len)
+impl FileRead {
+    /// What the file holds now, with the edits made since it was read.
+    pub fn bytes(&self) -> Option<Rc<[u8]>> {
+        self.text.as_ref().map(|start| start.text().bytes())
     }
 }
 
@@ -287,10 +289,6 @@ impl std::fmt::Display for EditError {
     }
 }
 
-fn address(data: &Rc<[u8]>) -> usize {
-    Rc::as_ptr(data) as *const u8 as usize
-}
-
 const KPATHSEA_TEX_SUFFIXES: &[&str] = &[".tex", ".sty", ".cls", ".fd", ".aux", ".bbl", ".def", ".clo", ".ldf"];
 
 pub fn shared_kpse(progname: &str) -> Kpse {
@@ -323,10 +321,7 @@ impl FileSystem {
             kpse,
             output_directory: None,
             edits: Vec::new(),
-            edit_from: FxHashMap::default(),
-            edit_to: FxHashMap::default(),
             written_overlays: Vec::new(),
-            content_hashes: RefCell::default(),
             reads: RefCell::default(),
             lookups: RefCell::default(),
             questions: RefCell::default(),
@@ -473,7 +468,7 @@ impl FileSystem {
     /// The contents of a file as [`FileSystem::read`] would give them, without
     /// recording the read.
     pub fn contents(&self, found: &str) -> Option<Rc<[u8]>> {
-        self.read_unlogged(found)
+        self.read_unlogged(found).map(|text| text.bytes())
     }
 
     fn overlay_hit(&self, candidates: &[String]) -> Option<String> {
@@ -512,13 +507,32 @@ impl FileSystem {
         })
     }
 
+    /// The text whose latest version `bytes` is, or a new one.
+    fn text_of(&self, bytes: Rc<[u8]>) -> Text {
+        let contents = self.contents.borrow();
+        let written_over = self.written_overlays.iter().filter_map(|(_, previous)| previous.as_ref());
+        let mut known = self.overlay.values().chain(contents.values()).chain(written_over);
+        known.find(|text| Rc::ptr_eq(&text.bytes(), &bytes)).cloned().unwrap_or_else(|| Text::new(bytes))
+    }
+
     pub fn add_overlay(&mut self, name: String, data: Rc<[u8]>) {
-        self.overlay.insert(name, data);
+        let text = self.text_of(data);
+        self.overlay.insert(name, text);
         self.found.borrow_mut().clear();
     }
 
+    pub fn remove_overlay(&mut self, name: &str) {
+        self.overlay.remove(name);
+        self.found.borrow_mut().clear();
+    }
+
+    /// The text that is read under `name` in place of a file on disk, if any.
+    pub fn overlay(&self, name: &str) -> Option<&Text> {
+        self.overlay.get(name)
+    }
+
     pub fn add_written(&mut self, name: String, data: Rc<[u8]>) {
-        let previous = self.overlay.insert(name.clone(), data);
+        let previous = self.overlay.insert(name.clone(), Text::new(data));
         self.written_overlays.push((name, previous));
         self.found.borrow_mut().clear();
     }
@@ -544,18 +558,18 @@ impl FileSystem {
 
     /// Fails if `text` of the open file `name` is neither what the job was given under that
     /// name nor a text that it has written there.
-    pub(crate) fn check_unreplaced(&self, name: &str, text: &Rc<[u8]>) -> Result<(), AnchorError> {
+    pub(crate) fn check_unreplaced(&self, name: &str, text: &Text) -> Result<(), AnchorError> {
         let given_and_written =
             self.written_overlays.iter().filter(|(n, _)| n == name).map(|(_, before)| before.as_ref());
         let mut texts = given_and_written.chain([self.overlay.get(name)]).flatten().peekable();
-        if texts.peek().is_none() || texts.any(|t| Rc::ptr_eq(t, text)) {
+        if texts.peek().is_none() || texts.any(|t| t.is(text)) {
             Ok(())
         } else {
             Err(AnchorError::UntrackedChange { file: name.to_string() })
         }
     }
 
-    pub fn overlay_before_written_since(&self, name: &str, mark: usize) -> Option<Rc<[u8]>> {
+    pub fn overlay_before_written_since(&self, name: &str, mark: usize) -> Option<Text> {
         match self.written_overlays[mark..].iter().find(|(n, _)| n == name) {
             Some((_, previous)) => previous.clone(),
             None => self.overlay.get(name).cloned(),
@@ -571,145 +585,59 @@ impl FileSystem {
             Some(bare) => bare.to_string(),
             None => format!("./{file}"),
         };
-        let from = [file, alias.as_str()]
+        let text = [file, alias.as_str()]
             .iter()
             .find_map(|name| self.overlay.get(*name).cloned().or_else(|| self.contents.borrow().get(*name).cloned()))
             .or_else(|| self.read_unlogged(file))
             .ok_or_else(|| EditError::NoSuchFile(file.to_string()))?;
+        let from = text.bytes();
         if range.start > range.end || range.end > from.len() {
             return Err(EditError::RangeOutOfBounds { file: file.to_string(), range, len: from.len() });
         }
-        let mut text = Vec::with_capacity(from.len() - range.len() + new_text.len());
-        text.extend_from_slice(&from[..range.start]);
-        text.extend_from_slice(new_text);
-        text.extend_from_slice(&from[range.end..]);
-        let to: Rc<[u8]> = text.into();
-        for data in self.overlay.values_mut() {
-            if Rc::ptr_eq(data, &from) {
-                *data = to.clone();
-            }
-        }
+        self.edits.push(LineShift::new(file, &from, range.clone(), new_text));
+        text.edit(range, new_text);
         if self.known_as(&alias) {
-            self.overlay.insert(alias, to.clone());
+            self.overlay.insert(alias, text.clone());
         }
-        self.overlay.insert(file.to_string(), to.clone());
+        self.overlay.insert(file.to_string(), text);
         self.found.borrow_mut().clear();
-        let i = self.edits.len();
-        self.edit_from.entry(address(&from)).or_insert(i);
-        self.edit_to.entry(address(&to)).or_insert(i);
-        self.edits.push(TextEdit { file: file.to_string(), from, to, range, new_len: new_text.len() });
         Ok(())
     }
 
-    pub fn edits(&self) -> &[TextEdit] {
+    /// The edits made to any text so far, as moves of its lines.
+    pub fn edits(&self) -> &[LineShift] {
         &self.edits
     }
 
-    /// The edit made to this version of a text, if any.
-    pub fn edit_of(&self, data: &Rc<[u8]>) -> Option<&TextEdit> {
-        self.edit_from.get(&address(data)).map(|&i| &self.edits[i])
-    }
-
-    /// The edit that produced this version of a text, if any.
-    fn edit_producing(&self, data: &Rc<[u8]>) -> Option<&TextEdit> {
-        self.edit_to.get(&address(data)).map(|&i| &self.edits[i])
-    }
-
-    /// Moves a read position in `data` through the edits made since, to the same place in
-    /// the latest version. Returns `None` when an edit replaced text around the position,
-    /// and otherwise whether some edit came after the position, which changes the text
-    /// left to read.
-    pub fn follow_edits(&self, data: &mut Rc<[u8]>, pos: &mut usize) -> Option<bool> {
-        let mut text_left_changed = false;
-        while let Some(e) = self.edit_of(data) {
-            if *pos <= e.range.start {
-                text_left_changed = true;
-            } else {
-                *pos = e.shift(*pos)?;
-            }
-            *data = e.to.clone();
-        }
-        Some(text_left_changed)
-    }
-
-    pub fn is_same_or_later_version(&self, earlier: &Rc<[u8]>, later: &Rc<[u8]>) -> bool {
-        let mut data = earlier.clone();
-        loop {
-            if Rc::ptr_eq(&data, later) {
-                return true;
-            }
-            match self.edit_of(&data) {
-                Some(e) => data = e.to.clone(),
-                None => return false,
-            }
-        }
-    }
-
     pub fn replace_base(&mut self, name: &str, data: Rc<[u8]>) {
+        let text = self.text_of(data);
         match self.written_overlays.iter_mut().find(|(n, _)| n == name) {
-            Some((_, previous)) => *previous = Some(data),
+            Some((_, previous)) => *previous = Some(text),
             None => {
-                self.overlay.insert(name.to_string(), data);
+                self.overlay.insert(name.to_string(), text);
             }
         }
         self.found.borrow_mut().clear();
     }
 
-    pub fn current_version(&self, data: &Rc<[u8]>, pos: usize) -> Result<(Rc<[u8]>, usize), AnchorError> {
-        let mut data = data.clone();
-        while let Some(e) = self.edit_of(&data) {
-            if e.range.start < pos {
-                return Err(AnchorError::EditBeforePosition {
-                    file: e.file.clone(),
-                    edit_start: e.range.start,
-                    position: pos,
-                });
-            }
-            data = e.to.clone();
-        }
-        Ok((data, pos))
-    }
-
-    pub fn suffix_identity(&self, data: &Rc<[u8]>, pos: usize) -> (H128, usize) {
-        let (mut data, mut pos) = (data.clone(), pos);
-        while let Some(e) = self.edit_producing(&data) {
-            if pos < e.range.start + e.new_len {
-                break;
-            }
-            pos = pos - e.new_len + e.range.len();
-            data = e.from.clone();
-        }
-        (self.content_hash(&data), data.len().saturating_sub(pos))
-    }
-
-    pub fn content_hash(&self, data: &Rc<[u8]>) -> H128 {
-        let key = address(data);
-        if let Some((_, h)) = self.content_hashes.borrow().get(&key) {
-            return *h;
-        }
-        let h = xxh3_128(data);
-        let h = H128(h as u64, (h >> 64) as u64);
-        self.content_hashes.borrow_mut().insert(key, (data.clone(), h));
-        h
-    }
-
-    pub fn read(&self, found: &str) -> Option<Rc<[u8]>> {
+    pub fn read(&self, found: &str) -> Option<Text> {
         self.read_to_ask(AskedOfFile::Text, found)
     }
 
     /// Reads a file for a document that only asks this about it.
-    pub(crate) fn read_to_ask(&self, asked: AskedOfFile, found: &str) -> Option<Rc<[u8]>> {
+    pub(crate) fn read_to_ask(&self, asked: AskedOfFile, found: &str) -> Option<Text> {
         if self.looks_up_only {
-            return self.exists(found).then(|| Rc::from(&[][..]));
+            return self.exists(found).then(|| Text::new(Rc::from(&[][..])));
         }
-        let data = self.read_unlogged(found);
-        self.note_contents(asked, found, &data);
+        let text = self.read_unlogged(found);
+        let start = text.as_ref().map(|text| text.at(0));
+        self.note_contents(asked, found, &start);
         let written = self.written_by_job(found);
-        self.reads.borrow_mut().push(FileRead { name: found.to_string(), data: data.clone(), written });
-        data
+        self.reads.borrow_mut().push(FileRead { name: found.to_string(), text: start, written });
+        text
     }
 
-    pub(crate) fn note_contents(&self, asked: AskedOfFile, file: &str, text: &Option<Rc<[u8]>>) {
+    pub(crate) fn note_contents(&self, asked: AskedOfFile, file: &str, text: &Option<Place>) {
         self.note_question(|| {
             let mut written = self.written_overlays.iter().skip(self.written_before_questions.get());
             if written.any(|(name, _)| name == file) {
@@ -766,9 +694,9 @@ impl FileSystem {
                 let now = self.read_unlogged(file);
                 match asked {
                     AskedOfFile::Existence => text.is_some() == now.is_some(),
-                    AskedOfFile::Size => text.as_ref().map(|t| t.len()) == now.map(|t| t.len()),
+                    AskedOfFile::Size => text.as_ref().map(Place::text_left) == now.map(|now| now.at(0).text_left()),
                     AskedOfFile::Text => match (text, now) {
-                        (Some(then), Some(now)) => self.is_same_text(then, &now),
+                        (Some(then), Some(now)) => then.is_in_equal_text(&now.at(0)),
                         (then, now) => then.is_none() && now.is_none(),
                     },
                 }
@@ -776,10 +704,6 @@ impl FileSystem {
         });
         self.take_questions_back(being_noted);
         same
-    }
-
-    pub(crate) fn is_same_text(&self, a: &Rc<[u8]>, b: &Rc<[u8]>) -> bool {
-        Rc::ptr_eq(a, b) || a.len() == b.len() && self.content_hash(a) == self.content_hash(b)
     }
 
     /// Logs the reads of a segment that asked these questions.
@@ -803,7 +727,7 @@ impl FileSystem {
         self.reads.borrow_mut().truncate(mark);
     }
 
-    fn read_unlogged(&self, found: &str) -> Option<Rc<[u8]>> {
+    pub(crate) fn read_unlogged(&self, found: &str) -> Option<Text> {
         if let Some(d) = self.overlay.get(found) {
             return Some(d.clone());
         }
@@ -811,9 +735,9 @@ impl FileSystem {
             return Some(d.clone());
         }
         let path = if Path::new(found).is_absolute() { PathBuf::from(found) } else { self.cwd.join(found) };
-        let data: Rc<[u8]> = std::fs::read(path).ok()?.into();
-        self.contents.borrow_mut().insert(found.to_string(), data.clone());
-        Some(data)
+        let text = Text::new(std::fs::read(path).ok()?.into());
+        self.contents.borrow_mut().insert(found.to_string(), text.clone());
+        Some(text)
     }
 }
 
@@ -875,13 +799,17 @@ impl Engine {
     }
 
     pub fn push_input(&mut self, level: InputLevel) -> R<()> {
+        if !level.is_backed_up() {
+            self.note_call_site();
+        }
+        self.push_level(level)
+    }
+
+    /// Adds a level that says nothing about where what follows comes from: the body of a
+    /// macro, whose call has been noted, or tokens to read again.
+    fn push_level(&mut self, level: InputLevel) -> R<()> {
         if self.input_stack.len() >= STACK_SIZE {
             return Err(self.overflow("input stack size", STACK_SIZE));
-        }
-        if matches!(self.cur, InputLevel::File(_))
-            && !matches!(&level, InputLevel::Tokens(t) if t.kind == TokenType::MACRO)
-        {
-            self.note_call_site();
         }
         let old = std::mem::replace(&mut self.cur, level);
         self.input_stack.push(old);
@@ -900,7 +828,7 @@ impl Engine {
     }
 
     pub fn begin_macro_list(&mut self, toks: Rc<[Token]>, body_start: usize, name: CsId, param_start: usize) -> R<()> {
-        self.push_input(InputLevel::Tokens(TokLevel {
+        self.push_level(InputLevel::Tokens(TokLevel {
             toks,
             loc: body_start,
             kind: TokenType::MACRO,
@@ -959,7 +887,7 @@ impl Engine {
                 _ => {}
             }
         }
-        self.push_input(InputLevel::Backed { tok: t, read: false })
+        self.push_level(InputLevel::Backed { tok: t, read: false })
     }
 
     pub fn back_error(&mut self) -> R<()> {
@@ -1400,10 +1328,7 @@ impl Engine {
             self.line = f.line;
             if !self.force_eof {
                 let got = match &mut f.source {
-                    Source::Text { data, pos } => {
-                        let data = data.clone();
-                        next_text_line(&data, pos, &mut f.buf)
-                    }
+                    Source::Text(place) => place.next_line(&mut f.buf),
                     Source::Pseudo(lines) => match lines.pop_front() {
                         Some(l) => {
                             f.buf = l;

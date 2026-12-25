@@ -3,6 +3,8 @@ local message = require("fastex.message")
 
 local M = { name = "fastex" }
 
+local SOURCES = { "tex", "plaintex", "bib" }
+
 local wanted = {}
 local waiting = {}
 local ports = {}
@@ -124,6 +126,10 @@ local function wait(project, bufnr, action)
   waiting[project][action] = bufnr
 end
 
+function M.is_source(bufnr)
+  return vim.list_contains(SOURCES, vim.bo[bufnr].filetype)
+end
+
 function M.with_client(bufnr, action)
   local client = M.get(bufnr)
   if client then return action(client, bufnr) end
@@ -176,7 +182,7 @@ end
 
 M.client_config = {
   cmd = launch,
-  filetypes = { "tex", "plaintex", "bib" },
+  filetypes = SOURCES,
   root_markers = { "fastex.toml", "latexmkrc", ".latexmkrc", ".git" },
   root_dir = function(bufnr, on_dir)
     if not M.is_file(bufnr) then return end

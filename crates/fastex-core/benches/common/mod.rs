@@ -363,7 +363,7 @@ pub fn engine_for(doc: &str, journaling: bool) -> Engine {
 pub fn engine_with(doc: &str, journaling: bool, search_paths: bool) -> Engine {
     let cwd = std::env::temp_dir();
     let mut fs = if search_paths { FileSystem::new(cwd) } else { FileSystem::without_search_paths(cwd) };
-    fs.overlay.insert(format!("{JOB}.tex"), Rc::from(doc.as_bytes()));
+    fs.add_overlay(format!("{JOB}.tex"), Rc::from(doc.as_bytes()));
     let mut e = Engine::new(fs);
     e.interaction = Interaction::Batch;
     e.st.journaling = journaling;
@@ -386,7 +386,7 @@ pub struct InputMark {
 
 fn clone_file_level(f: &FileLevel) -> FileLevel {
     let source = match &f.source {
-        Source::Text { data, pos } => Source::Text { data: data.clone(), pos: *pos },
+        Source::Text(place) => Source::Text(place.clone()),
         _ => panic!("checkpoints are taken only while reading the benchmark file"),
     };
     FileLevel {
