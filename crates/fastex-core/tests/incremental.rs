@@ -36,6 +36,7 @@ struct Case {
     paragraphs: Vec<usize>,
     section: &'static str,
     format: Option<Rc<Format>>,
+    records_provenance: bool,
 }
 
 impl Case {
@@ -54,7 +55,7 @@ impl Case {
             None => Engine::new(fs),
         };
         e.interaction = Interaction::Nonstop;
-        e.prov.enabled = true;
+        e.prov.enabled = self.records_provenance;
         e.date = DateTime::from_unix(1_700_000_000);
         e.start_date = e.date;
         e.fix_date_and_time();
@@ -80,6 +81,7 @@ fn generated(name: &'static str, g: Generated, section: &'static str, format: Op
         paragraphs: g.paragraph_starts,
         section,
         format,
+        records_provenance: true,
     }
 }
 
@@ -101,6 +103,7 @@ fn story() -> Case {
         paragraphs,
         section: "\\centerline{\\bf TITLE}\n\n",
         format: None,
+        records_provenance: true,
     }
 }
 
@@ -127,6 +130,7 @@ fn observing_line_numbers() -> Case {
         paragraphs,
         section: PLAIN_SECTION,
         format: None,
+        records_provenance: true,
     }
 }
 
@@ -182,6 +186,7 @@ fn sharing_macros() -> Case {
         paragraphs,
         section: PLAIN_SECTION,
         format: None,
+        records_provenance: true,
     }
 }
 
@@ -205,6 +210,7 @@ fn chapters(edited: usize) -> Case {
         paragraphs,
         section: PLAIN_SECTION,
         format: None,
+        records_provenance: true,
     }
 }
 
@@ -236,6 +242,7 @@ fn writing_notes() -> Case {
         paragraphs,
         section: PLAIN_SECTION,
         format: None,
+        records_provenance: true,
     }
 }
 
@@ -258,6 +265,7 @@ fn pdf_plain(format: Rc<Format>) -> Case {
         paragraphs,
         section: PLAIN_SECTION,
         format: Some(format),
+        records_provenance: true,
     }
 }
 
@@ -283,6 +291,7 @@ fn latex_corpus(format: Rc<Format>) -> Case {
         paragraphs,
         section: LATEX_SECTION,
         format: Some(format),
+        records_provenance: true,
     }
 }
 
@@ -357,6 +366,7 @@ fn latex_features(format: Rc<Format>) -> Case {
         paragraphs,
         section: LATEX_SECTION,
         format: Some(format),
+        records_provenance: true,
     }
 }
 
@@ -391,6 +401,7 @@ fn linked_chapters(format: Rc<Format>) -> Case {
         paragraphs,
         section: "TITLE\n\n",
         format: Some(format),
+        records_provenance: true,
     }
 }
 
@@ -405,6 +416,7 @@ impl Case {
             paragraphs: self.paragraphs.iter().map(|p| p + start.len()).collect(),
             section: self.section,
             format: self.format.clone(),
+            records_provenance: self.records_provenance,
         }
     }
 }
@@ -746,6 +758,7 @@ fn run_cases(
                     paragraphs: case.paragraphs.clone(),
                     section: case.section,
                     format: case.format.clone(),
+                    records_provenance: case.records_provenance,
                 };
                 if let Err(e) = check_edit_sequence(&mut case_copy, seed, order, edits, takes_over, &mut tally) {
                     failures.push(e);
@@ -935,7 +948,7 @@ const SHOWN_STATE: &[(&str, &str, &str)] = &[
 
 /// Inserts `edit` between `setup` and a paragraph that `reader` is in, and returns how the
 /// re-run differs from a build from scratch.
-fn edit_before_reader(setup: &str, edit: &str, reader: &str) -> (RerunReport, Vec<String>) {
+fn edit_before_reader(setup: &str, edit: &str, reader: &str, records_provenance: bool) -> (RerunReport, Vec<String>) {
     let words = "Some words that fill a paragraph of this document. ".repeat(6);
     let filler = format!("{words}\\par\n").repeat(12);
     let before = format!("\\input plain\n{setup}\n{words}\\par\n");
@@ -951,6 +964,7 @@ fn edit_before_reader(setup: &str, edit: &str, reader: &str) -> (RerunReport, Ve
         paragraphs: Vec::new(),
         section: PLAIN_SECTION,
         format: None,
+        records_provenance,
     };
     let mut e = case.engine();
     e.enable_display(FontStore::new());
@@ -964,29 +978,41 @@ fn edit_before_reader(setup: &str, edit: &str, reader: &str) -> (RerunReport, Ve
     (report, problems)
 }
 
-#[test]
-fn a_segment_that_shows_state_an_edit_changed_runs_again() {
-    const SETUP: &str = "\\def\\probe{x}\\font\\unused=cmr7 scaled 1234 \\global\\setbox200\\hbox{x}";
-    let failures = with_deep_stack(|| {
+/// How re-runs differ from builds from scratch after each edit, given with its kind and
+/// what reads the state that it changes.
+fn differences_after_changes_of_state(
+    setup: &'static str,
+    changes: impl Iterator<Item = (&'static str, &'static str, String)> + Send + 'static,
+) -> Vec<String> {
+    with_deep_stack(move || {
         let mut failures = Vec::new();
-        for (kind, edit, reader) in SHOWN_STATE {
-            let (report, problems) = edit_before_reader(SETUP, edit, reader);
-            if !problems.is_empty() {
-                failures.push(format!("{kind} ({report:?}): {problems:?}"));
-            } else if report.segments_taken_over == 0 && report.cut_off.is_none() {
-                eprintln!("{kind}: nothing is taken over");
+        for (kind, edit, reader) in changes {
+            for records_provenance in [true, false] {
+                let (report, problems) = edit_before_reader(setup, edit, &reader, records_provenance);
+                if !problems.is_empty() {
+                    failures.push(format!("{kind}, provenance {records_provenance} ({report:?}): {problems:?}"));
+                } else if report.segments_taken_over == 0 && report.cut_off.is_none() {
+                    eprintln!("{kind}, provenance {records_provenance}: nothing is taken over");
+                }
             }
         }
         failures
-    });
+    })
+}
+
+#[test]
+fn a_segment_that_shows_state_an_edit_changed_runs_again() {
+    const SETUP: &str = "\\def\\probe{x}\\font\\unused=cmr7 scaled 1234 \\global\\setbox200\\hbox{x}";
+    let changes = SHOWN_STATE.iter().map(|&(kind, edit, reader)| (kind, edit, reader.to_string()));
+    let failures = differences_after_changes_of_state(SETUP, changes);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
 fn a_file_opened_for_read_is_known_by_its_name_and_not_only_its_text() {
-    let (report, problems) =
-        with_deep_stack(|| edit_before_reader("\\openin4=one.tmp ", "\\openin4=other.tmp ", "\\read4 to\\probe "));
-    assert!(problems.is_empty(), "{report:?}: {problems:?}");
+    let change = ("a file opened", "\\openin4=other.tmp ", "\\read4 to\\probe ".to_string());
+    let failures = differences_after_changes_of_state("\\openin4=one.tmp ", std::iter::once(change));
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 const SIMILAR_PARAGRAPHS: usize = 60;
@@ -1010,6 +1036,7 @@ fn edit_before_similar_paragraphs(
         paragraphs: Vec::new(),
         section: PLAIN_SECTION,
         format,
+        records_provenance: true,
     };
     let mut e = case.engine();
     e.enable_display(FontStore::new());
@@ -1084,6 +1111,7 @@ fn insert_a_line(text_before_bye: &str) -> (RerunReport, Vec<String>) {
             paragraphs: Vec::new(),
             section: PLAIN_SECTION,
             format: None,
+            records_provenance: true,
         };
         let mut e = case.engine();
         e.enable_display(FontStore::new());
@@ -1570,8 +1598,15 @@ fn a_rerun_goes_on_from_one_interrupted_after_it_read_a_replaced_file() {
             files.insert("last.tex".into(), "\\def\\pages{3}".into());
             files.get_mut("reads.tex").unwrap().insert_str(edit_at, "An edit. ");
             let edited = case.edited.clone();
-            let now =
-                Case { name: "reads", files, edited, paragraphs: Vec::new(), section: case.section, format: None };
+            let now = Case {
+                name: "reads",
+                files,
+                edited,
+                paragraphs: Vec::new(),
+                section: case.section,
+                format: None,
+                records_provenance: true,
+            };
             let (expected, _) = fresh_outputs(&now, store_of(&mut e));
             let record = e.describe_provenance(&rec.out.provenance);
             let problems = differences(&expected, &rec.out, &e.span_table(), &record);
@@ -1609,6 +1644,7 @@ fn insert_a_comment_line_before_an_environment(closing: &str) -> RerunReport {
             paragraphs: Vec::new(),
             section: LATEX_SECTION,
             format: Some(latex),
+            records_provenance: true,
         };
         let mut e = case.engine();
         e.enable_display(FontStore::new());
@@ -1808,6 +1844,7 @@ fn a_state_after_material_taken_over_is_the_one_after_running_it() {
                 paragraphs: Vec::new(),
                 section: PLAIN_SECTION,
                 format: Some(format.clone()),
+                records_provenance: true,
             };
             let mut e = case.engine();
             e.enable_display(FontStore::new());
@@ -1906,6 +1943,7 @@ fn a_re_run_is_not_cut_off_while_it_holds_equal_material_from_another_place() {
                 paragraphs: Vec::new(),
                 section: PLAIN_SECTION,
                 format: Some(format.clone()),
+                records_provenance: true,
             };
             let mut e = case.engine();
             e.enable_display(FontStore::new());
