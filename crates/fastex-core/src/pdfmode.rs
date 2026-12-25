@@ -1200,8 +1200,22 @@ impl Engine {
         (auto && base != 0 && expand != 0).then_some((base as usize, expand))
     }
 
-    fn is_derived_font(&self, f: usize) -> bool {
-        self.fonts[f].letterspace.is_some() || self.auto_expanded_from(f).is_some()
+    /// The font whose characters `f` shows if it stretches or letterspaces others. pdfTeX
+    /// makes such a font virtual if it letterspaces a font or stretches a virtual one, and
+    /// a PDF object only for the font that it comes to.
+    fn font_drawn(&self, mut f: usize) -> usize {
+        loop {
+            let letterspaced = self.fonts[f].letterspace.map(|l| l.base);
+            match letterspaced.or_else(|| self.auto_expanded_from(f).map(|(base, _)| base)) {
+                Some(base) => f = base,
+                None => return f,
+            }
+        }
+    }
+
+    fn is_virtual_font(&mut self, f: usize) -> bool {
+        let store = self.pdf.caches.font_store.get_or_insert_with(fastex_font::FontStore::new);
+        store.virtual_font(&self.fonts[f].name).is_some()
     }
 
     fn display_font(&mut self, f: u32) -> DisplaySource {
@@ -1516,19 +1530,17 @@ impl Engine {
     }
 
     fn output_char(&mut self, s: &mut Ship, f: u32, c: u32) -> R<()> {
-        let is_vf =
-            !self.is_derived_font(f as usize) && matches!(self.display_font(f).font, DisplayFont::Virtual { .. });
+        let drawn = self.font_drawn(f as usize) as u32;
+        let is_vf = matches!(self.display_font(drawn).font, DisplayFont::Virtual { .. });
         if !is_vf {
             if !s.doing_text {
                 self.pdf_begin_text(s);
             }
-            let stretched_from = self.auto_expanded_from(f as usize).map(|(base, _)| base as u32);
-            let scalable = stretched_from.unwrap_or(f);
-            self.pdf_use_font_object(scalable);
-            self.mark_char(scalable, c);
-            if stretched_from.is_some() {
+            self.pdf_use_font_object(drawn);
+            self.mark_char(drawn, c);
+            if self.auto_expanded_from(f as usize).is_some() {
                 self.draw_with_stretched_font(f);
-                if self.map_entry(scalable).is_none() {
+                if self.map_entry(drawn).is_none() && !self.is_virtual_font(drawn as usize) {
                     return Err(self.pdf_error("font expansion", "auto expansion is only possible with scalable fonts"));
                 }
             }
