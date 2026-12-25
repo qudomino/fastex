@@ -1020,13 +1020,10 @@ impl Engine {
             blocked.changed_file_read_later += 1;
             return false;
         }
-        for (j, stream) in n.out.streams.iter().enumerate() {
-            let Some(stream) = stream else { continue };
-            let read_back = later_reads.iter().any(|r| bare(&r.name) == bare(&stream.name));
-            if read_back && !self.stream_matches_old(rec, &old.out, j) {
-                blocked.written_file_read_back += 1;
-                return false;
-            }
+        let mut read_back = later_reads.iter().filter(|r| r.written);
+        if read_back.any(|r| !self.has_written_as_before(rec, &old.out, &r.name)) {
+            blocked.written_file_read_back += 1;
+            return false;
         }
         if let Some(d) = &rec.out.dvi
             && let Some(printed) = &d.size_printed
@@ -1043,6 +1040,16 @@ impl Engine {
         let used_later = differing.telling_uses().any(|used| last_uses.get(&used).is_some_and(|&at| at > o));
         blocked.pdf_objects_used_later += usize::from(used_later);
         !used_later
+    }
+
+    /// Whether the file found as `found` has the same text in both runs, if this one has
+    /// written to it.
+    fn has_written_as_before(&self, rec: &Recorded, old: &OutputLengths, found: &str) -> bool {
+        let is_found = |name: &str| bare(&self.fs.written_name(name)) == bare(found);
+        let closed = self.written.iter().rev().find(|(name, _)| is_found(name)).map(|(_, text)| text);
+        let closed_then = rec.out.written[..old.written].iter().rev().find(|w| is_found(&w.name)).map(|w| &w.data);
+        let open = |j: &usize| self.write_names[*j].as_deref().is_some_and(is_found);
+        closed == closed_then && (0..self.write_names.len()).filter(open).all(|j| self.stream_matches_old(rec, old, j))
     }
 
     fn stream_matches_old(&self, rec: &Recorded, old: &OutputLengths, j: usize) -> bool {

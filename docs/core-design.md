@@ -82,7 +82,7 @@ A re-run may stop at a mark if all of the following hold:
 - The state is equal, apart from line numbers, and so is the text left to read.
 - The line numbers are equal, or the recorded run used none after this mark other than by printing one in a box warning, and each of these keeps its number of digits.
 - The recorded run opened no changed file after this mark.
-- If a file that is still being written is read back later, both runs have written the same to it so far.
+- If the recorded run read a file later that it had written itself, both runs have written the same to it so far.
 - The two runs agree on which names have the very same macro (see [Reuse of unaffected segments](#reuse-of-unaffected-segments)).
 - What the two runs hold for later pages comes from the same places in the source (see [Source spans](#source-spans)).
 - In DVI mode, the size of the file, which TeX prints in the log, keeps its number of digits.

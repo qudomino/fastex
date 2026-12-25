@@ -149,9 +149,10 @@ pub enum EditKind {
     DeleteParagraph,
     InsertSection,
     BreakLinesElsewhere,
+    SwapParagraphs,
 }
 
-pub const EDIT_KINDS: [EditKind; 9] = [
+pub const EDIT_KINDS: [EditKind; 10] = [
     EditKind::RetypeWord,
     EditKind::ChangeWord,
     EditKind::InsertWords,
@@ -161,6 +162,7 @@ pub const EDIT_KINDS: [EditKind; 9] = [
     EditKind::DeleteParagraph,
     EditKind::InsertSection,
     EditKind::BreakLinesElsewhere,
+    EditKind::SwapParagraphs,
 ];
 
 pub struct TextEditSpec {
@@ -242,6 +244,12 @@ pub fn edit_in_paragraph(rng: &mut SplitMix, text: &str, p: usize, kind: EditKin
             let end = text[paragraph_end..].find(|c| c != '\n').map_or(text.len(), |i| paragraph_end + i);
             let end = end + text[end..].find("\n\n").unwrap_or(0);
             (p..end, lines_broken_elsewhere(rng, &text[p..end]))
+        }
+        EditKind::SwapParagraphs => {
+            let next = (paragraph_end + 2).min(text.len());
+            let end = next + text[next..].find("\n\n").map_or(0, |i| i + 2);
+            let next = if text[next..].starts_with('\\') { end } else { next };
+            (p..end, [&text[next..end], &text[p..next]].concat())
         }
         EditKind::InsertSection => (p..p, section.replace("TITLE", &format!("Inserted {}", new_word(rng)))),
     };

@@ -1205,6 +1205,49 @@ fn paragraphs_that_write_to_a_file_are_taken_over() {
 }
 
 #[test]
+fn another_text_in_a_written_file_counts_only_if_it_is_read_later() {
+    const SETUP: &str = "\\input plain\n\nFirst words.\n\n\\immediate\\openout3=notes \
+         \\immediate\\write3{A note.}\\immediate\\closeout3 ";
+    let after = |command| {
+        with_deep_stack(move || edit_before_similar_paragraphs(SETUP, ("A note.", "Two notes."), command, None))
+    };
+    let report = after("");
+    assert!(report.cut_off.is_some_and(|mark| mark < 5), "{report:?}");
+    let report = after("\\advance\\count202 by 1 \\ifnum\\count202=50 \\input notes \\fi ");
+    assert!(report.cut_off.is_none_or(|mark| mark >= 50), "the text is read: {report:?}");
+}
+
+#[test]
+fn a_file_written_to_an_output_directory_and_read_later_keeps_a_rerun_from_stopping() {
+    let words = "Some words that fill a paragraph of this document. ".repeat(6);
+    let filler = format!("{words}\n\n").repeat(30);
+    let text = format!(
+        "\\input plain\n\n\\immediate\\openout3=notes \\immediate\\write3{{A note.}}{filler}\
+         \\immediate\\closeout3 {filler}\\input notes.tex \\bye\n"
+    );
+    let edited = text.replace("A note.", "Two notes.");
+    let engine = |text: &str| {
+        let mut fs = FileSystem::new(work_dir());
+        fs.set_output_directory("out");
+        fs.add_overlay("notebook.tex".into(), text.as_bytes().into());
+        let mut e = Engine::new(fs);
+        e.interaction = Interaction::Nonstop;
+        e.enable_display(FontStore::new());
+        e.fix_mark_spacing(1);
+        e
+    };
+    let (mut fresh, mut e) = (engine(&edited), engine(&text));
+    let expected = fresh.run_recorded("notebook").unwrap().out;
+    let mut rec = e.run_recorded("notebook").unwrap();
+    let at = text.find("A note.").unwrap();
+    e.fs.apply_edit("notebook.tex", at..at + "A note.".len(), b"Two notes.").unwrap();
+    let report = e.rerun_recorded(&mut rec, &["notebook.tex".to_string()]);
+    assert!(report.restored.is_some(), "{report:?}");
+    let differing = first_differing_page(&expected.pages, &fresh.span_table(), &rec.out.pages, &e.span_table());
+    assert_eq!(differing, None, "{report:?}");
+}
+
+#[test]
 fn pages_keep_the_opacities_that_the_end_of_the_document_defines() {
     const SETUP: &str = "\\pdfoutput=1 Opening words.\n\n\\def\\half{.5}\\pdfobj reserveobjnum \\count200=\\pdflastobj \
         \\edef\\next{\\pdfpageresources{/ExtGState \\the\\count200 \\space 0 R}}\\next \
