@@ -18,7 +18,7 @@ use fastex_core::state::Meaning;
 use fastex_core::token::CsId;
 use fastex_core::trial::{Basis, TRIAL_FILE, Trial, TrialEnd, TrialLimits};
 use fastex_lsp::analysis::{Event, MeaningInfo};
-use fastex_lsp::trials::{Learnt, MOST_GROUPS, Reply, Trials, Tried, trial_text};
+use fastex_lsp::trials::{Learnt, MOST_GROUPS, Reply, Results, Trials, Tried, trial_text};
 
 use crate::bibliography::asked_in;
 use crate::fastex::{Message, panic_message};
@@ -118,6 +118,8 @@ impl Known {
 #[derive(Default)]
 struct OfCommand {
     trials: Vec<Known>,
+    /// The meanings that the server has asked about and that a result was given for.
+    asked: Vec<Arc<MeaningInfo>>,
     /// The meaning the command had at each checkpoint it was looked up at.
     meanings: HashMap<u64, Meaning>,
 }
@@ -172,6 +174,11 @@ impl KnownTrials {
         self.0.get(command)?.trials.iter().find(holds).map(|k| k.learnt.clone())
     }
 
+    /// Whether it is known of every result for `command` if it holds at the checkpoint `serial`.
+    fn looked_at(&self, command: &str, serial: u64) -> bool {
+        self.0.get(command).is_none_or(|c| c.trials.iter().all(|k| k.holds_at.contains_key(&serial)))
+    }
+
     /// Looks which results hold here, at the checkpoint `serial`, those of other commands
     /// included, so that they need not be looked at in visits of their own, until `stop`
     /// is set.
@@ -189,6 +196,18 @@ impl KnownTrials {
             trials.remove(0);
         }
         trials.push(Known { bases, learnt, holds_at: HashMap::from([(serial, true)]) });
+    }
+
+    fn remember_asked(&mut self, command: &str, meaning: &Arc<MeaningInfo>) {
+        let asked = &mut self.0.entry(command.to_string()).or_default().asked;
+        if !asked.iter().any(|m| m.reads_as(meaning)) {
+            asked.push(meaning.clone());
+        }
+    }
+
+    fn take_asked(&mut self) -> Vec<(String, Vec<Arc<MeaningInfo>>)> {
+        let commands = self.0.iter_mut().filter(|(_, c)| !c.asked.is_empty());
+        commands.map(|(name, c)| (name.clone(), std::mem::take(&mut c.asked))).collect()
     }
 }
 
@@ -208,26 +227,101 @@ pub fn try_out(
     (command, meaning): (&str, &Arc<MeaningInfo>),
     stop: &Arc<AtomicBool>,
 ) -> Reply {
-    let characters: Vec<u32> = command.chars().map(u32::from).collect();
-    let Some(cs) = engine.cs.lookup_chars(&characters) else { return Reply::Nowhere };
+    let Some(cs) = lookup(engine, command) else { return Reply::Nowhere };
+    with_places(engine, known, ran, stop, |engine, known, places| {
+        let Some(place) = place_of(engine, exporter, known, places, (command, cs), meaning) else {
+            return Reply::Nowhere;
+        };
+        let Some(learnt) = result_at(engine, known, place, command, stop) else { return Reply::NotNow };
+        known.remember_asked(command, meaning);
+        Reply::Learnt(learnt)
+    })
+}
+
+/// The results given for earlier runs that hold in this one, looked for until `stop` is set.
+/// No command is tried.
+pub fn still_holding(
+    engine: &mut Tex,
+    exporter: &mut Exporter,
+    known: &mut KnownTrials,
+    ran: &Ran,
+    stop: &Arc<AtomicBool>,
+) -> Results {
+    let mut holding = Results::new();
+    with_places(engine, known, ran, stop, |engine, known, places| {
+        for (command, meanings) in known.take_asked() {
+            let Some(cs) = lookup(engine, &command) else { continue };
+            for meaning in meanings {
+                let interrupted = stop.load(Ordering::Relaxed);
+                let learnt = (!interrupted)
+                    .then(|| place_of(engine, exporter, known, places, (&command, cs), &meaning))
+                    .flatten()
+                    .and_then(|place| known_at(engine, known, place, &command, stop));
+                if learnt.is_some() || stop.load(Ordering::Relaxed) {
+                    known.remember_asked(&command, &meaning);
+                }
+                if let (Some(learnt), Some(name)) = (learnt, exporter.name(engine, cs)) {
+                    holding.entry(name).or_default().push((meaning, learnt));
+                }
+            }
+        }
+    });
+    holding
+}
+
+fn lookup(engine: &Tex, command: &str) -> Option<CsId> {
+    engine.cs.lookup_chars(&command.chars().map(u32::from).collect::<Vec<u32>>())
+}
+
+/// Runs `f` with the places where commands can be tried; `stop` interrupts the engine.
+fn with_places<T>(
+    engine: &mut Tex,
+    known: &mut KnownTrials,
+    ran: &Ran,
+    stop: &Arc<AtomicBool>,
+    f: impl FnOnce(&mut Tex, &mut KnownTrials, &[&EngineCheckpoint]) -> T,
+) -> T {
     let apart = std::mem::take(&mut engine.places_to_visit);
     let places = places(engine, ran, &apart);
     known.keep_places(&places);
-    let place = engine.apart_from_run(|engine| {
-        let is_wanted = |engine: &mut Tex, m: &Meaning| exporter.spells_out_as(engine, m, meaning);
-        known.place_with(engine, (command, cs), &places, is_wanted)
-    });
     let interrupt = engine.interrupt.replace(stop.clone().into());
-    let reply = match place {
-        None => Reply::Nowhere,
-        Some(place) => match result_at(engine, known, place, command, stop) {
-            Some(learnt) => Reply::Learnt(learnt),
-            None => Reply::NotNow,
-        },
-    };
+    let result = f(engine, known, &places);
     engine.interrupt = interrupt;
     engine.places_to_visit = apart;
-    reply
+    result
+}
+
+/// The first of `places` where the command has the meaning `meaning`.
+fn place_of<'a>(
+    engine: &mut Tex,
+    exporter: &mut Exporter,
+    known: &mut KnownTrials,
+    places: &[&'a EngineCheckpoint],
+    command: (&str, CsId),
+    meaning: &MeaningInfo,
+) -> Option<&'a EngineCheckpoint> {
+    engine.apart_from_run(|engine| {
+        let is_wanted = |engine: &mut Tex, m: &Meaning| exporter.spells_out_as(engine, m, meaning);
+        known.place_with(engine, command, places, is_wanted)
+    })
+}
+
+/// The result of an earlier trial of the command, if one holds at `place`.
+fn known_at(
+    engine: &mut Tex,
+    known: &mut KnownTrials,
+    place: &EngineCheckpoint,
+    command: &str,
+    stop: &AtomicBool,
+) -> Option<Arc<Learnt>> {
+    let serial = place.serial();
+    if let Some(learnt) = known.holding_at(engine, command, serial) {
+        return Some(learnt);
+    }
+    if !stop.load(Ordering::Relaxed) && !known.looked_at(command, serial) {
+        engine.visit(place, |e| known.look_again(e, serial, stop)).ok()?;
+    }
+    known.holding_at(engine, command, serial)
 }
 
 /// What the command does at `place`, from an earlier trial if that holds there. `None`
@@ -239,17 +333,13 @@ fn result_at(
     command: &str,
     stop: &Arc<AtomicBool>,
 ) -> Option<Arc<Learnt>> {
-    let serial = place.serial();
-    if let Some(learnt) = known.holding_at(engine, command, serial) {
+    if let Some(learnt) = known_at(engine, known, place, command, stop) {
         return Some(learnt);
     }
     if stop.load(Ordering::Relaxed) {
         return None;
     }
-    engine.visit(place, |e| known.look_again(e, serial, stop)).ok()?;
-    if let Some(learnt) = known.holding_at(engine, command, serial) {
-        return Some(learnt);
-    }
+    let serial = place.serial();
     let (bases, learnt) = run(engine, place, command, stop)?;
     let learnt = Arc::new(learnt);
     known.add(command, serial, bases, learnt.clone());
@@ -364,7 +454,7 @@ fn tried(engine: &Tex, text: String, trial: Trial) -> Tried {
 
 /// Runs `trial`, checking that it leaves the state of `engine` as it was when `verify`
 /// is set. `None` when it panicked or did not: the engine cannot be used any more.
-pub fn guarded(engine: &mut Tex, verify: bool, trial: impl FnOnce(&mut Tex) -> Reply) -> Option<Reply> {
+pub fn guarded<T>(engine: &mut Tex, verify: bool, trial: impl FnOnce(&mut Tex) -> T) -> Option<T> {
     let before = verify.then(|| engine.state_hash());
     let reply = catch_unwind(AssertUnwindSafe(|| trial(engine)));
     match reply {
@@ -384,7 +474,7 @@ pub fn guarded(engine: &mut Tex, verify: bool, trial: impl FnOnce(&mut Tex) -> R
 mod tests {
     use super::*;
     use fastex_core::input::FileSystem;
-    use fastex_lsp::analysis::MeaningKind;
+    use fastex_lsp::analysis::{MeaningKind, NameId};
 
     fn meaning() -> Arc<MeaningInfo> {
         Arc::new(MeaningInfo {
@@ -469,5 +559,45 @@ Another paragraph.\\par
         assert!(results.windows(2).all(|r| r[0].0 != r[1].0), "every edit gives a new last place");
         let kept: Vec<bool> = results.windows(2).map(|r| Arc::ptr_eq(&r[0].1, &r[1].1)).collect();
         assert_eq!(kept, [true, false, true]);
+    }
+
+    #[test]
+    fn a_run_takes_over_the_results_whose_trials_would_do_the_same_in_it() {
+        let dir = std::env::temp_dir();
+        let mut fs = FileSystem::new(dir.clone());
+        fs.overlay.insert("doc.tex".into(), DOCUMENT.as_bytes().into());
+        let mut engine = Tex::new(fs);
+        engine.prov.enabled = true;
+        engine.fix_mark_spacing(1);
+        let mut exporter = Exporter::start(&mut engine, &HashMap::new());
+        let mut recorded = engine.run_recorded("doc").expect("not interrupted");
+        let stop = Arc::new(AtomicBool::new(false));
+        let log = &recorded.out.provenance;
+        let analysis = exporter.export(&mut engine, log, &dir, &dir.join("doc.tex"), &recorded.reads, &stop).unwrap();
+        let refer = analysis.names.iter().position(|n| **n == *"refer").unwrap() as NameId;
+        let defined = analysis.events().find_map(|e| match e {
+            Event::Define { name, meaning, .. } if name == refer => Some(meaning),
+            _ => None,
+        });
+        let meaning = analysis.meanings[defined.unwrap() as usize].clone().unwrap();
+        let mut known = KnownTrials::default();
+        let mut text = DOCUMENT.to_string();
+        let mut taken_over = Vec::new();
+        for (old, new) in [("One", "A first"), ("longfalse", "longtrue"), ("Another", "Yet another")] {
+            let ran = Ran { dir: &dir, recorded: &recorded };
+            let tried = try_out(&mut engine, &mut exporter, &mut known, &ran, ("refer", &meaning), &stop);
+            let Reply::Learnt(learnt) = tried else { panic!("{tried:?}") };
+            let at = text.find(old).unwrap();
+            engine.fs.apply_edit("doc.tex", at..at + old.len(), new.as_bytes()).unwrap();
+            text.replace_range(at..at + old.len(), new);
+            assert!(engine.rerun_recorded(&mut recorded, &["doc.tex".into()]).restored.is_some());
+            let ran = Ran { dir: &dir, recorded: &recorded };
+            let holding = still_holding(&mut engine, &mut exporter, &mut known, &ran, &stop);
+            let same =
+                holding.get(&refer).is_some_and(|found| matches!(&found[..], [(_, l)] if Arc::ptr_eq(l, &learnt)));
+            assert!(same || holding.is_empty());
+            taken_over.push(same);
+        }
+        assert_eq!(taken_over, [true, false, true]);
     }
 }
