@@ -774,6 +774,7 @@ enum Builds {
 
 #[derive(Default)]
 struct Tally {
+    asked_to_stop: usize,
     interrupted: usize,
     builds: usize,
     restored: usize,
@@ -896,6 +897,12 @@ fn warn_about_most_lines(case: &mut Case) {
     case.paragraphs[1..].iter_mut().for_each(|p| *p += ALL_BOXES.len());
 }
 
+/// Interrupts the next run once it has done this much work from where it begins.
+fn stop_after(e: &mut Engine, work: u64) {
+    e.set_interrupt(Arc::new(AtomicBool::new(true)));
+    e.set_reprieve(work, Arc::default());
+}
+
 fn check_edit_sequence(
     case: &mut Case,
     seed: u64,
@@ -917,6 +924,7 @@ fn check_edit_sequence(
     e.takes_over_segments = builds != Builds::TakingNothingOver;
     let start = e.checkpoint();
     let mut rec: Recorded = e.run_recorded(&case.first_line()).expect("not interrupted");
+    let commands = e.steps;
     let (expected, store) = fresh_outputs(case, store_of(&mut e));
     put_store(&mut e, store);
     let problems = differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
@@ -926,6 +934,8 @@ fn check_edit_sequence(
     if rec.out.pages.len() < 2 {
         return Err(format!("{}: the document should ship several pages, not {}", case.name, rec.out.pages.len()));
     }
+    let first_mark = rec.marks[0].checkpoint.as_ref().expect("a run from the start gives every mark a checkpoint");
+    let mut commands_of_last_run = commands - first_mark.steps();
     let mut changed = BTreeSet::from([case.edited.clone()]);
     for i in 0..edits {
         let kind = EDIT_KINDS[rng.below(EDIT_KINDS.len() as u64) as usize];
@@ -992,9 +1002,9 @@ fn check_edit_sequence(
         if spacing_varies {
             e.fix_mark_spacing(1 << typing.below(4));
         }
-        if builds == Builds::Interrupted && i + 1 < edits && typing.below(3) > 0 {
-            let before_edit = rec.work * edit.range.start as u64 / case.files[&case.edited].len() as u64;
-            e.set_interrupt(StopRequest::AfterCommands(before_edit + typing.below(rec.work / 3)));
+        if builds == Builds::Interrupted && !comes_or_goes && i + 1 < edits && typing.below(3) > 0 {
+            stop_after(&mut e, typing.below(commands_of_last_run));
+            tally.asked_to_stop += 1;
         }
         let names: Vec<String> = changed.iter().cloned().collect();
         let report = if comes_or_goes { RerunReport::default() } else { e.rerun_recorded(&mut rec, &names) };
@@ -1002,6 +1012,9 @@ fn check_edit_sequence(
         if report.interrupted {
             tally.interrupted += 1;
             continue;
+        }
+        if report.restored.is_some() {
+            commands_of_last_run = (report.steps_run + report.steps_taken_over).max(1);
         }
         changed = BTreeSet::from([case.edited.clone()]);
         record(tally, kind, &report);
@@ -1073,6 +1086,7 @@ fn run_cases(
         let mut tally = Tally::default();
         let mut failures = Vec::new();
         for mut case in make() {
+            let before = (tally.asked_to_stop, tally.interrupted);
             for (seed, order) in with_extra_seeds(seeds) {
                 for records_provenance in [true, false] {
                     let mut case = Case { records_provenance, ..case.clone() };
@@ -1081,17 +1095,20 @@ fn run_cases(
                     }
                 }
             }
+            let (asked, interrupted) = (tally.asked_to_stop - before.0, tally.interrupted - before.1);
+            assert!(2 * interrupted >= asked, "{}: only {interrupted} of {asked} re-runs interrupted", case.name);
             case.files.clear();
         }
         let takes_over = builds != Builds::TakingNothingOver;
         assert_eq!(tally.taken_over > 0, takes_over, "segments are taken over exactly when that is turned on");
         assert_eq!(tally.interrupted > 0, builds == Builds::Interrupted);
         let summary = format!(
-            "{} segments taken over; {} re-runs interrupted; {} incremental builds: {} restored a checkpoint, {} from scratch, {} cut off early; by edit (builds, cut off): {:?}; \
+            "{} segments taken over; {} of {} re-runs interrupted; {} incremental builds: {} restored a checkpoint, {} from scratch, {} cut off early; by edit (builds, cut off): {:?}; \
              paragraph ends at a recorded position kept from cutting off by (state, line numbers read later, line numbers \
              printed later, changed file read later, written file read back, DVI size digits, places of material, values read later): {:?}",
             tally.taken_over,
             tally.interrupted,
+            tally.asked_to_stop,
             tally.builds,
             tally.restored,
             tally.from_scratch,
