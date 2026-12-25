@@ -92,6 +92,7 @@ impl Engine {
             self.job_name = Some("texput".into());
         }
         let log_name = format!("{}.log", self.job_name.as_deref().unwrap().replace('"', ""));
+        self.create_empty_file(&log_name);
         self.log_name = Some(log_name);
         self.out.selector = Selector::LOG_ONLY;
         self.log_opened = true;
@@ -128,7 +129,7 @@ impl Engine {
         }
         let file =
             if std::path::Path::new(name).extension().is_some() { name.to_string() } else { format!("{name}.tex") };
-        self.fs.add_written(self.fs.written_name(&file), std::rc::Rc::from([]));
+        self.create_empty_file(&file);
         self.out.writes[j] = Some(Vec::new());
         self.write_names[j] = Some(file.clone());
         self.write_generations[j] += 1;
@@ -145,6 +146,11 @@ impl Engine {
             self.print_ln();
             self.out.selector = old;
         }
+    }
+
+    /// Lets the document find a file that it is writing. What is in it so far cannot be read.
+    pub(crate) fn create_empty_file(&mut self, name: &str) {
+        self.fs.add_written(self.fs.written_name(&name.replace('"', "")), std::rc::Rc::from([]));
     }
 
     pub fn close_write(&mut self, j: usize) {

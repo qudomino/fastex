@@ -614,7 +614,9 @@ impl Engine {
             self.open_log_file();
         }
         let job = self.job_name.clone().unwrap_or_else(|| "texput".into());
-        self.pdf.output_file_name = Some(format!("{job}.pdf"));
+        let name = format!("{job}.pdf");
+        self.create_empty_file(&name);
+        self.pdf.output_file_name = Some(name);
     }
 
     fn fix_pdfoutput(&mut self) -> R<()> {

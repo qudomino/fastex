@@ -223,7 +223,9 @@ impl Engine {
             self.open_log_file();
         }
         let job = self.job_name.clone().unwrap_or_else(|| "texput".into());
-        self.dvi.output_file_name = Some(format!("{job}.dvi"));
+        let name = format!("{job}.dvi");
+        self.create_empty_file(&name);
+        self.dvi.output_file_name = Some(name);
     }
 
     fn dvi_font_def(&mut self, f: u32) {
