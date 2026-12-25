@@ -891,6 +891,16 @@ impl Canvas {
         self.states.clear();
     }
 
+    /// Begins what belongs to a form or an image with these entries in its dictionary, which
+    /// may put it on a layer.
+    pub fn begin_xobject(&mut self, entries: &[u8]) {
+        self.marked.push(Place::of(&Object::dictionary(entries), b"OC"));
+    }
+
+    pub fn end_xobject(&mut self) {
+        self.marked.pop();
+    }
+
     /// Prepares for the content of a pattern's tile.
     pub(crate) fn begin_tile(&mut self, color: Color, resources: Option<&Object>) {
         (self.state.fill, self.state.stroke) = (color, color);

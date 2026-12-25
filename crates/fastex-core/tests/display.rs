@@ -182,6 +182,28 @@ fn opacity_is_read_from_an_object_written_after_the_page() {
 }
 
 #[test]
+fn forms_and_images_on_a_layer_that_is_off_are_not_drawn() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("display").join("layers");
+    std::fs::create_dir_all(&dir).unwrap();
+    let text = "\\input plain\n\\pdfoutput=1 \\nopagenumbers\n\
+        \\immediate\\pdfobj{<</Type /OCG /Name (off)>>} \\edef\\off{/OC \\the\\pdflastobj\\space 0 R}\n\
+        \\edef\\layers{\\the\\pdflastobj\\space 0 R}\n\
+        \\pdfcatalog{/OCProperties <</OCGs [\\layers] /D <</OFF [\\layers]>>>>}\n\
+        \\def\\form#1{\\setbox0\\hbox{\\vrule width9bp height9bp}\\pdfxform attr{#1}0 \\pdfrefxform\\pdflastxform}\n\
+        \\def\\image#1{\\pdfximage width9bp attr{#1}{example-image-a.png}\\pdfrefximage\\pdflastximage}\n\
+        \\noindent \\form{\\off}\\image{\\off}\\form{}\\image{}\n\\bye\n";
+    std::fs::write(dir.join("layers.tex"), text).unwrap();
+    let mut engine = Engine::new(FileSystem::with_progname(&dir, "pdftex"));
+    engine.interaction = Interaction::Nonstop;
+    engine.enable_display(FontStore::new());
+    let result = engine.run("layers.tex");
+    let out = engine.run_outputs(result.is_err());
+    let drawn = out.pages[0].drawn();
+    let kinds: Vec<_> = drawn.iter().map(|d| matches!(d.kind, DrawnKind::Image { .. })).collect();
+    assert_eq!(kinds, [false, true], "the second form and the second image");
+}
+
+#[test]
 fn glyphs_come_from_the_files_that_the_document_maps_its_fonts_to() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("display").join("maps");
     std::fs::create_dir_all(&dir).unwrap();

@@ -797,13 +797,12 @@ impl Engine {
                 false => self.pdf.objs.xform(form).and_then(|f| f.resources.clone()),
             };
             if let Some(dict) = dict {
-                let text = self.tokens_to_string(&dict);
-                let bytes: Vec<u8> = text.iter().map(|&c| c as u8).collect();
-                canvas.set_resources(&bytes);
+                canvas.set_resources(&self.dictionary_entries(&dict));
             }
             if let Some(attr) = self.pdf.objs.xform(form).and_then(|f| f.attr.clone()) {
-                let entries: Vec<u8> = self.tokens_to_string(&attr).iter().map(|&c| c as u8).collect();
+                let entries = self.dictionary_entries(&attr);
                 page.transparency_group = is_transparency_group(&entries);
+                canvas.begin_xobject(&entries);
             }
             ship.canvas = Some(canvas);
             ship.page = Some(page);
@@ -891,6 +890,10 @@ impl Engine {
             Rc::make_mut(&mut self.pdf.marks).push(Rc::new(std::mem::take(&mut ship.marks)));
         }
         Ok(lr_problems)
+    }
+
+    fn dictionary_entries(&mut self, tokens: &TokList) -> Vec<u8> {
+        self.tokens_to_string(tokens).iter().map(|&c| c as u8).collect()
     }
 
     fn new_ship(&self, cur_h: i32, cur_v: i32, page_height: i32, shipping_page: bool) -> Ship {
@@ -2180,7 +2183,10 @@ impl Engine {
         if !s.ximage_list.contains(&obj) {
             s.ximage_list.push(obj);
         }
-        let Some(img) = self.pdf.objs.ximage(obj).map(|x| x.info.clone()) else { return Ok(()) };
+        let Some((img, attr)) = self.pdf.objs.ximage(obj).map(|x| (x.info.clone(), x.attr.clone())) else {
+            return Ok(());
+        };
+        let entries = attr.map(|attr| self.dictionary_entries(&attr)).unwrap_or_default();
         if img.format == fastex_display::graphics::ImageFormat::Pdf {
             if img.has_group && self.pdf.page_group_val == 0 {
                 self.pdf.page_group_val = self.pdf.objs.new_objnum();
@@ -2200,7 +2206,9 @@ impl Engine {
             let reference = ImageRef { path: img.path.clone(), format: img.format, part };
             canvas.save();
             let (x, y) = (s.cur_h - s.origin_h, s.origin_v - s.cur_v);
+            canvas.begin_xobject(&entries);
             canvas.image(page, reference, x, y, dims.width, dims.height + dims.depth);
+            canvas.end_xobject();
             canvas.restore();
         }
         Ok(())
