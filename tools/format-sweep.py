@@ -4,7 +4,8 @@
     tools/format-sweep.py FASTEX WORKER [-j N] [--work DIR] [--every N] [--only TEXT,...] [--skip TEXT,...]
             [--extra] [--width N]
         Opens each document of tools/latex-sweep-corpus.txt (with --extra also the multi-file
-        and long ones of tools/lsp-sweep.py) in `fastex lsp` and formats every file of it.
+        and long ones of tools/lsp-sweep.py) in `fastex lsp` and formats every file of it,
+        those of its bibliography included.
         Then it requires that
           - only white space changed, and formatting a second time changes nothing;
           - the server gave no warning that a page of the preview changed;
@@ -31,7 +32,7 @@ from pathlib import Path
 from lsp_client import Server, ServerDied
 
 HERE = Path(__file__).resolve().parent
-SOURCES = {".tex", ".ltx", ".sty", ".cls"}
+SOURCES = {".tex", ".ltx", ".sty", ".cls", ".bib"}
 SETTLES_WITHIN = 900
 
 
@@ -76,7 +77,7 @@ class Formatting:
         self.args, self.rel, self.worker = args, rel, worker
         self.problems = []
         self.times = []
-        self.files = self.changed = 0
+        self.files = self.changed = self.refused = 0
 
     def problem(self, kind, what, file=None):
         self.problems.append({"document": self.rel, "file": file and file.name, "kind": kind, "what": what[:800]})
@@ -90,7 +91,9 @@ class Formatting:
         reply, _ = self.request(editor, path)
         if "error" in reply:
             message = reply["error"]["message"]
-            if "does not read it" not in message:
+            if path.suffix == ".bib" and "has an error" in message:
+                self.refused += 1
+            elif "does not read it" not in message:
                 self.problem("error reply", message, path)
             return
         _, ms = self.request(editor, path)
@@ -207,7 +210,8 @@ def main():
     failed = [r for r in runs if any(p["kind"] != "skipped" for p in r.problems)]
     skipped = [r for r in runs if any(p["kind"] == "skipped" for p in r.problems)]
     print(f"{len(runs)} documents, {len(skipped)} skipped, {len(failed)} failed; "
-          f"{sum(r.changed for r in runs)} of {sum(r.files for r in runs)} files changed")
+          f"{sum(r.changed for r in runs)} of {sum(r.files for r in runs)} files changed, "
+          f"{sum(r.refused for r in runs)} .bib files with an error refused")
     times = sorted((t for r in runs for t in r.times), reverse=True)
     if times:
         print(f"a request took {statistics.median(t[0] for t in times):.0f} ms in the median; the longest:")
