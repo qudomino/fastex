@@ -6,10 +6,12 @@ use crate::hash::{Domain, H128, Stream};
 use crate::node::{BoxNode, Span, from_same_places};
 use crate::pdfwhatsit::Dims;
 use crate::token::TokList;
+use fastex_display::Page;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::hash::BuildHasher;
 use std::rc::Rc;
+use std::sync::Arc;
 
 pub const MAX_HALFWORD: i32 = 0xFFF_FFFF;
 pub const PDFMEM_OBJ_SIZE: i32 = 4;
@@ -50,15 +52,21 @@ pub struct RawObj {
     pub is_file: bool,
 }
 
-/// Raw objects in the order in which they were written, with their numbers.
-pub type WrittenObjects = Vec<(i32, Rc<RawObj>)>;
+#[derive(Clone, Debug)]
+pub enum Written {
+    Raw(Rc<RawObj>),
+    Form(Arc<Page>),
+}
+
+/// Raw objects and forms in the order in which they were written, with their numbers.
+pub type WrittenObjects = Vec<(i32, Written)>;
 
 #[derive(Clone)]
 pub struct XForm {
     pub attr: Option<TokList>,
     pub resources: Option<TokList>,
     pub content: Rc<BoxNode>,
-    pub display: Option<Rc<fastex_display::Page>>,
+    pub display: Option<Arc<Page>>,
 }
 
 #[derive(Clone)]

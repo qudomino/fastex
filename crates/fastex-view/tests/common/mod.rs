@@ -373,6 +373,18 @@ pub fn insert(line: u32, character: u32, text: &str) -> Value {
     json!([{"range": {"start": {"line": line, "character": character}, "end": {"line": line, "character": character}}, "text": text}])
 }
 
+/// The preview server's reply to a request for `path`, with its headers.
+pub async fn get(url: &str, path: &str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let address = url.trim_start_matches("http://").trim_end_matches('/');
+    let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+    let request = format!("GET /{path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut reply = Vec::new();
+    stream.read_to_end(&mut reply).await.unwrap();
+    String::from_utf8_lossy(&reply).into_owned()
+}
+
 pub type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 /// Mirrors what the viewer holds: page messages refer to runs by hash, and only the
@@ -473,6 +485,13 @@ impl Preview {
                 return value;
             }
         }
+    }
+
+    /// The addresses of the images on the pages.
+    pub fn images(&self) -> Vec<String> {
+        let vectors = self.runs.values().flat_map(|run| run["vectors"].as_array().unwrap());
+        let drawn = vectors.flat_map(|vectors| vectors.as_array().unwrap());
+        drawn.filter_map(|vector| Some(format!("image/{}", vector["image"][0].as_str()?))).collect()
     }
 
     /// Every item the client would draw on the page, at its place on the page, with

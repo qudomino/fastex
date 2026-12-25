@@ -48,6 +48,12 @@ impl Object {
         }
     }
 
+    /// The numbers of the objects that an array names.
+    pub fn references(&self) -> Vec<i32> {
+        let Object::Array(items) = self else { return Vec::new() };
+        items.iter().filter_map(|o| if let Object::Reference(number) = o { Some(*number) } else { None }).collect()
+    }
+
     pub fn number(&self) -> Option<f32> {
         match self {
             Object::Number(n) => Some(*n as f32),
@@ -64,6 +70,11 @@ pub struct Parser<'a> {
 impl<'a> Parser<'a> {
     pub fn new(data: &'a [u8]) -> Parser<'a> {
         Parser { data, pos: 0 }
+    }
+
+    /// What has not been read.
+    pub fn rest(&self) -> &'a [u8] {
+        &self.data[self.pos..]
     }
 
     fn skip_space(&mut self) {

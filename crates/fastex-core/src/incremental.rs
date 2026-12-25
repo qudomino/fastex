@@ -107,7 +107,7 @@ pub struct RunOutputs {
     pub pages: Vec<Arc<Page>>,
     pub page_errors: Vec<String>,
     pub pdf_objects: WrittenObjects,
-    /// The texts of those that a page refers to.
+    /// The contents of those that a page refers to.
     pub objects_of_pages: ObjectTexts,
     pub page_marks: Vec<Rc<PageMarks>>,
     pub unsupported: Vec<Unsupported>,

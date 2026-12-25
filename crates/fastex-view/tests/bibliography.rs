@@ -9,7 +9,7 @@ use std::process::Command;
 use std::time::{Duration, Instant, SystemTime};
 
 use common::{
-    BUILD_WAIT, Preview, QUIET, Server, assert_exact, insert, open, project, text, until, until_quiet, uri, write,
+    BUILD_WAIT, Preview, QUIET, Server, assert_exact, get, insert, open, project, text, until, until_quiet, uri, write,
 };
 use serde_json::json;
 
@@ -90,17 +90,6 @@ fn with_line_changed(text: &str, line: u32, at: u32, inserted: &str) -> String {
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
     lines[line as usize].insert_str(at as usize, inserted);
     lines.join("\n") + "\n"
-}
-
-async fn log_page(url: &str) -> String {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let address = url.trim_start_matches("http://").trim_end_matches('/');
-    let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
-    let request = format!("GET /log HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n");
-    stream.write_all(request.as_bytes()).await.unwrap();
-    let mut reply = Vec::new();
-    stream.read_to_end(&mut reply).await.unwrap();
-    String::from_utf8_lossy(&reply).into_owned()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -241,11 +230,11 @@ async fn an_error_in_a_database_keeps_the_last_bibliography() {
     let failed = server.wait_for_log("fastex: BibTeX failed on ");
     until_quiet(&mut preview).await;
     assert!(text(&preview).contains("[1]DonaldE.Knuth.Computers."), "{}", text(&preview));
-    let log = log_page(&url).await;
+    let log = get(&url, "log").await;
     assert!(log.contains("BibTeX on main:") && log.contains("of file refs.bib"), "{failed}\n{log}");
     server.change(&refs, 3, json!([{"range": {"start": {"line": 0, "character": at}, "end": {"line": 0, "character": at + 2}}, "text": ""}]));
     until_quiet(&mut preview).await;
-    let log = log_page(&url).await;
+    let log = get(&url, "log").await;
     assert!(!log.contains("error message"), "{log}");
     server.shutdown();
 }
@@ -350,7 +339,7 @@ async fn a_missing_biber_is_reported_once() {
     let edit = format!("First \\cite{{turing}}. {another_for_bibtex}");
     server.change(&main, 2, insert(BIBLATEX_LINE_WITH_CITATION, 0, &edit));
     until(&mut preview, &["First"]).await;
-    assert!(log_page(&url).await.contains("tlmgr install biber"));
+    assert!(get(&url, "log").await.contains("tlmgr install biber"));
     server.wait_for_log("fastex: BibTeX made the bibliography of ");
     let about: Vec<&String> = server.logs.iter().filter(|l| l.contains("tlmgr install biber")).collect();
     assert_eq!(about.len(), 1, "biber was missed again before BibTeX ran: {:#?}", server.logs);
