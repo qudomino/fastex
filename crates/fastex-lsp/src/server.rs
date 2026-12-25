@@ -309,6 +309,7 @@ struct Language {
 const FORMATTING_REQUESTS: [&str; 2] = ["textDocument/formatting", "textDocument/rangeFormatting"];
 
 /// What a build left for the language features.
+#[derive(Clone)]
 enum Finished {
     Indexed(Arc<Index>),
     /// The build of this generation has no record.
@@ -317,10 +318,11 @@ enum Finished {
 
 impl Language {
     fn take(&mut self, finished: Finished, sender: &Sender<Message>, session: &mut Session) {
-        if let Finished::Indexed(index) = &finished {
-            self.adopt(index.clone(), sender, session);
+        let replaced = (self.index.clone(), self.latest.replace(finished.clone()));
+        if let Finished::Indexed(index) = finished {
+            self.adopt(index, sender, session);
         }
-        self.latest = Some(finished);
+        std::thread::spawn(move || drop(replaced));
         self.format(sender, session);
     }
 
@@ -382,9 +384,7 @@ impl Language {
             self.publish_diagnostics(found, sender);
             return;
         }
-        if let Some(old) = self.index.replace(index) {
-            std::thread::spawn(move || drop(old));
-        }
+        self.index = Some(index);
         self.docs.clear();
         let found = diagnostics_of(&self.context(session), sender);
         self.publish_diagnostics(found, sender);
