@@ -18,11 +18,11 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Instant, SystemTime};
 
 use fastex_core::checkpoint::EngineCheckpoint;
-use fastex_core::display::DisplayOutput;
+use fastex_core::display::{DisplayOutput, PageSink};
 use fastex_core::engine::{Engine as Tex, History, Interaction};
 use fastex_core::files::DateTime;
 use fastex_core::format::Format as Dumped;
@@ -309,9 +309,16 @@ impl Session {
         done.unwrap_or_else(|payload| resume_unwind(payload))
     }
 
-    /// As [`Session::with_store`], and hands each page over as soon as it is made.
-    fn showing_pages<T>(&mut self, job: &Job, store: &mut FontStore, work: impl FnOnce(&mut Session) -> T) -> T {
-        self.display().on_page = job.on_page.clone();
+    /// As [`Session::with_store`], and hands each page over as soon as it is made. Once one
+    /// has changed what is shown, the run may stop for a newer edit.
+    fn showing_pages<T>(
+        &mut self,
+        job: &Job,
+        requests: &Requests,
+        store: &mut FontStore,
+        work: impl FnOnce(&mut Session) -> T,
+    ) -> T {
+        self.display().on_page = job.on_page.clone().map(|show| requests.stop_after_a_change(show));
         let done = self.with_store(store, work);
         self.display().on_page = None;
         done
@@ -334,7 +341,8 @@ struct SettlingRun {
 pub struct Requests {
     /// A newer edit waits to be built.
     pub newer_edit: Arc<AtomicBool>,
-    /// The build is to stop at once. A run looks at this only once a newer edit waits.
+    /// The build is to stop at once. A run looks at this only once a newer edit waits, and
+    /// sets it when it has shown a changed page.
     pub stop: Arc<AtomicBool>,
 }
 
@@ -346,6 +354,15 @@ impl Requests {
         if let Some(work) = last {
             engine.set_reprieve(work, self.stop.clone());
         }
+    }
+
+    fn stop_after_a_change(&self, show: PageSink) -> PageSink {
+        let stop = self.stop.clone();
+        Arc::new(move |index, page, store| {
+            let changed = show(index, page, store);
+            stop.fetch_or(changed, Ordering::Relaxed);
+            changed
+        })
     }
 }
 
@@ -608,7 +625,7 @@ impl Engines {
             }
             document.given = latest.clone();
         }
-        match self.shown.showing_pages(job, store, |shown| rebuild(shown, job, &inputs)) {
+        match self.shown.showing_pages(job, requests, store, |shown| rebuild(shown, job, &inputs)) {
             Rebuilt::Done(report) => Built::Edited(report),
             Rebuilt::Interrupted => Built::Interrupted,
             Rebuilt::NeedsRunFromStart => self.start(job, latest, requests, store),
@@ -622,7 +639,7 @@ impl Engines {
         *document = None;
         let inputs = Inputs::of(job, given);
         engine.restart_with(start, inputs.file_system(job)).expect(NO_FILES_OPEN);
-        let recorded = self.shown.showing_pages(job, store, |shown| shown.engine.run_recorded(&job.main));
+        let recorded = self.shown.showing_pages(job, requests, store, |shown| shown.engine.run_recorded(&job.main));
         let Some(recorded) = recorded else { return Built::Interrupted };
         let mut disk = Disk::default();
         disk.update(job, &self.shown.engine.fs, &recorded.reads, &inputs.texts);
@@ -673,7 +690,7 @@ impl Engines {
         let now = Inputs::of(job, &given);
         session.document = Some(Document::of(job, given, inputs, recorded, disk));
         self.done_with = Some(std::mem::replace(&mut self.shown, session));
-        match self.shown.showing_pages(job, store, |shown| rebuild(shown, job, &now)) {
+        match self.shown.showing_pages(job, requests, store, |shown| rebuild(shown, job, &now)) {
             Rebuilt::Done(report) => Built::Settled(report.restored.is_some().then_some(report)),
             Rebuilt::Interrupted => Built::Interrupted,
             Rebuilt::NeedsRunFromStart => self.start(job, latest, requests, store),
@@ -840,12 +857,10 @@ fn differences(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::Ordering;
 
     use super::*;
     use crate::fastex::{Loaded, load_or_dump};
     use crate::server::{Pages, Report, Snapshot};
-    use fastex_core::display::PageSink;
     use fastex_lsp::{Project, Settings};
     use std::sync::Mutex;
     use tokio::sync::watch;
@@ -1067,6 +1082,17 @@ mod tests {
         assert!(matches!(preview.build(&after_a_paragraph("two")).outcome, Outcome::Interrupted));
     }
 
+    #[test]
+    fn a_build_gives_way_to_a_newer_edit_once_it_has_shown_a_changed_page() {
+        for (changed, newer_edit, finishes) in [(false, true, true), (true, false, true), (true, true, false)] {
+            let mut preview = settled_preview();
+            preview.on_page = Some(Arc::new(move |_, _, _| changed));
+            preview.requests.newer_edit.store(newer_edit, Ordering::Relaxed);
+            let built = preview.build(&after_a_paragraph("two\\vfill\\eject"));
+            assert_eq!(matches!(built.outcome, Outcome::Finished { .. }), finishes, "{changed}, {newer_edit}");
+        }
+    }
+
     /// Edits a document of fifty short pages, most builds of which are stopped after some
     /// of their pages, and compares what a client is shown with the pages made.
     #[test]
@@ -1114,13 +1140,14 @@ mod tests {
                 let (show, made, requests) =
                     (pages.sink(Path::new("main.tex"), &publish), made.clone(), preview.requests.clone());
                 Arc::new(move |index, page, store| {
-                    show(index, page, store);
+                    let changed = show(index, page, store);
                     let mut made = made.lock().unwrap();
                     made.push((index, page.content_hash()));
                     if made.len() == stop_after {
                         requests.stop.store(true, Ordering::Relaxed);
                         requests.newer_edit.store(true, Ordering::Relaxed);
                     }
+                    changed
                 })
             });
             preview.requests.stop.store(false, Ordering::Relaxed);

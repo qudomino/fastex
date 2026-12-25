@@ -405,10 +405,10 @@ impl Preview {
     /// Waits for the next build to reach the viewer and returns its `doc` message.
     pub async fn next_build(&mut self) -> Value {
         self.sent.clear();
+        let before = self.generation;
         loop {
             let doc = self.next_doc().await;
-            if doc["gen"].as_u64().unwrap() > self.generation {
-                self.generation = doc["gen"].as_u64().unwrap();
+            if self.generation > before {
                 return doc;
             }
         }
@@ -449,6 +449,7 @@ impl Preview {
                 self.sent.push(value.clone());
             }
             if value["t"] == "doc" {
+                self.generation = value["gen"].as_u64().unwrap();
                 self.pages =
                     value["pages"].as_array().unwrap().iter().map(|h| h.as_str().unwrap().to_string()).collect();
                 if value["partial"] == true {
@@ -642,6 +643,13 @@ pub async fn until(preview: &mut Preview, wanted: &[&str]) -> usize {
         assert!(Instant::now() < deadline, "no build shows {wanted:?}; the last shows {shown}");
     }
     unreachable!()
+}
+
+/// Waits until the preview shows all of `words`, on pages of a running build if need be.
+pub async fn until_shown(preview: &mut Preview, words: &[&str]) {
+    while !words.iter().all(|w| text(preview).contains(w)) {
+        preview.next_doc().await;
+    }
 }
 
 /// Waits until no more builds arrive and returns how many did.

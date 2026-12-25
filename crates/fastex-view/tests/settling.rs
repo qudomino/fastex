@@ -6,7 +6,7 @@ mod common;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use common::{Preview, QUIET, Server, insert, open, project, text, until, until_quiet, uri, write};
+use common::{Preview, QUIET, Server, insert, open, project, text, until, until_quiet, until_shown, uri, write};
 use serde_json::{Value, json};
 
 const REFERENCES: &str = "\\documentclass{article}\n\\begin{document}\n\\tableofcontents\n\\newpage\n\
@@ -204,7 +204,7 @@ async fn chapters_left_out_keep_their_labels() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_builds_that_follow_an_edit_finish_while_someone_types() {
+async fn an_edit_during_the_update_of_the_references_is_shown_before_they_settle() {
     let slow =
         "\\count255=0\n\\loop\\ifnum\\count255<40000 Filler text for a slow build. \\advance\\count255 by 1 \\repeat\n";
     let source = REFERENCES.replace("The end.", &format!("{slow}The end."));
@@ -218,9 +218,8 @@ async fn the_builds_that_follow_an_edit_finish_while_someone_types() {
     until(&mut preview, &["Typed.See2onpage3"]).await;
     builds(&mut server);
     server.change(&main, 3, insert(LINE_IN_ALPHA, 0, "\\section{New}"));
-    until(&mut preview, &["NewTyped."]).await;
+    until_shown(&mut preview, &["NewTyped."]).await;
     server.change(&main, 4, insert(LINE_IN_ALPHA, 0, "Again. "));
-    until(&mut preview, &["NewTyped.See3onpage3"]).await;
     until(&mut preview, &["Again.2NewTyped.See3onpage3"]).await;
     server.shutdown();
 }

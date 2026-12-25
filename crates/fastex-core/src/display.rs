@@ -6,8 +6,9 @@ use fastex_font::FontStore;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// Takes a page, with its index and the store of its fonts.
-pub type PageSink = Arc<dyn Fn(usize, &Arc<Page>, &FontStore) + Send + Sync>;
+/// Takes a page, with its index and the store of its fonts. Returns whether that
+/// changes what is shown.
+pub type PageSink = Arc<dyn Fn(usize, &Arc<Page>, &FontStore) -> bool + Send + Sync>;
 
 pub struct DisplayOutput {
     pub converter: Converter,

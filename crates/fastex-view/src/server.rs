@@ -482,7 +482,7 @@ impl Pages {
         preparer.lock().unwrap_or_else(PoisonError::into_inner).early.clear();
         Arc::new(move |index, page, store| {
             let entry = preparer.lock().unwrap_or_else(PoisonError::into_inner).prepare_early(page, store);
-            publish.send_if_modified(|shown| shown.show_early(&document, index, entry));
+            publish.send_if_modified(|shown| shown.show_early(&document, index, entry))
         })
     }
 

@@ -25,7 +25,7 @@ Two newer engines compare states in different ways:
 
 fastex follows INCTEX, but takes its checkpoints at the ends of paragraphs. TeXpresso and retex get theirs from `fork()`, which offers no way to compare two states in time proportional to what changed. fastex instead keeps an undo journal of assignments, from which it derives a hash of everything assigned. Tests with random edits compare the result with a run from the start.
 
-If you type again during a re-run, fastex finishes it first, unless that would take longer than a complete run. It then stops the re-run and keeps the checkpoints it took. [salsa](https://github.com/salsa-rs/salsa), the library behind rust-analyzer, cancels running queries whenever an input changes.
+If you type again during a re-run, fastex stops it once it has shown a changed page or has taken longer than a complete run, and keeps the checkpoints it took. [salsa](https://github.com/salsa-rs/salsa), the library behind rust-analyzer, cancels running queries whenever an input changes.
 
 ### Line numbers
 

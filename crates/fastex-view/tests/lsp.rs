@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use common::{Preview, Server, insert, until_quiet, uri};
+use common::{Preview, Server, insert, until, until_quiet, until_shown, uri};
 use serde_json::{Value, json};
 
 const MAIN: &str = r"\documentclass{article}
@@ -74,7 +74,7 @@ async fn unsaved_edits_reach_the_preview() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn newer_edits_wait_for_a_running_build_and_are_built_together() {
+async fn newer_edits_wait_until_a_running_build_shows_its_edit_and_are_built_together() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let main = root.join("slow.tex");
@@ -99,10 +99,8 @@ VERSION
     tokio::time::sleep(Duration::from_millis(60)).await;
     server.change(&main, 3, insert(4, 0, "second "));
     server.change(&main, 4, insert(4, 0, "third "));
-    for shown in ["firstVERSION", "thirdsecondfirstVERSION"] {
-        preview.next_build().await;
-        assert!(common::text(&preview).contains(shown), "no {shown}");
-    }
+    until_shown(&mut preview, &["firstVERSION"]).await;
+    until(&mut preview, &["thirdsecondfirstVERSION"]).await;
     until_quiet(&mut preview).await;
     server.drain_logs();
     let builds = server.logs.iter().filter(|l| l.starts_with("fastex: built ") || l.contains("superseded"));
