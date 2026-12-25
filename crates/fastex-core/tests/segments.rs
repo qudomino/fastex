@@ -183,7 +183,7 @@ fn a_segment_that_depends_on_state_outside_the_locations_is_marked() {
             "\\setbox0\\hbox{\\splitbotmark}",
             "\\setbox0\\vbox{\\mark{x}\\hbox{y}}\\setbox1\\vsplit0 to 9pt ",
             "\\savingvdiscards1 \\setbox0\\vbox{\\hbox{x}\\vskip3pt\\hbox{y}}\\setbox1\\vsplit0 to 9pt ",
-            "\\immediate\\openout3=x.tmp \\immediate\\closeout3 ",
+            "\\immediate\\openout3=x \\immediate\\closeout3 \\input x ",
             "\\message{\\pdffilemoddate{read-by-a-segment.tex}}",
             "\\hyphenation{ab-cd}",
             "\\count255=\\pdfuniformdeviate 5 ",
@@ -194,6 +194,7 @@ fn a_segment_that_depends_on_state_outside_the_locations_is_marked() {
         ];
         let on_record = [
             "\\font\\another=cmr5 ",
+            "\\immediate\\openout3=x.tmp \\immediate\\write3{x}\\immediate\\closeout3 ",
             "\\openin3=x.tmp \\closein3 ",
             "\\openin3=read-by-a-segment \\read3 to\\line \\ifeof3 \\fi",
             "\\setbox0\\hbox{\\pdffilesize{read-by-a-segment.tex}\\pdfmdfivesum file{read-by-a-segment.tex}}",

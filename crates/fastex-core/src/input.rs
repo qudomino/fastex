@@ -10,7 +10,7 @@ use crate::state::Meaning;
 use crate::token::{CsId, TokList, Token};
 use fastex_kpse::{Format, Kpse};
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -187,6 +187,10 @@ pub struct FileSystem {
     lookups: RefCell<Vec<Lookup>>,
     /// What the segment in progress has asked, if there is one.
     questions: RefCell<Option<Vec<FileQuestion>>>,
+    /// How many texts the job had written when these began to be noted, and whether one of
+    /// them is about a text written since.
+    written_before_questions: Cell<usize>,
+    asks_about_written_since: Cell<bool>,
     /// Files are looked up, but read as if they were empty.
     looks_up_only: bool,
 }
@@ -326,6 +330,8 @@ impl FileSystem {
             reads: RefCell::default(),
             lookups: RefCell::default(),
             questions: RefCell::default(),
+            written_before_questions: Cell::default(),
+            asks_about_written_since: Cell::default(),
             looks_up_only: false,
         }
     }
@@ -704,7 +710,13 @@ impl FileSystem {
     }
 
     pub(crate) fn note_contents(&self, asked: AskedOfFile, file: &str, text: &Option<Rc<[u8]>>) {
-        self.note_question(|| FileQuestion::Contents { file: file.to_string(), asked, text: text.clone() });
+        self.note_question(|| {
+            let mut written = self.written_overlays.iter().skip(self.written_before_questions.get());
+            if written.any(|(name, _)| name == file) {
+                self.asks_about_written_since.set(true);
+            }
+            FileQuestion::Contents { file: file.to_string(), asked, text: text.clone() }
+        });
     }
 
     fn note_question(&self, question: impl FnOnce() -> FileQuestion) {
@@ -716,6 +728,14 @@ impl FileSystem {
     /// Notes the questions asked from here on, for a segment that begins.
     pub(crate) fn begin_noting_questions(&self) {
         self.questions.borrow_mut().get_or_insert_default().clear();
+        self.written_before_questions.set(self.written_overlays.len());
+        self.asks_about_written_since.set(false);
+    }
+
+    /// Whether one of the questions is about a file that the job has written since they
+    /// are noted, whose answer another run may give only after writing it too.
+    pub(crate) fn asks_about_written_since(&self) -> bool {
+        self.asks_about_written_since.get()
     }
 
     pub(crate) fn set_questions_aside(&self) -> Option<Vec<FileQuestion>> {

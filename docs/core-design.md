@@ -109,7 +109,7 @@ Some edits never lead back to a recorded state. If a page break moves, all later
 - which locations it read before writing them, where a local assignment of the value that a location already has counts as a read, since e-TeX leaves it out,
 - which locations the page builder read in the calls that the segment made. These are kept apart, since a run that takes the segment over calls the page builder itself,
 - which values it left behind,
-- what it passed to the page builder, what it printed, and what it wrote to open files at once (`\immediate\write`),
+- what it passed to the page builder, what it printed, and which files it opened, wrote to and closed at once (`\immediate`),
 - how many links, which destinations and which raw objects it made,
 - what was left of the line being read of each open file, if it read on in that line, and
 - a hash of its surroundings: the input, save and condition stacks, the list under construction and the scanner's state.
@@ -118,7 +118,7 @@ Some edits never lead back to a recorded state. If a page break moves, all later
 
 Taking a segment over writes the values it left and gives its material to the page builder again, since the page may break elsewhere now. If the page builder would ship a page or report an error earlier than it did in the recorded run, it is put back as it was and the segment runs.
 
-**What always runs again.** These are the output routine, the last segment, which ends with the run, and every segment that used state for which reads are not recorded, such as marks, page totals, the random number generator or the time at which a file was changed, or that opened or closed a file for `\write`. A `\vsplit` that leaves marks or discarded items is among them, but any other one is on record. The engine notes this with `Uses::OUTSIDE`. If you add a way to read state that is not a location, note it there too, or segments will be taken over wrongly. For the same reason, do not keep a result computed from locations outside the table: a segment that uses it would read them without a record. The engine therefore works out the interword space of a font, for example, whenever it is needed.
+**What always runs again.** These are the output routine, the last segment, which ends with the run, and every segment that used state for which reads are not recorded, such as marks, page totals, the random number generator or the time at which a file was changed, or that read or asked about a file after writing it itself. A `\vsplit` that leaves marks or discarded items is among them, but any other one is on record. The engine notes this with `Uses::OUTSIDE`. If you add a way to read state that is not a location, note it there too, or segments will be taken over wrongly. For the same reason, do not keep a result computed from locations outside the table: a segment that uses it would read them without a record. The engine therefore works out the interword space of a font, for example, whenever it is needed.
 
 **Questions about files.** A segment records which files it looked for and what it found, and what it asked of a file: whether it is there, how long it is, or its text. A run takes the segment over if every answer is still the same, so a segment that only asks whether a file exists does not depend on its text. For a stream of `\read`, the segment also records the file and position at which it found the stream, if it read from it or asked whether it had ended, and those at which it left it.
 

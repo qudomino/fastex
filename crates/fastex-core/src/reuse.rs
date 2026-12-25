@@ -12,7 +12,9 @@ use crate::page::PageBuilder;
 use crate::print::PrintedUpTo;
 use crate::provenance::{ProvenanceLog, ProvenanceMark};
 use crate::reads::{self, ReadSet};
-use crate::segments::{self, Effect, OpenedIn, Place, ReadStream, Segment, Uses, places_in_files, rests_of_lines};
+use crate::segments::{
+    self, Effect, OpenedIn, Place, ReadStream, Segment, StreamChange, Uses, places_in_files, rests_of_lines,
+};
 use crate::spans::{LineShift, Spans, moved_through, moves_by_file};
 use crate::state::{Glue, Level, Loc, MacroRef, Meaning, State, Value};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -660,13 +662,21 @@ impl Engine {
             self.out.term_offset = printed.term_offset;
             self.out.file_offset = printed.file_offset;
         }
-        for w in &effect.written {
-            self.out.writes[w.stream].as_mut().expect("a stream that was open then").extend_from_slice(&w.text);
-        }
         if effect.splits_a_box {
             self.forget_last_split();
         }
         self.fs.read_again(&effect.questions);
+        for change in &effect.stream_changes {
+            match change {
+                StreamChange::Opened { stream, file } => self.open_stream(*stream, file),
+                StreamChange::Written { stream, text } => {
+                    self.out.writes[*stream].as_mut().expect("a stream that was open then").extend_from_slice(text);
+                    continue;
+                }
+                StreamChange::Closed { stream } => self.close_write(*stream),
+            }
+            self.segments.loaded = None;
+        }
         for s in &effect.read_streams {
             let after = s.after.as_ref().map(|then| {
                 let open = self.read_files[s.stream].as_ref().filter(|_| !s.opened).map(|now| now.data.clone());

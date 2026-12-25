@@ -368,6 +368,20 @@ fn beginning_files() -> Case {
     case
 }
 
+/// Paragraphs that open and close files to write to, some of which they read or look for.
+fn opening_streams() -> Case {
+    let commands = [
+        "\\advance\\count205 by 1 \\immediate\\openout4=own \\immediate\\write4{Note \\the\\count205.}",
+        "\\immediate\\write4{Another note.}\\immediate\\closeout4 ",
+        "\\immediate\\openout4=own \\immediate\\write4{New.}\\immediate\\closeout4 \\input own ",
+        "\\openin3=own \\ifeof3 \\message{none}\\else \\read3 to\\line \\message{\\line}\\fi\\closein3 ",
+        "\\immediate\\openout5=other \\immediate\\write5{\\the\\count205}\\immediate\\openout5=own \\immediate\\write5{x}",
+        "\\immediate\\closeout5 \\input own \\input other ",
+        "\\openout4=\\ifodd\\count205 own\\else other\\fi \\write4{Later.}",
+    ];
+    with_commands_in_paragraphs("streams", 45, &commands)
+}
+
 /// Paragraphs that load fonts, some of which have been loaded before, and change them.
 fn loading_fonts() -> Case {
     let commands = [
@@ -1030,6 +1044,7 @@ fn plain_cases() -> Vec<Case> {
         splitting_boxes(),
         looking_ahead(),
         loading_fonts(),
+        opening_streams(),
         beginning_files(),
         beginning_files_within_another(),
         asking_about_files("asking", ""),
@@ -1460,6 +1475,8 @@ fn paragraphs_that_write_to_a_file_are_taken_over() {
     assert!(report.segments_taken_over < SIMILAR_PARAGRAPHS / 2, "what they write has changed: {report:?}");
     let report = after(("notes", "other"), "\\immediate\\write3{A note.}");
     assert!(report.segments_taken_over < SIMILAR_PARAGRAPHS / 2, "they write to another file: {report:?}");
+    let report = after(unrelated, "\\immediate\\openout4=own \\immediate\\write4{A note.}\\immediate\\closeout4 ");
+    assert!(report.segments_taken_over > SIMILAR_PARAGRAPHS / 2, "each has a file of its own: {report:?}");
     after(("\\immediate\\openout3=notes", ""), "\\immediate\\write3{A note.}");
     after(("First words.", "\\immediate\\openout4=other "), "\\immediate\\write4{A note.}");
 }

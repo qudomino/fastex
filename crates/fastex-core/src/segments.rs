@@ -118,10 +118,11 @@ pub(crate) struct ReadStream {
     pub opened: bool,
 }
 
-/// What a segment added to a file that was open for `\write`.
-pub(crate) struct WrittenToStream {
-    pub stream: usize,
-    pub text: Box<[u8]>,
+/// What a segment did with a stream for `\write`.
+pub(crate) enum StreamChange {
+    Opened { stream: usize, file: Box<str> },
+    Written { stream: usize, text: Box<[u8]> },
+    Closed { stream: usize },
 }
 
 /// A read position in a version of a text.
@@ -210,7 +211,7 @@ pub struct Effect {
     pub(crate) after: Surroundings,
     pub(crate) badness: i32,
     pub(crate) printed: Option<Printed>,
-    pub(crate) written: Box<[WrittenToStream]>,
+    pub(crate) stream_changes: Box<[StreamChange]>,
     pub(crate) questions: Box<[FileQuestion]>,
     pub(crate) read_streams: Box<[ReadStream]>,
     /// What it did with objects of the PDF file.
@@ -300,6 +301,7 @@ pub struct Segments {
     contributions: Vec<Box<[Node]>>,
     boxes_put_back: Vec<(Loc, Rc<BoxNode>)>,
     read_streams: Vec<ReadStream>,
+    stream_changes: Vec<StreamChange>,
     fonts_loaded: Vec<Rc<LoadedFont>>,
     waiting: usize,
     pub(crate) loaded: Option<H128>,
@@ -639,6 +641,20 @@ impl Engine {
         h
     }
 
+    fn written_since(&self, stream: usize, starts: &[usize; 16]) -> Option<StreamChange> {
+        let text = self.out.writes[stream].as_ref()?.get(starts[stream]..).filter(|t| !t.is_empty())?.into();
+        Some(StreamChange::Written { stream, text })
+    }
+
+    /// Notes that the file of a stream for `\write` is about to be opened or closed.
+    pub(crate) fn note_stream_change(&mut self, stream: usize, change: StreamChange) {
+        let Some(mut start) = self.segments.start.take() else { return };
+        let written = self.written_since(stream, &start.written);
+        self.segments.stream_changes.extend(written.into_iter().chain([change]));
+        start.written[stream] = 0;
+        self.segments.start = Some(start);
+    }
+
     fn written_to_streams(&self) -> [usize; 16] {
         std::array::from_fn(|j| self.out.writes[j].as_ref().map_or(0, Vec::len))
     }
@@ -692,6 +708,7 @@ impl Engine {
         r.boxes_put_back.clear();
         r.read_streams.clear();
         r.fonts_loaded.clear();
+        r.stream_changes.clear();
         r.waiting = self.cur_list.len();
         self.fs.begin_noting_questions();
     }
@@ -782,7 +799,7 @@ impl Engine {
             uses.add(Uses::LINE_NUMBERS);
         }
         let (places, _): (Vec<Place>, Vec<i32>) = places_in_files(&self.input_stack, &self.cur).unzip();
-        if self.reads_scanned_tokens() || self.lists.pack_begin_line != 0 {
+        if self.reads_scanned_tokens() || self.lists.pack_begin_line != 0 || self.fs.asks_about_written_since() {
             uses.add(Uses::OUTSIDE);
         }
         let texts_kept =
@@ -819,17 +836,15 @@ impl Engine {
         if printed.is_some() {
             uses.add(Uses::PRINTER);
         }
-        let written = if uses.has(Uses::OUTSIDE) {
-            Box::default()
+        let mut stream_changes = std::mem::take(&mut self.segments.stream_changes);
+        if stream_changes.iter().any(|c| !matches!(c, StreamChange::Written { .. })) {
+            self.segments.loaded = None;
+        }
+        if uses.has(Uses::OUTSIDE) {
+            stream_changes.clear();
         } else {
-            let files = self.out.writes.iter().zip(start.written).enumerate();
-            files
-                .filter_map(|(stream, (file, from))| {
-                    let text = file.as_ref()?.get(from..).filter(|t| !t.is_empty())?.into();
-                    Some(WrittenToStream { stream, text })
-                })
-                .collect()
-        };
+            stream_changes.extend((0..start.written.len()).filter_map(|j| self.written_since(j, &start.written)));
+        }
         let waiting = self.segments.waiting.min(self.cur_list.len());
         let read_streams = self.take_read_streams();
         let after = self.surroundings();
@@ -857,7 +872,7 @@ impl Engine {
             after,
             badness: self.last_badness,
             printed,
-            written,
+            stream_changes: stream_changes.into(),
             questions: self.fs.take_questions(),
             read_streams,
             objects,

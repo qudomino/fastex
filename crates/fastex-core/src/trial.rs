@@ -156,15 +156,6 @@ impl Engine {
         Err(Stop::End)
     }
 
-    /// Notes that a command opens or closes a file to write to, of which a trial has a
-    /// record and a segment has not.
-    #[inline]
-    pub(crate) fn uses_files(&mut self) {
-        if self.trial.is_none() {
-            self.segments.uses(Uses::OUTSIDE);
-        }
-    }
-
     /// Notes that a command uses the text of a file, which a trial reads as empty.
     pub(crate) fn uses_text_of_files(&mut self) {
         if self.trial.is_some() {

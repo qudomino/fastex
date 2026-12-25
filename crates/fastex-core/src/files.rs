@@ -1,6 +1,7 @@
 use crate::codes;
 use crate::engine::Engine;
 use crate::print::Selector;
+use crate::segments::StreamChange;
 use crate::state::{LEVEL_ONE, Loc};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -129,10 +130,7 @@ impl Engine {
         }
         let file =
             if std::path::Path::new(name).extension().is_some() { name.to_string() } else { format!("{name}.tex") };
-        self.create_empty_file(&file);
-        self.out.writes[j] = Some(Vec::new());
-        self.write_names[j] = Some(file.clone());
-        self.write_generations[j] += 1;
+        self.open_stream(j, &file);
         if self.log_opened && self.out.log_openout {
             let old = self.out.selector;
             self.out.selector =
@@ -148,15 +146,25 @@ impl Engine {
         }
     }
 
+    /// Opens the file for the stream `j`, which must be closed.
+    pub(crate) fn open_stream(&mut self, j: usize, file: &str) {
+        self.note_stream_change(j, StreamChange::Opened { stream: j, file: file.into() });
+        self.create_empty_file(file);
+        self.out.writes[j] = Some(Vec::new());
+        self.write_names[j] = Some(file.to_string());
+        self.write_generations[j] += 1;
+    }
+
     /// Lets the document find a file that it is writing. What is in it so far cannot be read.
     pub(crate) fn create_empty_file(&mut self, name: &str) {
         self.fs.add_written(self.fs.written_name(&name.replace('"', "")), std::rc::Rc::from([]));
     }
 
     pub fn close_write(&mut self, j: usize) {
-        if j >= 16 {
+        if j >= 16 || self.out.writes[j].is_none() {
             return;
         }
+        self.note_stream_change(j, StreamChange::Closed { stream: j });
         if let (Some(data), Some(name)) = (self.out.writes[j].take(), self.write_names[j].take()) {
             let data: std::rc::Rc<[u8]> = data.into();
             self.fs.add_written(self.fs.written_name(&name), data.clone());
