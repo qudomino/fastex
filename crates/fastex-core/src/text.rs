@@ -220,3 +220,34 @@ impl Place {
         (versions.identity(version), versions.len(version).saturating_sub(pos))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn places_after_two_with_the_same_text_left_have_the_same_text_left_too() {
+        const LEN: usize = 12;
+        let edited = |earlier: &Range<usize>, inserted: usize| {
+            let text = Text::new((*b"abcdefghijkl").into());
+            text.edit(earlier.clone(), &b"xyz"[..inserted]);
+            text
+        };
+        let ranges = |len: usize| (0..=len).flat_map(move |from| (from..=len).map(move |to| from..to));
+        for (earlier, inserted) in ranges(LEN).flat_map(|range| (0..3).map(move |inserted| (range.clone(), inserted))) {
+            let len = LEN - earlier.len() + inserted;
+            for replaced in ranges(len) {
+                let text = edited(&earlier, inserted);
+                let before = text.at(0);
+                let same_bytes = text.bytes()[replaced.clone()].to_vec();
+                text.edit(replaced.clone(), &same_bytes);
+                let same = |pos: usize| {
+                    let recorded = Place { pos, ..before.clone() };
+                    recorded.identity_of_text_left() == text.at(pos).identity_of_text_left()
+                };
+                let first = (0..=len).find(|&pos| same(pos)).expect("nothing is left to read at the end");
+                assert!((first..=len).all(same), "after {earlier:?} became {inserted} bytes and {replaced:?} itself");
+            }
+        }
+    }
+}
