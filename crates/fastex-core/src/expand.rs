@@ -752,18 +752,18 @@ impl Engine {
                 }
                 codes::IF_CS_CODE => {
                     let chars = self.scan_cs_name_chars()?;
-                    let found = if self.prov.enabled {
-                        let cs = self.cs.from_chars(&chars);
-                        let defined = self.meaning(cs).cmd() != Cmd::UNDEFINED_CS;
-                        self.note_lookup(cs, defined);
-                        Some(cs)
+                    let needs_location_to_note = self.segments.recording || self.prov.enabled;
+                    let found = if needs_location_to_note {
+                        Some(self.cs.from_chars(&chars))
                     } else {
                         self.cs.lookup_chars(&chars)
                     };
-                    b = match found {
-                        Some(cs) => self.meaning(cs).cmd() != Cmd::UNDEFINED_CS,
-                        None => false,
-                    };
+                    b = found.is_some_and(|cs| self.meaning(cs).cmd() != Cmd::UNDEFINED_CS);
+                    if self.prov.enabled
+                        && let Some(cs) = found
+                    {
+                        self.note_lookup(cs, b);
+                    }
                     self.name_buf = chars;
                 }
                 codes::IF_IN_CSNAME_CODE => b = self.is_in_csname,

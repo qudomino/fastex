@@ -167,7 +167,7 @@ impl Engine {
                                 if !q.exists {
                                     break;
                                 }
-                                if q.tag == CharTag::Ext {
+                                if self.char_tag(g, y) == CharTag::Ext {
                                     f = g;
                                     c = y;
                                     break 'found;
@@ -181,7 +181,7 @@ impl Engine {
                                         break 'found;
                                     }
                                 }
-                                if q.tag != CharTag::List {
+                                if self.char_tag(g, y) != CharTag::List {
                                     break;
                                 }
                                 y = q.remainder as u32;
@@ -201,7 +201,7 @@ impl Engine {
             x = d.large_char as u32;
         }
         let mut b = if f != 0 {
-            if q.tag == CharTag::Ext { self.extensible_box(f, &q, v) } else { self.char_box(f, c) }
+            if self.char_tag(f, c) == CharTag::Ext { self.extensible_box(f, &q, v) } else { self.char_box(f, c) }
         } else {
             let mut b = BoxNode::null_box();
             b.width = self.st.eqtb.dimen(codes::NULL_DELIMITER_SPACE_CODE);
@@ -370,10 +370,6 @@ impl Engine {
             }
         }
         Ok(())
-    }
-
-    fn lig_kern_program_start(&self, f: u32, i: &CharInfo) -> usize {
-        self.fonts[f as usize].lig_kern_start(i).expect("a character with a lig tag has a lig/kern program")
     }
 
     pub fn mlist_to_hlist(&mut self, mlist: Vec<Node>, style: u8, penalties: bool) -> R<Vec<Node>> {
@@ -638,10 +634,9 @@ impl Engine {
             let mut nucleus = std::mem::take(&mut q.nucleus);
             self.fetch(&mut nucleus)?;
             q.nucleus = nucleus;
-            if self.math.cur_i.tag == CharTag::Lig {
-                let cf = self.math.cur_f;
+            let cf = self.math.cur_f;
+            if let Some(mut a) = self.lig_kern_start(cf, self.math.cur_c as u32) {
                 let skew = self.skew_char(cf as usize);
-                let mut a = self.lig_kern_program_start(cf, &self.math.cur_i.clone());
                 loop {
                     let step = self.fonts[cf as usize].lig_kern[a];
                     if step.next as i32 == skew {
@@ -661,7 +656,7 @@ impl Engine {
         let w = x.width;
         let mut h = x.height;
         loop {
-            if i.tag != CharTag::List {
+            if self.char_tag(f, c) != CharTag::List {
                 break;
             }
             let y = i.remainder as u32;
@@ -775,7 +770,7 @@ impl Engine {
             let mut nucleus = std::mem::take(&mut q.nucleus);
             self.fetch(&mut nucleus)?;
             q.nucleus = nucleus;
-            if style < TEXT_STYLE && self.math.cur_i.tag == CharTag::List {
+            if style < TEXT_STYLE && self.char_tag(self.math.cur_f, self.math.cur_c as u32) == CharTag::List {
                 let c = self.math.cur_i.remainder;
                 let i = self.char_info_unchecked(self.math.cur_f, c as u32);
                 if i.exists {
@@ -860,11 +855,8 @@ impl Engine {
             let mut nucleus = std::mem::take(&mut qn.nucleus);
             self.fetch(&mut nucleus)?;
             items[q].noad_mut().nucleus = nucleus;
-            if self.math.cur_i.tag != CharTag::Lig {
-                return Ok(());
-            }
             let cf = self.math.cur_f;
-            let mut a = self.lig_kern_program_start(cf, &self.math.cur_i.clone());
+            let Some(mut a) = self.lig_kern_start(cf, self.math.cur_c as u32) else { return Ok(()) };
             self.math.cur_c = next_char;
             loop {
                 let step = self.fonts[cf as usize].lig_kern[a];

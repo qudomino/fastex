@@ -105,7 +105,7 @@ Some edits never lead back to a recorded state. If a page break moves, all later
 
 **What a segment is.** A recorded run is cut into segments after paragraphs, at marks and where a page is shipped out. For each segment the engine records
 
-- which locations it read before writing them,
+- which locations it read before writing them, where a local assignment of the value that a location already has counts as a read, since e-TeX leaves it out,
 - which values it left behind,
 - what it passed to the page builder, what it printed, and what it wrote to open files at once (`\immediate\write`),
 - how many links and which destinations it made, and
@@ -115,7 +115,7 @@ Some edits never lead back to a recorded state. If a page break moves, all later
 
 Taking a segment over writes the values it left and gives its material to the page builder again, since the page may break elsewhere now. If the page builder would ship a page or report an error earlier than it did in the recorded run, it is put back as it was and the segment runs.
 
-**What always runs again.** The output routine does, and so does every segment that used state for which reads are not recorded, such as marks, page totals or the random number generator, or that opened, closed or read a file. The engine notes this with `Uses::OUTSIDE`. If you add a way to read state that is not a location, note it there too, or segments will be taken over wrongly.
+**What always runs again.** The output routine does, and so does every segment that used state for which reads are not recorded, such as marks, page totals or the random number generator, or that opened, closed or read a file. The engine notes this with `Uses::OUTSIDE`. If you add a way to read state that is not a location, note it there too, or segments will be taken over wrongly. For the same reason, do not keep a result computed from locations outside the table: a segment that uses it would read them without a record. The engine therefore works out the interword space of a font, for example, whenever it is needed.
 
 **Links and destinations.** A link takes the next object number of the PDF file when it is read, and a destination asks whether one of its name has been made. A segment that did nothing else with objects is taken over if its links get the same numbers and all its destinations are still new. Every other use of objects makes it run again. The rest of what pdfTeX does for a link or destination, such as setting its place and nesting, it does when the page is shipped, which always runs again.
 
@@ -185,6 +185,7 @@ A trial that used state for which reads are not recorded (see [What always runs 
 pdfTeX's output depends on its memory layout, or on memory it never initialised, in a few places. fastex differs there:
 
 - `\tracingstats` above 1 prints memory usage at each `\shipout`. fastex prints the line with zeros, since matching the numbers would mean imitating pdfTeX's allocator.
+- A file that is still being written reads as empty. In pdfTeX it reads as the blocks that the C library has passed on by then, usually whole multiples of 4096 bytes, so a file shorter than that also reads as empty.
 - pdfTeX never sets the checksum in the DVI file of a font made by `autoexpand` or `\pdfcopyfont`, and writes what happens to be in memory. fastex writes zeros.
 - With font expansion, pdfTeX leaves the glue of a line uninitialised if the line's expansion ratio rounds to zero. fastex sets no glue.
 - `\pdfappendkern` and `\pdfprependkern` insert a kern before an empty discretionary at the end of the list. pdfTeX does so only if the discretionary follows the node it calls `prev_tail`. fastex has no such pointer and tests only for the discretionary.

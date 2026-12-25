@@ -1,6 +1,5 @@
 use crate::codes;
 use crate::engine::{Engine, R};
-use crate::font::Font;
 use crate::linebreak::Breaker;
 use crate::metrics::{KERN_FLAG, NON_CHAR, STOP_FLAG};
 use crate::node::*;
@@ -108,10 +107,11 @@ impl Hyph {
         }
     }
 
-    fn reconstitute(&mut self, font: &Font, mut j: usize, n: usize, mut bchar: u32, mut hchar: u32) -> usize {
+    fn reconstitute(&mut self, e: &Engine, mut j: usize, n: usize, mut bchar: u32, mut hchar: u32) -> usize {
         self.hyphen_passed = 0;
         self.hold.clear();
         let hf = self.hf;
+        let font = &e.fonts[hf as usize];
         let mut w = 0;
         self.cur_l = self.hu[j];
         self.cur_q = 0;
@@ -130,11 +130,7 @@ impl Hyph {
         let mut cur_rh = self.set_cur_r(j, n, bchar, hchar);
         'cont: loop {
             'done: {
-                let start = if self.cur_l == NON_CHAR {
-                    font.bchar_label
-                } else {
-                    font.in_range(self.cur_l).and_then(|i| font.lig_kern_start(i))
-                };
+                let start = if self.cur_l == NON_CHAR { font.bchar_label } else { e.lig_kern_start(hf, self.cur_l) };
                 let Some(mut k) = start else { break 'done };
                 let test_char = if cur_rh < NON_CHAR { cur_rh } else { self.cur_r };
                 loop {
@@ -444,8 +440,7 @@ impl Engine {
         let mut out: Vec<Node> = Vec::with_capacity(hb + 1 - first + 4);
         loop {
             let mut l = j;
-            let font = &self.fonts[hf as usize];
-            j = b.h.reconstitute(font, j, hn, bchar, hyf_char) + 1;
+            j = b.h.reconstitute(self, j, hn, bchar, hyf_char) + 1;
             if b.h.hyphen_passed == 0 {
                 out.append(&mut b.h.hold);
                 if odd(b.h.hyf[j - 1]) {
@@ -468,9 +463,8 @@ impl Engine {
                         c = b.h.hu[i];
                         b.h.hu[i] = hyf_char;
                     }
-                    let font = &self.fonts[hf as usize];
                     while l <= i {
-                        l = b.h.reconstitute(font, l, i, font_bchar, NON_CHAR) + 1;
+                        l = b.h.reconstitute(self, l, i, font_bchar, NON_CHAR) + 1;
                         pre.append(&mut b.h.hold);
                     }
                     if hyf_node {
@@ -487,7 +481,7 @@ impl Engine {
                     }
                     while l < j {
                         loop {
-                            l = b.h.reconstitute(font, l, hn, bchar, NON_CHAR) + 1;
+                            l = b.h.reconstitute(self, l, hn, bchar, NON_CHAR) + 1;
                             if c_loc > 0 {
                                 b.h.hu[c_loc] = c;
                                 c_loc = 0;
@@ -498,7 +492,7 @@ impl Engine {
                             }
                         }
                         while l > j {
-                            j = b.h.reconstitute(font, j, hn, bchar, NON_CHAR) + 1;
+                            j = b.h.reconstitute(self, j, hn, bchar, NON_CHAR) + 1;
                             r_count += b.h.hold.len();
                             major.append(&mut b.h.hold);
                         }

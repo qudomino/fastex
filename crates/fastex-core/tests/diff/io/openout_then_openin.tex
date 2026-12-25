@@ -1,0 +1,14 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\^=7
+\def\see#1{\openin1=#1 \ifeof1 \message{[#1: missing]}\else \read1 to\x \message{[#1: \meaning\x]}\fi \closein1 }
+\def\deferred{\openout3=shipped}
+\see{new}\see{old}\see{shipped}
+\immediate\openout2=new \immediate\openout3=old
+\see{new}\see{old}
+\immediate\write2{written} \immediate\write3{written}
+\see{new}\see{old}
+\immediate\closeout2 \immediate\closeout3
+\see{new}\see{old}
+\setbox1=\hbox{\deferred}\see{shipped}\shipout\box1 \see{shipped}
+\end
+%%% file: old.tex
+from an earlier run
