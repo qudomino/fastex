@@ -1,5 +1,6 @@
 use fastex_core::engine::{Engine, Interaction};
 use fastex_core::input::FileSystem;
+use fastex_display::graphics::DrawnKind;
 use fastex_display::{GlyphSource, ItemKind};
 use fastex_dvi::Converter;
 use fastex_font::FontStore;
@@ -178,4 +179,28 @@ fn opacity_is_read_from_an_object_written_after_the_page() {
         .collect();
     assert_eq!(opacities[..3], [[50.0, 100.0], [50.0, 75.0], [50.0, 100.0]]);
     assert!(Arc::ptr_eq(&out.pages[0], &engine.run_outputs(false).pages[0]), "a page that has been read stays");
+}
+
+#[test]
+fn glyphs_come_from_the_files_that_the_document_maps_its_fonts_to() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("display").join("maps");
+    std::fs::create_dir_all(&dir).unwrap();
+    let text = "\\input plain\n\\pdfoutput=1 \\pdfmapline{=cmr10 CMTT10 <cmtt10.pfb}\\pdfmapline{-cmti10}\n\
+        \\nopagenumbers \\noindent a\\it b\n\\bye\n";
+    std::fs::write(dir.join("maps.tex"), text).unwrap();
+    let mut engine = Engine::new(FileSystem::with_progname(&dir, "pdftex"));
+    engine.interaction = Interaction::Nonstop;
+    engine.enable_display(FontStore::new());
+    engine.run("maps.tex").unwrap();
+    let page = engine.shipped_pages()[0].clone();
+    let store = &engine.display.as_deref().unwrap().store;
+    let faces: Vec<_> = page
+        .drawn()
+        .iter()
+        .map(|drawn| match drawn.kind {
+            DrawnKind::Glyph { font, .. } => store.face_info(store.font(font).unwrap().face).unwrap().ps_name.clone(),
+            _ => "none".to_string(),
+        })
+        .collect();
+    assert_eq!(faces, ["CMTT10", "none"]);
 }

@@ -1209,7 +1209,11 @@ impl Engine {
                 if d.store.virtual_font(&name).is_some() {
                     DisplayFont::Virtual { name, size, expand }
                 } else {
-                    match d.store.native(&name) {
+                    let native = match self.pdf.map_overrides.get(&name) {
+                        Some(entry) => entry.as_ref().and_then(|entry| d.store.native_as(&name, entry)),
+                        None => d.store.native(&name),
+                    };
+                    match native {
                         Some(native) => {
                             DisplayFont::Native(d.store.expanded_instance(native.face, size, expand), native.glyphs)
                         }
