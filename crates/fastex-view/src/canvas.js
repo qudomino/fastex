@@ -87,7 +87,8 @@ window.canvasInk = function canvasInk(model, cssPerSp) {
   function stroke(ctx, p, st, so) {
     ctx.globalAlpha = opacity(so);
     ctx.strokeStyle = st.c;
-    ctx.lineWidth = st.w;
+    const t = ctx.getTransform();
+    ctx.lineWidth = st.w || 1 / Math.sqrt(Math.abs(t.a * t.d - t.b * t.c));
     ctx.lineCap = ["butt", "round", "square"][st.cap] || "butt";
     ctx.lineJoin = ["miter", "round", "bevel"][st.join] || "miter";
     ctx.miterLimit = Math.max(1, st.ml);

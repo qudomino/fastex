@@ -295,7 +295,7 @@ function svgInk() {
   const opacity = (kind, value) => value === undefined ? "" : ` ${kind}opacity="${value}"`;
 
   function strokeAttributes(st, so) {
-    let a = opacity("stroke-", so) + ` stroke="${st.c}" stroke-width="${st.w}" stroke-linecap="${["butt", "round", "square"][st.cap] || "butt"}"` +
+    let a = opacity("stroke-", so) + ` stroke="${st.c}" stroke-width="${st.w || 1}"${st.w ? "" : ` vector-effect="non-scaling-stroke"`} stroke-linecap="${["butt", "round", "square"][st.cap] || "butt"}"` +
       ` stroke-linejoin="${["miter", "round", "bevel"][st.join] || "miter"}" stroke-miterlimit="${Math.max(1, st.ml)}"`;
     if (st.dash.length) a += ` stroke-dasharray="${st.dash.join(" ")}" stroke-dashoffset="${st.off}"`;
     return a;

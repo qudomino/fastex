@@ -143,9 +143,8 @@ fn stroke_for(style: &graphics::StrokeStyle, m: &Affine) -> Stroke {
         }
         stroke.dash = StrokeDash::new(pattern, style.dash_phase);
     }
-    let thinnest = (1.0 / mean_scale(m)) as f32;
-    if stroke.width < thinnest {
-        stroke.width = thinnest;
+    if stroke.width == 0.0 {
+        stroke.width = (1.0 / mean_scale(m)) as f32;
     }
     stroke
 }
@@ -604,11 +603,14 @@ fn stroke_attributes(s: &graphics::StrokeStyle) -> String {
     let mut attrs = format!(
         r#" stroke="{}" stroke-width="{}" stroke-linecap="{}" stroke-linejoin="{}" stroke-miterlimit="{}""#,
         css(s.color),
-        s.width,
+        if s.width == 0.0 { 1.0 } else { s.width },
         ["butt", "round", "square"][s.cap as usize % 3],
         ["miter", "round", "bevel"][s.join as usize % 3],
         s.miter_limit.max(1.0)
     );
+    if s.width == 0.0 {
+        attrs.push_str(r#" vector-effect="non-scaling-stroke""#);
+    }
     if !s.dash.is_empty() {
         let dash: Vec<String> = s.dash.iter().map(|v| v.to_string()).collect();
         let _ = write!(attrs, r#" stroke-dasharray="{}" stroke-dashoffset="{}""#, dash.join(" "), s.dash_phase);
