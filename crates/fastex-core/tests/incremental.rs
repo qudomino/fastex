@@ -1461,6 +1461,8 @@ fn paragraphs_made_before_the_rest_of_an_edited_line_is_read_are_taken_over() {
         let after = |edit| edit_before_similar_paragraphs(&setup, edit, "", None);
         let unread = after(("one more", "another"));
         assert!(unread.segments_taken_over >= MADE - 1, "all but the first: {unread:?}");
+        let added_line = after(("one more.", "one more.\n"));
+        assert!(added_line.segments_taken_over >= MADE - 1, "the next line has moved: {added_line:?}");
         let read = after(("\\look and", "\\look or"));
         assert!(read.steps_run >= unread.steps_run + 2 * MADE as u64, "what they start with has changed: {read:?}");
     });
@@ -1487,7 +1489,7 @@ fn packages_after_an_edit_in_the_preamble_are_taken_over() {
          % A comment.\n\\newcommand\\second{two}\n\\usepackage{xcolor}\n\\usepackage{graphicx}\n\
          \\newcommand\\third{three}\n\\begin{document}\nThe \\first, the \\second and the \\third.\n\n\
          \\begin{equation}\\text{\\color{red}Red}\\end{equation}\n\\end{document}\n";
-    const EDITS: [(&str, &str); 8] = [
+    const EDITS: [(&str, &str); 9] = [
         ("{one}", "{another}"),
         ("{two}\n", "{two}\n\\newcommand\\further{an added line}\n"),
         ("% A comment.\n", ""),
@@ -1496,6 +1498,7 @@ fn packages_after_an_edit_in_the_preamble_are_taken_over() {
         ("{three}", "{\\textbf{three}}"),
         ("{another}\n", "{another}%\n"),
         ("\\newcommand\\unused{}", ""),
+        ("{\\further}\n", "{\\further}\n\n"),
     ];
     with_deep_stack(|| {
         let mut case = Case {

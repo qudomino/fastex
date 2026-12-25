@@ -19,6 +19,7 @@ use crate::spans::SourcePos;
 use crate::state::{Glue, Loc, Written};
 use std::ops::RangeInclusive;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// How a segment depends on state that is neither a location of the table of equivalents
 /// nor compared whole.
@@ -195,6 +196,9 @@ pub struct Segment {
     pub(crate) end: Rc<[Place]>,
     /// The call sites when it started and when it ended.
     pub(crate) call_sites: (SourcePos, SourcePos),
+    /// If it read on in no text, how far each of them had been read, where that is known. It
+    /// then does the same wherever the texts go on.
+    pub(crate) stayed_at: Option<Arc<[SourcePos]>>,
     pub(crate) provenance: (ProvenanceMark, ProvenanceMark),
     /// A mark was taken where the segment ends.
     pub(crate) marked: bool,
@@ -728,7 +732,9 @@ impl Engine {
             paragraph_ends: self.paragraph_ends_seen - start.paragraph_ends,
         };
         let page_builder_reads = self.segments.take_page_builder_reads();
+        let stayed = effect.rests_of_lines.iter().all(Option::is_none);
         self.segments.done.push(Segment {
+            stayed_at: stayed.then(|| self.file_stack()).filter(|at| at.len() == places.len()),
             effect: Rc::new(effect),
             page_builder_reads,
             start: start.places,

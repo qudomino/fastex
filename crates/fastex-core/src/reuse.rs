@@ -168,6 +168,8 @@ pub struct EarlierRun {
     segments: Vec<Option<Segment>>,
     /// The segments that start at each place, by the address of its text and its position.
     starting_at: FxHashMap<(usize, usize), Vec<u32>>,
+    /// Those that read on in no text, by their surroundings.
+    staying: FxHashMap<H128, Vec<u32>>,
     /// The segments before this one have been passed in the recorded run.
     next: usize,
     differing: Differing,
@@ -213,8 +215,13 @@ fn moved_through_edits(fs: &FileSystem, start: &Place, end: Option<&Place>) -> O
 impl Segment {
     /// Keeps the segment for a run that was cut off before it.
     pub(crate) fn follow_cut_off(&mut self, moves: &[Vec<LineShift>], old: &ProvenanceMark, new: &ProvenanceMark) {
-        self.call_sites = (moved_through(moves, self.call_sites.0), moved_through(moves, self.call_sites.1));
+        self.move_positions(moves);
         self.provenance = (self.provenance.0.rebased(old, new), self.provenance.1.rebased(old, new));
+    }
+
+    fn move_positions(&mut self, moves: &[Vec<LineShift>]) {
+        self.call_sites = (moved_through(moves, self.call_sites.0), moved_through(moves, self.call_sites.1));
+        self.stayed_at = self.stayed_at.take().map(|at| at.iter().map(|&p| moved_through(moves, p)).collect());
     }
 
     /// The segment in the texts' latest versions, unless it must run again there.
@@ -225,12 +232,21 @@ impl Segment {
         let mut start = Vec::with_capacity(self.start.len());
         let mut end = Vec::with_capacity(self.end.len());
         for (i, place) in self.start.iter().enumerate() {
-            let (from, to) = moved_through_edits(fs, place, self.end.get(i))?;
-            start.push(from);
-            end.extend(to);
+            match moved_through_edits(fs, place, self.end.get(i)) {
+                Some((from, to)) => {
+                    start.push(from);
+                    end.extend(to);
+                }
+                None if self.stayed_at.is_some() => {
+                    start.push(place.clone());
+                    end.push(place.clone());
+                }
+                None => return None,
+            }
         }
-        let call_sites = (moved_through(moves, self.call_sites.0), moved_through(moves, self.call_sites.1));
-        Some(Segment { start: start.into(), end: end.into(), call_sites, ..self.clone() })
+        let mut followed = Segment { start: start.into(), end: end.into(), ..self.clone() };
+        followed.move_positions(moves);
+        Some(followed)
     }
 }
 
@@ -249,8 +265,12 @@ impl EarlierRun {
         let effects = segments.iter().map(|s| s.effect.clone()).collect();
         let segments: Vec<Option<Segment>> = segments.iter().map(|s| s.followed(fs, &moves)).collect();
         let mut starting_at: FxHashMap<(usize, usize), Vec<u32>> = FxHashMap::default();
+        let mut staying: FxHashMap<H128, Vec<u32>> = FxHashMap::default();
         for (i, s) in segments.iter().enumerate().skip(progress.next) {
-            if let Some(place) = s.as_ref().and_then(|s| s.start.last()) {
+            let Some(s) = s else { continue };
+            if s.stayed_at.is_some() {
+                staying.entry(s.effect.surroundings).or_default().push(i as u32);
+            } else if let Some(place) = s.start.last() {
                 starting_at.entry(key(place)).or_default().push(i as u32);
             }
         }
@@ -263,6 +283,7 @@ impl EarlierRun {
             effects,
             segments,
             starting_at,
+            staying,
             next: progress.next,
             differing,
             moves,
@@ -410,7 +431,11 @@ impl Engine {
         let mut calls_page_builder = false;
         let mut at_place = false;
         while let Some(i) = self.next_to_take_over(&mut run, after) {
-            let segment = run.segments[i].clone().expect("a segment found to be taken over");
+            let mut segment = run.segments[i].clone().expect("a segment found to be taken over");
+            if segment.stayed_at.is_some() {
+                segment.start = places_in_files(&self.input_stack, &self.cur).map(|(place, _)| place).collect();
+                segment.end = segment.start.clone();
+            }
             if !self.page_builder_goes_on(&segment.effect) {
                 break;
             }
@@ -454,19 +479,29 @@ impl Engine {
     /// is the segment that the run has just taken over, if any.
     fn next_to_take_over(&mut self, run: &mut EarlierRun, after: Option<usize>) -> Option<usize> {
         let here = self.here(run, after);
-        let candidates = run.starting_at.get(&key(here.places.last()?))?;
+        let starting_here = run.starting_at.get(&key(here.places.last()?));
+        let staying = run.staying.get(&here.surroundings);
         let before = self.before();
-        let found = candidates.iter().map(|&i| i as usize).find(|&i| {
-            let Some(s) = run.segments[i].as_ref().filter(|_| i >= run.next) else { return false };
+        let file_stack = staying.map(|_| self.file_stack());
+        let may_be_next = |i: usize| {
+            let Some(s) = &run.segments[i] else { return false };
             let e = &s.effect;
             s.start.len() == here.places.len()
                 && s.call_sites.0 == self.spans.call_site
-                && s.start.iter().zip(&here.places).all(|(a, b)| a.same(b))
+                && match &s.stayed_at {
+                    Some(at) => Some(at) == file_stack.as_ref(),
+                    None => s.start.iter().zip(&here.places).all(|(a, b)| a.same(b)),
+                }
                 && (e.surroundings, e.waiting, e.loaded) == (here.surroundings, here.waiting, here.loaded)
                 && e.rests_of_lines.iter().zip(&here.rests_of_lines).all(|(then, now)| then.is_none_or(|t| t == *now))
                 && e.before.looks_like(&before, e.uses)
                 && self.puts_back_same_boxes(e)
-        })?;
+        };
+        let first_of = |candidates: Option<&Vec<u32>>| {
+            let not_passed = candidates.map(|c| &c[c.partition_point(|&i| (i as usize) < run.next)..]);
+            not_passed?.iter().map(|&i| i as usize).find(|&i| may_be_next(i))
+        };
+        let found = first_of(starting_here).into_iter().chain(first_of(staying)).min()?;
         run.pass(&self.st, &self.spans, found);
         let s = run.segments[found].as_ref()?;
         let uses = s.effect.uses;

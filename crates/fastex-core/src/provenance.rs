@@ -313,7 +313,7 @@ impl Engine {
             .unwrap_or_default()
     }
 
-    fn file_stack(&self) -> Arc<[SourcePos]> {
+    pub(crate) fn file_stack(&self) -> Arc<[SourcePos]> {
         let levels = self.input_stack.iter().chain(std::iter::once(&self.cur));
         levels
             .filter_map(|l| match l {
