@@ -1,6 +1,6 @@
 //! The borders that PDF viewers draw around link annotations.
 
-use crate::object::{Object, Parser};
+use crate::object::Object;
 use crate::{Color, Page, Sp};
 
 /// The border of a link, as its annotation dictionary describes it.
@@ -20,7 +20,7 @@ pub struct Border {
 /// border is solid and one big point wide, and without `/C` it is black. As in poppler,
 /// rounded corners are drawn square and bevelled and inset borders solid.
 pub fn link_border(entries: &[u8]) -> Option<Border> {
-    let dictionary = dictionary(entries);
+    let dictionary = Object::dictionary(entries);
     let color = match dictionary.get(b"C").and_then(Object::numbers).as_deref() {
         None => Color::BLACK,
         Some(&[gray]) => Color::Gray(gray),
@@ -47,20 +47,7 @@ pub fn link_border(entries: &[u8]) -> Option<Border> {
 
 /// Whether the annotation whose dictionary has the entries `entries` is a link.
 pub fn is_link(entries: &[u8]) -> bool {
-    matches!(dictionary(entries).get(b"Subtype"), Some(Object::Name(name)) if name == b"Link")
-}
-
-fn dictionary(entries: &[u8]) -> Object {
-    let mut parser = Parser::new(entries);
-    let mut found = Vec::new();
-    while let Some(object) = parser.object() {
-        if let Object::Name(key) = object
-            && let Some(value) = parser.object()
-        {
-            found.push((key, value));
-        }
-    }
-    Object::Dict(found)
+    matches!(Object::dictionary(entries).get(b"Subtype"), Some(Object::Name(name)) if name == b"Link")
 }
 
 /// Draws `border` along the edges of a rectangle in sp from the page's top-left corner.

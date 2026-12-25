@@ -169,11 +169,17 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    /// The next token if it is an integer. Any other token is still to be read.
     fn int(&mut self) -> Option<i64> {
-        match self.next()? {
-            Token::Word(w) => std::str::from_utf8(w).ok()?.parse().ok(),
+        let start = self.pos;
+        let int = match self.next()? {
+            Token::Word(w) => std::str::from_utf8(w).ok().and_then(|w| w.parse().ok()),
             _ => None,
+        };
+        if int.is_none() {
+            self.pos = start;
         }
+        int
     }
 
     fn binary(&mut self, len: usize, what: impl Fn() -> String) -> Result<&'a [u8], Type1Error> {
@@ -360,7 +366,7 @@ mod tests {
         assert_eq!(decrypt(&cipher, EEXEC_KEY, 4), &plain[4..]);
     }
 
-    fn synthetic_font() -> Vec<u8> {
+    fn synthetic_font(before_charstrings: &str) -> Vec<u8> {
         let charstring = |ops: &[u8]| {
             let mut v = vec![0u8; 4];
             v.extend_from_slice(ops);
@@ -390,7 +396,7 @@ mod tests {
         let mut private = b"\0\0\0\0dup /Private 8 dict dup begin /lenIV 4 def /Subrs 1 array\n".to_vec();
         private.extend_from_slice(format!("dup 0 {} RD ", return_only.len()).as_bytes());
         private.extend_from_slice(&return_only);
-        private.extend_from_slice(b" NP\nND\n2 index /CharStrings 2 dict dup begin\n");
+        private.extend_from_slice(format!(" NP\nND\n{before_charstrings} /CharStrings 2 dict dup begin\n").as_bytes());
         private.extend_from_slice(format!("/.notdef {} RD ", empty.len()).as_bytes());
         private.extend_from_slice(&empty);
         private.extend_from_slice(format!(" ND\n/square {} -| ", square.len()).as_bytes());
@@ -403,7 +409,12 @@ mod tests {
 
     #[test]
     fn parses_synthetic_pfa_with_binary_section() {
-        let font = Type1Font::parse(&synthetic_font()).unwrap();
+        for before_charstrings in ["2 index", "dup"] {
+            check(&Type1Font::parse(&synthetic_font(before_charstrings)).unwrap());
+        }
+    }
+
+    fn check(font: &Type1Font) {
         assert_eq!(font.font_name, "Test");
         assert_eq!(font.glyph_names, vec![".notdef", "square"]);
         assert_eq!(font.subrs.len(), 1);
