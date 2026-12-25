@@ -682,11 +682,14 @@ struct Fresh {
     out: RunOutputs,
     spans: SpanTable,
     provenance: Vec<String>,
-    files_read: Vec<String>,
+    files_read: Vec<ReadText>,
 }
 
-fn names_of(reads: &[FileRead]) -> Vec<String> {
-    reads.iter().map(|read| read.name.clone()).collect()
+/// The name of a file read, its text and whether the job had written it.
+type ReadText = (String, Option<Rc<[u8]>>, bool);
+
+fn texts_of(reads: &[FileRead]) -> Vec<ReadText> {
+    reads.iter().map(|read| (read.name.clone(), read.bytes(), read.written)).collect()
 }
 
 fn fresh_outputs(case: &Case, store: FontStore) -> (Fresh, FontStore) {
@@ -696,7 +699,7 @@ fn fresh_outputs(case: &Case, store: FontStore) -> (Fresh, FontStore) {
     let r = e.run(&case.first_line());
     let out = e.run_outputs(r.is_err());
     let provenance = e.describe_provenance(&out.provenance);
-    let fresh = Fresh { out, spans: e.span_table(), provenance, files_read: names_of(&e.fs.reads_since(0)) };
+    let fresh = Fresh { out, spans: e.span_table(), provenance, files_read: texts_of(&e.fs.reads_since(0)) };
     (fresh, e.display.take().unwrap().store)
 }
 
@@ -1021,13 +1024,19 @@ fn check_edit_sequence(
                 problems.join("\n")
             ));
         }
-        let files_read = names_of(&rec.reads);
+        let files_read = texts_of(&rec.reads);
         if files_read != expected.files_read {
+            let described = |reads: &[ReadText]| {
+                let sizes =
+                    reads.iter().map(|(name, text, written)| (name.clone(), text.as_ref().map(|t| t.len()), *written));
+                sizes.collect::<Vec<_>>()
+            };
             return Err(format!(
-                "{} (seed {seed:#x}), edit {} of {edits} ({report:?}): a run reads {:?}, but {files_read:?} are recorded",
+                "{} (seed {seed:#x}), edit {} of {edits} ({report:?}): a run reads {:?}, but {:?} are recorded",
                 case.name,
                 i + 1,
-                expected.files_read
+                described(&expected.files_read),
+                described(&files_read)
             ));
         }
     }
@@ -3331,7 +3340,7 @@ fn values_that_show_unread(make: impl FnOnce() -> Vec<Case> + Send + 'static) ->
                 let provenance = e.describe_provenance(&rec.out.provenance);
                 let Recorded { marks, segments, out, .. } = rec;
                 let expected =
-                    Fresh { out, spans: e.span_table(), provenance, files_read: names_of(&e.fs.reads_since(0)) };
+                    Fresh { out, spans: e.span_table(), provenance, files_read: texts_of(&e.fs.reads_since(0)) };
                 let mut chosen: Vec<usize> = (0..MARKS).map(|_| rng.below(marks.len() as u64) as usize).collect();
                 chosen.sort_unstable();
                 for &m in chosen.iter().rev() {
