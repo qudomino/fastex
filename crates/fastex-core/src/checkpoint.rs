@@ -10,7 +10,7 @@ use crate::font::Font;
 use crate::group::SaveStack;
 use crate::hash::H128;
 use crate::incremental::PrintedNumber;
-use crate::input::{AnchorError, FileName, FileSystem, InputLevel, LookupsAside, Source};
+use crate::input::{AnchorError, FileName, FileQuestion, FileSystem, InputLevel, LookupsAside, Source};
 use crate::math::MathState;
 use crate::nest::NestSnapshot;
 use crate::node::{BoxNode, Node, list_hash};
@@ -284,6 +284,7 @@ pub(crate) struct Away {
 pub(crate) struct SegmentAside {
     segments: Box<Segments>,
     record: RecordAside,
+    questions: Option<Vec<FileQuestion>>,
 }
 
 pub struct EngineCheckpoint {
@@ -762,16 +763,13 @@ impl Engine {
             {
                 let FileName::File(name) = &f.name else { unreachable!("only files have a text") };
                 *place = place_before_edits(name, place)?;
-                if let Some(latest) = self.fs.overlay_before_written_since(name, cp.files.written_overlays)
-                    && !latest.is(place.text())
-                {
-                    return Err(RestoreError::Anchor(AnchorError::UntrackedChange { file: name.to_string() }));
-                }
+                self.fs.check_unreplaced(name, place.text())?;
             }
         }
         let mut read_files = cp.files.read_files.clone();
         for r in read_files.iter_mut().flatten() {
             r.place = place_before_edits(&r.path, &r.place)?;
+            self.fs.check_unreplaced(&r.path, r.place.text())?;
         }
         Ok(OpenFiles { cur, input_stack, read_files })
     }
@@ -841,11 +839,16 @@ impl Engine {
     }
 
     fn set_segment_aside(&mut self) -> SegmentAside {
-        SegmentAside { segments: std::mem::take(&mut self.segments), record: self.st.set_record_aside() }
+        SegmentAside {
+            segments: std::mem::take(&mut self.segments),
+            record: self.st.set_record_aside(),
+            questions: self.fs.set_questions_aside(),
+        }
     }
 
     fn take_segment_back(&mut self, aside: SegmentAside) {
         self.segments = aside.segments;
+        self.fs.take_questions_back(aside.questions);
         self.st.take_record_back(aside.record);
     }
 
@@ -1578,7 +1581,6 @@ impl Engine {
         s.usize(p.best_break);
         s.i32(p.least_cost);
         s.i32(p.best_size);
-        s.i32(p.best_height_plus_depth);
         s.usize(p.class_marks.len());
         for (class, marks) in &p.class_marks {
             s.i32(*class);
