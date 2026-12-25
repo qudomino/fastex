@@ -1403,9 +1403,14 @@ impl Engine {
         if self.pdf.font(f).used {
             return;
         }
+        if let Some((base, _)) = self.auto_expanded_from(f as usize) {
+            self.pdf_use_font_object(base as u32);
+            let owner = self.pdf.font_owner(base as u32);
+            self.pdf_use_font(f, -(owner as i32));
+            return;
+        }
         let entry = self.map_entry(f);
-        let scalable = entry.is_some();
-        if scalable {
+        if entry.is_some() {
             let name = self.fonts[f as usize].name.clone();
             for k in self.pdf.objs.list(ObjType::Font) {
                 let owner = self.pdf.objs.info_num(k) as u32;
@@ -1435,6 +1440,10 @@ impl Engine {
         }
     }
 
+    pub(crate) fn font_has_object(&mut self, f: u32) -> bool {
+        self.pdf.font(f).used
+    }
+
     /// `pdf_mark_char`. Of the characters marked, pdfTeX's log shows only whether the font
     /// that provides the font file has any of them.
     pub(crate) fn mark_char(&mut self, f: u32, c: u32) {
@@ -1445,7 +1454,17 @@ impl Engine {
         }
     }
 
-    fn output_char(&mut self, s: &mut Ship, f: u32, c: u32) {
+    /// `pdf_begin_string` can only stretch the glyphs of a font that is scalable.
+    fn check_font_can_be_drawn(&mut self, f: u32) -> R<()> {
+        match self.auto_expanded_from(f as usize) {
+            Some((base, _)) if self.map_entry(base as u32).is_none() => {
+                Err(self.pdf_error("font expansion", "auto expansion is only possible with scalable fonts"))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn output_char(&mut self, s: &mut Ship, f: u32, c: u32) -> R<()> {
         let is_vf =
             !self.is_derived_font(f as usize) && matches!(self.display_font(f).font, DisplayFont::Virtual { .. });
         if !is_vf {
@@ -1454,8 +1473,10 @@ impl Engine {
             }
             self.pdf_use_font_object(f);
             self.mark_char(f, c);
+            self.check_font_can_be_drawn(f)?;
         }
         self.draw_char(s, f, c);
+        Ok(())
     }
 
     fn pdf_set_rule(&mut self, s: &mut Ship, x: i32, y: i32, w: i32, h: i32) {
@@ -1507,11 +1528,11 @@ impl Engine {
             match p {
                 Node::Char { font, c, span } => {
                     s.span = *span;
-                    self.hlist_char(s, *font, *c)
+                    self.hlist_char(s, *font, *c)?
                 }
                 Node::Ligature(l) => {
                     s.span = l.span;
-                    self.hlist_char(s, l.font, l.c)
+                    self.hlist_char(s, l.font, l.c)?
                 }
                 Node::Box(b) => {
                     if b.list.is_empty() {
@@ -1644,14 +1665,15 @@ impl Engine {
         Ok(())
     }
 
-    fn hlist_char(&mut self, s: &mut Ship, f: u32, c: u32) {
+    fn hlist_char(&mut self, s: &mut Ship, f: u32, c: u32) -> R<()> {
         match self.font_char(f, c) {
             Some(info) => {
-                self.output_char(s, f, c);
+                self.output_char(s, f, c)?;
                 s.cur_h += info.width;
             }
             None => self.char_warning(f, c),
         }
+        Ok(())
     }
 
     fn pdf_vlist_out(&mut self, s: &mut Ship, this_box: &Rc<BoxNode>) -> R<()> {

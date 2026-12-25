@@ -458,6 +458,9 @@ impl Engine {
                 );
             }
         } else {
+            if self.font_has_object(f as u32) {
+                self.pdf_warning("font expansion", "font should be expanded before its first use", true, true);
+            }
             self.set_expand_params(f, auto, stretch_limit, shrink_limit, step, 0)?;
             if self.fonts[f].letterspace.is_some() {
                 self.vf_expand_local_fonts(f)?;
