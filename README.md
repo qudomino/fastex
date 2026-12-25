@@ -86,7 +86,7 @@ If you also use latexmk with an `$out_dir`, set `output-directory` to the same d
 
 - LuaLaTeX and XeLaTeX are not supported.
 - `.bib` files cannot be formatted yet.
-- The preview does not draw everything that a PDF viewer draws. Blend modes, patterns as the colour of text or lines, and text or inline images inside `\pdfliteral` are missing, and the letters of fonts that METAFONT makes as bitmaps are drawn as boxes. fastex shows a warning when a document uses one of them.
+- The preview does not draw everything that a PDF viewer draws. Blend modes, patterns made of shadings, patterns as the colour of text or lines, soft masks with a backdrop or a transfer function, and text or inline images inside `\pdfliteral` are missing, and the letters of fonts that METAFONT makes as bitmaps are drawn as boxes. fastex shows a warning when a document uses one of them.
 - Included PDF files are drawn with their annotations, such as the coloured boxes around links, which pdfLaTeX leaves out.
 - An edit that changes the numbering, such as a new section, takes longer to appear than one inside a paragraph.
 - The language features start once the first build has finished. They need 0.2 to 0.5 GB of memory for most documents, but 5 to 10 GB for some large manuals.
