@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use crossbeam_channel::{Receiver, Sender};
-use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
+use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
 use lsp_types::notification::{
     Cancel as CancelRequest, DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, LogMessage,
     Notification as _, PublishDiagnostics, ShowMessage,
@@ -227,9 +227,8 @@ pub fn serve(mut connection: Connection, mut builder: impl Builder, mut options:
                         }
                     }
                     Message::Notification(notification) if notification.method == CancelRequest::METHOD => {
-                        let pending = requests::cancelled_by(&notification).and_then(|id| language.pending.cancel(&id));
-                        if let Some(pending) = pending {
-                            connection.sender.send(requests::cancelled(pending.request.id).into())?;
+                        if let Some(request) = requests::cancelled_by(&notification).and_then(|id| language.cancel(&id)) {
+                            connection.sender.send(requests::cancelled(request.id).into())?;
                         }
                     }
                     Message::Notification(notification) => match session.notify(notification) {
@@ -370,6 +369,14 @@ impl Language {
         } else {
             let _ = sender.send(response.into());
         }
+    }
+
+    /// The request `id`, which waits for a build or a trial, and does not any more.
+    fn cancel(&mut self, id: &RequestId) -> Option<Request> {
+        if let Some(at) = self.formatting.iter().position(|r| r.id == *id) {
+            return Some(self.formatting.remove(at));
+        }
+        self.pending.cancel(id).map(|p| p.request)
     }
 
     fn answer_after(&mut self, trial: Ended, sender: &Sender<Message>, session: &Session) {
