@@ -284,12 +284,12 @@ impl Engine {
             let pbl = self.lists.pack_begin_line;
             if pbl != 0 {
                 self.print_raw(if pbl > 0 { ") in paragraph at lines " } else { ") in alignment at lines " });
-                self.print_line_number(pbl.abs(), self.lists.pack_begin_file);
+                self.print_earlier_line_number(pbl.abs(), self.lists.pack_begin_file);
                 self.print_raw("--");
             } else {
                 self.print_raw(") detected at line ");
             }
-            self.print_line_number(self.line, self.line_file);
+            self.print_number_of_this_line();
         }
         self.note_box_warning(&r.list);
         self.print_ln();
@@ -424,12 +424,12 @@ impl Engine {
             } else {
                 if self.lists.pack_begin_line != 0 {
                     self.print_raw(") in alignment at lines ");
-                    self.print_line_number(self.lists.pack_begin_line.abs(), self.lists.pack_begin_file);
+                    self.print_earlier_line_number(self.lists.pack_begin_line.abs(), self.lists.pack_begin_file);
                     self.print_raw("--");
                 } else {
                     self.print_raw(") detected at line ");
                 }
-                self.print_line_number(self.line, self.line_file);
+                self.print_number_of_this_line();
                 self.note_box_warning(&r.list);
                 self.print_ln();
             }

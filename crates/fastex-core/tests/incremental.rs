@@ -1478,6 +1478,49 @@ fn a_warning_that_shows_the_line_being_read_shows_an_edit_of_the_rest_of_it() {
     });
 }
 
+/// `\\count201` keeps the runs apart, so that every paragraph is taken over or run again.
+#[test]
+fn line_numbers_of_a_text_that_a_paragraph_begins_do_not_depend_on_lines_before_it() {
+    const SETUP: &str = "\\input plain\n\nFirst words.\n\n\\count201=1 More words.";
+    const ADDED_LINE: (&str, &str) = ("\\count201=1", "\\count201=2\n");
+    let after = |command: &'static str, inner: &'static str| {
+        with_deep_stack(move || {
+            edit_beside_similar_paragraphs(SETUP, ADDED_LINE, command, None, &[("inner.tex", Some(inner), inner)])
+        })
+    };
+    let taken_over = [
+        ("\\input inner ", "\\message{\\the\\inputlineno}\n\\edef\\stored{\\the\\inputlineno}\\message{\\stored}\n"),
+        ("\\input inner ", "%\n\\setbox1=\\hbox to 1pt{wide}\n"),
+    ];
+    for (command, inner) in taken_over {
+        let report = after(command, inner);
+        assert!(report.segments_taken_over > SIMILAR_PARAGRAPHS / 2, "{command}, {inner}: {report:?}");
+    }
+    let run_again = [
+        ("\\input inner \\message{\\the\\inputlineno}", "Words.\n"),
+        ("\\edef\\stored{\\the\\inputlineno}\\input inner ", "\\message{\\stored}\n"),
+        ("\\setbox1=\\hbox to 1pt\\bgroup\\input inner ", "\\showgroups wide\\egroup\n"),
+    ];
+    for (command, inner) in run_again {
+        let report = after(command, inner);
+        assert!(report.segments_taken_over < SIMILAR_PARAGRAPHS / 2, "{command}, {inner}: {report:?}");
+    }
+}
+
+/// The groups and conditionals that a file leaves open keep the lines of that file.
+#[test]
+fn lines_of_groups_that_a_text_leaves_open_are_kept() {
+    const SETUP: &str = "First words.\n\n\\count201=1 More words.";
+    with_deep_stack(|| {
+        for inner in ["%\n%\n\\begingroup\n", "%\n%\n\\iftrue\n"] {
+            let command = "\\input inner \\par\\showgroups\\showifs ";
+            let others = [("inner.tex", Some(inner), inner)];
+            let plain = Some(format("pdfetex.ini", "pdftex"));
+            edit_beside_similar_paragraphs(SETUP, ("\\count201=1", "\\count201=2\n"), command, plain, &others);
+        }
+    });
+}
+
 #[test]
 fn another_text_in_a_written_file_counts_only_if_it_is_read_later() {
     const SETUP: &str = "\\input plain\n\nFirst words.\n\n\\immediate\\openout3=notes \

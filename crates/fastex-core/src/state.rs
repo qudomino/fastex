@@ -368,8 +368,9 @@ impl Value {
         }
     }
 
-    pub fn holds_line_number(&self) -> bool {
-        matches!(self, Value::Meaning(m) if m.holds_line_number())
+    /// Whether it holds a line number and was first stored before `epoch`.
+    pub fn holds_line_number_from_before(&self, epoch: u32) -> bool {
+        matches!(self, Value::Meaning(Meaning::Macro(m)) if m.holds_line_number && m.epoch().is_none_or(|e| e < epoch))
     }
 
     pub fn hash64(&self) -> u64 {

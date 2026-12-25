@@ -1006,7 +1006,7 @@ impl Engine {
     fn fetch_last_item_int(&mut self, m: u32) -> R<()> {
         self.cur_val = match m {
             codes::INPUT_LINE_NO_CODE => {
-                self.line_number_read();
+                self.number_of_this_line_read();
                 self.input_line_numbers_scanned += 1;
                 self.line
             }

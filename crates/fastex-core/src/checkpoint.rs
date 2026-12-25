@@ -17,7 +17,7 @@ use crate::node::{BoxNode, Node, list_hash};
 use crate::page::{EMPTY, PageBuilder};
 use crate::pdfstr::LastMatch;
 use crate::print::{MAX_ERROR_LINE, PrintedLine, Selector};
-use crate::segments::Segments;
+use crate::segments::{Segments, Uses};
 use crate::spans::{SpansAside, SpansMark};
 use crate::state::{Checkpoint, Glue, Left, Level, RecordAside};
 use crate::token::{CsId, TokList, Token, token_bytes};
@@ -1694,14 +1694,25 @@ impl Engine {
         s.finish()
     }
 
+    /// Notes that a line number stored earlier is used.
     pub fn line_number_read(&mut self) {
         self.line_numbers_read += 1;
+        self.segments.uses(Uses::LINE_NUMBERS);
     }
 
-    /// Counts using a macro body expanded from a line number as reading one.
+    /// Notes that the number of the line being read is used.
+    pub fn number_of_this_line_read(&mut self) {
+        self.line_numbers_read += 1;
+        if !self.reads_a_text_begun_in_this_segment() {
+            self.segments.uses(Uses::LINE_NUMBERS);
+        }
+    }
+
+    /// Counts using a macro body expanded from a line number as reading one. The macro is
+    /// among what the segment reads.
     pub fn note_macro_body_read(&mut self, m: &crate::token::Macro) {
         if m.holds_line_number {
-            self.line_number_read();
+            self.line_numbers_read += 1;
         }
     }
 

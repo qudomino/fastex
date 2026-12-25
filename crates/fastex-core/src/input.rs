@@ -996,7 +996,10 @@ impl Engine {
             source,
             span_file,
         };
-        self.line_file = level.numbers_lines_of().unwrap_or(self.line_file);
+        if let Some(file) = level.numbers_lines_of() {
+            self.line_file = file;
+            self.segments.began_a_text = true;
+        }
         self.push_input(InputLevel::File(Box::new(level)))
     }
 

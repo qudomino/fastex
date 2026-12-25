@@ -124,7 +124,7 @@ Taking a segment over writes the values it left and gives its material to the pa
 
 **Links, destinations and raw objects.** A link or a `\pdfobj` takes the next object number of the PDF file when it is read, and a destination asks whether one of its name has been made. A segment that did nothing else with objects is taken over if its links and raw objects get the same numbers and all its destinations are still new. It may give an object that it has reserved its contents, and ask for the number of the last object if it has made that one. Every other use of objects makes it run again. The rest of what pdfTeX does for a link or destination, such as setting its place and nesting, it does when the page is shipped, which always runs again.
 
-A segment that uses or stores a line number also runs again if it now starts on another line than when it was recorded, be it through this edit or an earlier one. In LaTeX this is every segment with a `\begin` after an added line.
+A segment that uses or stores the number of a line of a text that was open when it started also runs again if it now starts on another line than when it was recorded, be it through this edit or an earlier one. In LaTeX this is every segment with a `\begin` after an added line. The lines of a text that the segment begins itself do not depend on where it starts: the messages of a package keep their line numbers when a line is added before its `\usepackage`.
 
 **Fonts that a line stretches.** A segment records which stretched fonts it asked for. A run that takes it over makes those that it does not have yet.
 

@@ -40,7 +40,8 @@ impl Uses {
     /// It issued a warning, or wrote diagnostics to the log alone, which the run's
     /// history keeps.
     pub const WARNS: Uses = Uses(64);
-    /// It read a line number, or left a meaning that holds one.
+    /// It read the number of a line of a text that was open when it started, or left a
+    /// meaning that holds one.
     pub const LINE_NUMBERS: Uses = Uses(128);
 
     #[inline]
@@ -221,7 +222,6 @@ struct Start {
     line_numbers_read: u64,
     printed_lines: usize,
     written: [usize; 16],
-    line_numbers_scanned: u64,
     paragraph_ends: u64,
     group_level: crate::state::Level,
     objects: ObjectsBefore,
@@ -253,6 +253,7 @@ pub struct Segments {
     conditionals_kept: usize,
     /// The fewest files that were being read at once.
     pub(crate) files_kept: usize,
+    pub(crate) began_a_text: bool,
     page_builder_call: Option<PageBuilderCall>,
     pub(crate) page_builder_reads: Vec<Loc>,
     /// The run has taken segments over, after which it need not have the very same values
@@ -540,7 +541,6 @@ impl Engine {
             line_numbers_read: self.line_numbers_read,
             printed_lines: self.out.printed_lines.len(),
             written: self.written_to_streams(),
-            line_numbers_scanned: self.input_line_numbers_scanned,
             paragraph_ends: self.paragraph_ends_seen,
             group_level: self.cur_level,
             objects: self.pdf.objs.before(),
@@ -553,6 +553,7 @@ impl Engine {
         r.uses = if scanned_tokens { Uses::OUTSIDE } else { Uses::default() };
         r.conditionals_kept = self.cond_stack.len();
         r.files_kept = self.in_open;
+        r.began_a_text = false;
         r.page_builder_call = None;
         r.page_builder_reads.clear();
         r.due = false;
@@ -563,6 +564,16 @@ impl Engine {
         r.read_streams.clear();
         r.waiting = self.cur_list.len();
         self.fs.begin_noting_questions();
+    }
+
+    /// Whether the line being read is one of a text that the segment in progress has begun.
+    pub(crate) fn reads_a_text_begun_in_this_segment(&self) -> bool {
+        let mut levels = std::iter::once(&self.cur).chain(self.input_stack.iter().rev());
+        let numbered = levels.find_map(|level| match level {
+            InputLevel::File(f) if f.numbers_lines_of().is_some() => Some(f.index),
+            _ => None,
+        });
+        numbered.is_some_and(|index| index > self.segments.files_kept)
     }
 
     /// The line being read of each open text.
@@ -614,10 +625,9 @@ impl Engine {
             uses.add(Uses::LEAVES_OPEN);
         }
         let printed_lines = &self.out.printed_lines[start.printed_lines..];
-        if self.line_numbers_read > start.line_numbers_read
-            || !printed_lines.is_empty()
-            || self.input_line_numbers_scanned > start.line_numbers_scanned
-            || record.writes.iter().any(|w| w.value.holds_line_number())
+        let may_keep_lines_of_another_text = uses.has(Uses::LEAVES_OPEN) && self.segments.began_a_text;
+        if may_keep_lines_of_another_text
+            || record.writes.iter().any(|w| w.value.holds_line_number_from_before(start.epoch))
         {
             uses.add(Uses::LINE_NUMBERS);
         }
