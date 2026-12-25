@@ -147,6 +147,7 @@ The preview shows each page as soon as the running build has shipped it, if it d
 - **A build may add a page after the last one shown, but pages are only removed when it ends.** This is also how the pages of the first build arrive.
 - **If a build is cancelled, its pages stay** until another one replaces them. A new page is compared with the one that is shown, and a build that ends replaces all pages, so none can stay wrong.
 - **Everything else waits for the end of the build:** the source positions, the diagnostics, the log and the language features. Until then, a click on a page shown early finds no source, and a jump from the source goes to where the text was before. It is repeated when the build has ended.
+- **After an edit that changes the rest of a long document, that end can wait for a pause in the typing**, since every newer edit stops the build before it. References keep their old numbers until then, and an error that has been corrected stays marked. An edit that changes only its own page is not affected.
 - **A run from the start in an engine of its own** (see below) shows its pages only when it has ended, since it may not have the latest edits.
 
 A LaTeX document also reads files that its previous build wrote, such as the `.aux` file with its references. fastex keeps these in memory and repeats the build until they *settle*, that is, until the next build would read what the last one read (`settling.rs` and `carried.rs` in `fastex-view`).
