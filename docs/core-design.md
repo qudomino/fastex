@@ -185,6 +185,7 @@ A trial that used state for which reads are not recorded (see [What always runs 
 pdfTeX's output depends on its memory layout, or on memory it never initialised, in a few places. fastex differs there:
 
 - `\tracingstats` above 1 prints memory usage at each `\shipout`. fastex prints the line with zeros, since matching the numbers would mean imitating pdfTeX's allocator.
+- A file that is still being written reads as empty. In pdfTeX it reads as the blocks that the C library has passed on by then, usually whole multiples of 4096 bytes, so a file shorter than that also reads as empty.
 - pdfTeX never sets the checksum in the DVI file of a font made by `autoexpand` or `\pdfcopyfont`, and writes what happens to be in memory. fastex writes zeros.
 - With font expansion, pdfTeX leaves the glue of a line uninitialised if the line's expansion ratio rounds to zero. fastex sets no glue.
 - `\pdfappendkern` and `\pdfprependkern` insert a kern before an empty discretionary at the end of the list. pdfTeX does so only if the discretionary follows the node it calls `prev_tail`. fastex has no such pointer and tests only for the discretionary.

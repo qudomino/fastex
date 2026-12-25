@@ -1009,6 +1009,11 @@ const SHOWN_STATE: &[(&str, &str, &str)] = &[
     ("a line number stored in a macro", "%\n", "\\xdef\\probe{\\the\\inputlineno}\\message{\\probe}"),
     ("a file opened", "\\immediate\\openout6=opened.tmp ", "\\immediate\\write6{shown}"),
     ("a file being written", "\\immediate\\openout5=shown.tmp ", "\\immediate\\write5{shown}"),
+    (
+        "a file being written, looked for",
+        "\\immediate\\openout6=sought.tmp ",
+        "\\openin3=sought.tmp \\message{\\ifeof3 missing\\else there\\fi}\\closein3 ",
+    ),
     ("\\endlinechar", "\\global\\endlinechar=32", "\\endlinechar=32 \\endlinechar=13 "),
     ("column of the terminal", "\\message{a rather long message, which moves the column}", "\\message{x}"),
 ];
