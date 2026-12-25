@@ -354,6 +354,16 @@ fn columns_are_lined_up_where_every_row_fits_on_its_line() {
 }
 
 #[test]
+fn text_behind_what_begins_an_environment_continues_only_if_it_is_too_long() {
+    let short = "\\begin{quote} Some words that fit there\nand others.\n\\end{quote}\n";
+    check(short, "\\begin{quote} Some words that fit there\n  and others.\n\\end{quote}\n");
+    check(
+        "\\begin{quote} Some words on the line with the beginning, which are more than fit there now\nand others.\n\\end{quote}\n",
+        "\\begin{quote} Some words on the line with the beginning, which are more than fit\n  there now and others.\n\\end{quote}\n",
+    );
+}
+
+#[test]
 fn a_comment_behind_what_begins_a_table_stays_there() {
     for between in ["", "\\hline\n"] {
         let indented = if between.is_empty() { String::new() } else { format!("  {between}") };

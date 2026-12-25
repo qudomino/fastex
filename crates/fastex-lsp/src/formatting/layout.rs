@@ -229,7 +229,7 @@ impl<'a> Layout<'a> {
             placed: Placed::default(),
         };
         for i in 1..lines.len() {
-            let joins = style.refill && layout.joins(i);
+            let joins = style.refill && layout.joins(i) && layout.structure.block_begun_on(i - 1).is_none();
             layout.kept[i] = style.refill && !joins && layout.keeps(i);
             layout.joined[i] = joins || layout.kept[i];
         }
@@ -237,7 +237,8 @@ impl<'a> Layout<'a> {
         layout
     }
 
-    /// Whether line `i` continues the paragraph of the line before it.
+    /// Whether line `i` continues the paragraph of the line before it, unless an environment
+    /// begins there.
     fn joins(&self, i: usize) -> bool {
         let (before, line) = (&self.lines[i - 1], &self.lines[i]);
         let last_place = (i - 1, before.tokens.len().wrapping_sub(1));
@@ -258,7 +259,19 @@ impl<'a> Layout<'a> {
             && !self.structure.ends_group_on(i)
             && !self.structure.is_unmatched((i - 1, 0), &before.tokens[0])
             && !self.structure.is_unmatched((i, 0), &line.tokens[0])
-            && !self.structure.begins_block_on(i - 1)
+    }
+
+    /// Whether the text behind what begins an environment on the line before line `i` takes
+    /// more than that line, so that line `i` continues it.
+    fn continues_beginning(&self, i: usize) -> bool {
+        let Some(frame) = self.structure.block_begun_on(i - 1).filter(|_| self.style.refill && self.joins(i)) else {
+            return false;
+        };
+        let block = self.block_of(i - 1);
+        let head = self.structure.head(frame);
+        let words = self.paragraph(block, i);
+        let filler = self.filled(&words, block);
+        words.iter().zip(&filler.begun).any(|(word, begun)| word.place > head && begun.is_some())
     }
 
     /// Whether line `i` goes on inside an argument in a formula that the paragraph of the
@@ -272,7 +285,7 @@ impl<'a> Layout<'a> {
             && !self.off[i]
             && !before.ends_in_comment()
             && !self.structure.ends_group_on(i)
-            && !self.structure.begins_block_on(i - 1)
+            && self.structure.block_begun_on(i - 1).is_none()
             && self.argument_around_line(i).is_some_and(|f| {
                 let in_rows = self.structure.block_around_frame(f).is_some_and(|block| self.structure.is_grid(block));
                 !in_rows && self.block_of(i - 1) <= self.structure.frames[f].open.0
@@ -343,6 +356,7 @@ impl<'a> Layout<'a> {
             if !line.is_code() {
                 continue;
             }
+            self.joined[i] = self.joined[i] || i > 0 && self.continues_beginning(i);
             if self.joined[i] {
                 self.indents[i] = Indent { first: self.indents[i - 1].rest, rest: self.indents[i - 1].rest };
                 self.lay_out_rows_begun_on(i);

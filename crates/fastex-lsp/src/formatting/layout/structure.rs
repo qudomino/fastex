@@ -301,14 +301,14 @@ impl Structure {
         std::iter::successors(Some(self.frames[f].open), argument).last().unwrap_or(self.frames[f].open)
     }
 
-    /// Whether line `i` begins an environment or display that goes on after it, so that
-    /// its line end is the first white space inside.
-    pub fn begins_block_on(&self, i: usize) -> bool {
+    /// The innermost environment or display around the end of line `i`, if it begins on
+    /// that line.
+    pub fn block_begun_on(&self, i: usize) -> Option<usize> {
         let mut inner = self.at_line.get(i + 1).copied().flatten();
         while let Some(f) = inner.filter(|&f| !self.frames[f].kind.is_block()) {
             inner = self.parents[f];
         }
-        inner.is_some_and(|f| self.head(f).0 == i)
+        inner.filter(|&f| self.head(f).0 == i)
     }
 
     /// Whether the token at `place` is to begin a line of its own after the one at
