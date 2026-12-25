@@ -34,6 +34,7 @@ use crate::features::{self, BibFile, Client, DocCache, TOKEN_TYPES};
 use crate::format::Format;
 use crate::formatting;
 use crate::pdf::{PDF_REQUEST, PdfMaker, PdfRuns};
+use crate::requests::Waiting;
 use crate::root::{normalise, read_from_disk, root_of};
 use crate::source::{Doc, Text, byte_column, unit_column};
 use crate::trials::NotYet;
@@ -93,7 +94,7 @@ pub fn serve_stdio(builder: impl Builder, options: Options) -> Result<()> {
 }
 
 /// Runs the server until the client shuts it down or disconnects.
-pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Options) -> Result<()> {
+pub fn serve(mut connection: Connection, mut builder: impl Builder, mut options: Options) -> Result<()> {
     let (id, params) = connection.initialize_start().context("the client did not initialize")?;
     let params: InitializeParams = serde_json::from_value(params).context("malformed initialize parameters")?;
     let mut editor = Settings::default();
@@ -141,6 +142,8 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
     connection
         .initialize_finish(id, serde_json::to_value(result)?)
         .context("the client did not complete initialization")?;
+    let waiting = Waiting::default();
+    connection.receiver = waiting.read_ahead(connection.receiver);
     log(&connection.sender, MessageType::INFO, format!("fastex: preview at {}", options.preview_url));
 
     let (indexes, built) = crossbeam_channel::unbounded();
@@ -183,6 +186,10 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
                         }
                         if connection.handle_shutdown(&request)? {
                             break;
+                        }
+                        if let Err(cancelled) = waiting.take(&request.id) {
+                            connection.sender.send(cancelled.into())?;
+                            continue;
                         }
                         if request.method == PDF_REQUEST {
                             match session.pdf_document(&request) {

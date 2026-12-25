@@ -24,6 +24,8 @@ flowchart TD
 
 Requests are answered from the last finished build, also while the next one runs. A build that stops at an error before the end of the document, for example at an unclosed brace, supplies only its diagnostics. The last build that reached the end goes on answering everything else.
 
+Requests and edits are taken in the order in which the editor sent them, so each request is answered from the text it was sent for. The server reads ahead only to learn of cancellations (`requests.rs`). A request that the editor has cancelled before its turn is not worked out, so in fast typing the answers for outdated texts do not hold up the edits after them.
+
 ### Finding a macro's meaning at the cursor
 
 Every entry of the record has a number, its *run time*. The server translates a position in the source into the run time at which TeX had read the text up to there. Replaying TeX's grouping rules over the recorded assignments then gives the meaning each control sequence had at that point.
