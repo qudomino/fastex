@@ -531,7 +531,7 @@ impl Engine {
         let mut provenance = 0..0;
         let mut after: Option<usize> = None;
         let mut calls_page_builder = false;
-        let mut interrupt = Ok(());
+        let mut must_stop = false;
         while let Some(i) = self.next_to_take_over(&mut run, after) {
             let segment = run.reusable[i].clone().expect("a segment found to be taken over");
             if !self.page_builder_goes_on(&segment.effect) {
@@ -551,14 +551,16 @@ impl Engine {
                 self.paused = true;
                 break;
             }
-            interrupt = self.check_interrupt();
-            if interrupt.is_err() {
+            must_stop = self.must_stop_for_host();
+            if must_stop {
                 break;
             }
         }
         self.append_provenance(&run, provenance);
         self.segments.earlier = Some(run);
-        interrupt?;
+        if must_stop {
+            return Err(self.stop_for_host());
+        }
         if after.is_none() {
             return Ok(false);
         }

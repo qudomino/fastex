@@ -584,8 +584,19 @@ fn differences(fresh: &Fresh, got: &RunOutputs, got_spans: &SpanTable, got_prove
     out
 }
 
+/// How the edits of a sequence are built.
+#[derive(Clone, Copy, PartialEq)]
+enum Builds {
+    TakingOver,
+    TakingNothingOver,
+    /// Most edits are typed near the last one, and most re-runs stop for the next edit. Nearly
+    /// every line of a paragraph gives a warning.
+    Interrupted,
+}
+
 #[derive(Default)]
 struct Tally {
+    interrupted: usize,
     builds: usize,
     restored: usize,
     cut_off: usize,
@@ -700,21 +711,33 @@ fn try_out_between_edits(e: &mut Engine, rec: &Recorded, rng: &mut SplitMix, spa
     Ok(())
 }
 
+fn warn_about_most_lines(case: &mut Case) {
+    const ALL_BOXES: &str = "\\hbadness=-1 \\vbadness=-1 ";
+    let at = case.paragraphs[0];
+    case.files.get_mut(&case.edited).expect("the edited file").insert_str(at, ALL_BOXES);
+    case.paragraphs[1..].iter_mut().for_each(|p| *p += ALL_BOXES.len());
+}
+
 fn check_edit_sequence(
     case: &mut Case,
     seed: u64,
     order: Order,
     edits: usize,
-    takes_over: bool,
+    builds: Builds,
     tally: &mut Tally,
 ) -> Result<(), String> {
     let mut rng = SplitMix::new(seed);
+    let mut typing = SplitMix::new(!seed);
+    let mut last_edited = None;
+    if builds == Builds::Interrupted {
+        warn_about_most_lines(case);
+    }
     let mut e = case.engine();
     e.enable_display(FontStore::new());
     if seed % 4 < 3 {
         e.fix_mark_spacing(1 << (seed % 4));
     }
-    e.takes_over_segments = takes_over;
+    e.takes_over_segments = builds != Builds::TakingNothingOver;
     let start = e.checkpoint();
     let mut rec: Recorded = e.run_recorded(&case.first_line()).expect("not interrupted");
     let (expected, store) = fresh_outputs(case, store_of(&mut e));
@@ -729,7 +752,11 @@ fn check_edit_sequence(
     for i in 0..edits {
         let kind = EDIT_KINDS[rng.below(EDIT_KINDS.len() as u64) as usize];
         let current = case.files[&case.edited].clone();
-        let p = order.paragraph(&mut rng, &case.paragraphs, i, edits);
+        let mut p = order.paragraph(&mut rng, &case.paragraphs, i, edits);
+        if builds == Builds::Interrupted && typing.below(3) > 0 {
+            p = last_edited.and_then(|last| case.paragraphs.iter().copied().rfind(|&p| p <= last)).unwrap_or(p);
+        }
+        last_edited = Some(p);
         let edit = docs::edit_in_paragraph(&mut rng, &current, p, kind, case.section);
         let mut next = current.clone();
         next.replace_range(edit.range.clone(), &edit.insert);
@@ -739,8 +766,11 @@ fn check_edit_sequence(
         }
         case.files.insert(case.edited.clone(), next);
         let trouble = |e: String| format!("{} (seed {seed:#x}), before edit {}: {e}", case.name, i + 1);
-        try_out_between_edits(&mut e, &rec, &mut rng, 7).map_err(trouble)?;
-        let idle_steps = [0, 3, usize::MAX][rng.below(3) as usize];
+        let idle = rec.interrupted.is_none();
+        if idle {
+            try_out_between_edits(&mut e, &rec, &mut rng, 7).map_err(trouble)?;
+        }
+        let idle_steps = [0, 3, usize::MAX][rng.below(3) as usize] * usize::from(idle);
         for _ in 0..idle_steps {
             match e.catch_up(&mut rec) {
                 CatchUp::Advanced => {}
@@ -761,11 +791,20 @@ fn check_edit_sequence(
                 try_out_between_edits(&mut e, &rec, &mut rng, 40).map_err(trouble)?;
             }
         }
-        if i % 2 == 1 {
+        if i % 2 == 1 && idle {
             e.prov.forget_unused(&rec.out.provenance, std::iter::empty());
         }
         e.fs.apply_edit(&case.edited, edit.range.clone(), edit.insert.as_bytes()).map_err(|err| err.to_string())?;
+        if builds == Builds::Interrupted && i + 1 < edits && typing.below(3) > 0 {
+            let before_edit = rec.work * edit.range.start as u64 / case.files[&case.edited].len() as u64;
+            e.set_interrupt(StopRequest::AfterCommands(before_edit + typing.below(rec.work / 3)));
+        }
         let report = e.rerun_recorded(&mut rec, std::slice::from_ref(&case.edited));
+        e.interrupt = None;
+        if report.interrupted {
+            tally.interrupted += 1;
+            continue;
+        }
         record(tally, kind, &report);
         if let Some(problem) = marks_out_of_order(&rec) {
             return Err(format!("{} (seed {seed:#x}), re-running edit {} {report:?}: {problem}", case.name, i + 1));
@@ -814,7 +853,7 @@ fn run_cases(
     make: impl FnOnce() -> Vec<Case> + Send + 'static,
     seeds: &'static [(u64, Order)],
     edits: usize,
-    takes_over: bool,
+    builds: Builds,
 ) {
     let (failures, tally) = with_deep_stack(move || {
         let mut tally = Tally::default();
@@ -823,19 +862,22 @@ fn run_cases(
             for (seed, order) in with_extra_seeds(seeds) {
                 for records_provenance in [true, false] {
                     let mut case = Case { records_provenance, ..case.clone() };
-                    if let Err(e) = check_edit_sequence(&mut case, seed, order, edits, takes_over, &mut tally) {
+                    if let Err(e) = check_edit_sequence(&mut case, seed, order, edits, builds, &mut tally) {
                         failures.push(e);
                     }
                 }
             }
             case.files.clear();
         }
+        let takes_over = builds != Builds::TakingNothingOver;
         assert_eq!(tally.taken_over > 0, takes_over, "segments are taken over exactly when that is turned on");
+        assert_eq!(tally.interrupted > 0, builds == Builds::Interrupted);
         let summary = format!(
-            "{} segments taken over; {} incremental builds: {} restored a checkpoint, {} from scratch, {} cut off early; by edit (builds, cut off): {:?}; \
+            "{} segments taken over; {} re-runs interrupted; {} incremental builds: {} restored a checkpoint, {} from scratch, {} cut off early; by edit (builds, cut off): {:?}; \
              paragraph ends at a recorded position kept from cutting off by (state, line numbers read later, line numbers \
              printed later, changed file read later, written file read back, DVI size digits, places of material, values read later): {:?}",
             tally.taken_over,
+            tally.interrupted,
             tally.builds,
             tally.restored,
             tally.from_scratch,
@@ -888,14 +930,20 @@ fn incremental_plain_builds_equal_builds_from_scratch_under_random_edits() {
         (0x4, Order::Ascending),
         (0x5, Order::Descending),
     ];
-    run_cases(plain_cases, SEEDS, 10, true);
+    run_cases(plain_cases, SEEDS, 10, Builds::TakingOver);
 }
 
 #[test]
 fn incremental_pdf_mode_builds_from_tex_live_formats_equal_builds_from_scratch_under_random_edits() {
     const SEEDS: &[(u64, Order)] =
         &[(0x11, Order::Random), (0x12, Order::Random), (0x13, Order::Ascending), (0x14, Order::Descending)];
-    run_cases(pdf_mode_cases, SEEDS, 8, true);
+    run_cases(pdf_mode_cases, SEEDS, 8, Builds::TakingOver);
+}
+
+#[test]
+fn builds_after_interrupted_ones_equal_builds_from_scratch_under_random_edits() {
+    run_cases(plain_cases, &[(0x31, Order::Random), (0x32, Order::Ascending)], 14, Builds::Interrupted);
+    run_cases(pdf_mode_cases, &[(0x33, Order::Random)], 14, Builds::Interrupted);
 }
 
 /// What a re-run took over and why it stopped where it did, without its times.
@@ -967,8 +1015,8 @@ fn trials_between_edits_leave_what_reruns_take_over_as_it_is() {
 
 #[test]
 fn incremental_builds_that_take_no_segments_over_equal_builds_from_scratch() {
-    run_cases(plain_cases, &[(0x21, Order::Random), (0x22, Order::Ascending)], 6, false);
-    run_cases(pdf_mode_cases, &[(0x23, Order::Random)], 6, false);
+    run_cases(plain_cases, &[(0x21, Order::Random), (0x22, Order::Ascending)], 6, Builds::TakingNothingOver);
+    run_cases(pdf_mode_cases, &[(0x23, Order::Random)], 6, Builds::TakingNothingOver);
 }
 
 const SHOWN_STATE_SETUP: &str = "\\def\\probe{x}\\font\\unused=cmr7 scaled 1234 \\global\\setbox200\\hbox{x}";
