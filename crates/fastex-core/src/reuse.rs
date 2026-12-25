@@ -2,7 +2,7 @@
 //! rules are in `docs/core-design.md` ("Reuse of unaffected segments").
 
 use crate::codes;
-use crate::engine::{Engine, R, ReadFile};
+use crate::engine::{Engine, MAX_IN_OPEN, R, ReadFile};
 use crate::group::SaveStack;
 use crate::hash::H128;
 use crate::input::{FileLevel, FileSystem, InputLevel, Source};
@@ -12,7 +12,7 @@ use crate::page::PageBuilder;
 use crate::print::PrintedUpTo;
 use crate::provenance::{ProvenanceLog, ProvenanceMark};
 use crate::reads::{self, ReadSet};
-use crate::segments::{Effect, Place, ReadStream, Segment, Uses, places_in_files, rests_of_lines};
+use crate::segments::{Effect, OpenedIn, Place, ReadStream, Segment, Uses, places_in_files, rests_of_lines};
 use crate::spans::{LineShift, Spans, moved_through, moves_by_file};
 use crate::state::{Glue, Level, Loc, MacroRef, Meaning, State, Value};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -192,24 +192,20 @@ fn key(place: &Place) -> (usize, usize) {
     (Rc::as_ptr(&place.data) as *const u8 as usize, place.pos)
 }
 
-/// Where a segment that read `start..end` of a text did so in the text's latest version,
-/// or `None` if an edit since touched what it read.
-fn moved_through_edits(fs: &FileSystem, start: &Place, end: Option<&Place>) -> Option<(Place, Option<Place>)> {
+/// Where a segment that read a text from `start` to `end` did so in the text's latest
+/// version, or `None` if an edit since touched what it read.
+fn moved_through_edits(fs: &FileSystem, start: &Place, end: &Place) -> Option<(Place, Place)> {
     let mut data = start.data.clone();
-    let mut from = start.pos;
-    let mut to = end.map(|p| p.pos);
+    let (mut from, mut to) = (start.pos, end.pos);
     while let Some(e) = fs.edit_of(&data) {
-        let before = to.is_some_and(|to| {
-            to < e.range.start || to == e.range.start && to < data.len() && to > 0 && data[to - 1] == b'\n'
-        });
+        let before = to < e.range.start || to == e.range.start && to < data.len() && to > 0 && data[to - 1] == b'\n';
         if !before {
             from = e.shift(from)?;
-            to = to.map(|to| e.shift(to).expect("a segment ends after it starts"));
+            to = e.shift(to).expect("a segment ends after it starts");
         }
         data = e.to.clone();
     }
-    let end = to.map(|pos| Place { data: data.clone(), pos });
-    Some((Place { data, pos: from }, end))
+    Some((Place { data: data.clone(), pos: from }, Place { data, pos: to }))
 }
 
 impl Segment {
@@ -221,6 +217,9 @@ impl Segment {
 
     fn move_positions(&mut self, moves: &[Vec<LineShift>]) {
         self.call_sites = (moved_through(moves, self.call_sites.0), moved_through(moves, self.call_sites.1));
+        for site in self.outer_call_sites.0.iter_mut().chain(&mut self.outer_call_sites.1) {
+            *site = moved_through(moves, *site);
+        }
         self.stayed_at = self.stayed_at.take().map(|at| at.iter().map(|&p| moved_through(moves, p)).collect());
     }
 
@@ -231,18 +230,25 @@ impl Segment {
         }
         let mut start = Vec::with_capacity(self.start.len());
         let mut end = Vec::with_capacity(self.end.len());
-        for (i, place) in self.start.iter().enumerate() {
-            match moved_through_edits(fs, place, self.end.get(i)) {
+        let (kept, ended) = self.start.split_at(self.texts_kept);
+        for (from, to) in kept.iter().zip(&*self.end) {
+            match moved_through_edits(fs, from, to) {
                 Some((from, to)) => {
                     start.push(from);
-                    end.extend(to);
+                    end.push(to);
                 }
                 None if self.stayed_at.is_some() => {
-                    start.push(place.clone());
-                    end.push(place.clone());
+                    start.push(from.clone());
+                    end.push(from.clone());
                 }
                 None => return None,
             }
+        }
+        for from in ended {
+            start.push(moved_through_edits(fs, from, &from.at(from.data.len()))?.0);
+        }
+        for to in &self.end[self.texts_kept..] {
+            end.push(moved_through_edits(fs, &to.at(0), to)?.1);
         }
         let mut followed = Segment { start: start.into(), end: end.into(), ..self.clone() };
         followed.move_positions(moves);
@@ -483,6 +489,7 @@ impl Engine {
         let staying = run.staying.get(&here.surroundings);
         let before = self.before();
         let file_stack = staying.map(|_| self.file_stack());
+        let outer_call_sites = self.outer_call_sites();
         let may_be_next = |i: usize| {
             let Some(s) = &run.segments[i] else { return false };
             let e = &s.effect;
@@ -494,6 +501,7 @@ impl Engine {
                 }
                 && (e.surroundings, e.waiting, e.loaded) == (here.surroundings, here.waiting, here.loaded)
                 && e.rests_of_lines.iter().zip(&here.rests_of_lines).all(|(then, now)| then.is_none_or(|t| t == *now))
+                && s.outer_call_sites.0[..] == outer_call_sites[s.texts_kept..]
                 && e.before.looks_like(&before, e.uses)
                 && self.puts_back_same_boxes(e)
         };
@@ -718,11 +726,17 @@ impl Engine {
         let after = &effect.after;
         let (mut cur, mut input_stack) = (after.input.cur.clone(), after.input.input_stack.clone());
         let mut innermost = 0;
+        let mut lines_added = [0; MAX_IN_OPEN + 1];
+        for (f, then) in text_files(&mut self.input_stack, &mut self.cur).zip(&effect.lines) {
+            lines_added[f.index] = f.line - then;
+        }
+        let added_to = |opened: &OpenedIn, level| opened.text_of(level).map_or(0, |text| lines_added[text]);
         let live = text_files(&mut self.input_stack, &mut self.cur);
-        for (i, (file, live)) in text_files(&mut input_stack, &mut cur).zip(live).enumerate() {
+        let mut texts = text_files(&mut input_stack, &mut cur);
+        for (i, (file, live)) in texts.by_ref().take(segment.texts_kept).zip(live).enumerate() {
             let Place { data, pos } = segment.end[i].clone();
             file.source = Source::Text { data, pos };
-            innermost = live.line - effect.lines[i];
+            innermost = lines_added[live.index];
             file.line += innermost;
             (file.saved_line, file.outer_call_site) = (live.saved_line, live.outer_call_site);
             if effect.rests_of_lines[i].is_none() {
@@ -730,25 +744,37 @@ impl Engine {
                 (file.loc, file.limit, file.state) = (live.loc, live.limit, live.state);
             }
         }
+        let begun = segment.end[segment.texts_kept..].iter().zip(&segment.outer_call_sites.1);
+        let mut line_of_outer = innermost;
+        for (file, (place, call_site)) in texts.zip(begun) {
+            let Place { data, pos } = place.clone();
+            file.source = Source::Text { data, pos };
+            file.saved_line += std::mem::take(&mut line_of_outer);
+            file.outer_call_site = *call_site;
+        }
 
-        self.save.continue_with(&after.grouping.save, innermost);
+        self.save.continue_with(&after.grouping.save, |entry| added_to(&effect.groups, entry));
         self.cur_level = after.grouping.cur_level;
         self.cur_group = after.grouping.cur_group;
         self.cur_boundary = after.grouping.cur_boundary;
         self.grp_stack = after.grouping.grp_stack;
         self.if_stack = after.grouping.if_stack;
 
-        let kept: Vec<i32> = (0..=effect.conditionals_kept)
-            .map(|i| self.cond_stack.get(i).map_or(self.if_line, |outer| outer.if_line))
-            .collect();
+        let lines_before: Vec<i32> = self.cond_stack.iter().map(|c| c.if_line).chain([self.if_line]).collect();
         self.restore_conditions(&after.conditions);
         let lines_of_conditionals = self.cond_stack.iter_mut().map(|c| &mut c.if_line).chain([&mut self.if_line]);
-        for (i, line) in lines_of_conditionals.enumerate() {
-            *line = kept.get(i).copied().unwrap_or(*line + innermost);
+        for (open, line) in lines_of_conditionals.enumerate() {
+            if open <= effect.conditionals.kept {
+                *line = lines_before[open];
+            } else {
+                *line += added_to(&effect.conditionals, open - 1);
+            }
         }
 
         self.restore_input(&after.input, cur, input_stack);
-        self.line += innermost;
+        if segment.end.len() == segment.texts_kept {
+            self.line += innermost;
+        }
 
         self.restore_scanner(&after.scanner);
         let list = std::mem::take(&mut self.cur_list);

@@ -129,6 +129,10 @@ impl Place {
     pub fn same(&self, o: &Place) -> bool {
         self.pos == o.pos && Rc::ptr_eq(&self.data, &o.data)
     }
+
+    pub fn at(&self, pos: usize) -> Place {
+        Place { data: self.data.clone(), pos }
+    }
 }
 
 /// What a segment did. It holds for every run that reaches a state the segment cannot
@@ -158,10 +162,11 @@ pub struct Effect {
     pub(crate) before: Before,
     /// The number of the line being read of each open text when it started.
     pub(crate) lines: Box<[i32]>,
-    /// What was left of each of these lines, if it read on there.
+    /// What was left of each of these lines, if it read on there or ended the text.
     pub(crate) rests_of_lines: Box<[Option<H128>]>,
-    /// The fewest conditionals open during the segment.
-    pub(crate) conditionals_kept: usize,
+    /// The texts whose lines the conditionals and the groups that it leaves open began on.
+    pub(crate) conditionals: OpenedIn,
+    pub(crate) groups: OpenedIn,
     /// What each call of the page builder found added to the contributions.
     pub(crate) contributions: Box<[Box<[Node]>]>,
     /// What was added after the last call.
@@ -194,6 +199,12 @@ pub struct Segment {
     /// The open texts when it started, innermost last, and when it ended.
     pub(crate) start: Rc<[Place]>,
     pub(crate) end: Rc<[Place]>,
+    /// How many of the texts stayed open. It ended the others that were open when it
+    /// started, and began the others that were open when it ended.
+    pub(crate) texts_kept: usize,
+    /// The call sites that each text which it ended goes back to, and those of the texts
+    /// that it began.
+    pub(crate) outer_call_sites: (Box<[SourcePos]>, Box<[SourcePos]>),
     /// The call sites when it started and when it ended.
     pub(crate) call_sites: (SourcePos, SourcePos),
     /// If it read on in no text, how far each of them had been read, where that is known. It
@@ -217,6 +228,7 @@ struct Start {
     lines: Box<[i32]>,
     rests_of_lines: Box<[RestOfLine]>,
     call_site: SourcePos,
+    outer_call_sites: Box<[SourcePos]>,
     term: usize,
     log: usize,
     provenance: ProvenanceMark,
@@ -254,10 +266,13 @@ pub struct Segments {
     read_streams: Vec<ReadStream>,
     waiting: usize,
     loaded: Option<H128>,
+    /// The fewest conditionals there have been since a text began or ended.
     conditionals_kept: usize,
+    conditionals: OpenedIn,
+    groups: OpenedIn,
     /// The fewest files that were being read at once.
     pub(crate) files_kept: usize,
-    pub(crate) began_a_text: bool,
+    files_at_start: usize,
     page_builder_call: Option<PageBuilderCall>,
     pub(crate) page_builder_reads: Vec<Loc>,
     /// The run has taken segments over, after which it need not have the very same values
@@ -297,6 +312,35 @@ fn text_files<'a>(input_stack: &'a [InputLevel], cur: &'a InputLevel) -> impl It
         InputLevel::File(f) if matches!(f.source, Source::Text { .. }) => Some(&**f),
         _ => None,
     })
+}
+
+/// In which texts the innermost of the open conditionals, or of the entries of the save
+/// stack, began. The first `kept` were there before the segment.
+#[derive(Default, Clone)]
+pub(crate) struct OpenedIn {
+    pub(crate) kept: usize,
+    /// The first level that began in each text, in order. The text is the number that it
+    /// had among the open ones, or none if the segment itself began it.
+    texts: Vec<(usize, Option<usize>)>,
+}
+
+impl OpenedIn {
+    fn none_above(kept: usize) -> OpenedIn {
+        OpenedIn { kept, texts: Vec::new() }
+    }
+
+    /// Notes that of `open` levels all but the first `kept` began in `text`.
+    fn note(&mut self, kept: usize, open: usize, text: Option<usize>) {
+        self.kept = self.kept.min(kept);
+        self.texts.retain(|&(first, _)| first < kept);
+        if open > kept {
+            self.texts.push((kept, text));
+        }
+    }
+
+    pub(crate) fn text_of(&self, level: usize) -> Option<usize> {
+        self.texts.iter().rev().find(|&&(first, _)| first <= level)?.1
+    }
 }
 
 /// How far the line being read of a text has been read, and what is left of it.
@@ -365,6 +409,12 @@ impl Segments {
     #[inline]
     pub fn uses(&mut self, u: Uses) {
         self.uses.add(u);
+    }
+
+    /// Whether the text being read is another than when the segment in progress started,
+    /// where `in_open` are open now.
+    fn has_begun_or_ended_a_text(&self, in_open: usize) -> bool {
+        self.files_kept < self.files_at_start.max(in_open)
     }
 
     pub(crate) fn puts_box_back(&mut self, loc: Loc, b: &Rc<BoxNode>) {
@@ -489,7 +539,7 @@ impl Engine {
 
     fn surroundings(&self) -> Surroundings {
         Surroundings {
-            grouping: Grouping { save: self.save.above_floor(), ..self.grouping_snapshot() },
+            grouping: Grouping { save: self.save.above(self.segments.groups.kept), ..self.grouping_snapshot() },
             conditions: self.conditions_snapshot(),
             input: self.input_snapshot(),
             scanner: self.scanner_snapshot(),
@@ -536,6 +586,7 @@ impl Engine {
             lines: lines.into(),
             rests_of_lines: rests_of_lines(&self.input_stack, &self.cur).collect(),
             call_site: self.spans.call_site,
+            outer_call_sites: self.outer_call_sites(),
             term: self.out.term.len(),
             log: self.out.log.len(),
             provenance: self.prov.mark(),
@@ -556,8 +607,10 @@ impl Engine {
         r.may_take_over = true;
         r.uses = if scanned_tokens { Uses::OUTSIDE } else { Uses::default() };
         r.conditionals_kept = self.cond_stack.len();
+        r.conditionals = OpenedIn::none_above(self.cond_stack.len());
+        r.groups = OpenedIn::none_above(self.save.len());
         r.files_kept = self.in_open;
-        r.began_a_text = false;
+        r.files_at_start = self.in_open;
         r.page_builder_call = None;
         r.page_builder_reads.clear();
         r.due = false;
@@ -570,6 +623,17 @@ impl Engine {
         self.fs.begin_noting_questions();
     }
 
+    /// Notes that the groups and conditionals begun since a text last began or ended were
+    /// begun in the one being read. Must be called before another is.
+    pub(crate) fn note_texts_of_open_levels(&mut self) {
+        let r = &mut self.segments;
+        let text = (self.in_open <= r.files_kept).then_some(self.in_open);
+        r.conditionals.note(r.conditionals_kept, self.cond_stack.len(), text);
+        r.conditionals_kept = self.cond_stack.len();
+        r.groups.note(self.save.floor(), self.save.len(), text);
+        self.save.watch_floor();
+    }
+
     /// Whether the line being read is one of a text that the segment in progress has begun.
     pub(crate) fn reads_a_text_begun_in_this_segment(&self) -> bool {
         let mut levels = std::iter::once(&self.cur).chain(self.input_stack.iter().rev());
@@ -578,6 +642,11 @@ impl Engine {
             _ => None,
         });
         numbered.is_some_and(|index| index > self.segments.files_kept)
+    }
+
+    /// The call site that each open text goes back to when it ends.
+    pub(crate) fn outer_call_sites(&self) -> Box<[SourcePos]> {
+        text_files(&self.input_stack, &self.cur).map(|f| f.outer_call_site).collect()
     }
 
     /// The line being read of each open text.
@@ -609,22 +678,12 @@ impl Engine {
             self.end_segment(false);
             self.begin_segment();
             self.keep_place_after_paragraph();
-        } else if self.has_read_a_line_of_preamble() {
+        } else if self.mode == codes::VMODE as i32
+            && self.segments.has_begun_or_ended_a_text(self.in_open)
+            && self.between_commands_of_a_file()
+        {
             self.cut_segment();
         }
-    }
-
-    /// Whether the engine is between two commands of the root file, before anything is
-    /// typeset, and has read on in that file since the segment began.
-    fn has_read_a_line_of_preamble(&self) -> bool {
-        self.in_open == 1
-            && self.mode == codes::VMODE as i32
-            && !self.typeset_anything()
-            && self.between_commands_of_a_file()
-            && self.segments.start.as_ref().is_some_and(|start| {
-                let now = places_in_files(&self.input_stack, &self.cur).last();
-                now.zip(start.places.last()).is_some_and(|((now, _), then)| !now.same(then))
-            })
     }
 
     /// Ends the segment in progress; `begin_segment` must follow. `in_call` says that it
@@ -640,29 +699,29 @@ impl Engine {
         let record = self.st.take_record(self.save.saved_in(opened), self.cur_level);
         let start = self.segments.start.take().expect("a segment is in progress");
         let mut uses = self.segments.uses;
-        if opened > 0 || self.cur_level < start.group_level || self.cond_stack.len() > self.segments.conditionals_kept {
+        self.note_texts_of_open_levels();
+        let opened_conditional = self.cond_stack.len() > self.segments.conditionals.kept;
+        if opened > 0 || self.cur_level < start.group_level || opened_conditional {
             uses.add(Uses::LEAVES_OPEN);
         }
         let printed_lines = &self.out.printed_lines[start.printed_lines..];
-        let may_keep_lines_of_another_text = uses.has(Uses::LEAVES_OPEN) && self.segments.began_a_text;
-        if may_keep_lines_of_another_text
-            || record.writes.iter().any(|w| w.value.holds_line_number_from_before(start.epoch))
-        {
+        if record.writes.iter().any(|w| w.value.holds_line_number_from_before(start.epoch)) {
             uses.add(Uses::LINE_NUMBERS);
         }
         let (places, _): (Vec<Place>, Vec<i32>) = places_in_files(&self.input_stack, &self.cur).unzip();
-        let ends_in_another_text = places.len() != start.places.len() || self.segments.files_kept < self.in_open;
-        if ends_in_another_text || self.reads_scanned_tokens() || self.lists.pack_begin_line != 0 {
+        if self.reads_scanned_tokens() || self.lists.pack_begin_line != 0 {
             uses.add(Uses::OUTSIDE);
         }
-        let rests_of_lines = text_files(&self.input_stack, &self.cur)
-            .zip(places.iter().zip(&start.places[..]))
-            .zip(&start.rests_of_lines)
-            .map(|((f, (now, then)), rest)| {
-                let stays = (now.pos, f.loc, f.state) == (then.pos, rest.loc, rest.state);
-                (!stays).then_some(rest.text)
-            })
-            .collect();
+        let texts_kept =
+            text_files(&self.input_stack, &self.cur).filter(|f| f.index <= self.segments.files_kept).count();
+        let mut rests_of_lines: Box<[Option<H128>]> = start.rests_of_lines.iter().map(|rest| Some(rest.text)).collect();
+        let kept = text_files(&self.input_stack, &self.cur).zip(&places).take(texts_kept);
+        for (i, (f, now)) in kept.enumerate() {
+            let rest = &start.rests_of_lines[i];
+            if (now.pos, f.loc, f.state) == (start.places[i].pos, rest.loc, rest.state) {
+                rests_of_lines[i] = None;
+            }
+        }
         let objects = match self.pdf.objs.made_since(&start.objects) {
             Some(objects) => (!objects.is_empty()).then(|| Box::new(objects)),
             None => {
@@ -699,6 +758,7 @@ impl Engine {
         };
         let waiting = self.segments.waiting.min(self.cur_list.len());
         let read_streams = self.take_read_streams();
+        let after = self.surroundings();
         let effect = Effect {
             output: self.segments.output,
             splits_a_box: self.segments.splits_a_box,
@@ -714,10 +774,11 @@ impl Engine {
             before: start.before,
             lines: start.lines,
             rests_of_lines,
-            conditionals_kept: self.segments.conditionals_kept,
+            conditionals: std::mem::take(&mut self.segments.conditionals),
+            groups: std::mem::take(&mut self.segments.groups),
             contributions: std::mem::take(&mut self.segments.contributions).into(),
             uncalled: if in_call { Box::default() } else { self.cur_list[waiting..].into() },
-            after: self.surroundings(),
+            after,
             badness: self.last_badness,
             printed,
             written,
@@ -732,13 +793,17 @@ impl Engine {
             paragraph_ends: self.paragraph_ends_seen - start.paragraph_ends,
         };
         let page_builder_reads = self.segments.take_page_builder_reads();
-        let stayed = effect.rests_of_lines.iter().all(Option::is_none);
+        let stayed = effect.rests_of_lines.iter().all(Option::is_none) && places.len() == texts_kept;
+        let ended = start.outer_call_sites[texts_kept..].into();
+        let begun = self.outer_call_sites()[texts_kept..].into();
         self.segments.done.push(Segment {
             stayed_at: stayed.then(|| self.file_stack()).filter(|at| at.len() == places.len()),
             effect: Rc::new(effect),
             page_builder_reads,
             start: start.places,
             end: places.into(),
+            texts_kept,
+            outer_call_sites: (ended, begun),
             call_sites: (start.call_site, self.spans.call_site),
             provenance: (start.provenance, self.prov.mark()),
             marked: false,

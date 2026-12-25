@@ -454,7 +454,7 @@ impl Engine {
         self.places_to_visit.push(place);
     }
 
-    pub(crate) fn typeset_anything(&self) -> bool {
+    fn typeset_anything(&self) -> bool {
         self.page.contents != EMPTY || self.dvi.total_pages + self.pdf.total_pages > 0
     }
 

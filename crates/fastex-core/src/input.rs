@@ -966,6 +966,7 @@ impl Engine {
         if self.in_open == crate::engine::MAX_IN_OPEN {
             return Err(self.overflow("text input levels", crate::engine::MAX_IN_OPEN));
         }
+        self.note_texts_of_open_levels();
         self.in_open += 1;
         self.grp_stack[self.in_open] = self.cur_boundary;
         self.if_stack[self.in_open] = self.cond_stack.len();
@@ -998,7 +999,6 @@ impl Engine {
         };
         if let Some(file) = level.numbers_lines_of() {
             self.line_file = file;
-            self.segments.began_a_text = true;
         }
         self.push_input(InputLevel::File(Box::new(level)))
     }
@@ -1012,6 +1012,7 @@ impl Engine {
             read_a_file = matches!(f.name, FileName::File(_));
         }
         self.pop_input();
+        self.note_texts_of_open_levels();
         self.in_open -= 1;
         self.segments.files_kept = self.segments.files_kept.min(self.in_open);
         if read_a_file {

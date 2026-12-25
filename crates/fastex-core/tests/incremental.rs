@@ -342,6 +342,39 @@ fn looking_ahead() -> Case {
     case
 }
 
+/// Paragraphs before which files begin and end, some of which begin others, leave groups and
+/// conditionals open or end those of others.
+fn beginning_files() -> Case {
+    let commands = [
+        "\\input part ",
+        "\\input parts \\message{\\the\\inputlineno}",
+        "\\input opens \\message{\\lineofgroup}",
+        "\\input closes ",
+        "\\begingroup\\input ends ",
+        "\\input asks \\advance\\count205 by 1 \\fi ",
+        "\\def\\following{\\input part \\input part }\\futurelet\\next\\following ",
+        "\\everypar{\\message{\\lineofpart}}\\input part \\everypar{}",
+    ];
+    let mut case = with_commands_in_paragraphs("nesting", 43, &commands);
+    let files = [
+        ("part", "\\global\\advance\\count204 by 1 \n\\edef\\lineofpart{\\the\\inputlineno}%\n"),
+        ("parts", "\\input part\n\\def\\between{\\number\\count204}\n\\input part \\message{\\between}\n"),
+        ("opens", "%\n\\begingroup\n\\edef\\lineofgroup{\\the\\inputlineno}\n"),
+        ("closes", "\\input part\n\\endgroup \\setbox1\\hbox to 1pt{wide}\n"),
+        ("ends", "\\def\\between{}\n\\endgroup\\endinput never\nread\n"),
+        ("asks", "\\input part\n\\ifodd\\count204 \n"),
+    ];
+    case.files.extend(files.map(|(name, text)| (format!("{name}.tex"), text.to_string())));
+    case
+}
+
+/// `beginning_files` in a file that another one begins.
+fn beginning_files_within_another() -> Case {
+    let mut case = beginning_files();
+    case.files.insert("within.tex".into(), "\\input nesting\n\\end\n".into());
+    Case { name: "within", ..case }
+}
+
 /// Paragraphs that write to a file, which one of them ends and begins again.
 fn writing_notes() -> Case {
     let mut text = String::from("\\input plain\n\\newcount\\notes \\immediate\\openout3=notes\n\n");
@@ -981,6 +1014,8 @@ fn plain_cases() -> Vec<Case> {
         stretching_lines("stretching", "", None),
         splitting_boxes(),
         looking_ahead(),
+        beginning_files(),
+        beginning_files_within_another(),
         asking_about_files("asking", ""),
         asking_about_files("askingout", "out"),
         chapters(1),
@@ -1506,11 +1541,24 @@ fn a_warning_that_shows_the_line_being_read_shows_an_edit_of_the_rest_of_it() {
 /// from the start. The commands of the packages after the edit are nearly all there are.
 #[test]
 fn packages_after_an_edit_in_the_preamble_are_taken_over() {
-    const DOCUMENT: &str = "\\documentclass{article}\n\\newlength\\wide\\settowidth\\wide{wide}\n\
-         \\newcommand\\first{one}\n\\usepackage{amsmath}\n\
-         % A comment.\n\\newcommand\\second{two}\n\\usepackage{xcolor}\n\\usepackage{graphicx}\n\
-         \\newcommand\\third{three}\n\\begin{document}\nThe \\first, the \\second and the \\third.\n\n\
-         \\begin{equation}\\text{\\color{red}Red}\\end{equation}\n\\end{document}\n";
+    let document = format!("\\documentclass{{article}}\n{PREAMBLE}{BODY}");
+    edits_of_a_preamble_take_packages_over(BTreeMap::from([("main.tex".into(), document)]), "main.tex");
+}
+
+#[test]
+fn packages_after_an_edit_in_a_preamble_with_a_file_of_its_own_are_taken_over() {
+    let document = format!("\\documentclass{{article}}\n\\input{{settings}}\n{BODY}");
+    let files = BTreeMap::from([("main.tex".into(), document), ("settings.tex".into(), PREAMBLE.into())]);
+    edits_of_a_preamble_take_packages_over(files, "settings.tex");
+}
+
+const PREAMBLE: &str = "\\newlength\\wide\\settowidth\\wide{wide}\n\\newcommand\\first{one}\n\\usepackage{amsmath}\n\
+     % A comment.\n\\newcommand\\second{two}\n\\usepackage{xcolor}\n\\usepackage{graphicx}\n\
+     \\newcommand\\third{three}\n";
+const BODY: &str = "\\begin{document}\nThe \\first, the \\second and the \\third.\n\n\
+     \\begin{equation}\\text{\\color{red}Red}\\end{equation}\n\\end{document}\n";
+
+fn edits_of_a_preamble_take_packages_over(files: BTreeMap<String, String>, edited: &'static str) {
     const EDITS: [(&str, &str); 9] = [
         ("{one}", "{another}"),
         ("{two}\n", "{two}\n\\newcommand\\further{an added line}\n"),
@@ -1522,11 +1570,11 @@ fn packages_after_an_edit_in_the_preamble_are_taken_over() {
         ("\\newcommand\\unused{}", ""),
         ("{\\further}\n", "{\\further}\n\n"),
     ];
-    with_deep_stack(|| {
+    with_deep_stack(move || {
         let mut case = Case {
-            name: "preamble",
-            files: BTreeMap::from([("preamble.tex".into(), DOCUMENT.into())]),
-            edited: "preamble.tex".into(),
+            name: "main",
+            files,
+            edited: edited.into(),
             paragraphs: Vec::new(),
             section: LATEX_SECTION,
             format: Some(format("pdflatex.ini", "pdflatex")),
@@ -1543,11 +1591,11 @@ fn packages_after_an_edit_in_the_preamble_are_taken_over() {
         let mut rec = e.run_recorded(&case.first_line()).unwrap();
         let steps_of_whole_run = e.steps;
         for (old, new) in EDITS {
-            let text = case.files.get_mut("preamble.tex").unwrap();
+            let text = case.files.get_mut(edited).unwrap();
             let at = text.find(old).unwrap();
-            e.fs.apply_edit("preamble.tex", at..at + old.len(), new.as_bytes()).unwrap();
+            e.fs.apply_edit(edited, at..at + old.len(), new.as_bytes()).unwrap();
             text.replace_range(at..at + old.len(), new);
-            let report = e.rerun_recorded(&mut rec, &["preamble.tex".to_string()]);
+            let report = e.rerun_recorded(&mut rec, &[edited.to_string()]);
             assert!(3 * report.steps_run < 2 * steps_of_whole_run, "{old:?} to {new:?}: {report:?}");
             let (expected, store) = fresh_outputs(&case, store_of(&mut e));
             put_store(&mut e, store);
@@ -1592,13 +1640,20 @@ fn line_numbers_of_a_text_that_a_paragraph_begins_do_not_depend_on_lines_before_
     }
 }
 
-/// The groups and conditionals that a file leaves open keep the lines of that file.
+/// The groups and conditionals that are open keep the lines on which they began, some in
+/// a file that begins after them or has ended since.
 #[test]
 fn lines_of_groups_that_a_text_leaves_open_are_kept() {
     const SETUP: &str = "First words.\n\n\\count201=1 More words.";
+    const BEGINS_WITHIN: &str = "\\par\\begingroup\\iftrue \\input inner \\par\\showgroups\\showifs ";
+    const BEGINS_BEFORE: &str = "\\input inner \\par\\showgroups\\showifs ";
     with_deep_stack(|| {
-        for inner in ["%\n%\n\\begingroup\n", "%\n%\n\\iftrue\n"] {
-            let command = "\\input inner \\par\\showgroups\\showifs ";
+        for (command, inner) in [
+            (BEGINS_BEFORE, "%\n%\n\\begingroup\n"),
+            (BEGINS_BEFORE, "%\n%\n\\iftrue\n"),
+            (BEGINS_WITHIN, "%\n%\n\\begingroup\n\\iftrue\n"),
+            (BEGINS_WITHIN, "%\n\\fi\n\\endgroup\n\\begingroup\n\\iftrue\n\\begingroup\n"),
+        ] {
             let others = [("inner.tex", Some(inner), inner)];
             let plain = Some(format("pdfetex.ini", "pdftex"));
             edit_beside_similar_paragraphs(SETUP, ("\\count201=1", "\\count201=2\n"), command, plain, &others);

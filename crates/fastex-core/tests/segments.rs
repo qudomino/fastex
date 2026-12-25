@@ -7,7 +7,7 @@ use fastex_core::segments::{Segment, Uses};
 use fastex_core::state::{FontCharCodeKind, FontExpansionField, Loc};
 use std::rc::Rc;
 
-const FIRST_PARAGRAPH: &str = "The first paragraph.\\par\n";
+const FIRST_PARAGRAPH: &str = "The first paragraph.\\count201=1 \\par\n";
 
 /// Runs `setup`, a paragraph, then `body` in plain TeX, and returns the engine with the
 /// segments that followed the first paragraph.
@@ -19,7 +19,9 @@ fn run(setup: &str, body: &str) -> (Engine, Vec<Segment>) {
     let mut e = Engine::new(fs);
     e.interaction = Interaction::Batch;
     let mut rec = e.run_recorded("record").expect("not interrupted");
-    let later = rec.segments.split_off(1);
+    let sets_count = |s: &Segment| s.effect.writes.iter().any(|w| w.loc == Loc::Count(201));
+    let first = rec.segments.iter().position(sets_count).expect("the first paragraph sets it");
+    let later = rec.segments.split_off(first + 1);
     (e, later)
 }
 
