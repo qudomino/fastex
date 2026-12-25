@@ -5,19 +5,26 @@ mod common;
 
 use common::SplitMix;
 use common::docs::{self, EDIT_KINDS, EditKind, Generated};
+use fastex_core::checkpoint::EngineCheckpoint;
+use fastex_core::cmd::Cmd;
 use fastex_core::engine::{Engine, Interaction, Stop};
 use fastex_core::files::DateTime;
 use fastex_core::format::Format;
 use fastex_core::incremental::{CatchUp, Recorded, Recording, RerunReport, RunOutputs, first_differing_page};
 use fastex_core::input::FileSystem;
 use fastex_core::interrupt::StopRequest;
+use fastex_core::node::{BoxKind, BoxNode};
 use fastex_core::provenance::Event;
-use fastex_core::token::CsId;
+use fastex_core::reads;
+use fastex_core::segments::Segment;
+use fastex_core::state::{Glue, Loc, Meaning, ParShape, Value};
+use fastex_core::token::{CsId, TokList, Token};
 use fastex_core::trial::TrialLimits;
 use fastex_display::spans::SpanTable;
 use fastex_font::FontStore;
 use fastex_kpse::Kpse;
 use std::collections::BTreeMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -98,7 +105,7 @@ fn story() -> Case {
     text.push_str("\\bye\n");
     let paragraphs = paragraph_starts_after(&text, body);
     Case {
-        name: "story",
+        name: "story-doc",
         files: BTreeMap::from([("story-doc.tex".into(), text)]),
         edited: "story-doc.tex".into(),
         paragraphs,
@@ -924,6 +931,8 @@ fn incremental_builds_that_take_no_segments_over_equal_builds_from_scratch() {
     run_cases(pdf_mode_cases, &[(0x23, Order::Random)], 6, false);
 }
 
+const SHOWN_STATE_SETUP: &str = "\\def\\probe{x}\\font\\unused=cmr7 scaled 1234 \\global\\setbox200\\hbox{x}";
+
 /// Kinds of state, each with an edit that changes it and text that shows it.
 const SHOWN_STATE: &[(&str, &str, &str)] = &[
     ("meaning", "\\gdef\\probe{changed}", "\\message{\\probe}"),
@@ -1062,9 +1071,8 @@ fn differences_after_changes_of_state(
 
 #[test]
 fn a_segment_that_shows_state_an_edit_changed_runs_again() {
-    const SETUP: &str = "\\def\\probe{x}\\font\\unused=cmr7 scaled 1234 \\global\\setbox200\\hbox{x}";
     let changes = SHOWN_STATE.iter().map(|&(kind, edit, reader)| (kind, edit, reader.to_string()));
-    let failures = differences_after_changes_of_state(SETUP, changes);
+    let failures = differences_after_changes_of_state(SHOWN_STATE_SETUP, changes);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -2090,4 +2098,206 @@ fn a_rerun_after_an_interrupted_one_equals_a_build_from_scratch() {
     check_interrupted_reruns(|| {
         linked_chapters(format("pdfetex.ini", "pdftex")).renamed("interrupted", "\\def\\section#1{#1}")
     });
+}
+
+/// Those of `locations` that `segments` say are written or left alone before they are read.
+fn not_read_before_written(segments: &[Segment], locations: impl Iterator<Item = Loc>) -> Vec<Loc> {
+    let mut waiting: BTreeMap<u32, Vec<Loc>> = BTreeMap::new();
+    for loc in locations {
+        if !matches!(loc, Loc::IntPar(code) if reads::always_read(code as u32)) {
+            waiting.entry(reads::index(loc) as u32).or_default().push(loc);
+        }
+    }
+    let mut written = Vec::new();
+    for s in segments {
+        s.effect.reads.indices().for_each(|i| drop(waiting.remove(&i)));
+        for w in &s.effect.writes {
+            if let Some(alike) = waiting.get_mut(&(reads::index(w.loc) as u32))
+                && let Some(i) = alike.iter().position(|&loc| loc == w.loc)
+            {
+                written.push(alike.swap_remove(i));
+            }
+        }
+    }
+    written.extend(waiting.into_values().flatten());
+    written
+}
+
+/// Another value for `loc` than `now`, chosen so that an error or other output follows from
+/// using it, or `None` where the engine finds further locations by the value.
+fn conspicuous_value(e: &mut Engine, loc: Loc, now: &Value) -> Option<Value> {
+    const AMOUNT: i32 = 1_234_567;
+    let char_code = |code: i32| Some(Value::Int(code));
+    match (loc, now) {
+        (Loc::FontParams(_) | Loc::FontExpansion(..), _) => None,
+        (Loc::Cat(_), _) => char_code(Cmd::INVALID_CHAR.0 as i32),
+        (Loc::Lc(_) | Loc::Uc(_), _) => char_code('x' as i32),
+        (Loc::Sf(_), _) => char_code(1_234),
+        (Loc::Math(_), _) => char_code(0x0171),
+        (Loc::Del(_), _) => char_code(0x12_3456),
+        (Loc::CurFont | Loc::MathFont(_), Value::Int(font)) => Some(Value::Int(i32::from(*font == 0))),
+        (_, Value::Int(v)) => Some(Value::Int(v.wrapping_add(AMOUNT))),
+        (_, Value::Glue(g)) => Some(Value::Glue(Glue { width: g.width + AMOUNT, stretch: AMOUNT, ..*g }.anonymous())),
+        (_, Value::Meaning(_)) => Some(Value::Meaning(Meaning::Simple(Cmd::END_CS_NAME, 0))),
+        (_, Value::Toks(_)) => Some(Value::Toks(Some(TokList::new(vec![Token::cs(e.cs.multi("endcsname"))])))),
+        (_, Value::Box(None)) => {
+            Some(Value::Box(Some(Rc::new(BoxNode::new(BoxKind::H, AMOUNT, AMOUNT, AMOUNT, Vec::new())))))
+        }
+        (_, Value::Box(Some(_))) => Some(Value::Box(None)),
+        (_, Value::Shape(_)) => Some(Value::Shape(Some(ParShape(Rc::from([1, AMOUNT]))))),
+        (_, Value::Str(_)) => Some(Value::Str(Rc::from("unread"))),
+    }
+}
+
+/// Runs on from the mark that has `checkpoint`, with conspicuous values in `locations`, to
+/// the end, or for no more commands than the `steps` of the run that gave `expected`, and
+/// returns how its output differs.
+fn differences_with_other_values(
+    e: &mut Engine,
+    checkpoint: &EngineCheckpoint,
+    locations: &[Loc],
+    expected: &Fresh,
+    steps: u64,
+) -> Vec<String> {
+    e.segments.done.clear();
+    e.restore(checkpoint).unwrap();
+    e.pause_at_paragraph_ends = false;
+    e.set_interrupt(StopRequest::AfterCommands(steps + 1));
+    for &loc in locations {
+        let (now, level) = e.st.held(loc).expect("the location exists");
+        if let Some(other) = conspicuous_value(e, loc, &now) {
+            e.st.write_value(loc, other, level);
+        }
+    }
+    match catch_unwind(AssertUnwindSafe(|| e.resume())) {
+        Ok(r) => {
+            let got = e.run_outputs(r.is_err());
+            differences(expected, &got, &e.span_table(), &e.describe_provenance(&got.provenance))
+        }
+        Err(_) => vec!["the engine panics".to_string()],
+    }
+}
+
+/// The locations among `locations` whose values show in the output although they were not
+/// to be read, each with how it shows.
+fn locations_that_show(
+    e: &mut Engine,
+    checkpoint: &EngineCheckpoint,
+    mut locations: Vec<Loc>,
+    expected: &Fresh,
+    steps: u64,
+) -> Vec<(Loc, String)> {
+    let mut found = Vec::new();
+    loop {
+        let mut shows = |count: usize| {
+            let problems = differences_with_other_values(e, checkpoint, &locations[..count], expected, steps);
+            problems.into_iter().next()
+        };
+        assert_eq!(shows(0), None, "running on from a mark gives other output");
+        let Some(mut how) = shows(locations.len()) else { return found };
+        let (mut without, mut with) = (0, locations.len());
+        while with - without > 1 {
+            let middle = usize::midpoint(without, with);
+            match shows(middle) {
+                Some(problem) => (with, how) = (middle, problem),
+                None => without = middle,
+            }
+        }
+        let culprit = locations[without];
+        found.push((culprit, how));
+        locations.retain(|&loc| reads::index(loc) != reads::index(culprit));
+    }
+}
+
+/// Material that reads state, beside the readers of `SHOWN_STATE`.
+const FURTHER_READERS: &[&str] = &[
+    "\\setbox201\\hbox{\\unused\\ }\\message{\\the\\wd201}",
+    "\\accent23 e and\\/ \\discretionary{a}{b}{c}\\char65 \\vrule width 1pt",
+    "\\par\\halign{\\hfil#\\tabskip1pt&#\\hfil\\cr one&two\\cr\\noalign{\\vskip1pt}three&four\\cr}",
+    "$$\\sum_{i=1}^n{x_i\\over\\sqrt{y}}\\eqno(1)$$",
+    "$\\displaystyle\\left({a\\over b}\\right)^2\\mathchoice{a}{b}{c}{d}\\hat x\\mathrel=\\mathinner{\\ldots}$",
+    "\\leaders\\hrule\\hskip10pt\\leaders\\hbox{.}\\hskip10pt\\vadjust{\\kern1pt}",
+    "\\uppercase{\\message{abc}}\\message{\\string\\relax\\meaning\\bf}\\newlinechar=`\\| \\message{a|b}",
+    "\\setbox201\\hbox to 1pt{wide}\\setbox202\\vbox to 1pt{\\hbox{high}\\vskip9pt}\\setbox203\\hbox to 99pt{a b}",
+    "\\setbox202\\vbox{\\hbox{a}\\vskip3pt\\hbox{b}}\\setbox203\\vsplit202 to 5pt",
+    "\\footnote*{A note.}\\insert253{\\hbox{An insertion.}}",
+    "\\message{\\fontname\\unused,\\the\\fontcharwd\\unused`a,\\the\\lastlinefit,\\the\\currentgrouplevel}",
+    "\\hsize=90pt \\pretolerance=-1 \\emergencystretch=9pt Hyphenation and justification of narrower paragraphs",
+    "\\hangindent10pt \\hangafter1 \\looseness1 \\leftskip1pt \\rightskip1pt \\parfillskip2pt",
+    "\\expandafter\\ifx\\csname a name\\endcsname\\relax\\message{\\number\\year}\\fi\\ifhmode\\unskip\\unpenalty\\fi",
+    "\\edef\\probe{\\the\\toks200\\noexpand\\bf}\\scantokens{A few more words.}",
+    "\\tracingmacros=1 \\tracingcommands=1 \\bf\\tracingcommands=0 \\tracingmacros=0 ",
+    "\\message{\\the\\parskip\\the\\baselineskip}\\vskip0pt\\hbox{a box}\\nointerlineskip\\hbox{another}",
+    "\\write-1{\\the\\pageno}\\special{x}\\mark{x}\\penalty10 \\parindent1pt",
+];
+
+/// Paragraphs that read state of every kind, twice, so that each kind is also read when what
+/// follows from it is known already.
+fn reading_state() -> Case {
+    let words = "Some words that fill a paragraph of this document. ".repeat(4);
+    let mut text = format!("\\input plain\n{SHOWN_STATE_SETUP}\n\\openin4=one.tmp\n\n");
+    let body = text.len();
+    for reader in SHOWN_STATE
+        .iter()
+        .map(|(_, _, reader)| reader)
+        .chain(FURTHER_READERS)
+        .cycle()
+        .take(2 * (SHOWN_STATE.len() + FURTHER_READERS.len()))
+    {
+        text.push_str(&format!("{words}{reader} {words}\n\n{words}\n\n"));
+    }
+    text.push_str("\\bye\n");
+    let paragraphs = paragraph_starts_after(&text, body);
+    Case {
+        name: "reading",
+        files: BTreeMap::from([("reading.tex".into(), text)]),
+        edited: "reading.tex".into(),
+        paragraphs,
+        section: PLAIN_SECTION,
+        format: None,
+        records_provenance: true,
+    }
+}
+
+#[test]
+#[ignore = "reads of the page builder, of a font's space once it is known and after the last segment are not recorded"]
+fn a_value_that_no_segment_reads_before_writing_it_does_not_show_in_the_output() {
+    const MARKS: usize = 5;
+    let failures = with_deep_stack(|| {
+        let mut failures = Vec::new();
+        let mut rng = SplitMix::new(0x9e);
+        for case in plain_cases().into_iter().chain([reading_state()]).chain(pdf_mode_cases()) {
+            for records_provenance in [true, false] {
+                let case = Case { records_provenance, ..case.clone() };
+                let mut e = case.engine();
+                e.enable_display(FontStore::new());
+                e.fix_mark_spacing(1);
+                let rec = e.run_recorded(&case.first_line()).expect("not interrupted");
+                let steps = e.steps;
+                let provenance = e.describe_provenance(&rec.out.provenance);
+                let Recorded { marks, segments, out, .. } = rec;
+                let expected = Fresh { out, spans: e.span_table(), provenance };
+                let mut chosen: Vec<usize> = (0..MARKS).map(|_| rng.below(marks.len() as u64) as usize).collect();
+                chosen.sort_unstable();
+                for &m in chosen.iter().rev() {
+                    let checkpoint = marks[m].checkpoint.as_ref().expect("a run from the start gives each mark one");
+                    e.restore(checkpoint).unwrap();
+                    let locations = not_read_before_written(&segments[marks[m].segments..], e.st.eqtb.locations());
+                    for (loc, how) in locations_that_show(&mut e, checkpoint, locations, &expected, steps) {
+                        let name = match loc {
+                            Loc::Meaning(cs) => format!("the meaning of {:?}", e.cs.name(cs)),
+                            loc => format!("{loc:?}"),
+                        };
+                        failures.push(format!(
+                            "{}, provenance {records_provenance}, mark {m} of {}: {name} shows: {how}",
+                            case.name,
+                            marks.len()
+                        ));
+                    }
+                }
+            }
+        }
+        failures
+    });
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
