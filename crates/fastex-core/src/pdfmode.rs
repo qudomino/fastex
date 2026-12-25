@@ -15,7 +15,7 @@ use crate::segments::Uses;
 use crate::state::FontExpansionField;
 use crate::token::TokList;
 use fastex_display::annotation::{self, Border};
-use fastex_display::graphics::{Canvas, ImageRef, Matrix, user_to_device};
+use fastex_display::graphics::{Canvas, Group, ImageRef, Matrix, PdfPart, is_transparency_group, user_to_device};
 use fastex_display::{FontId, GlyphId, Page};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -784,7 +784,7 @@ impl Engine {
         }
         let scaled = |v: i32| if mag == 1000 { v } else { Arith::default().round_xn_over_d(v, mag, 1000) };
         if self.display.is_some() {
-            let page = Page::new(scaled(width), scaled(height));
+            let mut page = Page::new(scaled(width), scaled(height));
             let mut base = user_to_device();
             if mag != 1000 && shipping_page {
                 let m = mag as f64 / 1000.0;
@@ -798,7 +798,11 @@ impl Engine {
             if let Some(dict) = dict {
                 let text = self.tokens_to_string(&dict);
                 let bytes: Vec<u8> = text.iter().map(|&c| c as u8).collect();
-                canvas.add_resources(&bytes);
+                canvas.set_resources(&bytes);
+            }
+            if let Some(attr) = self.pdf.objs.xform(form).and_then(|f| f.attr.clone()) {
+                let entries: Vec<u8> = self.tokens_to_string(&attr).iter().map(|&c| c as u8).collect();
+                page.transparency_group = is_transparency_group(&entries);
             }
             ship.canvas = Some(canvas);
             ship.page = Some(page);
@@ -861,12 +865,8 @@ impl Engine {
         self.pdf.objs.begin_obj(resources, 1);
         self.pdf.objs.end_obj();
         let lr_problems = ship.lr_problems;
-        if let (Some(mut page), Some(_)) = (ship.page.take(), ship.canvas.take()) {
-            for k in &ship.xform_list {
-                if let Some(form) = self.pdf.objs.xform(*k).and_then(|x| x.display.clone()) {
-                    let _ = form;
-                }
-            }
+        if let (Some(mut page), Some(canvas)) = (ship.page.take(), ship.canvas.take()) {
+            page.unsupported.extend(canvas.unsupported().keys().cloned());
             self.resolve_groups(&mut page);
             if shipping_page {
                 for mark in &ship.marks.annotations {
@@ -2143,14 +2143,15 @@ impl Engine {
         let depth = self.pdf.objs.xform_dims(obj).depth;
         s.cur_v += depth;
         if let (Some(canvas), Some(page)) = (s.canvas.as_mut(), s.page.as_mut()) {
-            let height = {
-                let d = self.pdf.objs.xform_dims(obj);
-                d.height + d.depth
-            };
-            page.groups.push(fastex_display::graphics::Group { width: 0, height, items: Vec::new() });
+            let dims = self.pdf.objs.xform_dims(obj);
+            let height = dims.height + dims.depth;
+            let (x, y) = (s.cur_h - s.origin_h, s.origin_v - s.cur_v);
+            let group = Group { width: 0, height, items: Vec::new(), transparency_group: false };
+            page.groups.push(group);
             let placeholder = fastex_display::GroupIndex(page.groups.len() as u32 - 1);
             canvas.save();
-            canvas.group(page, placeholder, s.cur_h - s.origin_h, s.origin_v - s.cur_v);
+            canvas.clip_to(page, x, y, dims.width, height);
+            canvas.group(page, placeholder, x, y);
             canvas.restore();
             page.groups.pop();
             if let Some(last) = page.items.last_mut()
@@ -2178,30 +2179,15 @@ impl Engine {
             self.pdf.page_group_val = self.pdf.transparent_page_group;
         }
         if let (Some(canvas), Some(page)) = (s.canvas.as_mut(), s.page.as_mut()) {
-            let reference = ImageRef {
-                path: img.path.clone(),
-                format: img.format,
-                page: img.page as u32,
-                pixel_width: img.width.max(0) as u32,
-                pixel_height: img.height.max(0) as u32,
-            };
-            let (w, h) = (dims.width, dims.height + dims.depth);
+            let part = (img.format == fastex_display::graphics::ImageFormat::Pdf).then(|| {
+                let sideways = img.rotate == 90 || img.rotate == 270;
+                let (width, height) = if sideways { (img.height, img.width) } else { (img.width, img.height) };
+                PdfPart { page: img.page as u32, left: img.left, top: img.top, width, height }
+            });
+            let reference = ImageRef { path: img.path.clone(), format: img.format, part };
             canvas.save();
-            let (ux, uy) = (s.cur_h - s.origin_h, s.origin_v - s.cur_v);
-            if img.rotate != 0 {
-                let (cx, cy) = (ux as f64 / fastex_display::SP_PER_BP, uy as f64 / fastex_display::SP_PER_BP);
-                let (wb, hb) = (w as f64 / fastex_display::SP_PER_BP, h as f64 / fastex_display::SP_PER_BP);
-                let m = match img.rotate {
-                    90 => Matrix([0.0, -1.0, 1.0, 0.0, cx, cy + hb]),
-                    180 => Matrix([-1.0, 0.0, 0.0, -1.0, cx + wb, cy + hb]),
-                    _ => Matrix([0.0, 1.0, -1.0, 0.0, cx + wb, cy]),
-                };
-                canvas.concat(m);
-                let (iw, ih) = if img.rotate == 180 { (w, h) } else { (h, w) };
-                canvas.image(page, reference, 0, 0, iw, ih);
-            } else {
-                canvas.image(page, reference, ux, uy, w, h);
-            }
+            let (x, y) = (s.cur_h - s.origin_h, s.origin_v - s.cur_v);
+            canvas.image(page, reference, x, y, dims.width, dims.height + dims.depth);
             canvas.restore();
         }
         Ok(())
@@ -2209,6 +2195,9 @@ impl Engine {
 
     pub(crate) fn pdf_write_obj(&mut self, k: i32) -> R<()> {
         let Some(raw) = self.pdf.objs.raw(k).cloned() else { return Ok(()) };
+        if let Some(d) = self.display.as_deref_mut() {
+            d.pdf_objects.push((k, Rc::new(raw.clone())));
+        }
         let level = if raw.is_stream { 0 } else { 1 };
         self.check_pdfversion()?;
         self.pdf.objs.begin_obj(k, level);

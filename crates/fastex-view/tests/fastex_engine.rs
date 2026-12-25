@@ -390,3 +390,41 @@ async fn pages_are_shown_before_the_run_that_makes_them_has_ended() {
     assert_eq!((&doc["partial"], preview.pages.len()), (&json!(false), 1), "{doc}");
     server.shutdown();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pages_shown_early_have_the_opacities_that_the_end_of_the_document_defines() {
+    const SETUP: &str = "\\pdfoutput=1 \\pdfobj reserveobjnum \\count200=\\pdflastobj\n\
+        \\edef\\next{\\pdfpageresources{/ExtGState \\the\\count200 \\space 0 R}}\\next\n\
+        \\def\\area{\\pdfliteral{q /half gs 0 0 9 9 re f Q}}\n";
+    const END: &str = "\\immediate\\pdfobj useobjnum\\count200 {<</half<</ca .5>>>>}\n\\bye\n";
+    let document = |first: &str, third: &str, before_the_end: &str| {
+        let pages = [first, "Second.", third].map(|words| format!("{words}\\area\\vfill\\eject\n"));
+        format!("{SETUP}{}{before_the_end}{END}", pages.concat())
+    };
+    let is_transparent = |preview: &Preview, page| {
+        preview.resolved(page).iter().any(|(body, _, _)| body["vectors"].to_string().contains("\"fo\":0.5"))
+    };
+    let source = document("First.", "Third.", "");
+    let (_dir, root) = common::project(&[("main.tex", &source)]);
+    let (mut server, mut preview, main) = common::open(&root, json!({"debounceMs": 20})).await;
+    let doc = preview.next_build().await;
+    assert_eq!((&doc["errors"], preview.pages.len()), (&json!([]), 3), "{doc}");
+    assert!((0..3).all(|page| is_transparent(&preview, page)));
+    let first = preview.pages.clone();
+
+    let looping = document("Typed.", "Changed.", "\\loop\\iftrue\\repeat\n");
+    server.change(&main, 2, json!([{"text": looping}]));
+    while preview.pages[2] == first[2] {
+        let doc = preview.next_doc().await;
+        assert_eq!(doc["partial"], true, "{doc}");
+        assert!((0..3).all(|page| is_transparent(&preview, page)), "{doc}");
+    }
+    assert_ne!(preview.pages[0], first[0]);
+    assert_eq!(preview.pages[1], first[1], "a page that is the same is not shown again");
+
+    server.change(&main, 3, json!([{"text": document("Typed.", "Changed.", "")}]));
+    let shown = preview.pages.clone();
+    preview.next_build().await;
+    assert_eq!(preview.pages, shown, "the pages shown early were those of the document");
+    server.shutdown();
+}

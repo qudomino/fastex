@@ -32,7 +32,7 @@ pub struct CharInfo {
     pub height: i32,
     pub depth: i32,
     pub italic: i32,
-    pub tag: CharTag,
+    pub loaded_tag: CharTag,
     pub remainder: u8,
 }
 
@@ -380,7 +380,7 @@ fn parse(data: &[u8], req: &Request, ar: &mut Arith, scaled_overflow: &mut bool)
             height: heights[(b / 16) as usize],
             depth: depths[(b % 16) as usize],
             italic: italics[(c / 4) as usize],
-            tag: CharTag::from_bits(c as u8),
+            loaded_tag: CharTag::from_bits(c as u8),
             remainder: d as u8,
         })
         .collect::<Vec<_>>();
@@ -490,7 +490,7 @@ mod saved {
         }
     }
 
-    crate::saved_fields!(CharInfo { exists, width, height, depth, italic, tag, remainder });
+    crate::saved_fields!(CharInfo { exists, width, height, depth, italic, loaded_tag, remainder });
     crate::saved_fields!(LigKern { skip, next, op, remainder });
     crate::saved_fields!(ExtRecipe { top, mid, bot, rep });
 }

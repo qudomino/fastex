@@ -298,6 +298,13 @@ impl Server {
         }
     }
 
+    /// Waits until the text of `path` as it is now has been built and no further build
+    /// is wanted: only then does the server answer a request for formatting.
+    pub fn wait_until_built(&mut self, path: &Path) {
+        let options = json!({"tabSize": 4, "insertSpaces": true});
+        self.request_reply("textDocument/formatting", json!({"textDocument": {"uri": uri(path)}, "options": options}));
+    }
+
     /// Waits for the server to send a request of this kind.
     pub fn wait_for_request(&mut self, method: &str) -> Value {
         loop {

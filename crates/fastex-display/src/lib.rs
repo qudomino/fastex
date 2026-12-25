@@ -16,8 +16,10 @@ mod object;
 pub mod runs;
 pub mod shading;
 pub mod spans;
+pub mod state;
 
 pub use graphics::{ClipIndex, GlyphPaintIndex, GroupIndex, ImageIndex, ShapeIndex, TransformIndex};
+pub use state::StateIndex;
 
 pub type Sp = i32;
 
@@ -150,6 +152,7 @@ pub struct Item {
     pub clip: ClipIndex,
     /// How a glyph is painted; other kinds of item leave it at the default.
     pub paint: GlyphPaintIndex,
+    pub state: StateIndex,
 }
 
 impl Item {
@@ -161,6 +164,7 @@ impl Item {
             transform: TransformIndex::IDENTITY,
             clip: ClipIndex::NONE,
             paint: GlyphPaintIndex::FILL,
+            state: StateIndex::INITIAL,
         }
     }
 }
@@ -174,10 +178,11 @@ impl Hash for Item {
         self.transform.hash(state);
         self.clip.hash(state);
         self.paint.hash(state);
+        self.state.hash(state);
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Page {
     pub width: Sp,
     pub height: Sp,
@@ -192,6 +197,21 @@ pub struct Page {
     pub glyph_paints: Vec<graphics::GlyphPaint>,
     pub images: Vec<graphics::ImageRef>,
     pub groups: Vec<graphics::Group>,
+    pub states: Vec<state::State>,
+    /// Whether a page that is a group is put together before it is drawn, so that its
+    /// opacity holds for the whole and not for each part.
+    pub transparency_group: bool,
+    /// What the page asks for that is not drawn, apart from [`Page::states`].
+    pub unsupported: Vec<String>,
+}
+
+/// Leaves out what is not drawn.
+impl Hash for Page {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        (self.width, self.height, self.background, self.transparency_group).hash(state);
+        (&self.colors, &self.items, &self.transforms, &self.shapes, &self.clips).hash(state);
+        (&self.glyph_paints, &self.images, &self.groups, &self.states).hash(state);
+    }
 }
 
 impl Page {
@@ -208,6 +228,9 @@ impl Page {
             glyph_paints: Vec::new(),
             images: Vec::new(),
             groups: Vec::new(),
+            states: Vec::new(),
+            transparency_group: false,
+            unsupported: Vec::new(),
         }
     }
 
@@ -224,6 +247,11 @@ impl Page {
 
     pub fn color(&self, index: ColorIndex) -> Color {
         self.colors.get(index.0 as usize).copied().unwrap_or(Color::BLACK)
+    }
+
+    /// Descriptions of what the page asks for that is not drawn.
+    pub fn not_drawn(&self) -> impl Iterator<Item = &str> {
+        self.unsupported.iter().chain(self.states.iter().flat_map(|state| &state.unsupported)).map(String::as_str)
     }
 
     /// Stable hash of everything that affects how the page looks.
@@ -344,10 +372,11 @@ mod tests {
     fn hash_changes_with_how_an_item_is_placed_and_painted() {
         let mut a = Page::new(100, 100);
         a.items.push(glyph(5));
-        let changes: [fn(&mut Item); 3] = [
+        let changes: [fn(&mut Item); 4] = [
             |item| item.transform = TransformIndex(1),
             |item| item.clip = ClipIndex(1),
             |item| item.paint = GlyphPaintIndex(1),
+            |item| item.state = StateIndex(1),
         ];
         for change in changes {
             let mut b = a.clone();

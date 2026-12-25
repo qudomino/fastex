@@ -7,11 +7,26 @@ pub enum Object {
     Name(Vec<u8>),
     Array(Vec<Object>),
     Dict(Vec<(Vec<u8>, Object)>),
-    Reference,
+    /// The number of an object that is written elsewhere.
+    Reference(i32),
     Other,
 }
 
 impl Object {
+    /// The dictionary with these entries, which stand without `<<` and `>>`.
+    pub fn dictionary(entries: &[u8]) -> Object {
+        let mut parser = Parser::new(entries);
+        let mut found = Vec::new();
+        while let Some(object) = parser.object() {
+            if let Object::Name(key) = object
+                && let Some(value) = parser.object()
+            {
+                found.push((key, value));
+            }
+        }
+        Object::Dict(found)
+    }
+
     pub fn get(&self, key: &[u8]) -> Option<&Object> {
         match self {
             Object::Dict(entries) => entries.iter().find(|(k, _)| k == key).map(|(_, v)| v),
@@ -161,7 +176,7 @@ impl<'a> Parser<'a> {
                         Some(n) => {
                             let save = self.pos;
                             if self.reference_follows() {
-                                return Some(Object::Reference);
+                                return Some(Object::Reference(n as i32));
                             }
                             self.pos = save;
                             Some(Object::Number(n))

@@ -450,7 +450,7 @@ impl Worker {
                 return done;
             }
         };
-        self.sessions.build(&job, format, sites, requests, &mut done);
+        self.sessions.build(&mut job, format, sites, requests, &mut done);
         done
     }
 }

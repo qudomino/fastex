@@ -533,9 +533,11 @@ impl Engine {
             }
         }
         self.segments.trial = Trial::default();
-        self.st.forget_reads_since(reads);
+        let reads = self.st.take_reads_since(reads);
         if failed {
             self.put_page_back(before);
+        } else {
+            self.segments.page_builder_reads = reads;
         }
         !failed
     }
@@ -632,7 +634,8 @@ impl Engine {
         provenance.end = to;
         let end = self.prov.mark().0 + provenance.len();
         let entries = (ProvenanceMark(end - (to - from)), ProvenanceMark(end));
-        self.segments.done.push(Segment { provenance: entries, marked: false, ..segment.clone() });
+        let page_builder_reads = self.segments.take_page_builder_reads();
+        self.segments.done.push(Segment { page_builder_reads, provenance: entries, marked: false, ..segment.clone() });
     }
 
     fn append_provenance(&mut self, run: &EarlierRun, range: Range<usize>) {

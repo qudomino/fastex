@@ -50,6 +50,9 @@ pub struct RawObj {
     pub is_file: bool,
 }
 
+/// Raw objects in the order in which they were written, with their numbers.
+pub type WrittenObjects = Vec<(i32, Rc<RawObj>)>;
+
 #[derive(Clone)]
 pub struct XForm {
     pub attr: Option<TokList>,
@@ -818,9 +821,10 @@ impl Entry {
                 let i = &x.info;
                 s.bytes(i.path.as_bytes());
                 s.bytes(i.name.as_bytes());
-                for v in
-                    [i.width, i.height, i.x_res, i.y_res, i.rotate, i.pages, i.page, i.color_depth, i.orig_x, i.orig_y]
-                {
+                for v in [i.width, i.height, i.x_res, i.y_res, i.rotate, i.pages, i.page, i.color_depth] {
+                    s.int(v as i64);
+                }
+                for v in [i.orig_x, i.orig_y, i.left, i.top] {
                     s.int(v as i64);
                 }
                 for b in [i.has_group, i.has_alpha, i.palette, i.png_copyable, i.png_gamma_chunk, i.png_trns] {

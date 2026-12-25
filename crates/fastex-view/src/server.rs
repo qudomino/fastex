@@ -46,8 +46,10 @@ use fastex_display::graphics::{
 use fastex_display::runs::{Run, runs};
 use fastex_display::shading::GradientKind;
 use fastex_display::spans::SpanTable;
+use fastex_display::state::Opacity;
 use fastex_display::{
     ClipIndex, Color, FaceId, FontId, FontInstance, GlyphId, GlyphPaintIndex, GlyphSource, Item, ItemKind, Page,
+    StateIndex,
 };
 use fastex_dvi::Converter;
 use fastex_font::FontStore;
@@ -224,6 +226,7 @@ fn is_plain(item: &Item) -> bool {
     item.transform == TransformIndex::IDENTITY
         && item.clip == ClipIndex::NONE
         && item.paint == GlyphPaintIndex::FILL
+        && item.state == StateIndex::INITIAL
         && matches!(item.kind, ItemKind::Glyph { .. } | ItemKind::Rule { .. } | ItemKind::Placeholder { .. })
 }
 
@@ -244,7 +247,18 @@ fn vector(drawn: &Drawn, origin: (i32, i32), glyphs: &dyn GlyphSource) -> serde_
         .collect();
     let mut v = json!({"m": matrix(&drawn.matrix), "f": css(drawn.color), "clips": clips});
     let o = v.as_object_mut().unwrap();
+    for (key, opacity) in [("fo", drawn.fill_opacity), ("so", drawn.stroke_opacity)] {
+        if opacity != Opacity::OPAQUE {
+            o.insert(key.into(), json!((opacity.get() as f64 * 1e4).round() / 1e4));
+        }
+    }
     match drawn.kind {
+        DrawnKind::GroupStart => {
+            o.insert("group".into(), json!("start"));
+        }
+        DrawnKind::GroupEnd => {
+            o.insert("group".into(), json!("end"));
+        }
         DrawnKind::Glyph { font, glyph, paint } => {
             o.insert("glyph".into(), json!([font.0, glyph.0]));
             o.insert("fill".into(), json!(paint.is_none_or(|p| p.fill).then_some(false)));
@@ -706,8 +720,9 @@ async fn image(
         ImageFormat::Png => std::fs::read(&image.path).ok().map(|b| ("image/png", b)),
         ImageFormat::Jpeg => std::fs::read(&image.path).ok().map(|b| ("image/jpeg", b)),
         ImageFormat::Pdf => {
-            let px = |sp: u32| ((sp as f64 / fastex_display::SP_PER_INCH * 192.0).round() as u32).clamp(1, 4096);
-            let pixmap = fastex_render::rasterise_pdf(&image, px(image.pixel_width), px(image.pixel_height))?;
+            let part = image.part.as_ref()?;
+            let px = |sp: i32| ((sp as f64 / fastex_display::SP_PER_INCH * 192.0).round() as u32).clamp(1, 4096);
+            let pixmap = fastex_render::rasterise_pdf(&image.path, part, px(part.width), px(part.height))?;
             pixmap.encode_png().ok().map(|b| ("image/png", b))
         }
         ImageFormat::Jbig2 => None,
@@ -968,7 +983,8 @@ mod tests {
         let mut canvas = Canvas::new(page.height, user_to_device());
         canvas.translate_sp(1_000_000, 1_000_000);
         canvas.rule(&mut page, 0, 0, 200_000, 100_000, false);
-        canvas.run(&mut page, b"q 0 0 20 20 re W n 1 0 0 RG 2 w 0 0 m 30 30 l S Q 0 0 1 rg 5 5 10 10 re f");
+        canvas.set_resources(b"/ExtGState <</half <</ca .5>>>>");
+        canvas.run(&mut page, b"q 0 0 20 20 re W n 1 0 0 RG 2 w 0 0 m 30 30 l S Q /half gs 0 0 1 rg 5 5 10 10 re f");
         let store = FontStore::new();
         let bodies: Vec<serde_json::Value> = runs(&page, &store)
             .iter()
@@ -980,5 +996,6 @@ mod tests {
         assert_eq!(stroke["stroke"]["c"], "#ff0000");
         assert_eq!(stroke["clips"].as_array().unwrap().len(), 1);
         assert_eq!(vectors[1][0]["fill"], false);
+        assert_eq!([&stroke["fo"], &vectors[1][0]["fo"]], [&json!(null), &json!(0.5)]);
     }
 }

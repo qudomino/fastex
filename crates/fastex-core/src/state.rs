@@ -1,6 +1,6 @@
 use crate::cmd::Cmd;
 use crate::codes::{DIMEN_PARS, GLUE_PARS, INT_PARS};
-use crate::hash::{H128, h2, h3};
+use crate::hash::{Domain, H128, Stream, h2, h3};
 use crate::node::BoxRef;
 use crate::reads::{self, NEVER_READ, ReadSet, ReadStamp, Reads};
 use crate::stats::{Counter, bump};
@@ -587,6 +587,20 @@ pub struct FontDefaults {
     pub hyphen_char: i32,
     pub skew_char: i32,
     pub id_text: Rc<str>,
+}
+
+impl FontDefaults {
+    fn hash_with(&self, content: H128) -> H128 {
+        let mut h = Stream::new(Domain::Font);
+        h.push(content.0);
+        h.push(content.1);
+        h.push(self.params.len() as u64);
+        self.params.iter().for_each(|&p| h.push(p as u64));
+        h.push(self.hyphen_char as u64);
+        h.push(self.skew_char as u64);
+        self.id_text.chars().for_each(|c| h.push(c as u64));
+        h.finish()
+    }
 }
 
 impl FontCells {
@@ -1731,9 +1745,17 @@ impl State {
 
     /// Takes back the reads logged since `reads_so_far` returned `mark`.
     pub fn forget_reads_since(&mut self, mark: usize) {
-        for loc in self.eqtb.reads.split_off(mark) {
+        self.take_reads_since(mark);
+    }
+
+    /// Takes the reads logged since `reads_so_far` returned `mark` out of the segment's
+    /// record.
+    pub fn take_reads_since(&mut self, mark: usize) -> Vec<Loc> {
+        let taken = self.eqtb.reads.split_off(mark);
+        for &loc in &taken {
             self.eqtb.set_stamp(loc, NEVER_READ);
         }
+        taken
     }
 
     /// Takes back the last read logged if it is one of `loc` made since `reads_so_far`
@@ -1854,13 +1876,22 @@ impl State {
         self.eqtb.fonts.len()
     }
 
+    /// Adds a font that begins with the values in `loaded`. `content` is a hash of
+    /// everything else that tells it from other fonts.
     pub fn load_font(&mut self, loaded: FontDefaults, content: H128) -> usize {
         let f = self.eqtb.fonts.len();
+        let content = loaded.hash_with(content);
         let mut cells = FontCells::new(loaded);
         cells.expansion[FontExpansionField::CodesOf as usize].v = f as i32;
         self.eqtb.fonts.push(cells);
         self.font_contents.push(content);
         f
+    }
+
+    /// Notes that the font just loaded was changed into another one, told by `change`.
+    pub fn change_font_content(&mut self, f: usize, change: H128) {
+        let H128(a, b) = self.font_contents[f];
+        self.font_contents[f] = h3(a ^ change.0, b, change.1);
     }
 
     /// Drops the undo journal and the segment it belongs to, as a format does: an engine

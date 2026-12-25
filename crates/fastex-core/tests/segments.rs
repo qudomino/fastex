@@ -132,6 +132,8 @@ fn what_a_segment_wrote_itself_or_a_group_put_back_is_no_read() {
             ("{\\count200=1 }\\dimen255=\\count200sp", true),
             ("{\\count200=1 {\\count200=2 }\\dimen255=\\count200sp}", false),
             ("{\\global\\count200=1 }\\dimen255=\\count200sp", false),
+            ("\\count200=0 ", true),
+            ("\\count200=1 \\count200=1 ", false),
         ] {
             let (_, segments) = run("", &format!("A {body} paragraph.\\par"));
             assert_eq!(reads(&segments, Loc::Count(200)), read, "{body}");
