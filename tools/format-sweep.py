@@ -32,6 +32,7 @@ from lsp_client import Server, ServerDied
 
 HERE = Path(__file__).resolve().parent
 SOURCES = {".tex", ".ltx", ".sty", ".cls"}
+SETTLES_WITHIN = 900
 
 
 def load(name):
@@ -110,7 +111,7 @@ class Formatting:
             "textDocument": {"uri": path.as_uri(), "version": editor.versions[path]}, "contentChanges": changes})
         editor.buffers[path] = LSP.Buffer(after)
         path.write_text(after, encoding="utf-8", newline="")
-        if not editor.settle():
+        if not editor.settle(SETTLES_WITHIN):
             self.problem("timeout", "no build after formatting", path)
             return
         again, _ = self.request(editor, path)
@@ -138,7 +139,7 @@ class Formatting:
                             {"debounceMs": 10}, SWEEP.ENV, stderr)
         try:
             editor = LSP.Editor(server, main, text)
-            if not editor.settle():
+            if not editor.settle(SETTLES_WITHIN):
                 self.problem("timeout", "no first build")
                 return
             others = [p for p in sorted(main.parent.rglob("*")) if p.suffix in SOURCES and p != main and p.is_file()]
@@ -147,7 +148,7 @@ class Formatting:
                 editor.changed()
                 editor.open(path, LSP.decoded(path))
             if others:
-                editor.settle()
+                editor.settle(SETTLES_WITHIN)
             for path in [main, *others]:
                 self.format(editor, path)
         except (ServerDied, TimeoutError, ValueError) as error:
