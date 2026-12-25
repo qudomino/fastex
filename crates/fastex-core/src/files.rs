@@ -128,6 +128,7 @@ impl Engine {
         }
         let file =
             if std::path::Path::new(name).extension().is_some() { name.to_string() } else { format!("{name}.tex") };
+        self.fs.add_written(self.fs.written_name(&file), std::rc::Rc::from([]));
         self.out.writes[j] = Some(Vec::new());
         self.write_names[j] = Some(file.clone());
         self.write_generations[j] += 1;

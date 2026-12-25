@@ -1,6 +1,6 @@
 use crate::engine::Engine;
-use crate::font::{CharInfo, Font};
-use crate::state::Glue;
+use crate::font::{CharInfo, CharTag, Font};
+use crate::state::{FontCharCodeKind, Glue};
 use crate::tfm::LigKern;
 
 pub const NON_CHAR: u32 = 256;
@@ -17,7 +17,6 @@ pub struct LigKernStep {
 
 pub trait TypesetMetrics {
     fn char_dimensions(&self, c: u32) -> Option<CharInfo>;
-    fn lig_kern_start(&self, c: u32) -> Option<usize>;
     fn lig_kern_step(&self, k: usize) -> LigKernStep;
     fn lig_kern_kern(&self, step: LigKernStep) -> i32;
     fn bchar_label(&self) -> Option<usize>;
@@ -28,10 +27,6 @@ pub trait TypesetMetrics {
 impl TypesetMetrics for Font {
     fn char_dimensions(&self, c: u32) -> Option<CharInfo> {
         self.char_info(c).copied()
-    }
-
-    fn lig_kern_start(&self, c: u32) -> Option<usize> {
-        self.char_info(c).and_then(|i| Font::lig_kern_start(self, i))
     }
 
     fn lig_kern_step(&self, k: usize) -> LigKernStep {
@@ -65,6 +60,30 @@ impl Engine {
         self.fonts[f as usize].char_dimensions(c)
     }
 
+    /// What the character is tagged with now, as `\tagcode` and `\pdfnoligatures` remove
+    /// the tag that the font was loaded with.
+    pub fn char_tag(&self, f: u32, c: u32) -> CharTag {
+        let font = &self.fonts[f as usize];
+        match font.char_info(c).map_or(CharTag::None, |i| i.loaded_tag) {
+            CharTag::None => CharTag::None,
+            _ if self.st.eqtb.font_char_code(font.char_info_of, FontCharCodeKind::TagRemoved, c as u8) != 0 => {
+                CharTag::None
+            }
+            tag => tag,
+        }
+    }
+
+    /// Where the lig/kern program of the character starts, if it has one.
+    pub fn lig_kern_start(&self, f: u32, c: u32) -> Option<usize> {
+        if self.char_tag(f, c) != CharTag::Lig {
+            return None;
+        }
+        let font = &self.fonts[f as usize];
+        let k = font.char_info(c)?.remainder as usize;
+        let first = font.lig_kern[k];
+        Some(if first.skip > STOP_FLAG { first.restart_index() } else { k })
+    }
+
     pub fn font_char_range(&self, f: u32) -> (u32, u32) {
         let font = &self.fonts[f as usize];
         (font.bc, font.ec)
@@ -91,17 +110,12 @@ impl Engine {
         self.font_param(f as usize, n)
     }
 
-    pub fn font_space_glue(&mut self, f: u32) -> Glue {
-        if let Some(g) = self.fonts[f as usize].glue {
-            return g;
-        }
-        let g = Glue {
+    pub fn font_space_glue(&self, f: u32) -> Glue {
+        Glue {
             width: self.font_dimen_param(f, crate::codes::SPACE_CODE),
             stretch: self.font_dimen_param(f, crate::codes::SPACE_STRETCH_CODE),
             shrink: self.font_dimen_param(f, crate::codes::SPACE_SHRINK_CODE),
             ..Glue::ZERO
-        };
-        self.fonts[f as usize].glue = Some(g);
-        g
+        }
     }
 }
