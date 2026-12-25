@@ -1,7 +1,9 @@
 use fastex_display::{GlyphSource, PathCommand};
 use fastex_font::FontStore;
+use fastex_font::charstring::CharstringError;
 use fastex_font::kpse::{self, Format};
 use fastex_font::type1::Type1Font;
+use std::path::{Path, PathBuf};
 
 fn load(name: &str) -> Type1Font {
     let path = kpse::pdftex().find(name, Format::Type1).unwrap_or_else(|| panic!("{name} not found by kpathsea"));
@@ -34,6 +36,48 @@ fn every_glyph_of_common_fonts_interprets() {
             }
         }
     }
+}
+
+fn fonts_in(directory: &Path, fonts: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            fonts_in(&path, fonts);
+        } else if path.extension().is_some_and(|e| e == "pfb") {
+            fonts.push(path);
+        }
+    }
+}
+
+/// Reads a font with all its glyphs. Those that are put together in a way that Type 1 does
+/// not allow are only printed.
+fn read_all_glyphs(path: &Path) {
+    let name = path.display();
+    let font = Type1Font::parse(&std::fs::read(path).unwrap()).unwrap_or_else(|error| panic!("{name}: {error}"));
+    for glyph in 0..font.glyph_count() as u32 {
+        let glyph_name = &font.glyph_names[glyph as usize];
+        match font.outline(glyph) {
+            Ok(_) => {}
+            Err(error @ (CharstringError::NestedSeac | CharstringError::SeacComponentMissing(_))) => {
+                println!("{name}: glyph {glyph_name}: {error}");
+            }
+            Err(error) => panic!("{name}: glyph {glyph_name}: {error}"),
+        }
+    }
+}
+
+#[test]
+fn every_type_1_font_of_tex_live_can_be_read() {
+    let path = kpse::pdftex().find("cmr10.pfb", Format::Type1).unwrap();
+    let root = path.ancestors().find(|d| d.ends_with("type1")).expect("fonts lie below a directory called type1");
+    let mut fonts = Vec::new();
+    fonts_in(root, &mut fonts);
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    std::thread::scope(|scope| {
+        for part in fonts.chunks(fonts.len().div_ceil(threads)) {
+            scope.spawn(|| part.iter().for_each(|path| read_all_glyphs(path)));
+        }
+    });
 }
 
 fn bounds(commands: &[PathCommand]) -> (f32, f32, f32, f32) {
