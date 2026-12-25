@@ -203,4 +203,11 @@ mod tests {
         assert!(matches!(page.drawn()[0].kind, DrawnKind::Shape(shape, None) if shape.pattern.is_some()));
         assert_eq!(page.not_drawn().collect::<Vec<_>>(), ["pattern other than a tiling"]);
     }
+
+    #[test]
+    fn a_pattern_whose_tiles_overlap_too_often_is_reported() {
+        let page = filled("<</PatternType 1 /PaintType 2 /XStep 1 /YStep 1 /BBox [0 0 40 40]>>stream\n0 0 1 1 re f");
+        assert!(matches!(page.drawn()[0].kind, DrawnKind::Shape(_, None)));
+        assert_eq!(page.not_drawn().collect::<Vec<_>>(), ["tiling pattern with too many overlapping tiles"]);
+    }
 }
