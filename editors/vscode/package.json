@@ -72,7 +72,7 @@
         },
         "fastex.debounceMs": {
           "type": "number",
-          "default": 80,
+          "default": 15,
           "minimum": 0,
           "description": "How long the buffers must stay unchanged before the preview rebuilds."
         },
