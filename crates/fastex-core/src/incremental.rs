@@ -13,6 +13,7 @@ use crate::provenance::{ProvenanceLog, ProvenanceMark};
 use crate::reuse::{EarlierRun, Progress, share_identities};
 use crate::segments::{Segment, Segments};
 use crate::spans::{LineShift, line_moved_through, moves_by_file};
+use crate::stretched::FontsLoaded;
 use fastex_display::Page;
 use fastex_display::spans::SpanTable;
 use fastex_display::state::ObjectTexts;
@@ -63,6 +64,8 @@ pub struct Mark {
     /// The work of the run up to here ([`Engine::work`]).
     pub work: u64,
     pub line_numbers_read: u64,
+    font_order: H128,
+    font_order_uses: u64,
     /// The line being read of each open text, with the file's number as in
     /// [`PrintedLine`].
     lines_read: Vec<(Option<u32>, u32)>,
@@ -104,7 +107,7 @@ pub struct RunOutputs {
     pub pages: Vec<Arc<Page>>,
     pub page_errors: Vec<String>,
     pub pdf_objects: WrittenObjects,
-    /// The texts of those that a page refers to.
+    /// The contents of those that a page refers to.
     pub objects_of_pages: ObjectTexts,
     pub page_marks: Vec<Rc<PageMarks>>,
     pub unsupported: Vec<Unsupported>,
@@ -121,6 +124,9 @@ pub struct Recorded {
     /// The work of the run from the start of the document to its end ([`Engine::work`]).
     pub work: u64,
     pub line_numbers_read: u64,
+    font_order_uses: u64,
+    /// The fonts that it loaded, without stretched ones.
+    fonts_loaded: FontsLoaded,
     pub interrupted: Option<InterruptedRerun>,
     pub segments: Vec<Segment>,
     /// How the run used PDF objects after the last mark.
@@ -232,6 +238,8 @@ pub struct RerunReport {
 pub struct Blocked {
     pub state: usize,
     pub line_numbers_read_later: usize,
+    /// The runs made their fonts in another order, and the recorded one used that later.
+    pub font_order_used_later: usize,
     /// A line number printed later would no longer have as many digits, or the edits do
     /// not say what becomes of it.
     pub line_numbers_printed_later: usize,
@@ -536,6 +544,8 @@ impl Engine {
             lines: hashes.lines,
             work: self.work(),
             line_numbers_read: self.line_numbers_read,
+            font_order: self.font_order_hash(),
+            font_order_uses: self.font_order_uses,
             lines_read: self.lines_read(),
             paragraph_end: self.paragraph_ends_seen,
             out: self.output_lengths(),
@@ -625,6 +635,8 @@ impl Engine {
             reads: self.fs.reads_since(0),
             work: self.work(),
             line_numbers_read: self.line_numbers_read,
+            font_order_uses: self.font_order_uses,
+            fonts_loaded: self.fonts_loaded(),
             interrupted: None,
             segments: std::mem::take(&mut self.segments.done),
             pdf_objects_used_last: self.pdf.objs.take_uses(),
@@ -733,7 +745,8 @@ impl Engine {
         let changed = ChangedNames(changed);
         rec.catch_up = None;
         let mut report = RerunReport::default();
-        if self.spans.len() > MAX_SPAN_GROWTH * rec.spans_at_start.max(MIN_SPANS_KEPT) {
+        let too_many_spans = self.spans.len() > MAX_SPAN_GROWTH * rec.spans_at_start.max(MIN_SPANS_KEPT);
+        if too_many_spans || self.stretched_fonts_run_out() {
             return report;
         }
         let started = Instant::now();
@@ -1010,6 +1023,12 @@ impl Engine {
             blocked.line_numbers_read_later += 1;
             return false;
         }
+        let same_fonts_later =
+            rec.font_order_uses == old.font_order_uses && self.stretched_fonts_fit_with(&rec.fonts_loaded);
+        if old.font_order != n.font_order && !same_fonts_later {
+            blocked.font_order_used_later += 1;
+            return false;
+        }
         let printed_later = &rec.out.printed_lines[old.out.printed_lines..];
         if !printed_later.is_empty() {
             let moves = worked_out
@@ -1026,13 +1045,10 @@ impl Engine {
             blocked.changed_file_read_later += 1;
             return false;
         }
-        for (j, stream) in n.out.streams.iter().enumerate() {
-            let Some(stream) = stream else { continue };
-            let read_back = later_reads.iter().any(|r| bare(&r.name) == bare(&stream.name));
-            if read_back && !self.stream_matches_old(rec, &old.out, j) {
-                blocked.written_file_read_back += 1;
-                return false;
-            }
+        let mut read_back = later_reads.iter().filter(|r| r.written);
+        if read_back.any(|r| !self.has_written_as_before(rec, &old.out, &r.name)) {
+            blocked.written_file_read_back += 1;
+            return false;
         }
         if let Some(d) = &rec.out.dvi
             && let Some(printed) = &d.size_printed
@@ -1049,6 +1065,16 @@ impl Engine {
         let used_later = differing.telling_uses().any(|used| last_uses.get(&used).is_some_and(|&at| at > o));
         blocked.pdf_objects_used_later += usize::from(used_later);
         !used_later
+    }
+
+    /// Whether the file found as `found` has the same text in both runs, if this one has
+    /// written to it.
+    fn has_written_as_before(&self, rec: &Recorded, old: &OutputLengths, found: &str) -> bool {
+        let is_found = |name: &str| bare(&self.fs.written_name(name)) == bare(found);
+        let closed = self.written.iter().rev().find(|(name, _)| is_found(name)).map(|(_, text)| text);
+        let closed_then = rec.out.written[..old.written].iter().rev().find(|w| is_found(&w.name)).map(|w| &w.data);
+        let open = |j: &usize| self.write_names[*j].as_deref().is_some_and(is_found);
+        closed == closed_then && (0..self.write_names.len()).filter(open).all(|j| self.stream_matches_old(rec, old, j))
     }
 
     fn stream_matches_old(&self, rec: &Recorded, old: &OutputLengths, j: usize) -> bool {
@@ -1128,6 +1154,7 @@ impl Engine {
         reads.extend_from_slice(&rec.reads[old.reads..]);
         let line_numbers_read = n.line_numbers_read + (rec.line_numbers_read - old_marks[o].line_numbers_read);
         let work = n.work + (rec.work - old_marks[o].work);
+        let font_order_uses = n.font_order_uses + (rec.font_order_uses - old_marks[o].font_order_uses);
 
         debug_assert_eq!(segments.len(), n.segments);
         for s in &mut later_segments {
@@ -1141,6 +1168,7 @@ impl Engine {
 
         let work_shift = n.work as i64 - old_marks[o].work as i64;
         let lines_shift = n.line_numbers_read as i64 - old_marks[o].line_numbers_read as i64;
+        let font_order_shift = n.font_order_uses as i64 - old_marks[o].font_order_uses as i64;
         let paragraph_shift = n.paragraph_end as i64 - old_marks[o].paragraph_end as i64;
         let mut marks: Vec<Mark> =
             old_marks.into_iter().enumerate().filter_map(|(i, m)| (i <= k || i > o).then_some(m)).collect();
@@ -1153,6 +1181,7 @@ impl Engine {
             let out = rebase(&m.out, &old, &new, &rec.out.written);
             let work = (m.work as i64 + work_shift) as u64;
             let line_numbers_read = (m.line_numbers_read as i64 + lines_shift) as u64;
+            let font_order_uses = (m.font_order_uses as i64 + font_order_shift) as u64;
             let paragraph_end = (m.paragraph_end as i64 + paragraph_shift) as u64;
             let segments = m.segments - segments_before + segments_now;
             let pdf_objects = m.pdf_objects.with(&differing_objects, &pdf_objects, &mut patched);
@@ -1161,6 +1190,7 @@ impl Engine {
                 out,
                 work,
                 line_numbers_read,
+                font_order_uses,
                 lines_read,
                 paragraph_end,
                 checkpoint: None,
@@ -1190,6 +1220,8 @@ impl Engine {
             reads,
             work,
             line_numbers_read,
+            font_order_uses,
+            fonts_loaded: rec.fonts_loaded,
             interrupted: None,
             segments,
             pdf_objects_used_last: std::mem::take(&mut rec.pdf_objects_used_last),

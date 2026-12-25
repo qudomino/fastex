@@ -188,6 +188,7 @@ fn check_layout(page: &fastex_display::Page, store: &FontStore, traced: &[Traced
     let ours: Vec<(String, f64, f64)> = page
         .items
         .iter()
+        .filter(|item| page.shows(item))
         .filter_map(|item| match item.kind {
             ItemKind::Glyph { font, glyph, x, y } => {
                 let face = store.font(font)?.face;

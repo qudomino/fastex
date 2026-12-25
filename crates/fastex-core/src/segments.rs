@@ -130,6 +130,8 @@ pub struct Effect {
     pub uses: Uses,
     pub reads: ReadSet,
     pub writes: Box<[Written]>,
+    /// The stretched fonts that it asked for, and made if the run did not have them.
+    pub(crate) stretched: Box<[u16]>,
     /// The boxes it put back by ending groups that began before it.
     pub(crate) boxes_put_back: Box<[(Loc, Rc<BoxNode>)]>,
     /// The surroundings it started from, as a hash without positions and line numbers.
@@ -601,6 +603,7 @@ impl Engine {
             uses,
             reads: record.reads,
             writes: record.writes,
+            stretched: record.stretched,
             boxes_put_back: std::mem::take(&mut self.segments.boxes_put_back).into(),
             surroundings: start.surroundings,
             waiting: start.waiting,

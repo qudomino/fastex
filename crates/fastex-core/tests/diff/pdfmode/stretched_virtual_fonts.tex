@@ -1,0 +1,11 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\pdfoutput=1 \pdfmapline{=ptmr8r Times-Roman 34}\pdfmapline{=ptmb8r Times-Bold 262178}
+\font\t=ptmr8t \font\u=ptmb8t \letterspacefont\s\u 50
+\def\text{one two three four five six seven eight nine ten eleven twelve thirteen fourteen\par}
+\hsize=100pt \parindent=0pt \parfillskip=0pt plus1fil \tolerance=9999 \baselineskip=12pt
+\pdfadjustspacing=2 \pdffontexpand\t 30 30 5 autoexpand \pdffontexpand\s 30 30 5 autoexpand
+\setbox1=\vbox{\t\text} \setbox2=\vbox{\s\text}
+\showboxbreadth=99 \showboxdepth=99 \showbox1 \showbox2
+\shipout\box1 \message{[stretched]}
+\shipout\box2 \message{[letterspaced and stretched]}
+\end

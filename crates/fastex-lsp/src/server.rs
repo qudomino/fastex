@@ -40,7 +40,7 @@ use crate::requests::{self, Waiting};
 use crate::root::{normalise, read_from_disk, root_of};
 use crate::source::{Doc, Text, byte_column, unit_column};
 use crate::trials::NotYet;
-use crate::{BuildOutcome, Builder, Cancel, Host, Project, Settings, SourceLocation};
+use crate::{BuildOutcome, Builder, Cancel, FromPreview, Host, Project, Settings, SourceLocation};
 
 /// The request that answers with the preview's address, as `{"url": …}`.
 pub const PREVIEW_REQUEST: &str = "fastex/preview";
@@ -64,8 +64,7 @@ pub struct Options {
     /// precedence over those the editor sends.
     pub settings: Settings,
     pub preview_url: String,
-    /// The sources of the places clicked in a preview, which the editor is to show.
-    pub clicked: Receiver<SourceLocation>,
+    pub from_preview: Receiver<FromPreview>,
     /// Receives each position the editor asks the preview to show, and `None` when the
     /// preview is to forget the last one.
     pub reveal: Box<dyn Fn(Option<Revealed>) + Send>,
@@ -120,6 +119,7 @@ pub fn serve(mut connection: Connection, mut builder: impl Builder, mut options:
     }
     let encoding =
         Encoding::negotiate(params.capabilities.general.as_ref().and_then(|g| g.position_encodings.as_deref()));
+    let mut missing_pictures = HashSet::new();
     let shows_documents =
         params.capabilities.window.as_ref().and_then(|w| w.show_document.as_ref()).is_some_and(|s| s.support);
     let sync = ServerCapabilities {
@@ -269,14 +269,17 @@ pub fn serve(mut connection: Connection, mut builder: impl Builder, mut options:
                     connection.sender.send(response.into())?;
                 }
             }
-            recv(options.clicked) -> source => {
-                let Ok(source) = source else {
-                    options.clicked = crossbeam_channel::never();
-                    continue;
-                };
-                if shows_documents {
+            recv(options.from_preview) -> message => match message {
+                Ok(FromPreview::Clicked(source)) if shows_documents => {
                     show_document(&connection.sender, &session, &source);
                 }
+                Ok(FromPreview::Clicked(_)) => {}
+                Ok(FromPreview::MissingPicture(why)) => {
+                    if missing_pictures.insert(why.clone()) {
+                        warn(&connection.sender, format!("fastex: a picture is missing in the preview: {why}"));
+                    }
+                }
+                Err(_) => options.from_preview = crossbeam_channel::never(),
             }
         }
     }
@@ -520,6 +523,12 @@ fn refresh(sender: &Sender<Message>, supported: [bool; 2]) {
 }
 
 static REFRESHES: AtomicU64 = AtomicU64::new(0);
+
+/// Makes the client show a warning.
+fn warn(sender: &Sender<Message>, message: String) {
+    let params = ShowMessageParams { typ: MessageType::WARNING, message };
+    let _ = sender.send(Notification::new(ShowMessage::METHOD.to_string(), params).into());
+}
 
 /// Asks the client to show `source` and to put the cursor there.
 fn show_document(sender: &Sender<Message>, session: &Session, source: &SourceLocation) {
@@ -1155,8 +1164,7 @@ fn build_loop_with(
                     continue;
                 }
                 if let Some(warning) = builder.settled(&project) {
-                    let params = ShowMessageParams { typ: MessageType::WARNING, message: warning };
-                    let _ = sender.send(Notification::new(ShowMessage::METHOD.to_string(), params).into());
+                    warn(sender, warning);
                 }
                 export(builder);
             }

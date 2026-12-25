@@ -295,7 +295,7 @@ function svgInk() {
   const opacity = (kind, value) => value === undefined ? "" : ` ${kind}opacity="${value}"`;
 
   function strokeAttributes(st, so) {
-    let a = opacity("stroke-", so) + ` stroke="${st.c}" stroke-width="${st.w}" stroke-linecap="${["butt", "round", "square"][st.cap] || "butt"}"` +
+    let a = opacity("stroke-", so) + ` stroke="${st.c}" stroke-width="${st.w || 1}"${st.w ? "" : ` vector-effect="non-scaling-stroke"`} stroke-linecap="${["butt", "round", "square"][st.cap] || "butt"}"` +
       ` stroke-linejoin="${["miter", "round", "bevel"][st.join] || "miter"}" stroke-miterlimit="${Math.max(1, st.ml)}"`;
     if (st.dash.length) a += ` stroke-dasharray="${st.dash.join(" ")}" stroke-dashoffset="${st.off}"`;
     return a;
@@ -313,6 +313,13 @@ function svgInk() {
           ? `<radialGradient id="${id}" gradientUnits="userSpaceOnUse" cx="${x1}" cy="${y1}" r="${g.r}" fx="${x0}" fy="${y0}">${stops}</radialGradient>`
           : `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}">${stops}</linearGradient>`);
         fill = `url(#${id})`;
+      } else if (v.pattern) {
+        const id = "vp" + paintServers++;
+        const { m, w, h, vectors } = v.pattern;
+        const place = [m[0] * UNIT, m[1] * UNIT, m[2] * UNIT, m[3] * UNIT, m[4], m[5]].map(n => +n.toPrecision(7));
+        pending.push(`<pattern id="${id}" patternUnits="userSpaceOnUse" width="${w / UNIT}" height="${h / UNIT}"` +
+          ` patternTransform="matrix(${place.join(" ")})">${vectorMarkup(vectors, pending)}</pattern>`);
+        fill = `url(#${id})`;
       }
     }
     let a = ` fill="${fill}"` + (v.fill ? ` fill-rule="evenodd"` : "");
@@ -321,11 +328,20 @@ function svgInk() {
     return `<path d="${v.d}"${a} transform="${unitMatrix(v.m, false)}"/>`;
   }
 
+  function maskFor({ m, w, h, brightness, vectors }, pending) {
+    const id = "vm" + paintServers++;
+    const edge = (a, b, e) => [Math.min(0, a * w) + Math.min(0, b * h) + e, (Math.abs(a) * w + Math.abs(b) * h)].map(u);
+    const [x, width] = edge(m[0], m[2], m[4]), [y, height] = edge(m[1], m[3], m[5]);
+    pending.push(`<mask id="${id}" maskUnits="userSpaceOnUse" x="${x}" y="${y}" width="${width}" height="${height}"` +
+      ` style="mask-type:${brightness ? "luminance" : "alpha"}"><g transform="${unitMatrix(m, true)}">${vectorMarkup(vectors, pending)}</g></mask>`);
+    return id;
+  }
+
   function vectorMarkup(list, pending) {
     let s = "";
     for (const v of list) {
       if (v.group) {
-        s += v.group === "start" ? `<g${opacity("", v.fo)}>` : "</g>";
+        s += v.group === "start" ? `<g${opacity("", v.fo)}${v.mask ? ` mask="url(#${maskFor(v.mask, pending)})"` : ""}>` : "</g>";
         continue;
       }
       const at = ` transform="${unitMatrix(v.m, true)}"` + opacity("fill-", v.fo);

@@ -52,6 +52,11 @@ fn rows(output: &str) -> Vec<Row> {
 /// 0.5% of the ink outside the comparison's 1px tolerance and, with `check_layout`,
 /// every glyph present, named as in the PDF and within 0.1bp of its origin there.
 fn assert_renders_like_pdftex(files: &[(&str, String)], check_layout: bool) {
+    assert_renders_like_pdftex_at(150, files, check_layout);
+}
+
+/// The same at `dpi` pixels per inch.
+fn assert_renders_like_pdftex_at(dpi: u32, files: &[(&str, String)], check_layout: bool) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     for (name, text) in files {
@@ -61,6 +66,7 @@ fn assert_renders_like_pdftex(files: &[(&str, String)], check_layout: bool) {
     let output = Command::new(env!("CARGO_BIN_EXE_fastex"))
         .arg("compare")
         .arg("--fastex")
+        .args(["--dpi", &dpi.to_string()])
         .arg("--work-dir")
         .arg(root.join("work"))
         .args(documents.iter().map(|name| root.join(name)))
@@ -218,4 +224,89 @@ fn included_pdfs_are_drawn_like_pdftoppm_draws_them() {
     let files =
         [("pictures.tex", PICTURES.to_string()), ("upright.pdf", picture("")), ("turned.pdf", picture("/Rotate 90"))];
     assert_renders_like_pdftex(&files, false);
+}
+
+/// hyperref sets a link once in colour for the screen and once more in black for paper, on
+/// layers of their own.
+const LAYERS: &str = r"\documentclass{article}
+\usepackage[ocgcolorlinks]{hyperref}
+\begin{document}
+\section{Layers}\label{one}
+Section~\ref{one} and \url{https://example.org/a/path}, which take their colour from a layer.
+\end{document}
+";
+
+#[test]
+fn layers_that_are_off_are_not_drawn() {
+    assert_renders_like_pdftex(&[("layers.tex", LAYERS.to_string())], true);
+}
+
+const PATTERNS: &str = r"\documentclass{article}
+\usepackage{tikz}
+\usetikzlibrary{patterns,patterns.meta}
+\begin{document}
+\begin{tikzpicture}[line width=2pt]
+  \draw[pattern={Lines[angle=45,distance=12pt,line width=4pt]}] (0,0) rectangle (3,2);
+  \draw[pattern={Dots[distance=12pt,radius=3pt]},pattern color=blue] (4.5,1) circle[radius=1];
+  \fill[pattern={Hatch[angle=30,distance=14pt,line width=3pt,xshift=3pt]},pattern color=black!80,opacity=.8] (6,0) rectangle (9,2);
+  \begin{scope}[shift={(1,-3)},rotate=20,scale=1.5]
+    \draw[pattern={Stars[points=5,distance=16pt,radius=6pt]},pattern color=red!50!black] (0,0) rectangle (3,1);
+  \end{scope}
+\end{tikzpicture}
+
+\sbox0{\tikz\fill[pattern={Lines[angle=60,distance=9pt,line width=4pt]}] (0,0) rectangle (4,1);}%
+\immediate\pdfxform resources{\the\pdfpageresources}0 \pdfrefxform\pdflastxform\ \pdfrefxform\pdflastxform
+\end{document}
+";
+
+#[test]
+fn tiling_patterns_are_drawn_like_pdftoppm_draws_them() {
+    assert_renders_like_pdftex(&[("patterns.tex", PATTERNS.to_string())], false);
+}
+
+const THIN_PATTERN: &str = r"\documentclass{article}
+\usepackage{tikz}
+\usetikzlibrary{patterns}
+\begin{document}
+\begin{tikzpicture}
+  \fill[pattern=north east lines] (0,0) rectangle (6,4);
+\end{tikzpicture}
+\end{document}
+";
+
+/// At lower resolutions, pdftoppm rounds the tile to whole pixels, which changes how far
+/// apart the lines are.
+#[test]
+fn thin_lines_of_a_pattern_are_drawn_like_pdftoppm_draws_them() {
+    assert_renders_like_pdftex_at(300, &[("thin.tex", THIN_PATTERN.to_string())], false);
+}
+
+const FADINGS: &str = r"\documentclass{article}
+\usepackage{tikz}
+\usetikzlibrary{fadings}
+\begin{tikzfadingfrompicture}[name=letters]
+  \node[transparent!20,scale=2] {FADING};
+\end{tikzfadingfrompicture}
+\begin{document}
+\begin{tikzpicture}
+  \fill[blue!60] (-.5,.4) rectangle (11.5,.6);
+  \fill[red,path fading=east] (0,0) rectangle (3,1);
+  \fill[red,path fading=circle with fuzzy edge 20 percent] (5,.5) circle[radius=1];
+  \fill[path fading=west,fading angle=30] (7,0) rectangle (10,1);
+  \begin{scope}[shift={(1,-3)},rotate=15,scale=1.5]
+    \fill[path fading=north,fading transform={rotate=45}] (0,0) rectangle (2,1);
+    \shade[path fading=letters,left color=blue,right color=black] (3,-.5) rectangle (6,1.5);
+  \end{scope}
+  \begin{scope}[opacity=.7]
+    \path[scope fading=east] (-2,-7) rectangle (8,-4);
+    \fill[black!60] (0,-6) rectangle (6,-5) (2,-6.5) rectangle (3,-4.5);
+    \node at (3,-5.5) {Words in a scope that fades};
+  \end{scope}
+\end{tikzpicture}
+\end{document}
+";
+
+#[test]
+fn fadings_are_drawn_like_pdftoppm_draws_them() {
+    assert_renders_like_pdftex(&[("fadings.tex", FADINGS.to_string())], false);
 }

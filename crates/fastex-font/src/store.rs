@@ -230,6 +230,11 @@ impl FontStore {
             self.warn(format!("{tfm_name} is not in {}; its glyphs are drawn as boxes", self.map_name));
             return None;
         };
+        self.native_as(tfm_name, &entry)
+    }
+
+    /// The same with an entry that is not in the font map.
+    pub fn native_as(&mut self, tfm_name: &str, entry: &MapEntry) -> Option<NativeFont> {
         let Some(file) = entry.font_file.clone() else {
             self.warn(format!("map entry for {tfm_name} names no font file; its glyphs are drawn as boxes"));
             return None;
@@ -247,7 +252,7 @@ impl FontStore {
         for (code, name) in encoding.iter().enumerate().take(256) {
             glyphs[code] = name.as_deref().and_then(|n| font.glyph_by_name(n)).map(GlyphId);
         }
-        let face = self.face(path, font, &entry);
+        let face = self.face(path, font, entry);
         Some(NativeFont { face, glyphs: Arc::new(glyphs) })
     }
 

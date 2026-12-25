@@ -43,6 +43,8 @@ use fastex_core::display::PageSink;
 use fastex_display::graphics::{
     Affine, Drawn, DrawnKind, FillRule, ImageFormat, ImageRef, StrokeStyle, TransformIndex,
 };
+use fastex_display::mask::DrawnMask;
+use fastex_display::pattern::DrawnPattern;
 use fastex_display::runs::{Run, runs};
 use fastex_display::shading::GradientKind;
 use fastex_display::spans::SpanTable;
@@ -53,7 +55,7 @@ use fastex_display::{
 };
 use fastex_dvi::Converter;
 use fastex_font::FontStore;
-use fastex_lsp::{Project, Revealed, SourceLocation};
+use fastex_lsp::{FromPreview, Project, Revealed, SourceLocation};
 use serde_json::json;
 use tokio::sync::watch;
 
@@ -128,8 +130,7 @@ impl Cue {
 pub struct Preview {
     pub snapshots: watch::Receiver<Arc<Snapshot>>,
     pub cue: watch::Receiver<Option<Cue>>,
-    /// Takes the sources the editor is to show.
-    pub clicks: Sender<SourceLocation>,
+    pub to_editor: Sender<FromPreview>,
 }
 
 impl FromRef<Preview> for watch::Receiver<Arc<Snapshot>> {
@@ -253,8 +254,14 @@ fn vector(drawn: &Drawn, origin: (i32, i32), glyphs: &dyn GlyphSource) -> serde_
         }
     }
     match drawn.kind {
-        DrawnKind::GroupStart => {
+        DrawnKind::GroupStart(mask) => {
             o.insert("group".into(), json!("start"));
+            if let Some(DrawnMask { page, of_brightness, matrix: to_page }) = mask {
+                let drawn: Vec<serde_json::Value> = page.drawn().iter().map(|d| vector(d, (0, 0), glyphs)).collect();
+                let mask = json!({"m": matrix(&to_page), "w": page.width, "h": page.height,
+                                  "brightness": of_brightness, "vectors": drawn});
+                o.insert("mask".into(), mask);
+            }
         }
         DrawnKind::GroupEnd => {
             o.insert("group".into(), json!("end"));
@@ -275,9 +282,15 @@ fn vector(drawn: &Drawn, origin: (i32, i32), glyphs: &dyn GlyphSource) -> serde_
         DrawnKind::Image { image, width, height } => {
             o.insert("image".into(), json!([image_id(image), width, height]));
         }
-        DrawnKind::Shape(shape) => {
+        DrawnKind::Shape(shape, pattern) => {
             o.insert("d".into(), json!(shape.to_svg_path()));
-            o.insert("fill".into(), json!(shape.fill.map(|r| r == FillRule::EvenOdd)));
+            let fill = shape.fill.filter(|_| shape.pattern.is_none() || pattern.is_some());
+            o.insert("fill".into(), json!(fill.map(|rule| rule == FillRule::EvenOdd)));
+            if let Some(DrawnPattern { tile, matrix }) = pattern {
+                let drawn: Vec<serde_json::Value> = tile.drawn().iter().map(|d| vector(d, (0, 0), glyphs)).collect();
+                let pattern = json!({"m": matrix.0, "w": tile.width, "h": tile.height, "vectors": drawn});
+                o.insert("pattern".into(), pattern);
+            }
             if let Some(stroke) = &shape.stroke {
                 o.insert("stroke".into(), stroke_value(stroke));
             }
@@ -544,21 +557,19 @@ impl Preparer {
         let mut fonts = HashMap::new();
         let mut glyphs = HashMap::new();
         let mut images = HashMap::new();
-        for drawn in page.drawn() {
-            match drawn.kind {
-                DrawnKind::Glyph { font, glyph, .. } => {
-                    if let Some(instance) = store.font(font) {
-                        fonts.insert(font, instance);
-                        let key = (instance.face, glyph);
-                        glyphs.entry(key).or_insert_with(|| self.glyph_path(key, store));
-                    }
+        page.visit_drawn(&mut |drawn| match drawn.kind {
+            DrawnKind::Glyph { font, glyph, .. } => {
+                if let Some(instance) = store.font(font) {
+                    fonts.insert(font, instance);
+                    let key = (instance.face, glyph);
+                    glyphs.entry(key).or_insert_with(|| self.glyph_path(key, store));
                 }
-                DrawnKind::Image { image, .. } => {
-                    images.insert(image_id(image), image.clone());
-                }
-                _ => {}
             }
-        }
+            DrawnKind::Image { image, .. } => {
+                images.insert(image_id(image), image.clone());
+            }
+            _ => {}
+        });
         let page_runs = runs(page, store);
         let entry = Arc::new(PageEntry {
             hash,
@@ -647,11 +658,11 @@ fn forward_reply(s: &Snapshot, file: &Path, line: u32, column: Option<u32>) -> s
 }
 
 /// The reply to a source-map query from a client, or an explanation of what is
-/// wrong with it. The source of an `open` query also goes to `clicks`.
+/// wrong with it. The source of an `open` query also goes to the editor.
 fn answer(
     s: &Snapshot,
     query: &serde_json::Value,
-    clicks: &Sender<SourceLocation>,
+    to_editor: &Sender<FromPreview>,
 ) -> Result<serde_json::Value, String> {
     let int =
         |name: &str| query[name].as_i64().ok_or_else(|| format!("a {} query needs an integer `{name}`", query["t"]));
@@ -661,7 +672,7 @@ fn answer(
             let source = s.inverse(page, int("x")? as i32, int("y")? as i32);
             let reply = json!({ "t": kind, "gen": s.generation, "source": source });
             if let Some(source) = source.filter(|_| kind == "open") {
-                let _ = clicks.send(source);
+                let _ = to_editor.send(FromPreview::Clicked(source));
             }
             reply
         }
@@ -708,31 +719,34 @@ async fn forward(
 
 /// An image file the current pages draw, by the id their runs give it; PDF pages
 /// are rasterised to PNG at 192 dpi.
-async fn image(
-    State(snapshots): State<watch::Receiver<Arc<Snapshot>>>,
-    UrlPath(id): UrlPath<String>,
-) -> axum::response::Response {
-    let image = snapshots.borrow().pages.iter().find_map(|page| page.images.get(&id).cloned());
+async fn image(State(preview): State<Preview>, UrlPath(id): UrlPath<String>) -> axum::response::Response {
+    let image = preview.snapshots.borrow().pages.iter().find_map(|page| page.images.get(&id).cloned());
     let Some(image) = image else {
         return (axum::http::StatusCode::NOT_FOUND, "no such image in the current pages").into_response();
     };
-    let body = tokio::task::spawn_blocking(move || match image.format {
-        ImageFormat::Png => std::fs::read(&image.path).ok().map(|b| ("image/png", b)),
-        ImageFormat::Jpeg => std::fs::read(&image.path).ok().map(|b| ("image/jpeg", b)),
-        ImageFormat::Pdf => {
-            let part = image.part.as_ref()?;
-            let px = |sp: i32| ((sp as f64 / fastex_display::SP_PER_INCH * 192.0).round() as u32).clamp(1, 4096);
-            let pixmap = fastex_render::rasterise_pdf(&image.path, part, px(part.width), px(part.height))?;
-            pixmap.encode_png().ok().map(|b| ("image/png", b))
+    let content = tokio::task::spawn_blocking(move || image_content(&image)).await;
+    match content.unwrap_or_else(|error| Err(error.to_string())) {
+        Ok((kind, bytes)) => ([(axum::http::header::CONTENT_TYPE, kind)], bytes).into_response(),
+        Err(why) => {
+            let _ = preview.to_editor.send(FromPreview::MissingPicture(why.clone()));
+            (axum::http::StatusCode::UNPROCESSABLE_ENTITY, why).into_response()
         }
-        ImageFormat::Jbig2 => None,
-    })
-    .await
-    .ok()
-    .flatten();
-    match body {
-        Some((kind, bytes)) => ([(axum::http::header::CONTENT_TYPE, kind)], bytes).into_response(),
-        None => (axum::http::StatusCode::UNPROCESSABLE_ENTITY, "the image cannot be shown").into_response(),
+    }
+}
+
+/// The type and the content of an image in a format that browsers know, or why there is none.
+fn image_content(image: &ImageRef) -> Result<(&'static str, Vec<u8>), String> {
+    let path = &image.path;
+    let read = || std::fs::read(path).map_err(|error| format!("{path} cannot be read: {error}"));
+    match (image.format, &image.part) {
+        (ImageFormat::Png, _) => Ok(("image/png", read()?)),
+        (ImageFormat::Jpeg, _) => Ok(("image/jpeg", read()?)),
+        (ImageFormat::Pdf, Some(part)) => {
+            let px = |sp: i32| ((sp as f64 / fastex_display::SP_PER_INCH * 192.0).round() as u32).clamp(1, 4096);
+            let pixmap = fastex_render::rasterise_pdf(path, part, px(part.width), px(part.height))?;
+            Ok(("image/png", pixmap.encode_png().map_err(|error| error.to_string())?))
+        }
+        (ImageFormat::Pdf, None) | (ImageFormat::Jbig2, _) => Err(format!("the format of {path} is not supported")),
     }
 }
 
@@ -829,7 +843,7 @@ impl ClientState {
 }
 
 async fn serve_client(mut socket: WebSocket, preview: Preview) {
-    let Preview { mut snapshots, mut cue, clicks } = preview;
+    let Preview { mut snapshots, mut cue, to_editor } = preview;
     cue.mark_unchanged();
     let mut reveal_due = true;
     let mut state = ClientState::default();
@@ -864,7 +878,7 @@ async fn serve_client(mut socket: WebSocket, preview: Preview) {
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
                 Some(Ok(Message::Text(text))) => {
                     let reply = match serde_json::from_str(&text) {
-                        Ok(query) => answer(&shown, &query, &clicks).unwrap_or_else(|error| json!({ "t": "error", "error": error })),
+                        Ok(query) => answer(&shown, &query, &to_editor).unwrap_or_else(|error| json!({ "t": "error", "error": error })),
                         Err(error) => json!({ "t": "error", "error": format!("a query must be JSON: {error}") }),
                     };
                     if socket.send(Message::Text(reply.to_string().into())).await.is_err() {

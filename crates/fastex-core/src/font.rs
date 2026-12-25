@@ -33,7 +33,6 @@ pub struct Font {
     pub bchar_label: Option<usize>,
     pub bchar: u32,
     pub false_bchar: u32,
-    pub mem_base: usize,
     pub mem_words: usize,
     pub loaded_params: usize,
     pub width_count: usize,
@@ -68,7 +67,6 @@ impl Font {
             bchar_label: None,
             bchar: NON_CHAR,
             false_bchar: NON_CHAR,
-            mem_base: 0,
             mem_words: NULL_FONT_PARAMS,
             loaded_params: NULL_FONT_PARAMS,
             width_count: 0,
@@ -79,7 +77,7 @@ impl Font {
         }
     }
 
-    fn from_metrics(name: String, area: String, m: Metrics, mem_base: usize, f: usize) -> Font {
+    fn from_metrics(name: String, area: String, m: Metrics, f: usize) -> Font {
         Font {
             name,
             area,
@@ -95,7 +93,6 @@ impl Font {
             bchar_label: m.bchar_label,
             bchar: m.bchar,
             false_bchar: m.false_bchar,
-            mem_base,
             mem_words: m.words,
             loaded_params: m.params.len() - 1,
             width_count: m.width_count,
@@ -197,10 +194,16 @@ impl Engine {
     }
 
     pub fn set_hyphen_char(&mut self, f: usize, v: i32) {
+        if v != self.hyphen_char(f) {
+            self.list_stretched_fonts_before_change(f);
+        }
         self.st.write(Loc::HyphenChar(f as u16), v, LEVEL_ONE);
     }
 
     pub fn set_skew_char(&mut self, f: usize, v: i32) {
+        if v != self.skew_char(f) {
+            self.list_stretched_fonts_before_change(f);
+        }
         self.st.write(Loc::SkewChar(f as u16), v, LEVEL_ONE);
     }
 
@@ -220,14 +223,10 @@ impl Engine {
         self.fonts.truncate(self.st.font_count());
     }
 
-    pub(crate) fn font_ptr(&self) -> usize {
-        self.fonts.len() - 1
-    }
-
-    pub(crate) fn fmem_ptr(&self) -> usize {
-        let f = self.font_ptr();
-        let font = &self.fonts[f];
-        font.mem_base + font.mem_words + (self.font_param_count(f) - font.loaded_params)
+    pub(crate) fn add_loaded_font(&mut self, f: usize, font: Font) {
+        debug_assert_eq!(f, self.fonts.loaded().len());
+        self.st.fonts_made.add(f, self.font_memory_used());
+        self.fonts.load(font);
     }
 
     pub fn new_font(&mut self, global: bool) -> R<()> {
@@ -315,7 +314,7 @@ impl Engine {
     }
 
     fn already_loaded(&mut self, name: &str, area: &str, s: i32) -> Option<usize> {
-        for f in 1..self.fonts.len() {
+        for f in 1..self.fonts.loaded().len() {
             let (size, dsize) = (self.fonts[f].size, self.fonts[f].dsize);
             if self.fonts[f].name != name || self.fonts[f].area != area {
                 continue;
@@ -405,8 +404,11 @@ impl Engine {
             });
             return self.font_not_loadable();
         };
-        let fmem_ptr = self.fmem_ptr();
-        let room = if self.font_ptr() == FONT_MAX { i64::MIN } else { FONT_MEM_SIZE as i64 - fmem_ptr as i64 };
+        let room = if self.st.fonts_made.len() == FONT_MAX {
+            i64::MIN
+        } else {
+            FONT_MEM_SIZE as i64 - self.font_memory_used() as i64
+        };
         let loaded = tfm::load(&data, &Request { at: s, room }, &mut self.ar);
         if loaded.result.as_ref().err() == Some(&Fault::NoRoom) {
             self.start_font_error_message(u, name, area, s);
@@ -440,8 +442,8 @@ impl Engine {
         };
         self.segments.uses(Uses::OUTSIDE);
         let f = self.st.load_font(defaults, content);
-        self.fonts.push(Font::from_metrics(name.to_string(), area.to_string(), m, fmem_ptr, f));
-        debug_assert_eq!(f + 1, self.fonts.len());
+        self.add_loaded_font(f, Font::from_metrics(name.to_string(), area.to_string(), m, f));
+        self.list_stretched_fonts_like(f);
         Ok(f)
     }
 
@@ -473,8 +475,8 @@ impl Engine {
             let count = self.font_param_count(f);
             if n <= count {
                 slot = Some((f, n));
-            } else if f == self.font_ptr() {
-                if self.fmem_ptr() + (n - count) > FONT_MEM_SIZE {
+            } else if self.is_font_made_last(f) {
+                if self.font_memory_used() + (n - count) > FONT_MEM_SIZE {
                     return Err(self.overflow("font memory", FONT_MEM_SIZE));
                 }
                 self.st.write(Loc::FontParams(f as u16), n as i32, LEVEL_ONE);
@@ -528,7 +530,7 @@ mod tests {
         assert_eq!(e.fonts[2].size, 2 * UNITY);
         e.st.restore(&before);
         e.sync_fonts_with_state();
-        assert_eq!(e.fonts.len(), 1);
+        assert_eq!(e.fonts.loaded().len(), 1);
         assert_eq!(e.st.hash(), h0);
         assert_eq!(e.read_font_info(u, "tiny", "", -1000), Ok(1));
         assert_eq!(e.st.hash(), loaded);
@@ -554,7 +556,6 @@ mod saved {
         bchar_label,
         bchar,
         false_bchar,
-        mem_base,
         mem_words,
         loaded_params,
         width_count,

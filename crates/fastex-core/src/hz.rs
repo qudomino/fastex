@@ -2,8 +2,8 @@ use crate::arith::{Arith, ext_xn_over_d};
 use crate::cmd::Cmd;
 use crate::codes;
 use crate::engine::{Engine, R};
-use crate::font::{FONT_MAX, FONT_MEM_SIZE, Font, Letterspace};
-use crate::hash::{Domain, H128, Stream, h3};
+use crate::font::{Font, Letterspace};
+use crate::hash::{Domain, H128, Stream};
 use crate::node::{DiscNode, Node};
 use crate::segments::Uses;
 use crate::state::{FontCharCodeKind, FontDefaults, FontExpansionField, LEVEL_ONE, Loc, Meaning};
@@ -14,7 +14,6 @@ pub const LEFT_SIDE: u8 = 0;
 pub const RIGHT_SIDE: u8 = 1;
 pub const NON_EXISTENT_PATH: &str = "///...";
 
-const EXPANDED_FONT_KEY: u64 = 0x6578_7061_6e64_6564;
 const COPIED_FONT_KEY: u64 = 0x636f_7069_6564_666e;
 const LETTERSPACED_FONT_KEY: u64 = 0x7370_6163_6564_666e;
 
@@ -56,7 +55,7 @@ impl Engine {
         self.st.eqtb.font_expansion(f, field)
     }
 
-    fn set_font_expansion(&mut self, f: usize, field: FontExpansionField, v: i32) {
+    pub(crate) fn set_font_expansion(&mut self, f: usize, field: FontExpansionField, v: i32) {
         self.st.write(Loc::FontExpansion(f as u16, field), v, LEVEL_ONE);
     }
 
@@ -220,21 +219,11 @@ impl Engine {
         }
     }
 
-    fn expand_font_name(&self, f: usize, e: i32) -> String {
-        format!("{}{}{}", self.fonts[f].name, if e > 0 { "+" } else { "" }, e)
-    }
-
     fn push_derived_font(&mut self, font: Font, defaults: FontDefaults, content: H128) -> R<usize> {
-        if self.font_ptr() + 1 >= FONT_MAX {
-            return Err(self.overflow("maximum internal font number (font_max)", FONT_MAX));
-        }
-        if font.mem_base + font.mem_words >= FONT_MEM_SIZE {
-            return Err(self.overflow("number of words of font memory (font_mem_size)", FONT_MEM_SIZE));
-        }
+        self.check_room_for_font(font.mem_words)?;
         self.segments.uses(Uses::OUTSIDE);
         let k = self.st.load_font(defaults, content);
-        debug_assert_eq!(k, self.fonts.len());
-        self.fonts.push(font);
+        self.add_loaded_font(k, font);
         Ok(k)
     }
 
@@ -248,52 +237,27 @@ impl Engine {
         }
     }
 
-    fn auto_expand_font(&mut self, f: usize, e: i32) -> R<usize> {
-        let mut font = self.fonts[f].clone();
-        let nk = font.kerns.len();
-        let words = font.width_count + font.italic_count + nk;
-        font.mem_base = self.fmem_ptr();
-        font.mem_words = words;
-        font.loaded_params = self.font_param_count(f);
-        font.name = self.expand_font_name(f, e);
-        font.check = [0; 4];
-        font.letterspace = None;
-        for i in &mut font.chars {
-            i.width = self.ar.round_xn_over_d(i.width, 1000 + e, 1000);
-            i.italic = self.ar.round_xn_over_d(i.italic, 1000 + e, 1000);
-        }
-        for k in &mut font.kerns {
-            *k = self.ar.round_xn_over_d(*k, 1000 + e, 1000);
-        }
-        let defaults = self.current_font_defaults(f);
-        self.push_derived_font(font, defaults, h3(EXPANDED_FONT_KEY, f as u64, e as u32 as u64))
-    }
-
     fn copy_expand_params(&mut self, k: usize, f: usize, e: i32) {
         use FontExpansionField::*;
-        self.set_font_expansion(k, ExpandRatio, e);
-        let step = self.font_expansion(f, Step);
-        self.set_font_expansion(k, Step, step);
-        let auto = self.font_expansion(f, AutoExpand);
-        self.set_font_expansion(k, AutoExpand, auto);
-        self.set_font_expansion(k, BaseFont, f as i32);
+        let (step, auto) = (self.font_expansion(f, Step), self.font_expansion(f, AutoExpand));
         let codes = self.font_expansion(f, CodesOf);
-        self.set_font_expansion(k, CodesOf, codes);
+        for (field, v) in [(ExpandRatio, e), (Step, step), (AutoExpand, auto), (BaseFont, f as i32), (CodesOf, codes)] {
+            self.set_font_expansion(k, field, v);
+        }
     }
 
     fn tfm_lookup(&self, s: &str, size: i32) -> usize {
-        (1..self.fonts.len())
-            .find(|&k| self.fonts[k].area != NON_EXISTENT_PATH && self.fonts[k].name == s && self.fonts[k].size == size)
-            .unwrap_or(0)
+        let is_wanted = |f: &Font| f.area != NON_EXISTENT_PATH && f.name == s && f.size == size;
+        self.st.fonts_made.in_order().find(|&k| is_wanted(&self.fonts[k])).unwrap_or(0)
     }
 
     fn load_expand_font(&mut self, f: usize, e: i32) -> R<usize> {
-        let s = self.expand_font_name(f, e);
+        let s = self.fonts[f].name_stretched_by(e);
         let size = self.fonts[f].size;
         let mut k = self.tfm_lookup(&s, size);
         if k == 0 {
             k = if self.font_expansion(f, FontExpansionField::AutoExpand) != 0 {
-                self.auto_expand_font(f, e)?
+                self.stretch_for_list(f, e)?
             } else {
                 let null_cs = self.cs.null_cs();
                 self.read_font_info(null_cs, &s, "", size)?
@@ -329,6 +293,9 @@ impl Engine {
 
     fn get_expand_font(&mut self, f: usize, e: i32) -> R<usize> {
         use FontExpansionField::NextExpanded;
+        if !self.has_list(f) {
+            return self.stretched_font(f, e);
+        }
         let mut k = self.font_expansion(f, NextExpanded) as usize;
         while k != 0 {
             if self.font_expand_ratio(k as u32) == e {
@@ -337,9 +304,7 @@ impl Engine {
             k = self.font_expansion(k, NextExpanded) as usize;
         }
         let k = self.load_expand_font(f, e)?;
-        let next = self.font_expansion(f, NextExpanded);
-        self.set_font_expansion(k, NextExpanded, next);
-        self.set_font_expansion(f, NextExpanded, k as i32);
+        self.put_in_list(f, k);
         Ok(k)
     }
 
@@ -351,7 +316,7 @@ impl Engine {
         if e == 0 {
             return Ok(f);
         }
-        if self.font_expansion(f, FontExpansionField::NextExpanded) == 0 {
+        if self.has_list(f) && self.font_expansion(f, FontExpansionField::NextExpanded) == 0 {
             return Err(self.pdf_error("font expansion", "uninitialized pdf_font_elink"));
         }
         self.get_expand_font(f, e)
@@ -369,6 +334,7 @@ impl Engine {
         use FontExpansionField::*;
         self.set_font_expansion(f, Step, step);
         self.set_font_expansion(f, AutoExpand, auto as i32);
+        self.list_stretched_fonts_if_shared(f);
         if stretch_limit > 0 {
             let k = self.get_expand_font(f, stretch_limit)?;
             self.set_font_expansion(f, Stretch, k as i32);
@@ -458,6 +424,9 @@ impl Engine {
                 );
             }
         } else {
+            if self.font_has_object(f as u32) {
+                self.pdf_warning("font expansion", "font should be expanded before its first use", true, true);
+            }
             self.set_expand_params(f, auto, stretch_limit, shrink_limit, step, 0)?;
             if self.fonts[f].letterspace.is_some() {
                 self.vf_expand_local_fonts(f)?;
@@ -638,7 +607,7 @@ impl Engine {
             let base_quad = self.font_quad(f as u32);
             let half = self.ar.round_xn_over_d(base_quad, e, 2000);
             let shift = letterspace_packet_move(half, self.fonts[f].size);
-            let font = &mut self.fonts[k];
+            let font = self.fonts.loaded_mut(k);
             for i in &mut font.chars {
                 i.width += delta;
             }
@@ -671,12 +640,11 @@ impl Engine {
         }
         let mut font = self.fonts[f].clone();
         let count = self.font_param_count(f);
-        font.mem_base = self.fmem_ptr();
         font.mem_words = self.fonts[f].mem_words + (count - self.fonts[f].loaded_params) + self.fonts[f].bc as usize;
         font.loaded_params = count;
         font.area = NON_EXISTENT_PATH.to_string();
         font.check = [0; 4];
-        let k = self.font_ptr() + 1;
+        let k = self.st.font_count();
         font.param_font = k;
         font.char_info_of = k;
         let mut content = Stream::new(Domain::Font);

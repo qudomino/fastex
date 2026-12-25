@@ -144,7 +144,7 @@ impl Server {
             debounce: DEBOUNCE,
             settings: Settings::default(),
             preview_url: String::new(),
-            clicked: crossbeam_channel::never(),
+            from_preview: crossbeam_channel::never(),
             reveal: Box::new(move |_| {
                 holding.send(()).unwrap();
                 released.recv().unwrap();
