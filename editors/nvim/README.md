@@ -10,7 +10,7 @@ The keys work in TeX buffers.
 |---|---|---|
 | `<localleader>p` | `:Fastex preview` | Opens the preview. |
 | `<localleader>f` | `:Fastex follow` | Turns following on or off. |
-| | `:Fastex format` | [Formats](../../docs/formatting.md) the file, or the lines selected. Needs `language_features = true`. |
+| | `:Fastex format` | [Formats](../../docs/formatting.md) the `.tex` or `.bib` file, or the lines selected. Needs `language_features = true`. |
 | | `:Fastex pdf` | Saves the project's TeX and BibTeX buffers, makes a PDF and shows it. |
 | | `:Fastex log` | Shows the log of the last build. |
 | | `:Fastex restart` | Restarts the server, for example after you install a new version. |

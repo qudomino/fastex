@@ -606,9 +606,8 @@ test("formatting says what it needs", function()
     child:edit("paper/main.tex")
     child:lua("vim.cmd('Fastex format')")
     contains(child:notifications(), "formatting needs `language_features = true`")
-    child:edit("paper/refs.bib")
-    child:lua("vim.cmd('Fastex format')")
-    contains(child:notifications(), "only TeX buffers can be formatted; this one has filetype `bib`")
+    child:lua("vim.cmd.edit('paper/notes.md') vim.bo.filetype = 'markdown' vim.cmd('Fastex format')")
+    contains(child:notifications(), "only TeX and BibTeX buffers can be formatted; this one has filetype `markdown`")
   end)
 end)
 
@@ -750,6 +749,24 @@ test("the real server formats a buffer, and only the paragraph of the line given
     child:lua("vim.cmd('Fastex format')")
     child:wait("the first paragraph", "return vim.api.nvim_buf_line_count(0) == 5")
     equal("One line.||Another line.||\\bye", child:lua(text))
+    equal("", child:notifications())
+  end)
+end)
+
+test("the real server formats a BibTeX buffer without a document", function()
+  local binary = vim.env.FASTEX_BIN
+  if not binary then return "FASTEX_BIN is not set" end
+  with_child([[
+    require("fastex").setup(vim.tbl_extend("force", { cmd = { ..., "lsp" }, language_features = true }, _G.recording))
+  ]], { binary }, function(child)
+    child:lua([[
+      vim.fn.writefile({ "@book{a, title={A}}" }, "other/refs.bib")
+      vim.cmd.edit("other/refs.bib")
+    ]])
+    child:wait("the server", "return #vim.lsp.get_clients({ bufnr = 0 }) == 1")
+    child:lua("vim.cmd('Fastex format')")
+    child:wait("the entry", "return vim.api.nvim_buf_line_count(0) == 3")
+    equal("@book{a,|  title = {A}|}", child:lua("return table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), '|')"))
     equal("", child:notifications())
   end)
 end)
