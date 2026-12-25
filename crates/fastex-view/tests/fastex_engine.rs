@@ -377,24 +377,41 @@ async fn pages_are_shown_before_the_run_that_makes_them_has_ended() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn pages_shown_early_have_the_opacities_that_the_end_of_the_document_defines() {
-    const SETUP: &str = "\\pdfoutput=1 \\pdfobj reserveobjnum \\count200=\\pdflastobj\n\
-        \\edef\\next{\\pdfpageresources{/ExtGState \\the\\count200 \\space 0 R}}\\next\n\
-        \\def\\area{\\pdfliteral{q /half gs 0 0 9 9 re f Q}}\n";
-    const END: &str = "\\immediate\\pdfobj useobjnum\\count200 {<</half<</ca .5>>>>}\n\\bye\n";
+async fn pages_shown_early_have_what_the_end_of_the_document_defines() {
+    const SETUP: &str = r"\pdfoutput=1
+\pdfobj reserveobjnum \count200=\pdflastobj
+\pdfobj reserveobjnum \count201=\pdflastobj
+\pdfobj reserveobjnum \count202=\pdflastobj
+\setbox0=\hbox{\pdfliteral{1 g 0 0 5 9 re f}\vrule width0pt height9bp\hskip9bp}
+\immediate\pdfxform attr{/Group <</S/Transparency/CS/DeviceGray>>}0 \count203=\pdflastxform
+\edef\next{\pdfpageresources{/ExtGState \the\count200 \space 0 R
+  /Properties <</hidden \the\count201 \space 0 R>> /Pattern <</tiles \the\count202 \space 0 R>>}}\next
+\def\area{\pdfliteral{q /half gs 0 0 9 9 re f Q q 1 0 0 1 20 0 cm /faded gs 0 0 9 9 re f Q
+  /OC /hidden BDC q 0 1 0 rg 40 0 9 9 re f Q EMC q /Pattern cs /tiles scn 60 0 9 9 re f Q}}
+";
+    const END: &str = r"\immediate\pdfobj useobjnum\count200
+  {<</half<</ca .5>>/faded<</SMask<</S/Luminosity/G \the\count203 \space 0 R>>>>>>}
+\immediate\pdfobj useobjnum\count201{<</Type/OCG/Name(Hidden)>>}
+\immediate\pdfobj useobjnum\count202 stream
+  attr{/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 2 2]/XStep 4/YStep 4/Resources<<>>}{1 0 0 rg 0 0 1 1 re f}
+\pdfcatalog{/OCProperties<</OCGs[\the\count201 \space 0 R]/D<</OFF[\the\count201 \space 0 R]>>>>}
+\bye
+";
     let document = |first: &str, third: &str, before_the_end: &str| {
         let pages = [first, "Second.", third].map(|words| format!("{words}\\area\\vfill\\eject\n"));
         format!("{SETUP}{}{before_the_end}{END}", pages.concat())
     };
-    let is_transparent = |preview: &Preview, page| {
-        preview.resolved(page).iter().any(|(body, _, _)| body["vectors"].to_string().contains("\"fo\":0.5"))
+    let is_complete = |preview: &Preview, page| {
+        let drawn: String = preview.resolved(page).iter().map(|(body, _, _)| body["vectors"].to_string()).collect();
+        ["\"fo\":0.5", "\"mask\":", "\"pattern\":"].iter().all(|what| drawn.contains(what))
+            && !drawn.contains("#00ff00")
     };
     let source = document("First.", "Third.", "");
     let (_dir, root) = common::project(&[("main.tex", &source)]);
     let (mut server, mut preview, main) = common::open(&root, json!({"debounceMs": 20})).await;
     let doc = preview.next_build().await;
     assert_eq!((&doc["errors"], preview.pages.len()), (&json!([]), 3), "{doc}");
-    assert!((0..3).all(|page| is_transparent(&preview, page)));
+    assert!((0..3).all(|page| is_complete(&preview, page)));
     let first = preview.pages.clone();
 
     let looping = document("Typed.", "Changed.", "\\loop\\iftrue\\repeat\n");
@@ -402,7 +419,7 @@ async fn pages_shown_early_have_the_opacities_that_the_end_of_the_document_defin
     while preview.pages[2] == first[2] {
         let doc = preview.next_doc().await;
         assert_eq!(doc["partial"], true, "{doc}");
-        assert!((0..3).all(|page| is_transparent(&preview, page)), "{doc}");
+        assert!((0..3).all(|page| is_complete(&preview, page)), "{doc}");
     }
     assert_ne!(preview.pages[0], first[0]);
     assert_eq!(preview.pages[1], first[1], "a page that is the same is not shown again");
