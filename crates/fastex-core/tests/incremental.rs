@@ -11,7 +11,7 @@ use fastex_core::engine::{Engine, Interaction, Stop};
 use fastex_core::files::DateTime;
 use fastex_core::format::Format;
 use fastex_core::incremental::{CatchUp, Recorded, Recording, RerunReport, RunOutputs, first_differing_page};
-use fastex_core::input::FileSystem;
+use fastex_core::input::{FileRead, FileSystem};
 use fastex_core::interrupt::StopRequest;
 use fastex_core::maincontrol::RunState;
 use fastex_core::node::{BoxKind, BoxNode};
@@ -269,6 +269,8 @@ fn asking_about_files(name: &'static str, output_directory: &'static str) -> Cas
     let commands = [
         "\\input lines ",
         "\\openin5=lines ",
+        "\\openin6=lines \\read6 to\\line \\input lines \\input lines ",
+        "\\message{[\\pdffilesize{lines.tex}\\pdfmdfivesum file{lines.tex}\\pdffilesize{lines.tex}]}\\input lines ",
         "\\read5 to\\line \\line ",
         "\\ifeof5 \\message{closed}\\else \\message{open}\\fi",
         "\\openin6=fragment.tex \\ifeof6 None. \\else \\read6 to\\line \\line\\fi ",
@@ -573,6 +575,11 @@ struct Fresh {
     out: RunOutputs,
     spans: SpanTable,
     provenance: Vec<String>,
+    files_read: Vec<String>,
+}
+
+fn names_of(reads: &[FileRead]) -> Vec<String> {
+    reads.iter().map(|read| read.name.clone()).collect()
 }
 
 fn fresh_outputs(case: &Case, store: FontStore) -> (Fresh, FontStore) {
@@ -582,7 +589,7 @@ fn fresh_outputs(case: &Case, store: FontStore) -> (Fresh, FontStore) {
     let r = e.run(&case.first_line());
     let out = e.run_outputs(r.is_err());
     let provenance = e.describe_provenance(&out.provenance);
-    let fresh = Fresh { out, spans: e.span_table(), provenance };
+    let fresh = Fresh { out, spans: e.span_table(), provenance, files_read: names_of(&e.fs.reads_since(0)) };
     (fresh, e.display.take().unwrap().store)
 }
 
@@ -905,6 +912,15 @@ fn check_edit_sequence(
                 edit.range,
                 edit.insert,
                 problems.join("\n")
+            ));
+        }
+        let files_read = names_of(&rec.reads);
+        if files_read != expected.files_read {
+            return Err(format!(
+                "{} (seed {seed:#x}), edit {} of {edits} ({report:?}): a run reads {:?}, but {files_read:?} are recorded",
+                case.name,
+                i + 1,
+                expected.files_read
             ));
         }
     }
@@ -1477,6 +1493,39 @@ fn paragraphs_that_write_to_a_file_are_taken_over() {
     assert!(report.segments_taken_over < SIMILAR_PARAGRAPHS / 2, "they write to another file: {report:?}");
     after(("\\immediate\\openout3=notes", ""), "\\immediate\\write3{A note.}");
     after(("First words.", "\\immediate\\openout4=other "), "\\immediate\\write4{A note.}");
+}
+
+#[test]
+fn an_edit_is_followed_after_catching_up_past_paragraphs_that_were_taken_over() {
+    let paragraph = format!("\\input fragment \\input fragment {}\n\n", "Some words of a paragraph. ".repeat(9));
+    let text = format!(
+        "\\input plain\n\nFirst words.\n\n\\count201=1 {}{SHOWN_LAST}Last words.\n\n\\bye\n",
+        paragraph.repeat(SIMILAR_PARAGRAPHS)
+    );
+    with_deep_stack(move || {
+        let mut case = Case {
+            files: BTreeMap::from([("twice.tex".into(), text), ("fragment.tex".into(), "Words.\n".into())]),
+            edited: "twice.tex".into(),
+            ..with_commands_in_paragraphs("twice", 1, &[""])
+        };
+        let mut e = case.engine();
+        e.enable_display(FontStore::new());
+        e.fix_mark_spacing(1);
+        let mut rec = e.run_recorded("twice").unwrap();
+        for (old, new) in [("\\count201=1", "\\count201=2"), ("First", "Other"), ("Last", "Final")] {
+            let text = case.files.get_mut("twice.tex").unwrap();
+            let at = text.find(old).unwrap();
+            text.replace_range(at..at + old.len(), new);
+            e.fs.apply_edit("twice.tex", at..at + old.len(), new.as_bytes()).unwrap();
+            let report = e.rerun_recorded(&mut rec, &["twice.tex".into()]);
+            let (expected, store) = fresh_outputs(&case, store_of(&mut e));
+            put_store(&mut e, store);
+            let problems =
+                differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+            assert!(problems.is_empty(), "{new} ({report:?}): {}", problems.join("\n"));
+            while matches!(e.catch_up(&mut rec), CatchUp::Advanced) {}
+        }
+    });
 }
 
 #[test]
@@ -2920,7 +2969,8 @@ fn values_that_show_unread(make: impl FnOnce() -> Vec<Case> + Send + 'static) ->
                 let steps = e.steps;
                 let provenance = e.describe_provenance(&rec.out.provenance);
                 let Recorded { marks, segments, out, .. } = rec;
-                let expected = Fresh { out, spans: e.span_table(), provenance };
+                let expected =
+                    Fresh { out, spans: e.span_table(), provenance, files_read: names_of(&e.fs.reads_since(0)) };
                 let mut chosen: Vec<usize> = (0..MARKS).map(|_| rng.below(marks.len() as u64) as usize).collect();
                 chosen.sort_unstable();
                 for &m in chosen.iter().rev() {

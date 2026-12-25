@@ -753,7 +753,7 @@ impl Engine {
         if effect.splits_a_box {
             self.forget_last_split();
         }
-        self.fs.read_again(&effect.questions);
+        self.fs.log_reads_again(&effect.files_read);
         for s in &effect.read_streams {
             let after = s.after.as_ref().map(|then| {
                 let open = self.read_files[s.stream].as_ref().filter(|_| !s.opened).map(|now| now.place.text().clone());
