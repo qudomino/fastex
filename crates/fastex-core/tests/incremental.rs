@@ -974,6 +974,31 @@ const SHOWN_STATE: &[(&str, &str, &str)] = &[
         "\\setbox201\\hbox{\\textfont13=\\unused$\\fam13 ff$}\\message{\\the\\wd201}",
     ),
     ("\\pdfnoligatures", "\\pdfnoligatures\\unused", "\\setbox201\\hbox{\\unused ff}\\message{\\the\\wd201}"),
+    (
+        "font dimension that a copied font begins with",
+        "\\fontdimen2\\unused=20pt",
+        "\\pdfcopyfont\\copied=\\unused\\par Words in between.\\par Words in between.\\par Words\\message{\\the\\fontdimen2\\copied}",
+    ),
+    (
+        "tag that a copied font begins with",
+        "\\tagcode\\unused`f=-1",
+        "\\pdfcopyfont\\copied=\\unused\\par Words in between.\\par Words in between.\\par Words\\message{\\the\\tagcode\\copied`f}",
+    ),
+    (
+        "\\hyphenchar that a font begins with",
+        "\\global\\defaulthyphenchar=77",
+        "\\font\\loaded=cmr7 scaled 1235 \\par Words in between.\\par Words in between.\\par Words\\message{\\the\\hyphenchar\\loaded}",
+    ),
+    (
+        "widths of a letterspaced font",
+        "\\global\\count200=100",
+        "\\letterspacefont\\spaced\\unused\\count200 \\par Words in between.\\par Words in between.\\par Words\\message{\\the\\fontcharwd\\spaced`a}",
+    ),
+    (
+        "\\skewchar that a font begins with",
+        "\\global\\defaultskewchar=77",
+        "\\font\\loaded=cmr7 scaled 1235 \\par Words in between.\\par Words in between.\\par Words\\message{\\the\\skewchar\\loaded}",
+    ),
     ("\\skewchar", "\\skewchar\\unused=7", "\\message{\\the\\skewchar\\unused}"),
     ("interaction mode", "\\scrollmode", "\\message{\\the\\interactionmode}"),
     ("hyphenation exceptions", "\\hyphenation{hy-phen-a-tion}", "\\showhyphens{hyphenation}"),
