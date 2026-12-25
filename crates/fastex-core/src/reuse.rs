@@ -532,7 +532,7 @@ impl Engine {
         let mut after: Option<usize> = None;
         let mut calls_page_builder = false;
         let mut at_place = false;
-        let mut interrupt = Ok(());
+        let mut must_stop = false;
         while let Some(i) = self.next_to_take_over(&mut run, after) {
             let segment = run.reusable[i].clone().expect("a segment found to be taken over");
             if !self.page_builder_goes_on(&segment.effect) {
@@ -553,14 +553,16 @@ impl Engine {
             if at_place || self.paused {
                 break;
             }
-            interrupt = self.check_interrupt();
-            if interrupt.is_err() {
+            must_stop = self.must_stop_for_host();
+            if must_stop {
                 break;
             }
         }
         self.append_provenance(&run, provenance);
         self.segments.earlier = Some(run);
-        interrupt?;
+        if must_stop {
+            return Err(self.stop_for_host());
+        }
         if after.is_none() {
             return Ok(false);
         }
@@ -751,7 +753,7 @@ impl Engine {
         if effect.splits_a_box {
             self.forget_last_split();
         }
-        self.fs.read_again(&effect.questions);
+        self.fs.log_reads_again(&effect.files_read);
         for s in &effect.read_streams {
             let after = s.after.as_ref().map(|then| {
                 let open = self.read_files[s.stream].as_ref().filter(|_| !s.opened).map(|now| now.place.text().clone());
