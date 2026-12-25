@@ -2143,15 +2143,15 @@ impl Engine {
         let depth = self.pdf.objs.xform_dims(obj).depth;
         s.cur_v += depth;
         if let (Some(canvas), Some(page)) = (s.canvas.as_mut(), s.page.as_mut()) {
-            let height = {
-                let d = self.pdf.objs.xform_dims(obj);
-                d.height + d.depth
-            };
+            let dims = self.pdf.objs.xform_dims(obj);
+            let height = dims.height + dims.depth;
+            let (x, y) = (s.cur_h - s.origin_h, s.origin_v - s.cur_v);
             let group = Group { width: 0, height, items: Vec::new(), transparency_group: false };
             page.groups.push(group);
             let placeholder = fastex_display::GroupIndex(page.groups.len() as u32 - 1);
             canvas.save();
-            canvas.group(page, placeholder, s.cur_h - s.origin_h, s.origin_v - s.cur_v);
+            canvas.clip_to(page, x, y, dims.width, height);
+            canvas.group(page, placeholder, x, y);
             canvas.restore();
             page.groups.pop();
             if let Some(last) = page.items.last_mut()

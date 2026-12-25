@@ -902,6 +902,15 @@ impl Canvas {
         self.push(page, ItemKind::Group { group, x: px, y: py }, Color::BLACK);
     }
 
+    /// Leaves out what is drawn from here on outside the rectangle with bottom-left corner
+    /// `(x, y)` sp in user space.
+    pub fn clip_to(&mut self, page: &mut Page, x: Sp, y: Sp, width: Sp, height: Sp) {
+        let [x, y, width, height] = [x, y, width, height].map(|v| Self::sp_to_user(v) as f32);
+        self.rectangle(x, y, width, height);
+        self.pending_clip = Some(FillRule::NonZero);
+        self.paint(page, None, false);
+    }
+
     /// Runs a PDF content stream fragment, such as the text of a `\pdfliteral`.
     pub fn run(&mut self, page: &mut Page, content: &[u8]) {
         let mut operands: Vec<Operand> = Vec::new();
@@ -1013,13 +1022,8 @@ impl Canvas {
             }
             b"h" => self.close_subpath(),
             b"re" => {
-                let (x, y, w, h) = (num(0) as f32, num(1) as f32, num(2) as f32, num(3) as f32);
-                self.move_to(x, y);
-                self.path.push(PathCommand::LineTo(x + w, y));
-                self.path.push(PathCommand::LineTo(x + w, y + h));
-                self.path.push(PathCommand::LineTo(x, y + h));
-                self.path.push(PathCommand::Close);
-                self.current = Some((x, y));
+                let [x, y, width, height] = [0, 1, 2, 3].map(|i| num(i) as f32);
+                self.rectangle(x, y, width, height);
             }
             b"S" => self.paint(page, None, true),
             b"s" => {
@@ -1178,6 +1182,15 @@ impl Canvas {
         let shape =
             page.push_shape(Shape { commands, fill: Some(FillRule::NonZero), stroke: None, gradient: Some(gradient) });
         self.push(page, ItemKind::Path { shape, x, y }, color);
+    }
+
+    fn rectangle(&mut self, x: f32, y: f32, width: f32, height: f32) {
+        self.move_to(x, y);
+        self.path.push(PathCommand::LineTo(x + width, y));
+        self.path.push(PathCommand::LineTo(x + width, y + height));
+        self.path.push(PathCommand::LineTo(x, y + height));
+        self.path.push(PathCommand::Close);
+        self.current = Some((x, y));
     }
 
     fn close_subpath(&mut self) {
