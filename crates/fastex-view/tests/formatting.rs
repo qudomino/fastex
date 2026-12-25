@@ -251,6 +251,13 @@ fn a_command_that_begins_a_cell_of_formulas_is_no_delimiter() {
 }
 
 #[test]
+fn a_footnote_is_no_part_of_a_formula() {
+    let text = format!("a\\footnote{{{WORDS} b}} c\n");
+    let filled = format!("a\\footnote{{{} b}} c\n", WORDS.replace(" thirteen", "\nthirteen"));
+    check(&text, &filled);
+}
+
+#[test]
 fn an_argument_carried_out_later_keeps_the_lines_that_begin_with_commands() {
     check(
         &format!("so \\parbox{{9cm}}{{%\n\\emph{{{WORDS} a}}\n\\vskip2pt\n\\noindent\\emph{{a}}\nb}}\n"),

@@ -65,6 +65,9 @@ struct Readings {
     called_in_formula: HashSet<Column>,
     /// The commands after whose call an argument was put into a formula that a macro began.
     arguments_in_formulas: HashSet<Column>,
+    /// Those of these calls that then began a paragraph, such as the text of a footnote
+    /// after its mark.
+    arguments_in_paragraphs: HashSet<Column>,
     /// How many cells the commands joined with the next one.
     spans: HashMap<Column, usize>,
     /// The commands that made wide white space in formulas.
@@ -251,6 +254,11 @@ impl Scan {
             Event::Paragraph { open: true, direct, at } => {
                 if direct {
                     self.settle();
+                } else if let Some(site) = self.last_call.filter(|s| s.file == self.file) {
+                    let site = (site.line, site.column);
+                    if self.found.arguments_in_formulas.contains(&site) {
+                        self.found.arguments_in_paragraphs.insert(site);
+                    }
                 }
                 self.reach(at);
                 let again = self.empty_paragraph.take().filter(|&(place, _)| place == at);
@@ -516,7 +524,8 @@ impl Facts<'_> {
         for (site, (name, _)) in &self.found.calls {
             let (all, of_formulas) = calls.entry(*name).or_default();
             *all += 1;
-            *of_formulas += usize::from(self.found.arguments_in_formulas.contains(site));
+            let in_formula = self.found.arguments_in_formulas.contains(site);
+            *of_formulas += usize::from(in_formula && !self.found.arguments_in_paragraphs.contains(site));
         }
         calls.into_iter().filter(|&(_, (all, of_formulas))| 2 * of_formulas > all).map(|(name, _)| name).collect()
     }
