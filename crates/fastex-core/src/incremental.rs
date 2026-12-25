@@ -7,7 +7,7 @@ use crate::input::{FileName, FileRead, InputLevel, Source, TokenType};
 use crate::maincontrol::RunState;
 use crate::page::EMPTY;
 use crate::pdfmode::PageMarks;
-use crate::pdfobj::{ObjectUse, Patched, Table};
+use crate::pdfobj::{ObjectUse, Patched, Table, WrittenObjects};
 use crate::print::{PrintedLine, PrintedUpTo};
 use crate::provenance::{ProvenanceLog, ProvenanceMark};
 use crate::reuse::{EarlierRun, Progress, share_identities};
@@ -41,6 +41,7 @@ pub struct OutputLengths {
     pub printed_lines: usize,
     pub pages: usize,
     pub page_errors: usize,
+    pub pdf_objects: usize,
     pub page_marks: usize,
     pub unsupported: usize,
     pub written: usize,
@@ -99,6 +100,7 @@ pub struct RunOutputs {
     pub written: Vec<WrittenFile>,
     pub pages: Vec<Arc<Page>>,
     pub page_errors: Vec<String>,
+    pub pdf_objects: WrittenObjects,
     pub page_marks: Vec<Rc<PageMarks>>,
     pub unsupported: Vec<Unsupported>,
     pub dvi: Option<DviOutput>,
@@ -483,7 +485,8 @@ impl Engine {
     }
 
     pub fn output_lengths(&self) -> OutputLengths {
-        let (pages, page_errors) = self.display.as_deref().map_or((0, 0), |d| (d.pages.len(), d.errors.len()));
+        let (pages, page_errors, pdf_objects) =
+            (self.display.as_deref()).map_or((0, 0, 0), |d| (d.pages.len(), d.errors.len(), d.pdf_objects.len()));
         let streams = self
             .out
             .writes
@@ -500,6 +503,7 @@ impl Engine {
             printed_lines: self.out.printed_lines.len(),
             pages,
             page_errors,
+            pdf_objects,
             page_marks: self.pdf_page_marks().len(),
             unsupported: self.unsupported.len(),
             written: self.written.len(),
@@ -570,7 +574,12 @@ impl Engine {
             .collect()
     }
 
-    pub fn run_outputs(&self, fatal: bool) -> RunOutputs {
+    fn displayed(&self) -> (Vec<Arc<Page>>, Vec<String>, WrittenObjects) {
+        let displayed = self.display.as_deref();
+        displayed.map(|d| (d.pages.clone(), d.errors.clone(), d.pdf_objects.clone())).unwrap_or_default()
+    }
+
+    pub fn run_outputs(&mut self, fatal: bool) -> RunOutputs {
         let dvi = self.dvi_file.as_ref().and_then(|file| {
             let written = self.written.iter().position(|(_, d)| Rc::ptr_eq(d, file))?;
             Some(DviOutput {
@@ -580,8 +589,8 @@ impl Engine {
                 size_printed: self.dvi_size_printed.clone(),
             })
         });
-        let (pages, page_errors) =
-            self.display.as_deref().map_or((Vec::new(), Vec::new()), |d| (d.pages.clone(), d.errors.clone()));
+        let (mut pages, page_errors, pdf_objects) = self.displayed();
+        self.read_objects_of_pages(&mut pages, &pdf_objects);
         RunOutputs {
             term: self.out.term.clone(),
             log: self.out.log.clone(),
@@ -589,6 +598,7 @@ impl Engine {
             written: self.written_files(),
             pages,
             page_errors,
+            pdf_objects,
             page_marks: self.pdf_page_marks().to_vec(),
             unsupported: self.unsupported.clone(),
             dvi,
@@ -1048,10 +1058,11 @@ impl Engine {
         let mut log = self.out.log.clone();
         log.extend_from_slice(&rec.out.log[old.log..]);
         let moves = moves_by_file(&self.spans.file_names(), &self.fs.edits()[rec.edits_seen..]);
-        let (mut pages, mut page_errors) =
-            self.display.as_deref().map_or((Vec::new(), Vec::new()), |d| (d.pages.clone(), d.errors.clone()));
+        let (mut pages, mut page_errors, mut written_objects) = self.displayed();
         pages.extend_from_slice(&rec.out.pages[old.pages..]);
         page_errors.extend(rec.out.page_errors[old.page_errors..].iter().cloned());
+        written_objects.extend_from_slice(&rec.out.pdf_objects[old.pdf_objects..]);
+        self.read_objects_of_pages(&mut pages, &written_objects);
         let mut page_marks = self.pdf_page_marks().to_vec();
         page_marks.extend(rec.out.page_marks[old.page_marks..].iter().cloned());
         let mut unsupported = self.unsupported.clone();
@@ -1152,6 +1163,7 @@ impl Engine {
                 written,
                 pages,
                 page_errors,
+                pdf_objects: written_objects,
                 page_marks,
                 unsupported,
                 dvi,
@@ -1303,6 +1315,7 @@ fn rebase(m: &OutputLengths, old: &OutputLengths, new: &OutputLengths, written: 
         log: shift(m.log, old.log, new.log),
         printed_lines: shift(m.printed_lines, old.printed_lines, new.printed_lines),
         pages: shift(m.pages, old.pages, new.pages),
+        pdf_objects: shift(m.pdf_objects, old.pdf_objects, new.pdf_objects),
         page_errors: shift(m.page_errors, old.page_errors, new.page_errors),
         page_marks: shift(m.page_marks, old.page_marks, new.page_marks),
         unsupported: shift(m.unsupported, old.unsupported, new.unsupported),

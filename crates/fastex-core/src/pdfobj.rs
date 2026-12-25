@@ -50,6 +50,9 @@ pub struct RawObj {
     pub is_file: bool,
 }
 
+/// Raw objects in the order in which they were written, with their numbers.
+pub type WrittenObjects = Vec<(i32, Rc<RawObj>)>;
+
 #[derive(Clone)]
 pub struct XForm {
     pub attr: Option<TokList>,

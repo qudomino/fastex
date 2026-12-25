@@ -4,6 +4,7 @@ use fastex_display::{GlyphSource, ItemKind};
 use fastex_dvi::Converter;
 use fastex_font::FontStore;
 use std::path::Path;
+use std::sync::Arc;
 
 const DOCUMENT: &str = r"\input plain
 \special{papersize=5in,7in}
@@ -152,4 +153,29 @@ fn glyphs_of_fonts_expanded_by_microtype_use_their_base_face_widened() {
         }
         assert!(widened > 50, "microtype expands many lines: {widened} widened glyphs");
     })
+}
+
+#[test]
+fn opacity_is_read_from_an_object_written_after_the_page() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("display").join("opacity");
+    std::fs::create_dir_all(&dir).unwrap();
+    let text = "\\input plain\n\\pdfoutput=1 \\pdfobj reserveobjnum \\count200=\\pdflastobj\n\
+        \\edef\\next{\\pdfpageresources{/ExtGState \\the\\count200 \\space 0 R}}\\next\n\
+        \\setbox0\\hbox{\\pdfliteral{0 0 9 9 re f /line gs 0 0 9 9 re B}}\\ht0=9bp \\wd0=9bp \n\
+        \\pdfxform resources{/ExtGState <</line <</CA .75>>>>}0\n\
+        \\noindent\\pdfliteral{q /half gs}\\pdfrefxform\\pdflastxform \\vrule width9bp height9bp \\pdfliteral{Q}\n\
+        \\vfill\\eject \\immediate\\pdfobj useobjnum\\count200 {<</half <</ca .5>>>>}\n\\bye\n";
+    std::fs::write(dir.join("opacity.tex"), text).unwrap();
+    let mut engine = Engine::new(FileSystem::with_progname(&dir, "pdftex"));
+    engine.interaction = Interaction::Nonstop;
+    engine.enable_display(FontStore::new());
+    let result = engine.run("opacity.tex");
+    let out = engine.run_outputs(result.is_err());
+    let opacities: Vec<_> = out.pages[0]
+        .drawn()
+        .iter()
+        .map(|d| [d.fill_opacity, d.stroke_opacity].map(|o| (o.get() * 100.0).round()))
+        .collect();
+    assert_eq!(opacities[..3], [[50.0, 100.0], [50.0, 75.0], [50.0, 100.0]]);
+    assert!(Arc::ptr_eq(&out.pages[0], &engine.run_outputs(false).pages[0]), "a page that has been read stays");
 }

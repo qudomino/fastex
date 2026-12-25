@@ -9,6 +9,8 @@ use std::hash::{Hash, Hasher};
 
 use serde::Serialize;
 
+use crate::object::Object;
+use crate::state::{Opacity, Parameters, StateIndex};
 use crate::{Color, Item, ItemKind, Page, PathCommand, SP_PER_BP, Sp};
 
 /// Index into [`Page::transforms`], offset by one; 0 is the identity.
@@ -82,6 +84,12 @@ impl Hash for Linear {
 /// An affine map in page orientation: `x' = a x + c y + e`, `y' = b x + d y + f`.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Affine(pub [f64; 6]);
+
+impl Default for Affine {
+    fn default() -> Affine {
+        Affine::IDENTITY
+    }
+}
 
 impl Affine {
     pub const IDENTITY: Affine = Affine([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
@@ -290,6 +298,20 @@ pub struct Group {
     pub width: Sp,
     pub height: Sp,
     pub items: Vec<Item>,
+    /// As in [`Page::transparency_group`].
+    pub transparency_group: bool,
+}
+
+impl Group {
+    fn of(form: &Page, items: Vec<Item>) -> Group {
+        Group { width: form.width, height: form.height, items, transparency_group: form.transparency_group }
+    }
+}
+
+/// Whether the entries of a form's dictionary make it a transparency group.
+pub fn is_transparency_group(entries: &[u8]) -> bool {
+    let kind = Object::dictionary(entries).get(b"Group").and_then(|group| group.get(b"S")).cloned();
+    matches!(kind, Some(Object::Name(name)) if name == b"Transparency")
 }
 
 impl Page {
@@ -357,9 +379,10 @@ impl Page {
 
     /// Copies `form`'s items, with everything they reference, into this page as a group.
     pub fn import_group(&mut self, form: &Page) -> GroupIndex {
-        let mut map = ImportMap::default();
+        let mut map = ImportMap { states: self.import_states(form), ..ImportMap::default() };
         let items = form.items.iter().map(|item| self.import_item(form, item, &mut map)).collect();
-        self.groups.push(Group { width: form.width, height: form.height, items });
+        self.groups.push(Group::of(form, items));
+        self.unsupported.extend_from_slice(&form.unsupported);
         GroupIndex(self.groups.len() as u32 - 1)
     }
 
@@ -372,6 +395,7 @@ impl Page {
             Some(paint) => self.intern_glyph_paint(paint.clone()),
             None => GlyphPaintIndex::FILL,
         };
+        out.state = item.state.moved(map.states);
         out.kind = match item.kind {
             ItemKind::Path { shape, x, y } => ItemKind::Path { shape: self.import_shape(from, shape, map), x, y },
             ItemKind::Image { image, x, y, width, height } => {
@@ -380,7 +404,7 @@ impl Page {
             ItemKind::Group { group, x, y } => {
                 let g = &from.groups[group.0 as usize];
                 let items = g.items.iter().map(|i| self.import_item(from, i, map)).collect();
-                self.groups.push(Group { width: g.width, height: g.height, items });
+                self.groups.push(Group { items, ..*g });
                 ItemKind::Group { group: GroupIndex(self.groups.len() as u32 - 1), x, y }
             }
             other => other,
@@ -421,6 +445,8 @@ impl Page {
 struct ImportMap {
     shapes: std::collections::HashMap<u32, ShapeIndex>,
     clips: std::collections::HashMap<u16, ClipIndex>,
+    /// By how much the indices of states are higher.
+    states: u32,
 }
 
 /// One clip outline that applies to a drawn item, in page coordinates.
@@ -455,6 +481,10 @@ pub enum DrawnKind<'p> {
         width: Sp,
         height: Sp,
     },
+    /// What follows up to the matching [`DrawnKind::GroupEnd`] is put together on its own
+    /// and then drawn with the fill opacity.
+    GroupStart,
+    GroupEnd,
 }
 
 /// An item with everything resolved: how its local coordinates map to page sp, its
@@ -464,6 +494,8 @@ pub struct Drawn<'p> {
     pub kind: DrawnKind<'p>,
     pub matrix: Affine,
     pub color: Color,
+    pub fill_opacity: Opacity,
+    pub stroke_opacity: Opacity,
     pub clips: Vec<DrawnClip<'p>>,
 }
 
@@ -471,14 +503,14 @@ impl Page {
     /// Every item of the page in painting order, with groups expanded.
     pub fn drawn(&self) -> Vec<Drawn<'_>> {
         let mut out = Vec::with_capacity(self.items.len());
-        self.draw_items(&self.items, &Affine::IDENTITY, &[], &mut out, 0);
+        self.draw_items(&self.items, &Outside::default(), &mut out, 0);
         out
     }
 
     /// What one item of the page draws, with groups expanded.
     pub fn drawn_item<'p>(&'p self, item: &'p Item) -> Vec<Drawn<'p>> {
         let mut out = Vec::new();
-        self.draw_items(std::slice::from_ref(item), &Affine::IDENTITY, &[], &mut out, 0);
+        self.draw_items(std::slice::from_ref(item), &Outside::default(), &mut out, 0);
         out
     }
 
@@ -496,22 +528,24 @@ impl Page {
         into[start..].reverse();
     }
 
-    fn draw_items<'p>(
-        &'p self,
-        items: &'p [Item],
-        outer: &Affine,
-        outer_clips: &[DrawnClip<'p>],
-        out: &mut Vec<Drawn<'p>>,
-        depth: usize,
-    ) {
+    fn draw_items<'p>(&'p self, items: &'p [Item], outside: &Outside<'p>, out: &mut Vec<Drawn<'p>>, depth: usize) {
+        let outer = &outside.matrix;
         for item in items {
-            let mut clips = outer_clips.to_vec();
+            let mut clips = outside.clips.clone();
             self.clip_chain(outer, item.clip, &mut clips);
+            let parameters = self.parameters(item.state).after(outside.parameters);
             let (x, y) = crate::runs::item_origin(&item.kind);
             let place = outer
                 .then(&Affine::translate(x as f64, y as f64))
                 .then(&Affine::linear(self.transform(item.transform)));
-            let color = self.color(item.color);
+            let drawn = |kind, matrix, clips| Drawn {
+                kind,
+                matrix,
+                color: self.color(item.color),
+                fill_opacity: parameters.fill_opacity.unwrap_or(Opacity::OPAQUE),
+                stroke_opacity: parameters.stroke_opacity.unwrap_or(Opacity::OPAQUE),
+                clips,
+            };
             let kind = match item.kind {
                 ItemKind::Glyph { font, glyph, .. } => {
                     DrawnKind::Glyph { font, glyph, paint: self.glyph_paint(item.paint) }
@@ -519,12 +553,8 @@ impl Page {
                 ItemKind::Rule { width, height, .. } => DrawnKind::Rule { width, height },
                 ItemKind::Placeholder { width, height, .. } => DrawnKind::Placeholder { width, height },
                 ItemKind::Path { shape, .. } => {
-                    out.push(Drawn {
-                        kind: DrawnKind::Shape(&self.shapes[shape.0 as usize]),
-                        matrix: place.from_user(),
-                        color,
-                        clips,
-                    });
+                    let kind = DrawnKind::Shape(&self.shapes[shape.0 as usize]);
+                    out.push(drawn(kind, place.from_user(), clips));
                     continue;
                 }
                 ItemKind::Image { image, width, height, .. } => {
@@ -534,14 +564,33 @@ impl Page {
                     if depth < 32
                         && let Some(g) = self.groups.get(group.0 as usize)
                     {
-                        self.draw_items(&g.items, &place, &clips, out, depth + 1);
+                        let start = drawn(DrawnKind::GroupStart, place, Vec::new());
+                        let end = drawn(DrawnKind::GroupEnd, place, Vec::new());
+                        let mut inside = Outside { matrix: place, clips, parameters };
+                        let put_together = g.transparency_group && start.fill_opacity != Opacity::OPAQUE;
+                        if put_together {
+                            out.push(start);
+                            inside.parameters = Parameters::default();
+                        }
+                        self.draw_items(&g.items, &inside, out, depth + 1);
+                        if put_together {
+                            out.push(end);
+                        }
                     }
                     continue;
                 }
             };
-            out.push(Drawn { kind, matrix: place, color, clips });
+            out.push(drawn(kind, place, clips));
         }
     }
+}
+
+/// What holds around the items of a page or group.
+#[derive(Default)]
+struct Outside<'p> {
+    matrix: Affine,
+    clips: Vec<DrawnClip<'p>>,
+    parameters: Parameters,
 }
 
 /// Hashes what an item looks like, with positions relative to `origin` and every
@@ -550,6 +599,7 @@ pub fn hash_item<H: Hasher>(page: &Page, item: &Item, origin: (Sp, Sp), state: &
     let (ox, oy) = origin;
     page.color(item.color).hash(state);
     page.transform(item.transform).hash(state);
+    page.parameters(item.state).hash(state);
     hash_clip(page, item.clip, origin, state);
     match item.kind {
         ItemKind::Glyph { font, glyph, x, y } => {
@@ -568,7 +618,7 @@ pub fn hash_item<H: Hasher>(page: &Page, item: &Item, origin: (Sp, Sp), state: &
         ItemKind::Group { group, x, y } => {
             (5u8, x - ox, y - oy).hash(state);
             let g = &page.groups[group.0 as usize];
-            (g.width, g.height, g.items.len()).hash(state);
+            (g.width, g.height, g.items.len(), g.transparency_group).hash(state);
             for inner in &g.items {
                 hash_item(page, inner, (0, 0), state);
             }
@@ -637,6 +687,8 @@ struct GState {
     /// The operand of `Tr`, from 0 to 7.
     text_mode: u8,
     clip: ClipIndex,
+    /// What `gs` has set.
+    parameters: StateIndex,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -664,7 +716,7 @@ pub struct Canvas {
     text_line: Matrix,
     text_size: f64,
     leading: f64,
-    shadings: std::collections::HashMap<Vec<u8>, Result<crate::shading::Gradient, &'static str>>,
+    resources: Object,
     unsupported: std::collections::BTreeMap<String, usize>,
 }
 
@@ -691,6 +743,7 @@ impl Canvas {
                 dash_phase: 0.0,
                 text_mode: 0,
                 clip: ClipIndex::NONE,
+                parameters: StateIndex::INITIAL,
             },
             stack: Vec::new(),
             path: Vec::new(),
@@ -702,7 +755,7 @@ impl Canvas {
             text_line: Matrix::IDENTITY,
             text_size: 0.0,
             leading: 0.0,
-            shadings: Default::default(),
+            resources: Object::Other,
             unsupported: Default::default(),
         }
     }
@@ -712,9 +765,9 @@ impl Canvas {
         &self.unsupported
     }
 
-    /// Makes the shadings of a PDF resource dictionary available to `sh`.
-    pub fn add_resources(&mut self, resources: &[u8]) {
-        self.shadings.extend(crate::shading::shadings_in(resources));
+    /// Makes the entries of a PDF resource dictionary available to `sh` and `gs`.
+    pub fn set_resources(&mut self, entries: &[u8]) {
+        self.resources = Object::dictionary(entries);
     }
 
     pub fn depth(&self) -> usize {
@@ -774,6 +827,7 @@ impl Canvas {
             transform: page.intern_transform(self.page_linear()),
             clip: self.state.clip,
             paint: GlyphPaintIndex::FILL,
+            state: self.state.parameters,
         };
         page.items.push(item);
     }
@@ -823,6 +877,10 @@ impl Canvas {
         let (px, py) = self.page_point(Self::sp_to_user(x), Self::sp_to_user(y + height));
         let color = if stroked { self.state.stroke } else { self.state.fill };
         self.push(page, ItemKind::Rule { x: px, y: py, width, height }, color);
+        if stroked {
+            let state = page.stroke_for_fill(self.state.parameters);
+            page.items.last_mut().expect("the rule just pushed").state = state;
+        }
     }
 
     pub fn placeholder(&mut self, page: &mut Page, x: Sp, y: Sp, width: Sp, height: Sp) {
@@ -928,7 +986,7 @@ impl Canvas {
                     self.note("text as a clipping path (Tr 4 to 7)");
                 }
             }
-            b"gs" => self.note("graphics state parameters (gs)"),
+            b"gs" => self.set_parameters(page, operands),
             b"m" => self.move_to(num(0) as f32, num(1) as f32),
             b"l" => {
                 if self.current.is_none() {
@@ -1094,10 +1152,20 @@ impl Canvas {
         }
     }
 
+    fn set_parameters(&mut self, page: &mut Page, operands: &[Operand]) {
+        let Some(Operand::Name(name)) = operands.last() else { return };
+        let states = self.resources.get(b"ExtGState");
+        match states.and_then(|states| page.state_after(self.state.parameters, states, name)) {
+            Some(state) => self.state.parameters = state,
+            None => self.note("graphics state not in the resources (gs)"),
+        }
+    }
+
     fn shade(&mut self, page: &mut Page, operands: &[Operand]) {
         let Some(Operand::Name(name)) = operands.last() else { return };
-        let gradient = match self.shadings.get(name) {
-            Some(Ok(g)) => g.clone(),
+        let shading = self.resources.get(b"Shading").and_then(|shadings| shadings.get(name));
+        let gradient = match shading.map(crate::shading::gradient) {
+            Some(Ok(gradient)) => gradient,
             Some(Err(why)) => return self.note(why),
             None => return self.note("shading not in the resources (sh)"),
         };
@@ -1139,6 +1207,7 @@ impl Canvas {
                 transform,
                 clip: self.state.clip,
                 paint: GlyphPaintIndex::FILL,
+                state: self.state.parameters,
             });
         }
         if let Some(rule) = clip {

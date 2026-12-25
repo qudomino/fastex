@@ -147,3 +147,28 @@ Section~\ref{one} and \url{https://example.org}.
 fn link_borders_are_drawn_like_pdftoppm_draws_them() {
     assert_renders_like_pdftex(&[("links.tex", LINKS.to_string()), ("hidden.tex", HIDDEN_LINKS.to_string())], true);
 }
+
+const OPACITY: &str = r"\documentclass{article}
+\usepackage{tikz,transparent}
+\begin{document}
+\begin{tikzpicture}[line width=8pt]
+  \fill[black!40] (0,0) rectangle (2,1);
+  \fill[red,opacity=.3] (1,.5) rectangle (3,1.5);
+  \draw[blue,fill=green,draw opacity=.4,fill opacity=.7] (4,0) rectangle (6,1);
+  \begin{scope}[opacity=.5,transparency group]
+    \draw (7,0) -- (9,1) (7,1) -- (9,0);
+    \fill[opacity=.5] (9,0) rectangle (10,1);
+  \end{scope}
+  \node[fill=black,text=white,opacity=.4,scale=3] at (2,-2) {\bfseries Text $\frac{a}{b}$};
+  \shade[left color=black,right color=red,opacity=.3] (6,-3) rectangle (9,-1);
+\end{tikzpicture}
+
+Text {\transparent{.3}that is \texttransparent{.8}{hard} to read} and black again, on a line that is
+long enough for some ink.
+\end{document}
+";
+
+#[test]
+fn opacity_is_drawn_like_pdftoppm_draws_it() {
+    assert_renders_like_pdftex(&[("opacity.tex", OPACITY.to_string())], false);
+}
