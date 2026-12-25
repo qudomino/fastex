@@ -481,6 +481,7 @@ mod tests {
             text: "macro:#1->".into(),
             kind: MeaningKind::Macro,
             math_only: false,
+            atom: None,
             params: None,
             register: None,
             refs: Vec::new(),

@@ -12,9 +12,11 @@ mod names;
 mod report;
 mod strings;
 mod style;
+mod syntax;
 mod tables;
 
 pub use report::{History, Message, Severity};
+pub use syntax::{Item, Token, TokenKind, items};
 
 use database::Database;
 use execute::{Frame, Literal};
@@ -247,6 +249,8 @@ struct Run<'a> {
     entry_key: Vec<u8>,
     field_value: Vec<u8>,
     preambles: Vec<StrNumber>,
+    /// The tokens of the current item, for [`items`].
+    tokens: Option<Vec<Token>>,
 
     cites: Vec<Cite>,
     cite_count: usize,
@@ -328,6 +332,7 @@ impl<'a> Run<'a> {
             entry_key: Vec::new(),
             field_value: Vec::new(),
             preambles: Vec::new(),
+            tokens: None,
             cites: vec![Cite::UNUSED; INITIAL_CITES],
             cite_count: 0,
             cites_from_aux: 0,

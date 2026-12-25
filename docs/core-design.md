@@ -156,7 +156,7 @@ Whether a stretched font exists already can matter in two other cases. It copies
 The preview relates pages to the source through a number on each displayed item, its *span*. A span stands for a file, a line and a column in a table that the engine fills as it typesets (`spans.rs`).
 
 - **Text read directly from a file** has the position of its first character. A word is one span.
-- **Text made by a macro** has the position of the outermost call, the *call site*. Everything a macro typesets therefore leads to the place where the user called it.
+- **Text made by a macro** has the position of the outermost call, the *call site*. Everything a macro typesets therefore leads to the place where the user called it, also after the macro has looked at the token behind its call.
 - **Some material has no span**, such as fraction bars, radical signs and the mark for an overfull box.
 
 Positions are tracked for each level of the input stack, not for each token, which keeps the cost at one comparison per word and per character on a page. A file opened by a macro has call sites of its own, and when it ends, the call site of that macro is put back.
@@ -171,7 +171,7 @@ Equal positions of the same kind share an entry, so text that is read again, as 
 
 The language server answers from a record that the engine keeps of the run (`provenance.rs`). [The language server's page](language-server.md) says how it is used. The record is off unless the host sets `Engine::prov.enabled`.
 
-**Entries.** The record is a list of what the run did, in order: meanings assigned and restored, changes of category codes, lines loaded, macros called from a file, names built with `\csname`, files opened, read and written, messages, formulas, paragraphs and forced line breaks in them, counters, groups, PDF outline entries, destinations in the PDF, what was added to vertical lists, and changes of `\endlinechar`. The type `Event` in `fastex-record` documents each kind.
+**Entries.** The record is a list of what the run did, in order: meanings assigned and restored, changes of category codes, lines loaded, macros called from a file, names built with `\csname`, files opened, read and written, messages, formulas, the classes of the atoms and the wide spaces that commands make in them, arguments, paragraphs, where their first material comes from and forced line breaks in them, the ends of the rows of alignments, counters, groups, PDF outline entries, destinations in the PDF, what was added to vertical lists, and changes of `\endlinechar`. The type `Event` in `fastex-record` documents each kind.
 
 **Positions.** An entry can have two kinds of position. Its *site* is where the command that caused it stands: the read position if the command came directly from a file, and otherwise the call site. Its *read position* is how far TeX had read in the innermost file.
 

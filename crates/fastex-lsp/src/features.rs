@@ -2260,6 +2260,7 @@ mod tests {
                 text,
                 kind,
                 math_only: false,
+                atom: None,
                 params: None,
                 register: None,
                 refs: Vec::new(),

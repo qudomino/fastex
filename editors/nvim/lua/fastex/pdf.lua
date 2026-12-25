@@ -10,8 +10,8 @@ local QUICKFIX_TITLE = "fastex: errors in the PDF"
 
 local function write_sources(project)
   for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
-    local is_source = preview.is_tex(bufnr) or vim.bo[bufnr].filetype == "bib"
-    if is_source and vim.bo[bufnr].modified and server.is_file(bufnr) and server.project(bufnr) == project then
+    local is_changed = server.is_source(bufnr) and vim.bo[bufnr].modified
+    if is_changed and server.is_file(bufnr) and server.project(bufnr) == project then
       local ok, err = pcall(vim.api.nvim_buf_call, bufnr, function() vim.cmd("silent write") end)
       if not ok then return ("%s: %s"):format(vim.api.nvim_buf_get_name(bufnr), err:match("Vim%b():(.*)") or err) end
     end

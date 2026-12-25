@@ -1,5 +1,6 @@
 use super::input::{Identifier, Input};
 use super::strings::{FunctionClass, HashLocation, Ilk, Lookup, StrNumber};
+use super::syntax::{Token, TokenKind};
 use super::tables;
 use super::{EntryType, Run, Step, Stop, entry};
 
@@ -92,6 +93,26 @@ impl Run<'_> {
         Ok(read)
     }
 
+    /// Where in the database the current character is.
+    pub(super) fn offset(&self) -> usize {
+        self.databases[self.current_database].input.line_start() + self.line.position()
+    }
+
+    /// Takes note of the token from `start` to the current character, if tokens are wanted.
+    fn note(&mut self, kind: TokenKind, start: usize) {
+        let range = start..self.offset();
+        if let Some(tokens) = &mut self.tokens {
+            tokens.push(Token { kind, range });
+        }
+    }
+
+    /// Moves past the current character, which is a token.
+    fn advance_past(&mut self, kind: TokenKind) {
+        let start = self.offset();
+        self.line.advance();
+        self.note(kind, start);
+    }
+
     fn print_database_place(&mut self) {
         let name = self.database_name();
         self.report.set_place(&name, self.database_line);
@@ -130,9 +151,13 @@ impl Run<'_> {
         Ok(())
     }
 
-    fn scan_database_identifier(&mut self, may_follow: &[u8], in_command: bool, what: &str) -> Step {
+    fn scan_database_identifier(&mut self, kind: TokenKind, may_follow: &[u8], in_command: bool, what: &str) -> Step {
+        let start = self.offset();
         match self.line.scan_identifier(may_follow) {
-            Identifier::Complete => return Ok(()),
+            Identifier::Complete => {
+                self.note(kind, start);
+                return Ok(());
+            }
             Identifier::Missing => self.report.print("You're missing "),
             Identifier::FollowedByOther => {
                 self.report.print("\"");
@@ -151,20 +176,20 @@ impl Run<'_> {
             b'(' => b')',
             _ => return Err(self.database_error(in_command, "I was expecting a `{' or a `('")),
         };
-        self.line.advance();
+        self.advance_past(TokenKind::Open);
         self.expect_more_database(in_command)?;
         Ok(close)
     }
 
-    fn read_entry_or_command(&mut self) -> Step {
+    pub(super) fn read_entry_or_command(&mut self) -> Step {
         while !self.line.scan_to(b'@') {
             if !self.read_database_line()? {
                 return Ok(());
             }
         }
-        self.line.advance();
+        self.advance_past(TokenKind::At);
         self.expect_more_database(false)?;
-        self.scan_database_identifier(b"{(", false, "an entry type")?;
+        self.scan_database_identifier(TokenKind::Type, b"{(", false, "an entry type")?;
         self.line.lower_token();
         match self.line.token() {
             b"comment" => return Ok(()),
@@ -180,7 +205,9 @@ impl Run<'_> {
         };
         self.expect_more_database(false)?;
         let close = self.scan_opening_delimiter(false)?;
+        let start = self.offset();
         self.line.scan_to_white_or(if close == b')' { b"," } else { b",}" });
+        self.note(TokenKind::Key, start);
         self.entry_key.extend_from_slice(self.line.token());
         let index = self.place_entry(entry_type)?;
         self.expect_more_database(false)?;
@@ -200,7 +227,7 @@ impl Run<'_> {
     fn read_string_definition(&mut self) -> Step {
         self.expect_more_database(true)?;
         let close = self.scan_opening_delimiter(true)?;
-        self.scan_database_identifier(b"=", true, "a string name")?;
+        self.scan_database_identifier(TokenKind::Name, b"=", true, "a string name")?;
         self.line.lower_token();
         let name = self.table.find_or_insert(&mut self.pool, &mut self.report, self.line.token(), Ilk::Macro)?.at;
         self.table.set_info(name, self.table.text(name) as i32);
@@ -215,7 +242,7 @@ impl Run<'_> {
             let text = format!("Missing \"{}\" in {command} command", close as char);
             return Err(self.database_error(true, text));
         }
-        self.line.advance();
+        self.advance_past(TokenKind::Close);
         Ok(())
     }
 
@@ -223,7 +250,7 @@ impl Run<'_> {
         if self.line.current() != b'=' {
             return Err(self.database_error(in_command, "I was expecting an \"=\""));
         }
-        self.line.advance();
+        self.advance_past(TokenKind::Equals);
         self.expect_more_database(in_command)
     }
 
@@ -233,12 +260,12 @@ impl Run<'_> {
                 let text = format!("I was expecting a `,' or a `{}'", close as char);
                 return Err(self.database_error(false, text));
             }
-            self.line.advance();
+            self.advance_past(TokenKind::Comma);
             self.expect_more_database(false)?;
             if self.line.current() == close {
                 break;
             }
-            self.scan_database_identifier(b"=", false, "a field name")?;
+            self.scan_database_identifier(TokenKind::Name, b"=", false, "a field name")?;
             let mut destination = Destination::Nowhere;
             if index.is_some() {
                 self.line.lower_token();
@@ -251,7 +278,7 @@ impl Run<'_> {
             self.scan_equals_sign(false)?;
             self.read_field_value(destination, index, close)?;
         }
-        self.line.advance();
+        self.advance_past(TokenKind::Close);
         Ok(())
     }
 
@@ -343,7 +370,7 @@ impl Run<'_> {
         self.field_value.clear();
         self.read_field_token(destination, close)?;
         while self.line.current() == b'#' {
-            self.line.advance();
+            self.advance_past(TokenKind::Hash);
             self.expect_more_database(destination.is_command())?;
             self.read_field_token(destination, close)?;
         }
@@ -355,7 +382,9 @@ impl Run<'_> {
             b'{' => self.read_delimited(destination, b'}')?,
             b'"' => self.read_delimited(destination, b'"')?,
             b'0'..=b'9' => {
+                let start = self.offset();
                 self.line.scan_digits();
+                self.note(TokenKind::Part, start);
                 if !matches!(destination, Destination::Nowhere) {
                     for i in 0..self.line.token().len() {
                         self.add_to_field(self.line.token()[i])?;
@@ -388,6 +417,7 @@ impl Run<'_> {
 
     fn read_delimited(&mut self, destination: Destination, close: u8) -> Step {
         let in_command = destination.is_command();
+        let start = self.offset();
         self.line.advance();
         self.compress_white(in_command)?;
         if self.field_value.ends_with(b"  ") {
@@ -399,6 +429,7 @@ impl Run<'_> {
             self.copy_balanced(close, in_command)?;
         }
         self.line.advance();
+        self.note(TokenKind::Part, start);
         Ok(())
     }
 
@@ -466,7 +497,7 @@ impl Run<'_> {
     }
 
     fn read_macro(&mut self, destination: Destination, close: u8) -> Step {
-        self.scan_database_identifier(&[b',', close, b'#'], destination.is_command(), "a field part")?;
+        self.scan_database_identifier(TokenKind::Part, &[b',', close, b'#'], destination.is_command(), "a field part")?;
         if matches!(destination, Destination::Nowhere) {
             return Ok(());
         }

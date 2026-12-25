@@ -2,15 +2,17 @@
 """Formats real LaTeX documents and requires that nothing but the source changes.
 
     tools/format-sweep.py FASTEX WORKER [-j N] [--work DIR] [--every N] [--only TEXT,...] [--skip TEXT,...]
-            [--extra]
+            [--extra] [--width N]
         Opens each document of tools/latex-sweep-corpus.txt (with --extra also the multi-file
-        and long ones of tools/lsp-sweep.py) in `fastex lsp` and formats every file of it.
+        and long ones of tools/lsp-sweep.py) in `fastex lsp` and formats every file of it,
+        those of its bibliography included.
         Then it requires that
           - only white space changed, and formatting a second time changes nothing;
           - the server gave no warning that a page of the preview changed;
           - no panic and no wrong incremental build was reported on standard error;
           - WORKER, the example latex-sweep-worker of fastex-core, makes the same DVI file
             from the formatted copy as from the original.
+        With --width the lines get as long as `line-width = N` in fastex.toml says.
 
 Each document is copied to DIR/<id>/original and DIR/<id>/formatted. Failures are printed and
 written to DIR/failures.jsonl; `diff -r` of the two copies shows what formatting did.
@@ -30,7 +32,8 @@ from pathlib import Path
 from lsp_client import Server, ServerDied
 
 HERE = Path(__file__).resolve().parent
-SOURCES = {".tex", ".ltx", ".sty", ".cls"}
+SOURCES = {".tex", ".ltx", ".sty", ".cls", ".bib"}
+SETTLES_WITHIN = 900
 
 
 def load(name):
@@ -74,7 +77,7 @@ class Formatting:
         self.args, self.rel, self.worker = args, rel, worker
         self.problems = []
         self.times = []
-        self.files = self.changed = 0
+        self.files = self.changed = self.refused = 0
 
     def problem(self, kind, what, file=None):
         self.problems.append({"document": self.rel, "file": file and file.name, "kind": kind, "what": what[:800]})
@@ -88,7 +91,9 @@ class Formatting:
         reply, _ = self.request(editor, path)
         if "error" in reply:
             message = reply["error"]["message"]
-            if "does not read it" not in message:
+            if path.suffix == ".bib" and "has an error" in message:
+                self.refused += 1
+            elif "does not read it" not in message:
                 self.problem("error reply", message, path)
             return
         _, ms = self.request(editor, path)
@@ -109,7 +114,7 @@ class Formatting:
             "textDocument": {"uri": path.as_uri(), "version": editor.versions[path]}, "contentChanges": changes})
         editor.buffers[path] = LSP.Buffer(after)
         path.write_text(after, encoding="utf-8", newline="")
-        if not editor.settle():
+        if not editor.settle(SETTLES_WITHIN):
             self.problem("timeout", "no build after formatting", path)
             return
         again, _ = self.request(editor, path)
@@ -130,12 +135,14 @@ class Formatting:
         if text is None:
             self.problem("skipped", "the main file is not UTF-8")
             return
+        if self.args.width:
+            (main.parent / "fastex.toml").write_text(f"line-width = {self.args.width}\n")
         with (directory / "stderr.txt").open("w") as stderr:
             server = Server("fastex", [self.args.fastex, "lsp", "--main", str(main)], main.parent,
                             {"debounceMs": 10}, SWEEP.ENV, stderr)
         try:
             editor = LSP.Editor(server, main, text)
-            if not editor.settle():
+            if not editor.settle(SETTLES_WITHIN):
                 self.problem("timeout", "no first build")
                 return
             others = [p for p in sorted(main.parent.rglob("*")) if p.suffix in SOURCES and p != main and p.is_file()]
@@ -144,7 +151,7 @@ class Formatting:
                 editor.changed()
                 editor.open(path, LSP.decoded(path))
             if others:
-                editor.settle()
+                editor.settle(SETTLES_WITHIN)
             for path in [main, *others]:
                 self.format(editor, path)
         except (ServerDied, TimeoutError, ValueError) as error:
@@ -173,6 +180,7 @@ def main():
     parser.add_argument("--only", type=lambda s: s.split(","))
     parser.add_argument("--skip", type=lambda s: s.split(","), default=[], help="as --only, such as documents that need much memory")
     parser.add_argument("--extra", action="store_true")
+    parser.add_argument("--width", type=int, help="the longest lines, 80 columns by default")
     args = parser.parse_args()
     args.fastex, args.worker = (str(Path(p).resolve()) for p in (args.fastex, args.worker))
     args.work.mkdir(parents=True, exist_ok=True)
@@ -202,7 +210,8 @@ def main():
     failed = [r for r in runs if any(p["kind"] != "skipped" for p in r.problems)]
     skipped = [r for r in runs if any(p["kind"] == "skipped" for p in r.problems)]
     print(f"{len(runs)} documents, {len(skipped)} skipped, {len(failed)} failed; "
-          f"{sum(r.changed for r in runs)} of {sum(r.files for r in runs)} files changed")
+          f"{sum(r.changed for r in runs)} of {sum(r.files for r in runs)} files changed, "
+          f"{sum(r.refused for r in runs)} .bib files with an error refused")
     times = sorted((t for r in runs for t in r.times), reverse=True)
     if times:
         print(f"a request took {statistics.median(t[0] for t in times):.0f} ms in the median; the longest:")

@@ -62,6 +62,7 @@ fn analysis(trials: Trying) -> Analysis {
             text: text.into(),
             kind: MeaningKind::Macro,
             math_only: false,
+            atom: None,
             params: None,
             register: None,
             refs: Vec::new(),
@@ -281,6 +282,40 @@ fn a_cancellation_that_comes_after_the_answer_concerns_no_later_request() {
     server.cancel(1);
     server.ask_for_tokens(1);
     assert_eq!(server.lines_with_tokens(1), [0]);
+}
+
+#[test]
+fn a_database_is_formatted_as_it_was_when_it_was_asked_for() {
+    let server = Server::start();
+    let bib = "file:///nowhere/main.bib";
+    let options = json!({"tabSize": 2, "insertSpaces": true});
+    server.open("\\one\n");
+    let document = json!({"uri": bib, "languageId": "bibtex", "version": 1, "text": "@misc{k,\n  a = 1\n}\n"});
+    server.notify("textDocument/didOpen", json!({"textDocument": document}));
+    server.at_once(|server| {
+        let format = json!({"textDocument": {"uri": bib}, "options": options});
+        server.request(1, "textDocument/formatting", format.clone());
+        let changes = json!([{"text": "@misc{k,\n a = 1\n}\n"}]);
+        let document = json!({"uri": bib, "version": 2});
+        server.notify("textDocument/didChange", json!({"textDocument": document, "contentChanges": changes}));
+        server.request(2, "textDocument/formatting", format);
+    });
+    assert_eq!(server.answer(1).response_result.unwrap(), json!([]));
+    let edits = server.answer(2).response_result.unwrap();
+    assert_eq!(edits.as_array().unwrap().len(), 1, "{edits}");
+}
+
+#[test]
+fn a_request_for_formatting_that_waits_for_a_build_can_be_cancelled() {
+    let server = Server::start();
+    server.open("\\one\n");
+    let options = json!({"tabSize": 2, "insertSpaces": true});
+    server.request(1, "textDocument/formatting", json!({"textDocument": {"uri": uri()}, "options": options}));
+    server.ask_for_tokens(2);
+    assert_eq!(server.lines_with_tokens(2), [0]);
+    server.cancel(1);
+    let error = server.answer(1).response_result.expect_err("the request was cancelled");
+    assert_eq!(error.code, ErrorCode::RequestCanceled as i32);
 }
 
 #[test]

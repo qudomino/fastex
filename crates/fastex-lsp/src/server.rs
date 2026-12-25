@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use crossbeam_channel::{Receiver, Sender};
-use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
+use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
 use lsp_types::notification::{
     Cancel as CancelRequest, DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, LogMessage,
     Notification as _, PublishDiagnostics, ShowMessage,
@@ -210,8 +210,7 @@ pub fn serve(mut connection: Connection, mut builder: impl Builder, mut options:
                             language.take(finished, &connection.sender, &mut session);
                         }
                         if language.enabled && FORMATTING_REQUESTS.contains(&request.method.as_str()) {
-                            language.formatting.push(request);
-                            language.format(&connection.sender, &mut session);
+                            language.asked_to_format(request, &connection.sender, &mut session);
                             continue;
                         }
                         if request.method == PREVIEW_REQUEST {
@@ -228,9 +227,8 @@ pub fn serve(mut connection: Connection, mut builder: impl Builder, mut options:
                         }
                     }
                     Message::Notification(notification) if notification.method == CancelRequest::METHOD => {
-                        let pending = requests::cancelled_by(&notification).and_then(|id| language.pending.cancel(&id));
-                        if let Some(pending) = pending {
-                            connection.sender.send(requests::cancelled(pending.request.id).into())?;
+                        if let Some(request) = requests::cancelled_by(&notification).and_then(|id| language.cancel(&id)) {
+                            connection.sender.send(requests::cancelled(request.id).into())?;
                         }
                     }
                     Message::Notification(notification) => match session.notify(notification) {
@@ -353,6 +351,16 @@ impl Language {
         self.format(sender, session);
     }
 
+    /// Takes a request for formatting, and answers it at once if it is about a `.bib` file.
+    fn asked_to_format(&mut self, request: Request, sender: &Sender<Message>, session: &mut Session) {
+        if formatting_target(&request).is_ok_and(|(path, _)| path.extension().is_some_and(|e| e == "bib")) {
+            answer_formatting(request, None, session, sender);
+        } else {
+            self.formatting.push(request);
+            self.format(sender, session);
+        }
+    }
+
     /// Answers `request`, or lets it wait if the answer depends on a trial.
     fn answer(&mut self, request: Request, sender: &Sender<Message>, session: &Session) {
         let (response, awaited) = respond(&request, session, self);
@@ -361,6 +369,14 @@ impl Language {
         } else {
             let _ = sender.send(response.into());
         }
+    }
+
+    /// The request `id`, which waits for a build or a trial, and does not any more.
+    fn cancel(&mut self, id: &RequestId) -> Option<Request> {
+        if let Some(at) = self.formatting.iter().position(|r| r.id == *id) {
+            return Some(self.formatting.remove(at));
+        }
+        self.pending.cancel(id).map(|p| p.request)
     }
 
     fn answer_after(&mut self, trial: Ended, sender: &Sender<Message>, session: &Session) {
@@ -398,15 +414,7 @@ impl Language {
             _ => return,
         };
         for request in std::mem::take(&mut self.formatting) {
-            let formatted = || answer_formatting(&request, &index, session);
-            let response = match answered(&request, formatted) {
-                Ok((edits, formatted)) => {
-                    session.formatted = Some(formatted);
-                    Response::new_ok(request.id, edits)
-                }
-                Err(Failure(code, message)) => Response::new_err(request.id, code as i32, message),
-            };
-            let _ = sender.send(response.into());
+            answer_formatting(request, Some(&index), session, sender);
         }
     }
 
@@ -524,7 +532,7 @@ fn refresh(sender: &Sender<Message>, supported: [bool; 2]) {
 
 static REFRESHES: AtomicU64 = AtomicU64::new(0);
 
-/// Makes the client show a warning.
+/// Has the editor show a warning.
 fn warn(sender: &Sender<Message>, message: String) {
     let params = ShowMessageParams { typ: MessageType::WARNING, message };
     let _ = sender.send(Notification::new(ShowMessage::METHOD.to_string(), params).into());
@@ -609,31 +617,58 @@ fn answered<T>(request: &Request, answer: impl FnOnce() -> Result<T, Failure>) -
     })
 }
 
-/// The edits a request for formatting asks for, and what the document then reads.
-fn answer_formatting(
-    request: &Request,
-    index: &Index,
-    session: &Session,
-) -> Result<(serde_json::Value, Formatted), Failure> {
+/// The file that a request for formatting is about, and the range if it is not all of it.
+fn formatting_target(request: &Request) -> Result<(PathBuf, Option<Range>), Failure> {
     let (document, range) = if request.method == FORMATTING_REQUESTS[0] {
         (parse::<DocumentFormattingParams>(request)?.text_document, None)
     } else {
         let params: DocumentRangeFormattingParams = parse(request)?;
         (params.text_document, Some(params.range))
     };
+    Ok((path_of(&document.uri)?, range))
+}
+
+/// Answers a request for formatting. `index` is that of a build of the text as it is now;
+/// a `.bib` file needs none.
+fn answer_formatting(request: Request, index: Option<&Index>, session: &mut Session, sender: &Sender<Message>) {
+    let response = match answered(&request, || format_document(&request, index, session)) {
+        Ok((edits, warning, formatted)) => {
+            if let Some(warning) = warning {
+                warn(sender, warning);
+            }
+            session.formatted = Some(formatted);
+            Response::new_ok(request.id, edits)
+        }
+        Err(Failure(code, message)) => Response::new_err(request.id, code as i32, message),
+    };
+    let _ = sender.send(response.into());
+}
+
+/// The edits a request for formatting asks for, a warning to go with them, and what the
+/// document then reads.
+fn format_document(
+    request: &Request,
+    index: Option<&Index>,
+    session: &Session,
+) -> Result<(serde_json::Value, Option<String>, Formatted), Failure> {
+    let (path, range) = formatting_target(request)?;
     let failed = |why: String| Failure(ErrorCode::RequestFailed, why);
-    let path = path_of(&document.uri)?;
-    if path.extension().is_some_and(|e| e == "bib") {
-        return Err(failed("fastex formats TeX sources, but no .bib files yet".to_string()));
-    }
     let text = session.documents.get(&path).ok_or_else(|| failed(format!("{} is not open", path.display())))?;
     let settings = session.settings_for(&path).map_err(failed)?;
-    let style = formatting::Style { refill: settings.refill_paragraphs.unwrap_or(true) };
-    let file = index.file_id(&path);
-    let doc = Doc::new(&path, text.clone(), file.and_then(|f| index.text(f)), file, session.encoding);
-    let edits = formatting::edits(index, &doc, style, range).map_err(failed)?;
+    let style = formatting::Style {
+        refill: settings.refill_paragraphs.unwrap_or(true),
+        width: settings.line_width.map_or(formatting::Style::default().width, |width| width.get() as usize),
+    };
+    let file = index.and_then(|index| index.file_id(&path));
+    let built = index.zip(file).and_then(|(index, file)| index.text(file));
+    let doc = Doc::new(&path, text.clone(), built, file, session.encoding);
+    let (edits, warning) = match index {
+        Some(index) => formatting::edits(index, &doc, style, range),
+        None => formatting::database_edits(&doc, style, range),
+    }
+    .map_err(failed)?;
     let text = formatting::applied(&doc, &edits);
-    Ok((json!(edits), Formatted { path, text, generation: session.generation }))
+    Ok((json!(edits), warning, Formatted { path, text, generation: session.generation }))
 }
 
 struct Failure(ErrorCode, String);
@@ -1092,6 +1127,7 @@ fn build_loop_with(
     indexes: &Sender<Finished>,
 ) {
     let mut built = 0;
+    let mut told = 0;
     loop {
         let (project, again) = {
             let mut pending = shared.lock();
@@ -1128,9 +1164,12 @@ fn build_loop_with(
                 || pending.woken
                 || pending.project.as_ref().is_some_and(|p| p.generation > project.generation)
         };
-        let export = |builder: &mut _| {
-            if !export(builder, &superseded, analyses) && !superseded() {
-                let _ = indexes.send(Finished::Unrecorded(project.generation));
+        let mut export = |builder: &mut _| {
+            if export(builder, &superseded, analyses) {
+                told = project.generation;
+            } else if told != project.generation && !superseded() {
+                told = project.generation;
+                let _ = indexes.send(Finished::Unrecorded(told));
             }
         };
         if again && !builder.wants_another_build() {
@@ -1182,6 +1221,47 @@ fn build_loop_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Records each build once, and reports when it is asked for the record.
+    struct Recording {
+        record: Option<crate::analysis::Analysis>,
+        asked: Sender<()>,
+    }
+
+    impl Builder for Recording {
+        fn build(&mut self, project: &Project, _: &dyn Fn() -> Cancel) -> BuildOutcome {
+            self.record = Some(crate::analysis::Analysis { generation: project.generation, ..Default::default() });
+            BuildOutcome::Built(String::new())
+        }
+
+        fn analysis(&mut self, _: &dyn Fn() -> bool) -> Option<crate::analysis::Analysis> {
+            let _ = self.asked.send(());
+            self.record.take()
+        }
+    }
+
+    #[test]
+    fn a_record_counts_until_the_next_build() {
+        let (sender, _messages) = crossbeam_channel::unbounded();
+        let (asked, was_asked) = crossbeam_channel::unbounded();
+        let (indexes, finished) = crossbeam_channel::unbounded();
+        let scheduler = Scheduler::start(Recording { record: None, asked }, Duration::ZERO, sender, indexes);
+        scheduler.submit(Project {
+            main: PathBuf::from("/main.tex"),
+            buffers: BTreeMap::new(),
+            settings: Ok(Settings::default()),
+            generation: 1,
+            reformats: None,
+        });
+        was_asked.recv().unwrap();
+        assert!(matches!(finished.recv(), Ok(Finished::Indexed(_))));
+        for _ in 0..2 {
+            scheduler.shared.wake();
+            was_asked.recv().unwrap();
+        }
+        assert!(finished.try_recv().is_err(), "the build has its record although nothing new was made");
+        scheduler.stop();
+    }
 
     /// The run from which the server answers once it has taken `records` in turn, as whether
     /// it is complete and its generation, and its document.

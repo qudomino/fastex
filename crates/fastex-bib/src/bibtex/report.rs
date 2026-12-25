@@ -97,6 +97,14 @@ impl Report {
         self.place = Place::default();
     }
 
+    /// Forgets what has been printed, which nobody is to see.
+    pub(super) fn forget(&mut self) {
+        self.terminal.clear();
+        self.log.clear();
+        self.messages.clear();
+        self.begin_message();
+    }
+
     /// Declares that the text of the message ends here and its place follows.
     pub(super) fn end_text(&mut self) {
         self.place.text_end.get_or_insert(self.terminal.len());

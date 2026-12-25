@@ -721,6 +721,7 @@ impl Engine {
     /// the call is the last thing the current command does, the segment ends here and one
     /// for the page begins.
     pub(crate) fn page_is_shipped(&mut self) {
+        self.forget_noted_argument();
         if !self.segments.recording || self.segments.output {
             return;
         }

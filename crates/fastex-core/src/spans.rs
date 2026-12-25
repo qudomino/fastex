@@ -385,19 +385,20 @@ impl Engine {
                 let column = f.loc.saturating_sub(1) as u32;
                 (SourcePos { file: f.span_file, line: f.line as u32, column }, Side::Start)
             }
-            _ => (self.spans.call_site, Side::End),
+            _ => (self.prov_site(), Side::End),
         };
         self.spans.intern(pos, side)
     }
 
     #[inline]
-    pub(crate) fn note_call_site(&mut self) {
-        if let InputLevel::File(f) = &self.cur
-            && f.span_file != 0
+    pub(crate) fn note_call_site(&mut self) -> Option<SourcePos> {
+        let site = self.site_in_file();
+        if let Some(site) = site
             && (self.spans.enabled || self.prov.enabled)
         {
-            self.spans.call_site = SourcePos { file: f.span_file, line: f.line as u32, column: f.loc as u32 };
+            self.spans.call_site = site;
         }
+        site
     }
 
     #[inline]

@@ -16,7 +16,7 @@ Turn texlab off in workspaces that use fastex, or every completion and error app
 
 While following is on, the preview scrolls to the text at the cursor. A click in the preview moves the cursor to the source of what you clicked. You can select, copy and search the preview's text as usual.
 
-**Format Document** and **Format Selection** [format `.tex` files](../../docs/formatting.md).
+**Format Document** and **Format Selection** [format `.tex` and `.bib` files](../../docs/formatting.md).
 
 If a build fails, a badge appears in the bottom-right corner of the preview. Point at it to see the first errors, or click it for the log.
 

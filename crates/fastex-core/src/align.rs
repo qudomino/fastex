@@ -235,6 +235,7 @@ impl Engine {
     }
 
     pub fn init_align(&mut self) -> R<()> {
+        self.note_alignment();
         let save_cs_ptr = self.cur_cs;
         self.push_alignment();
         self.align_state = -1_000_000;
@@ -380,6 +381,7 @@ impl Engine {
                 }
             }
             if self.cur_cmd == Cmd::NO_ALIGN {
+                self.note_no_align();
                 self.scan_left_brace()?;
                 self.new_save_level(codes::NO_ALIGN_GROUP)?;
                 if self.mode == -(codes::VMODE as i32) {
@@ -441,6 +443,9 @@ impl Engine {
     }
 
     pub fn insert_v_template(&mut self) -> R<()> {
+        if self.cur_chr >= codes::CR_CODE {
+            self.note_row_end();
+        }
         let ca = match self.lists.align.cur.cur_align {
             Some(ca) if self.scanner_status != ScannerStatus::Aligning => ca,
             _ => return Err(self.fatal_error(INTERWOVEN)),
@@ -491,6 +496,8 @@ impl Engine {
                 return Ok(true);
             }
             self.init_span(p)?;
+        } else {
+            self.note_span();
         }
         self.align_state = 1_000_000;
         loop {

@@ -130,13 +130,15 @@ impl Editor {
     fn problem(&self, path: &Path, diagnostic: &Value) -> Problem {
         let text = self.text(path);
         let (from, to) = (&diagnostic["range"]["start"], &diagnostic["range"]["end"]);
-        assert_eq!(from["line"], to["line"], "{diagnostic}");
         let line = from["line"].as_u64().unwrap();
-        let units: Vec<u16> = text.lines().nth(line as usize).unwrap_or_default().encode_utf16().collect();
-        let column = |at: &Value| at["character"].as_u64().unwrap() as usize;
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let offset = |at: &Value| {
+            let before = text.split_inclusive('\n').take(at["line"].as_u64().unwrap() as usize);
+            before.map(|line| line.encode_utf16().count()).sum::<usize>() + at["character"].as_u64().unwrap() as usize
+        };
         let related = diagnostic["relatedInformation"].as_array().cloned().unwrap_or_default();
         Problem {
-            marked: String::from_utf16(&units[column(from)..column(to)]).unwrap(),
+            marked: String::from_utf16(&units[offset(from)..offset(to)]).unwrap(),
             line: line as u32,
             error: diagnostic["severity"] == 1,
             source: diagnostic["source"].as_str().unwrap_or_default().to_string(),

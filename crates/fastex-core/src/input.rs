@@ -123,6 +123,16 @@ pub enum InputLevel {
 }
 
 impl InputLevel {
+    /// Whether it holds tokens that TeX has read once and is to read again.
+    #[inline]
+    pub fn is_backed_up(&self) -> bool {
+        match self {
+            InputLevel::Backed { .. } => true,
+            InputLevel::Tokens(t) => t.kind == TokenType::BACKED_UP,
+            InputLevel::File(_) => false,
+        }
+    }
+
     pub fn terminal() -> InputLevel {
         InputLevel::File(Box::new(FileLevel {
             buf: Vec::new(),
@@ -649,13 +659,17 @@ impl Engine {
     }
 
     pub fn push_input(&mut self, level: InputLevel) -> R<()> {
+        if !level.is_backed_up() {
+            self.note_call_site();
+        }
+        self.push_level(level)
+    }
+
+    /// Adds a level that says nothing about where what follows comes from: the body of a
+    /// macro, whose call has been noted, or tokens to read again.
+    fn push_level(&mut self, level: InputLevel) -> R<()> {
         if self.input_stack.len() >= STACK_SIZE {
             return Err(self.overflow("input stack size", STACK_SIZE));
-        }
-        if matches!(self.cur, InputLevel::File(_))
-            && !matches!(&level, InputLevel::Tokens(t) if t.kind == TokenType::MACRO)
-        {
-            self.note_call_site();
         }
         let old = std::mem::replace(&mut self.cur, level);
         self.input_stack.push(old);
@@ -674,7 +688,7 @@ impl Engine {
     }
 
     pub fn begin_macro_list(&mut self, toks: Rc<[Token]>, body_start: usize, name: CsId, param_start: usize) -> R<()> {
-        self.push_input(InputLevel::Tokens(TokLevel {
+        self.push_level(InputLevel::Tokens(TokLevel {
             toks,
             loc: body_start,
             kind: TokenType::MACRO,
@@ -733,7 +747,7 @@ impl Engine {
                 _ => {}
             }
         }
-        self.push_input(InputLevel::Backed { tok: t, read: false })
+        self.push_level(InputLevel::Backed { tok: t, read: false })
     }
 
     pub fn back_error(&mut self) -> R<()> {

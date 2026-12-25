@@ -78,6 +78,7 @@ main = "main.tex"         # the root document, relative to this file
 format = "latex"          # or "plain"
 output-directory = "out"  # where the PDF goes, relative to the root document
 refill-paragraphs = false # keep the line breaks of paragraphs when formatting
+line-width = 100          # how long lines may be when formatting, 80 if not set
 ```
 
 If you also use latexmk with an `$out_dir`, set `output-directory` to the same directory: fastex then reads the `.aux` and `.bbl` files there until it has made its own. The preview itself writes nothing into your project.
@@ -85,7 +86,6 @@ If you also use latexmk with an `$out_dir`, set `output-directory` to the same d
 ## Limitations
 
 - LuaLaTeX and XeLaTeX are not supported.
-- `.bib` files cannot be formatted yet.
 - The preview does not draw everything that a PDF viewer draws. Blend modes, patterns made of shadings, patterns as the colour of text or lines, soft masks with a backdrop or a transfer function, visibility expressions of layers, and text or inline images inside `\pdfliteral` are missing, and the letters of fonts that METAFONT makes as bitmaps are drawn as boxes. fastex shows a warning when a document uses one of them.
 - Included PDF files are drawn with their annotations, such as the coloured boxes around links, which pdfLaTeX leaves out.
 - An edit that changes the numbering, such as a new section, takes longer to appear than one inside a paragraph.

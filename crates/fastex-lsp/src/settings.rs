@@ -1,6 +1,7 @@
 //! What a project fixes about how it is built: its `fastex.toml`, and the same settings
 //! given on the command line or by the editor.
 
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
@@ -23,6 +24,8 @@ pub struct Settings {
     pub output_directory: Option<String>,
     /// Whether formatting refills paragraphs; it does when unset.
     pub refill_paragraphs: Option<bool>,
+    /// The column that formatting ends lines before; 80 when unset.
+    pub line_width: Option<NonZeroU32>,
 }
 
 impl Settings {
@@ -33,6 +36,7 @@ impl Settings {
             format: self.format.or(fallback.format),
             output_directory: self.output_directory.or(fallback.output_directory),
             refill_paragraphs: self.refill_paragraphs.or(fallback.refill_paragraphs),
+            line_width: self.line_width.or(fallback.line_width),
         }
     }
 
@@ -67,7 +71,7 @@ mod tests {
         std::fs::write(dir.path().join(FILE_NAME), "format = \"plain\"\n").unwrap();
         std::fs::write(
             dir.path().join("paper").join(FILE_NAME),
-            "main = \"main.tex\"\nformat = \"latex\"\noutput-directory = \"out\"\nrefill-paragraphs = false\n",
+            "main = \"main.tex\"\nformat = \"latex\"\noutput-directory = \"out\"\nrefill-paragraphs = false\nline-width = 100\n",
         )
         .unwrap();
         let expected = Settings {
@@ -75,6 +79,7 @@ mod tests {
             format: Some(Format::Latex),
             output_directory: Some("out".to_string()),
             refill_paragraphs: Some(false),
+            line_width: NonZeroU32::new(100),
         };
         assert_eq!(Settings::of_project(&chapters.join("one.tex")).unwrap(), expected);
         let outside = Settings { format: Some(Format::Plain), ..Settings::default() };
@@ -84,9 +89,14 @@ mod tests {
     #[test]
     fn mistakes_are_reported_with_the_file_and_line() {
         let dir = tempfile::tempdir().unwrap();
-        for (text, part) in
-            [("\noutput = \"out\"\n", "unknown field `output`"), ("\nformat = \"context\"\n", "context")]
-        {
+        for (text, part) in [
+            ("\noutput = \"out\"\n", "unknown field `output`"),
+            ("\nformat = \"context\"\n", "context"),
+            ("\nline-width = 0\n", "nonzero"),
+            ("\nline-width = -80\n", "nonzero"),
+            ("\nline-width = 80.5\n", "nonzero"),
+            ("\nline-width = \"80\"\n", "nonzero"),
+        ] {
             std::fs::write(dir.path().join(FILE_NAME), text).unwrap();
             let error = Settings::of_project(&dir.path().join("main.tex")).unwrap_err().to_string();
             assert!(error.contains("fastex.toml") && error.contains("line 2") && error.contains(part), "{error}");
