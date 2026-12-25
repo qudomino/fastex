@@ -79,17 +79,25 @@ If there is no such mark, as when the first build has just written the `.aux` fi
 
 A re-run may stop at a mark if all of the following hold:
 
-- The state is equal, apart from line numbers, and so is the text left to read.
+- The text left to read is equal, and so is the state, apart from line numbers and the values in the table of equivalents.
+- The recorded run reads none of the locations whose values differ before it writes them again (see [Values that nothing reads](#values-that-nothing-reads)).
 - The line numbers are equal, or the recorded run used none after this mark other than by printing one in a box warning, and each of these keeps its number of digits.
 - The recorded run opened no changed file after this mark.
 - If a file that is still being written is read back later, both runs have written the same to it so far.
-- The two runs agree on which names have the very same macro (see [Reuse of unaffected segments](#reuse-of-unaffected-segments)).
 - What the two runs hold for later pages comes from the same places in the source (see [Source spans](#source-spans)).
 - In DVI mode, the size of the file, which TeX prints in the log, keeps its number of digits.
 
-Equal states and equal input give equal output, so the rest of the recorded run is what this run would have produced. The recorded marks after this point are kept for the next edit, but their checkpoints are not, since they belong to a run that has been undone. While the preview has nothing else to do, `Engine::catch_up` runs on from the cut-off and gives these marks new checkpoints. If it finds that the state or the output differs from the record, the record is dropped. `FASTEX_CATCH_UP=0` leaves this step out, so that a test can count the work of an edit alone.
+From there on the recorded run takes the steps that this run would take, so its rest is what this run would have produced. The recorded marks after this point are kept for the next edit, but their checkpoints are not, since they belong to a run that has been undone. While the preview has nothing else to do, `Engine::catch_up` runs on from the cut-off and gives these marks new checkpoints. If it finds that the state or the output differs from the record, the record is dropped. `FASTEX_CATCH_UP=0` leaves this step out, so that a test can count the work of an edit alone.
 
 pdfTeX's encoding of a DVI page depends on where the page lies in its output buffer. Recorded runs encode each page on its own instead (`DviWriter::relocatable`), so that pages can be moved. The file means the same but can differ from pdfTeX's in size.
+
+### Values that nothing reads
+
+Many edits change a value for good, for example a counter or a macro, that nothing later depends on. To tell, the re-run keeps a list of the locations whose values differ from those of the recorded run, and the record says what each later part of that run read before writing it (see [Reuse of unaffected segments](#reuse-of-unaffected-segments)). A location that is written first no longer matters after that. A value saved for the end of an open group belongs to the save stack, which has to be equal, and a location that a group puts back at its end counts as read there.
+
+The record of a long document is too large to search after every edit. `LastReaders` therefore holds for each location the last segment that reads it, which answers the question for most locations at once. Only for one that is read somewhere later does the re-run walk through the segments to its next use, and it remembers the answer for its later marks.
+
+The state's hash leaves the table of equivalents out, so a location missing from the list would go unnoticed. With `Engine::checks_differences`, which the tests and `FASTEX_VERIFY_INCREMENTAL=1` set, every comparison also checks that the list explains the whole difference between the hashes of the two tables.
 
 ### Line numbers
 

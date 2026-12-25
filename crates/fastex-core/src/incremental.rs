@@ -10,7 +10,7 @@ use crate::pdfmode::PageMarks;
 use crate::pdfobj::{ObjectUse, Patched, Table, WrittenObjects};
 use crate::print::{PrintedLine, PrintedUpTo};
 use crate::provenance::{ProvenanceLog, ProvenanceMark};
-use crate::reuse::{EarlierRun, Progress, share_identities};
+use crate::reuse::{EarlierRun, LastReaders, Progress, share_identities};
 use crate::segments::{Segment, Segments};
 use crate::spans::{LineShift, line_moved_through, moves_by_file};
 use fastex_display::Page;
@@ -57,8 +57,12 @@ pub struct Mark {
     /// Where the run is in its input: the input stack and the text each open file has left
     /// to read. A re-run compares states only at marks with the same position.
     pub position: H128,
-    /// The state apart from the position, the line numbers and the PDF objects.
+    /// The state apart from the table of equivalents, the position, the line numbers and
+    /// the PDF objects.
     pub state: H128,
+    /// The table of equivalents in the recorded run, kept up to date after a cut-off only
+    /// with [`Engine::checks_differences`].
+    pub table: H128,
     pub lines: H128,
     /// The work of the run up to here ([`Engine::work`]).
     pub work: u64,
@@ -123,6 +127,7 @@ pub struct Recorded {
     pub line_numbers_read: u64,
     pub interrupted: Option<InterruptedRerun>,
     pub segments: Vec<Segment>,
+    last_readers: LastReaders,
     /// How the run used PDF objects after the last mark.
     pdf_objects_used_last: Vec<ObjectUse>,
     /// How many source positions the engine held after the last run from the start.
@@ -240,8 +245,8 @@ pub struct Blocked {
     pub dvi_size_digits: usize,
     /// PDF objects differed, and the recorded run used one of these later.
     pub pdf_objects_used_later: usize,
-    /// The states were equal, but not which names had the very same macro.
-    pub sharing_of_macros: usize,
+    /// Locations held other values, and the recorded run read one of these later.
+    pub values_read_later: usize,
     /// The states were equal, but held material from other places in the source.
     pub places_of_material: usize,
 }
@@ -533,6 +538,7 @@ impl Engine {
         Mark {
             position: position_key(hashes.input, hashes.positions),
             state: hashes.beside_mark(),
+            table: hashes.eqtb,
             lines: hashes.lines,
             work: self.work(),
             line_numbers_read: self.line_numbers_read,
@@ -619,6 +625,8 @@ impl Engine {
 
     fn recorded(&mut self, marks: Vec<Mark>, result: &R<RunState>) -> Recorded {
         self.end_last_segment();
+        let mut segments = std::mem::take(&mut self.segments.done);
+        let last_readers = LastReaders::of(&mut segments);
         Recorded {
             marks,
             out: self.run_outputs(result.is_err()),
@@ -626,7 +634,8 @@ impl Engine {
             work: self.work(),
             line_numbers_read: self.line_numbers_read,
             interrupted: None,
-            segments: std::mem::take(&mut self.segments.done),
+            segments,
+            last_readers,
             pdf_objects_used_last: self.pdf.objs.take_uses(),
             spans_at_start: self.spans.len(),
             edits_seen: self.fs.edits().len(),
@@ -759,7 +768,7 @@ impl Engine {
         self.segments.changes_entry_before_run = false;
         let so_far = progress.last().cloned().unwrap_or_else(|| Progress::starting(self.st.epoch()));
         let edits = rec.edits_seen..self.fs.edits().len();
-        let segments = &rec.segments[segments_kept..];
+        let segments = rec.segments.split_off(segments_kept);
         let files = self.spans.file_names();
         let earlier = EarlierRun::new(&self.fs, segments, edits, &rec.out.provenance, &files, so_far);
         self.segments.earlier = Some(Box::new(earlier));
@@ -781,6 +790,7 @@ impl Engine {
                 break r;
             }
             if self.segments.unlike_run_from_start {
+                self.finish_report(rec, &mut report, steps_before);
                 return RerunReport::default();
             }
             let marking = Instant::now();
@@ -800,9 +810,19 @@ impl Engine {
             let mut may_cut_off = |o| self.may_cut_off(&n, rec, o, &changed, &mut worked_out, &mut report.blocked);
             let matched = old.iter().copied().find(|&o| may_cut_off(o));
             let matched = matched.filter(|&o| {
-                let to = rec.marks[o].segments - segments_kept;
-                let agrees = self.segments.earlier.as_mut().is_none_or(|e| e.agrees_at(&self.st, &self.spans, to));
-                report.blocked.sharing_of_macros += usize::from(!agrees);
+                let old = &rec.marks[o];
+                let to = old.segments - segments_kept;
+                let line_numbers_used_later = rec.line_numbers_read != old.line_numbers_read;
+                let earlier = self.segments.earlier.as_mut().expect("the recorded run");
+                if !earlier.pass(&self.st, &self.spans, to) {
+                    return false;
+                }
+                if self.checks_differences {
+                    let differing = earlier.hash_changes(&self.st).fold(old.table, |h, (_, change)| h ^ change);
+                    assert_eq!(differing, n.table, "no location differs from the recorded run unnoticed");
+                }
+                let agrees = earlier.leaves_unread(&self.st, to, &rec.last_readers, line_numbers_used_later);
+                report.blocked.values_read_later += usize::from(!agrees);
                 agrees
             });
             let matched = matched.filter(|&o| {
@@ -813,7 +833,10 @@ impl Engine {
             report.compare += comparing.elapsed();
             if let Some(o) = matched {
                 report.rerun = rerun_started.elapsed() - report.marking - report.compare;
-                self.count_steps(&mut report, steps_before);
+                if self.checks_differences {
+                    self.correct_tables(rec, o, segments_kept);
+                }
+                self.finish_report(rec, &mut report, steps_before);
                 let splicing = Instant::now();
                 self.splice(rec, k, fresh, n, o);
                 report.splice = splicing.elapsed();
@@ -822,11 +845,11 @@ impl Engine {
             }
             fresh.push(n);
         };
+        report.rerun = rerun_started.elapsed() - report.marking - report.compare;
+        self.finish_report(rec, &mut report, steps_before);
         if self.segments.unlike_run_from_start {
             return RerunReport::default();
         }
-        report.rerun = rerun_started.elapsed() - report.marking - report.compare;
-        self.count_steps(&mut report, steps_before);
         if r == Err(Stop::Interrupted) {
             report.interrupted = true;
             rec.interrupted = Some(InterruptedRerun {
@@ -845,16 +868,34 @@ impl Engine {
         let spans_at_start = rec.spans_at_start;
         let run = self.recorded(marks, &r);
         segments.extend(run.segments);
-        *rec = Recorded { abandoned, segments, spans_at_start, ..run };
+        let last_readers = LastReaders::of(&mut segments);
+        *rec = Recorded { abandoned, segments, last_readers, spans_at_start, ..run };
         self.follow_edits(rec);
         report
     }
 
-    fn count_steps(&mut self, report: &mut RerunReport, steps_before: u64) {
-        if let Some(earlier) = self.segments.earlier.take() {
-            report.segments_taken_over = earlier.taken_over;
-            report.steps_taken_over = earlier.steps_taken_over;
+    /// Corrects the hashes of the marks after `rec.marks[o]`, where this run stops, for the
+    /// locations in which it differs, each up to the segment that writes it. The segments
+    /// after the first `kept` are those that this run may take over.
+    fn correct_tables(&self, rec: &mut Recorded, o: usize, kept: usize) {
+        let earlier = self.segments.earlier.as_ref().expect("the recorded run");
+        let mut changes: Vec<_> = earlier.hash_changes(&self.st).collect();
+        let mut passed = rec.marks[o].segments;
+        for m in &mut rec.marks[o + 1..] {
+            for segment in &earlier.segments()[passed - kept..m.segments - kept] {
+                changes.retain(|(loc, _)| !segment.effect.writes.iter().any(|w| w.loc == *loc));
+            }
+            passed = m.segments;
+            m.table = changes.iter().fold(m.table, |h, &(_, change)| h ^ change);
         }
+    }
+
+    /// Ends the comparison with the recorded run, whose segments `rec` gets back.
+    fn finish_report(&mut self, rec: &mut Recorded, report: &mut RerunReport, steps_before: u64) {
+        let earlier = self.segments.earlier.take().expect("the recorded run");
+        report.segments_taken_over = earlier.taken_over;
+        report.steps_taken_over = earlier.steps_taken_over;
+        rec.segments.append(&mut earlier.into_segments());
         report.steps_run = self.steps - steps_before - report.steps_taken_over;
     }
 
@@ -904,6 +945,7 @@ impl Engine {
             Some(m) if m.paragraph_end == n.paragraph_end => {
                 if m.position != n.position
                     || m.state != n.state
+                    || self.checks_differences && m.table != n.table
                     || m.pdf_objects.hash() != n.pdf_objects.hash()
                     || m.out.log != n.out.log
                     || m.out.printed_lines != n.out.printed_lines
@@ -1059,7 +1101,9 @@ impl Engine {
 
     fn splice(&mut self, rec: &mut Recorded, k: usize, fresh: Vec<Mark>, n: Mark, o: usize) {
         let mut later_segments = rec.segments.split_off(rec.marks[o].segments);
+        let replaced = rec.segments.split_off(self.segments.earlier_in_run);
         let mut segments = self.segments_kept(rec);
+        let kept_segments = segments.len();
         segments.append(&mut self.segments.done);
         let old_marks = std::mem::take(&mut rec.marks);
         let old = old_marks[o].out.clone();
@@ -1134,6 +1178,8 @@ impl Engine {
             s.follow_cut_off(&moves, &old.provenance, &new.provenance);
         }
         segments.append(&mut later_segments);
+        let mut last_readers = std::mem::take(&mut rec.last_readers);
+        last_readers.replace(&mut segments, kept_segments..n.segments, &replaced);
         let same_place = |a, b| self.spans.same_place(a, b);
         let differing_objects = old_marks[o].pdf_objects.differing(&n.pdf_objects, &same_place);
         let segments_before = old_marks[o].segments;
@@ -1192,6 +1238,7 @@ impl Engine {
             line_numbers_read,
             interrupted: None,
             segments,
+            last_readers,
             pdf_objects_used_last: std::mem::take(&mut rec.pdf_objects_used_last),
             spans_at_start: rec.spans_at_start,
             edits_seen: self.fs.edits().len(),

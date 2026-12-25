@@ -163,14 +163,16 @@ impl Progress {
 /// The segments of the run recorded before that come after the restored mark, with their
 /// texts' latest versions, and what tells the two runs' states apart.
 pub struct EarlierRun {
-    effects: Vec<Rc<Effect>>,
+    segments: Vec<Segment>,
     /// Those that may be taken over.
-    segments: Vec<Option<Segment>>,
+    reusable: Vec<Option<Segment>>,
     /// The segments that start at each place, by the address of its text and its position.
     starting_at: FxHashMap<(usize, usize), Vec<u32>>,
     /// The segments before this one have been passed in the recorded run.
     next: usize,
     differing: Differing,
+    /// What the recorded run does next with locations that differ, as far as it was asked.
+    next_uses: FxHashMap<Loc, NextUse>,
     /// The edits since the recorded run, by the file number of the positions they move.
     moves: Vec<Vec<LineShift>>,
     provenance: ProvenanceLog,
@@ -239,17 +241,16 @@ impl EarlierRun {
     /// record, where `edits` have changed its texts since.
     pub fn new(
         fs: &FileSystem,
-        segments: &[Segment],
+        segments: Vec<Segment>,
         edits: Range<usize>,
         provenance: &ProvenanceLog,
         files: &[Rc<str>],
         progress: Progress,
     ) -> EarlierRun {
         let moves = moves_by_file(files, &fs.edits()[edits]);
-        let effects = segments.iter().map(|s| s.effect.clone()).collect();
-        let segments: Vec<Option<Segment>> = segments.iter().map(|s| s.followed(fs, &moves)).collect();
+        let reusable: Vec<Option<Segment>> = segments.iter().map(|s| s.followed(fs, &moves)).collect();
         let mut starting_at: FxHashMap<(usize, usize), Vec<u32>> = FxHashMap::default();
-        for (i, s) in segments.iter().enumerate().skip(progress.next) {
+        for (i, s) in reusable.iter().enumerate().skip(progress.next) {
             if let Some(place) = s.as_ref().and_then(|s| s.start.last()) {
                 starting_at.entry(key(place)).or_default().push(i as u32);
             }
@@ -260,16 +261,26 @@ impl EarlierRun {
             differing.count(loc, 1);
         }
         EarlierRun {
-            effects,
             segments,
+            reusable,
             starting_at,
             next: progress.next,
             differing,
+            next_uses: FxHashMap::default(),
             moves,
             provenance: provenance.clone(),
             taken_over: 0,
             steps_taken_over: 0,
         }
+    }
+
+    pub(crate) fn segments(&self) -> &[Segment] {
+        &self.segments
+    }
+
+    /// Gives back the segments of the recorded run.
+    pub(crate) fn into_segments(self) -> Vec<Segment> {
+        self.segments
     }
 
     pub fn progress(&self) -> Progress {
@@ -287,10 +298,14 @@ impl EarlierRun {
         }
     }
 
-    /// Moves on in the recorded run to its segment `to`.
-    fn pass(&mut self, st: &State, spans: &Spans, to: usize) {
+    /// Moves on in the recorded run to its segment `to`. Returns whether it is there now,
+    /// which it is not if it had come further.
+    pub(crate) fn pass(&mut self, st: &State, spans: &Spans, to: usize) -> bool {
+        if to < self.next {
+            return false;
+        }
         let mut last_writes = FxHashMap::default();
-        for effect in &self.effects[self.next..to] {
+        for effect in self.segments[self.next..to].iter().map(|s| &*s.effect) {
             self.differing.counterparts.epochs_passed.extend(effect.epochs.clone());
             last_writes.extend(effect.writes.iter().enumerate().map(|(i, w)| (w.loc, (effect, i))));
         }
@@ -300,22 +315,140 @@ impl EarlierRun {
             self.differing.recorded_holds(st, spans, w.loc, &w.value, w.level);
         }
         self.next = to;
+        true
     }
 
-    /// Whether this run may go on as the recorded one did from its segment `to`, given
-    /// that their states are equal there: no location may tell them apart but by a line
-    /// number.
-    pub fn agrees_at(&mut self, st: &State, spans: &Spans, to: usize) -> bool {
-        if to > self.next {
-            self.pass(st, spans, to);
-        }
-        self.differing.recorded.iter().all(|(&loc, (then, _))| {
-            let now = st.held(loc).map(|(now, _)| now);
-            match (macro_in(then), now.as_ref().and_then(macro_in)) {
-                (Some(then), Some(now)) => then.holds_line_number && !then.same_text(now),
-                _ => false,
+    /// For each location that differs, what it changes in the hash of the recorded run's
+    /// table of equivalents where that has been passed.
+    pub(crate) fn hash_changes<'a>(&'a self, st: &'a State) -> impl Iterator<Item = (Loc, H128)> + 'a {
+        let differing = self.differing.recorded.iter();
+        differing.map(|(&loc, (then, level))| (loc, st.hash_change(loc, then, *level)))
+    }
+
+    /// Whether the recorded run, from its segment `from` on, reads no location that differs
+    /// before writing it. It may read one that differs only by a line number if it has no
+    /// use for line numbers then.
+    pub(crate) fn leaves_unread(
+        &mut self,
+        st: &State,
+        from: usize,
+        last_readers: &LastReaders,
+        uses_line_numbers: bool,
+    ) -> bool {
+        let differs_by_line_number = |loc: Loc, then: &Value, level: Level| {
+            let Some((now, level_now)) = st.held(loc) else { return false };
+            let (Some(then), Some(now)) = (macro_in(then), macro_in(&now)) else { return false };
+            level == level_now && then.differs_by_line_number(now)
+        };
+        let differing = self.differing.recorded.iter();
+        let locations: Vec<Loc> = differing
+            .filter(|&(&loc, (then, level))| uses_line_numbers || !differs_by_line_number(loc, then, *level))
+            .map(|(&loc, _)| loc)
+            .collect();
+        let Some(first) = self.segments.get(from) else { return true };
+        let mut undecided: FxHashSet<Loc> = FxHashSet::default();
+        for loc in locations {
+            if matches!(loc, Loc::IntPar(code) if reads::always_read(code as u32)) {
+                return false;
             }
-        })
+            match self.next_uses.get(&loc) {
+                Some(next) if next.segment >= from && next.reads => return false,
+                Some(next) if next.segment >= from => {}
+                _ if last_readers.reads_none_from(loc, first.order) => {}
+                _ => _ = undecided.insert(loc),
+            }
+        }
+        for (i, segment) in self.segments.iter().enumerate().skip(from) {
+            if undecided.is_empty() {
+                break;
+            }
+            let read: FxHashSet<u32> = undecided.iter().map(|&loc| reads::index(loc) as u32).collect();
+            let read: FxHashSet<u32> = segment.reads().filter(|number| read.contains(number)).collect();
+            let mut reads_one = false;
+            undecided.retain(|&loc| {
+                let reads = read.contains(&(reads::index(loc) as u32));
+                let writes = || segment.effect.writes.iter().any(|w| w.loc == loc);
+                let uses = reads || writes();
+                if uses {
+                    self.next_uses.insert(loc, NextUse { segment: i, reads });
+                }
+                reads_one |= reads;
+                !uses
+            });
+            if reads_one {
+                return false;
+            }
+        }
+        let never_used = NextUse { segment: usize::MAX, reads: false };
+        self.next_uses.extend(undecided.into_iter().map(|loc| (loc, never_used)));
+        true
+    }
+}
+
+/// The next segment that reads or writes a location, and whether it reads it before
+/// writing it.
+#[derive(Clone, Copy)]
+struct NextUse {
+    segment: usize,
+    reads: bool,
+}
+
+/// How far apart the orders of the segments of a new run are, and of those that a re-run
+/// adds, which leaves room for segments that later re-runs add between them.
+const APART: u64 = 1 << 40;
+const APART_WHERE_ADDED: u64 = 1 << 20;
+
+/// For each number of a location, no less than the order of the last segment of a run that
+/// reads it, or 0 if none does.
+#[derive(Default)]
+pub struct LastReaders {
+    orders: Vec<u64>,
+}
+
+impl LastReaders {
+    /// Gives `segments`, those of a whole run, their orders.
+    pub(crate) fn of(segments: &mut [Segment]) -> LastReaders {
+        let mut last = LastReaders::default();
+        for (segment, i) in segments.iter_mut().zip(1..) {
+            segment.order = i * APART;
+        }
+        segments.iter().for_each(|s| last.add(s));
+        last
+    }
+
+    /// Follows the replacement of `removed` by the segments in `added` of `segments`.
+    pub(crate) fn replace(&mut self, segments: &mut [Segment], added: Range<usize>, removed: &[Segment]) {
+        let before = added.start.checked_sub(1).map_or(0, |i| segments[i].order);
+        let after = segments.get(added.end).map_or(u64::MAX, |s| s.order);
+        let step = ((after - before) / (added.len() as u64 + 1)).min(APART_WHERE_ADDED);
+        if step == 0 {
+            *self = LastReaders::of(segments);
+            return;
+        }
+        for number in removed.iter().flat_map(Segment::reads) {
+            let last = &mut self.orders[number as usize];
+            if (before..after).contains(last) {
+                *last = before;
+            }
+        }
+        for (segment, i) in segments[added].iter_mut().zip(1..) {
+            segment.order = before + i * step;
+            self.add(segment);
+        }
+    }
+
+    fn add(&mut self, segment: &Segment) {
+        for number in segment.reads() {
+            let number = number as usize;
+            if number >= self.orders.len() {
+                self.orders.resize(number + 1, 0);
+            }
+            self.orders[number] = self.orders[number].max(segment.order);
+        }
+    }
+
+    fn reads_none_from(&self, loc: Loc, order: u64) -> bool {
+        self.orders.get(reads::index(loc)).is_none_or(|&last| last < order)
     }
 }
 
@@ -421,8 +554,9 @@ impl Engine {
         let mut provenance = 0..0;
         let mut after: Option<usize> = None;
         let mut calls_page_builder = false;
+        let mut interrupt = Ok(());
         while let Some(i) = self.next_to_take_over(&mut run, after) {
-            let segment = run.segments[i].clone().expect("a segment found to be taken over");
+            let segment = run.reusable[i].clone().expect("a segment found to be taken over");
             if !self.page_builder_goes_on(&segment.effect) {
                 break;
             }
@@ -440,10 +574,14 @@ impl Engine {
                 self.paused = true;
                 break;
             }
-            self.check_interrupt()?;
+            interrupt = self.check_interrupt();
+            if interrupt.is_err() {
+                break;
+            }
         }
         self.append_provenance(&run, provenance);
         self.segments.earlier = Some(run);
+        interrupt?;
         if after.is_none() {
             return Ok(false);
         }
@@ -466,7 +604,7 @@ impl Engine {
         let candidates = run.starting_at.get(&key(here.places.last()?))?;
         let before = self.before();
         let found = candidates.iter().map(|&i| i as usize).find(|&i| {
-            let Some(s) = run.segments[i].as_ref().filter(|_| i >= run.next) else { return false };
+            let Some(s) = run.reusable[i].as_ref().filter(|_| i >= run.next) else { return false };
             let e = &s.effect;
             s.start.len() == here.places.len()
                 && s.call_sites.0 == self.spans.call_site
@@ -476,7 +614,7 @@ impl Engine {
                 && self.puts_back_same_boxes(e)
         })?;
         run.pass(&self.st, &self.spans, found);
-        let s = run.segments[found].as_ref()?;
+        let s = run.reusable[found].as_ref()?;
         let uses = s.effect.uses;
         let read_other_lines =
             uses.has(Uses::LINE_NUMBERS) && !self.lines_being_read().eq(s.effect.lines.iter().copied());
@@ -498,7 +636,7 @@ impl Engine {
     fn here(&mut self, run: &EarlierRun, after: Option<usize>) -> Here {
         let surroundings = match after {
             None => self.segments.surroundings_at_start(),
-            Some(i) => run.effects.get(i + 1).map(|next| next.surroundings),
+            Some(i) => run.segments.get(i + 1).map(|next| next.effect.surroundings),
         };
         let texts = self.open_texts().into_iter();
         Here {

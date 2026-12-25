@@ -68,6 +68,7 @@ impl Case {
         e.start_date = e.date;
         e.fix_date_and_time();
         e.set_random_seed(4_242);
+        e.checks_differences = true;
         e
     }
 
@@ -562,7 +563,7 @@ struct Tally {
     from_scratch: usize,
     taken_over: usize,
     by_kind: BTreeMap<String, (usize, usize)>,
-    blocked: BTreeMap<String, [usize; 7]>,
+    blocked: BTreeMap<String, [usize; 8]>,
 }
 
 fn record(tally: &mut Tally, kind: EditKind, report: &RerunReport) {
@@ -588,6 +589,7 @@ fn record(tally: &mut Tally, kind: EditKind, report: &RerunReport) {
         b.written_file_read_back,
         b.dvi_size_digits,
         b.places_of_material,
+        b.values_read_later,
     ]) {
         *c += n;
     }
@@ -803,7 +805,7 @@ fn run_cases(
         let summary = format!(
             "{} segments taken over; {} incremental builds: {} restored a checkpoint, {} from scratch, {} cut off early; by edit (builds, cut off): {:?}; \
              paragraph ends at a recorded position kept from cutting off by (state, line numbers read later, line numbers \
-             printed later, changed file read later, written file read back, DVI size digits, places of material): {:?}",
+             printed later, changed file read later, written file read back, DVI size digits, places of material, values read later): {:?}",
             tally.taken_over,
             tally.builds,
             tally.restored,
@@ -1160,19 +1162,21 @@ fn a_file_opened_for_read_is_known_by_its_name_and_not_only_its_text() {
 }
 
 const SIMILAR_PARAGRAPHS: usize = 60;
+const SHOWN_LAST: &str = "\\message{\\the\\count201}";
 
-/// Edits a document that begins with `setup` and goes on with paragraphs that `command` is
-/// in, checks the re-run against a run from scratch and returns its report. `edit` gives
+/// Edits a document that begins with `setup`, goes on with paragraphs that `command` is
+/// in and closes with `end`, checks the re-run against a run from scratch and returns its report. `edit` gives
 /// what to replace in `setup`, and by what.
 fn edit_before_similar_paragraphs(
     setup: &str,
     edit: (&str, &str),
     command: &str,
+    end: &str,
     format: Option<Rc<Format>>,
 ) -> RerunReport {
     let words = "Some words that fill a paragraph of this document. ".repeat(6);
     let paragraph = format!("Before it {command}and after it. {words}\n\n");
-    let text = format!("{setup}\n\n{words}\n\n{}\\bye\n", paragraph.repeat(SIMILAR_PARAGRAPHS));
+    let text = format!("{setup}\n\n{words}\n\n{}{end}\\bye\n", paragraph.repeat(SIMILAR_PARAGRAPHS));
     let mut case = Case {
         name: "similar",
         files: BTreeMap::from([("similar.tex".into(), text.clone())]),
@@ -1197,9 +1201,56 @@ fn edit_before_similar_paragraphs(
 }
 
 #[test]
+fn a_rerun_stops_once_nothing_later_reads_what_it_changed() {
+    let paragraphs_run = |setup: &'static str, command: &'static str| {
+        let setup = format!("\\input plain\n\nFirst words.\n\n\\count201=1 {setup}");
+        let edit = ("\\count201=1", "\\count201=2");
+        let report = with_deep_stack(move || edit_before_similar_paragraphs(&setup, edit, command, "", None));
+        assert!(report.cut_off.is_some(), "{command}: {report:?}");
+        report.marks_taken
+    };
+    const FEW: usize = 6;
+    let grouped = "\\begingroup\\count201=5 Words.\n\nMore words.\n\nThe last words.\\par\\endgroup ";
+    for (setup, command) in [
+        ("", ""),
+        ("", "\\count201=5 \\message{\\the\\count201}"),
+        ("", "{\\count201=5 \\message{\\the\\count201}}"),
+        (grouped, ""),
+    ] {
+        let run = paragraphs_run(setup, command);
+        assert!(run <= FEW, "{setup:?}, {command:?}: nothing reads the old value, but {run} paragraphs ran");
+    }
+    for (setup, command) in [
+        ("", "\\message{\\the\\count201}\\count202=\\count201 "),
+        (grouped, "\\message{\\the\\count201}"),
+        ("", "\\global\\advance\\count201 by 1 "),
+    ] {
+        let run = paragraphs_run(setup, command);
+        assert!(run >= SIMILAR_PARAGRAPHS, "{setup:?}, {command:?}: each reads it, but only {run} paragraphs ran");
+    }
+}
+
+#[test]
+fn a_value_read_long_after_an_edit_that_changed_it_is_the_new_one() {
+    with_deep_stack(|| {
+        for (group, end) in [("", ""), ("\\begingroup\\count201=5 ", "\\endgroup ")] {
+            for records_provenance in [true, false] {
+                let words = "Some words that fill a paragraph of this document. ".repeat(6);
+                let several = format!("{words}\n\n").repeat(12);
+                let reader = format!("{group}{several}{end}{several}{words}\\message{{\\the\\count201}}");
+                let (report, problems) = edit_before_reader("", "\\count201=7 ", &reader, records_provenance);
+                assert!(problems.is_empty(), "{group:?} ({report:?}): {problems:?}");
+                assert!(report.blocked.values_read_later > 0, "{group:?}: {report:?}");
+            }
+        }
+    });
+}
+
+#[test]
 fn paragraphs_that_write_to_a_file_are_taken_over() {
     const SETUP: &str = "\\input plain\n\nFirst words.\n\n\\immediate\\openout3=notes \\count200=1 \\count201=1 ";
-    let after = |edit, command| with_deep_stack(move || edit_before_similar_paragraphs(SETUP, edit, command, None));
+    let after =
+        |edit, command| with_deep_stack(move || edit_before_similar_paragraphs(SETUP, edit, command, SHOWN_LAST, None));
     let unrelated = ("\\count201=1", "\\count201=2");
     let report = after(unrelated, "\\immediate\\write3{A note, \\the\\count200.}");
     assert!(report.segments_taken_over > SIMILAR_PARAGRAPHS / 2, "{report:?}");
@@ -1220,7 +1271,7 @@ fn pages_keep_the_opacities_that_the_end_of_the_document_defines() {
     const TRANSPARENT: &str = "\\pdfliteral{q /half gs 0 0 m 9 9 l S Q}";
     with_deep_stack(|| {
         let plain = format("pdfetex.ini", "pdftex");
-        let after = |edit| edit_before_similar_paragraphs(SETUP, edit, TRANSPARENT, Some(plain.clone()));
+        let after = |edit| edit_before_similar_paragraphs(SETUP, edit, TRANSPARENT, "", Some(plain.clone()));
         let report = after(("First", "The first"));
         assert!(report.cut_off.is_some(), "{report:?}");
         after(("half{.5}", "half{.25}"));
@@ -1236,7 +1287,8 @@ fn paragraphs_with_links_and_destinations_are_taken_over() {
     const LAST_LINK: &str = "\\ifnum\\count202=50 \\immediate\\write16{\\the\\pdflastlink}\\fi ";
     with_deep_stack(|| {
         let plain = format("pdfetex.ini", "pdftex");
-        let after = |edit, command: &str| edit_before_similar_paragraphs(SETUP, edit, command, Some(plain.clone()));
+        let after =
+            |edit, command: &str| edit_before_similar_paragraphs(SETUP, edit, command, SHOWN_LAST, Some(plain.clone()));
         let unrelated = ("\\count201=1", "\\count201=2");
         for command in [LINK.to_string(), DESTINATION.to_string(), [DESTINATION, LINK, LAST_LINK].concat()] {
             let report = after(unrelated, &command);
@@ -1312,6 +1364,7 @@ fn a_stored_line_number_is_not_taken_over_after_a_cut_off_that_moved_its_line() 
     with_deep_stack(|| {
         let mut document = docs::plain_document(60, 5);
         let starts = document.paragraph_starts.clone();
+        document.text.insert_str(document.text.rfind("\\bye").unwrap(), "\\message{\\the\\count77}");
         document.text.insert_str(starts[20], "\\edef\\where{\\the\\inputlineno}");
         let mut case = generated("stored", document, PLAIN_SECTION, None);
         let mut e = case.engine();
@@ -1601,6 +1654,7 @@ fn catch_up_after_taking_over(inserted: &'static str, message: &'static str) {
     with_deep_stack(move || {
         let mut document = docs::plain_document(60, 5);
         let (first, later) = (document.paragraph_starts[10], document.paragraph_starts[40]);
+        document.text.insert_str(document.text.rfind("\\bye").unwrap(), "\\message{\\the\\count77}");
         document.text.insert_str(later, inserted);
         let mut case = generated("warned", document, PLAIN_SECTION, None);
         let mut e = case.engine();
@@ -1730,6 +1784,7 @@ fn a_rerun_goes_on_from_one_interrupted_after_it_read_a_replaced_file() {
         let text = case.files.get_mut("reads.tex").unwrap();
         text.insert_str(case.paragraphs[1], "\\input last \n\n");
         let edit_at = text[case.paragraphs[100]..].find("\n\n").unwrap() + case.paragraphs[100] + 2;
+        text.insert_str(text.rfind("\\bye").unwrap(), "\\message{\\pages}");
         case.files.insert("last.tex".into(), "\\def\\pages{2}".into());
         let changed = ["last.tex".to_string(), "reads.tex".to_string()];
         let interrupted_after = |commands: Option<u64>| {
@@ -2020,7 +2075,10 @@ fn a_state_after_material_taken_over_is_the_one_after_running_it() {
         for (kind, material) in MATERIAL {
             let paragraph = "Some words that fill a paragraph of this document. ".repeat(6) + "\\par\n";
             let before = paragraph.clone();
-            let mut text = format!("{before}{paragraph}{paragraph}{material}\n{}\\bye\n", paragraph.repeat(4));
+            let mut text = format!(
+                "{before}{paragraph}{paragraph}{material}\n{}\\message{{\\the\\count200}}\\bye\n",
+                paragraph.repeat(4)
+            );
             let mut case = Case {
                 name: "material",
                 files: BTreeMap::from([("material.tex".into(), text.clone())]),

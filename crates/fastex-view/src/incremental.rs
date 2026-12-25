@@ -269,6 +269,7 @@ impl Session {
     fn another(&self, format: &Dumped, scratch: &Path, job_format: Format, sites: Option<&FormatSites>) -> Session {
         let mut engine = Tex::from_format(format, FileSystem::with_progname(scratch, job_format.progname()));
         engine.set_clock_and_seed(self.date, self.seed);
+        engine.checks_differences = self.engine.checks_differences;
         Session::around(engine, sites, Some(&self.start))
     }
 
@@ -525,6 +526,7 @@ impl Sessions {
             done_with: None,
             work_of_last_run: None,
         });
+        engines.shown.engine.checks_differences = self.verify;
         let latest = self.carried.entry(main_path.clone()).or_default();
         let another = |session: &Session| session.another(format, scratch, job.format, sites);
         let built = catch_unwind(AssertUnwindSafe(|| engines.build(job, latest, another, requests, &mut done.store)));
