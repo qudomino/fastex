@@ -42,6 +42,15 @@ pub struct SourceLocation {
     pub column: Option<u32>,
 }
 
+/// What a preview tells the editor.
+#[derive(Clone, Debug)]
+pub enum FromPreview {
+    /// The source of a place that was clicked, which the editor is to show.
+    Clicked(SourceLocation),
+    /// Why a picture is missing.
+    MissingPicture(String),
+}
+
 /// The sources one build sees.
 #[derive(Clone, Debug)]
 pub struct Project {

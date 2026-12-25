@@ -3,7 +3,7 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use common::{Preview, Server, insert};
+use common::{Preview, Server, get, insert};
 use serde_json::{Value, json};
 
 const PLAIN: &str = r"\hsize=4in \vsize=5in
@@ -206,24 +206,9 @@ async fn constructs_fastex_lacks_show_fastex_s_error_without_switching_engines()
     let doc = preview.next_build().await;
     assert_eq!(engine_of(&doc), "fastex", "{doc}");
     assert_eq!(doc["errors"], json!([]), "{doc}");
-    let log = reqwest_log(&url).await;
+    let log = get(&url, "log").await;
     assert!(log.contains("(./rtl.tex"), "/log shows the engine's log: {log}");
     server.shutdown();
-}
-
-async fn reqwest_log(url: &str) -> String {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let address = url.trim_start_matches("http://").trim_end_matches('/');
-    let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
-    stream
-        .write_all(format!("GET /log HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n").as_bytes())
-        .await
-        .unwrap();
-    let mut response = String::new();
-    stream.read_to_string(&mut response).await.unwrap();
-    let (head, body) = response.split_once("\r\n\r\n").unwrap();
-    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
-    body.to_string()
 }
 
 #[tokio::test(flavor = "multi_thread")]

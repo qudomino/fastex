@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use common::{Preview, Server, insert, until_quiet, uri};
+use common::{Preview, Server, get, insert, until_quiet, uri};
 use serde_json::{Value, json};
 
 const MAIN: &str = r"\documentclass{article}
@@ -190,6 +190,36 @@ async fn what_the_preview_cannot_draw_is_reported_once() {
     server.drain_logs();
     let shown = &server.shown;
     assert!(shown.len() == 1 && shown[0].contains("blend mode") && shown[0].contains("page 1"), "{shown:?}");
+    server.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_picture_that_cannot_be_drawn_is_reported_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let main = root.join("picture.tex");
+    let text = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n\\includegraphics{square}\n\\end{document}\n";
+    std::fs::write(&main, text).unwrap();
+    let square = "%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n\
+        2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n\
+        3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n";
+    std::fs::write(root.join("square.pdf"), square).unwrap();
+    let (mut server, url) = Server::start(&root, json!({"debounceMs": 10}));
+    let mut preview = Preview::connect(&url).await;
+    server.open(&main, text);
+    preview.next_build().await;
+    until_quiet(&mut preview).await;
+    let images = preview.images();
+    assert_eq!(images.len(), 1);
+    assert!(get(&url, &images[0]).await.starts_with("HTTP/1.1 200"));
+
+    std::fs::remove_file(root.join("square.pdf")).unwrap();
+    for _ in 0..2 {
+        assert!(get(&url, &images[0]).await.starts_with("HTTP/1.1 422"));
+    }
+    server.drain_logs();
+    let shown = &server.shown;
+    assert!(shown.len() == 1 && shown[0].contains("pdftocairo") && shown[0].contains("square.pdf"), "{shown:?}");
     server.shutdown();
 }
 

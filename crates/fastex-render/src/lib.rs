@@ -501,7 +501,7 @@ fn decode_image(image: &ImageRef, width: u32, height: u32) -> Option<Pixmap> {
     match image.format {
         ImageFormat::Png => decode_png(&std::fs::read(&image.path).ok()?),
         ImageFormat::Jpeg => decode_jpeg(&std::fs::read(&image.path).ok()?),
-        ImageFormat::Pdf => rasterise_pdf(&image.path, image.part.as_ref()?, width, height),
+        ImageFormat::Pdf => rasterise_pdf(&image.path, image.part.as_ref()?, width, height).ok(),
         ImageFormat::Jbig2 => None,
     }
 }
@@ -547,8 +547,8 @@ pub fn decode_jpeg(data: &[u8]) -> Option<Pixmap> {
 }
 
 /// A part of a PDF file at `width` × `height` pixels, transparent where the page draws
-/// nothing. Poppler's `pdftocairo` draws it, when it is installed.
-pub fn rasterise_pdf(path: &str, part: &PdfPart, width: u32, height: u32) -> Option<Pixmap> {
+/// nothing, or why there is none. Poppler's `pdftocairo` draws it.
+pub fn rasterise_pdf(path: &str, part: &PdfPart, width: u32, height: u32) -> Result<Pixmap, String> {
     let per_sp = [width as f64 / part.width as f64, height as f64 / part.height as f64];
     let [x_resolution, y_resolution] = per_sp.map(|scale| (scale * SP_PER_INCH).to_string());
     let [left, top] = [part.left as f64 * per_sp[0], part.top as f64 * per_sp[1]].map(|at| at.round().to_string());
@@ -558,10 +558,17 @@ pub fn rasterise_pdf(path: &str, part: &PdfPart, width: u32, height: u32) -> Opt
         .args(["-rx", &x_resolution, "-ry", &y_resolution, "-x", &left, "-y", &top])
         .args(["-W", &width.to_string(), "-H", &height.to_string(), path, "-"])
         .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
         .output()
-        .ok()?;
-    output.status.success().then(|| decode_png(&output.stdout))?
+        .map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => "included PDF files need the program pdftocairo, which is not installed. \
+                It is part of Poppler"
+                .to_string(),
+            _ => format!("pdftocairo does not start: {error}"),
+        })?;
+    decode_png(&output.stdout).filter(|_| output.status.success()).ok_or_else(|| {
+        let messages = String::from_utf8_lossy(&output.stderr);
+        format!("pdftocairo cannot draw {path}: {}", messages.lines().next().unwrap_or("it gives no reason"))
+    })
 }
 
 /// Luminance in 0..=255 with the weights poppler uses for `pdftoppm -gray`.

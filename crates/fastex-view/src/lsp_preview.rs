@@ -413,7 +413,7 @@ pub fn run(settings: Settings, engine: EngineChoice, port: u16, debounce: Durati
     let (publish, snapshots) = watch::channel(Arc::new(Snapshot::default()));
     let runtime = tokio::runtime::Runtime::new()?;
     let listener = runtime.block_on(server::bind(port))?;
-    let (clicks, clicked) = crossbeam_channel::unbounded();
+    let (to_editor, from_preview) = crossbeam_channel::unbounded();
     let (cues, cue) = watch::channel(None);
     let latest = snapshots.clone();
     let reveal = move |revealed: Option<Revealed>| {
@@ -422,14 +422,14 @@ pub fn run(settings: Settings, engine: EngineChoice, port: u16, debounce: Durati
     let preview_url = format!("http://{}/", listener.local_addr()?);
     eprintln!("fastex: preview at {preview_url}");
     runtime.spawn(async move {
-        if let Err(error) = server::serve(listener, Preview { snapshots, cue, clicks }).await {
+        if let Err(error) = server::serve(listener, Preview { snapshots, cue, to_editor }).await {
             eprintln!("fastex: the preview server stopped: {error:#}");
         }
     });
     let builder = PreviewBuilder::new(engine, publish)?;
     let written = builder.fastex.as_ref().map(FastexEngine::written_files);
     let pdf = Arc::new(TexLivePdf { written, bibliographies: builder.good.clone() });
-    let options = Options { debounce, settings, preview_url, clicked, reveal: Box::new(reveal), pdf };
+    let options = Options { debounce, settings, preview_url, from_preview, reveal: Box::new(reveal), pdf };
     fastex_lsp::serve_stdio(builder, options)?;
     runtime.shutdown_background();
     Ok(())
