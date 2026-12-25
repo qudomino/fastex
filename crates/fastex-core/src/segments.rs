@@ -7,7 +7,7 @@ use crate::cmd::Cmd;
 use crate::codes;
 use crate::engine::{Engine, ReadFile, ScannerStatus};
 use crate::hash::H128;
-use crate::input::{AskedOfFile, FileQuestion, InputLevel, Source};
+use crate::input::{AskedOfFile, FileLevel, FileQuestion, InputLevel, LineState, Source};
 use crate::nest::ListState;
 use crate::node::{BoxNode, InsNode, Node, list_hash};
 use crate::pdfobj::{MadeObjects, ObjectsBefore};
@@ -154,8 +154,10 @@ pub struct Effect {
     /// were, which nothing records reading.
     pub(crate) loaded: H128,
     pub(crate) before: Before,
-    /// The line being read of each open text when it started.
+    /// The number of the line being read of each open text when it started.
     pub(crate) lines: Box<[i32]>,
+    /// What was left of each of these lines, if it read on there.
+    pub(crate) rests_of_lines: Box<[Option<H128>]>,
     /// The fewest conditionals open during the segment.
     pub(crate) conditionals_kept: usize,
     /// What each call of the page builder found added to the contributions.
@@ -208,6 +210,7 @@ struct Start {
     before: Before,
     places: Rc<[Place]>,
     lines: Box<[i32]>,
+    rests_of_lines: Box<[RestOfLine]>,
     call_site: SourcePos,
     term: usize,
     log: usize,
@@ -278,12 +281,36 @@ pub(crate) fn places_in_files<'a>(
     input_stack: &'a [InputLevel],
     cur: &'a InputLevel,
 ) -> impl Iterator<Item = (Place, i32)> + 'a {
-    input_stack.iter().chain(std::iter::once(cur)).filter_map(|level| match level {
-        InputLevel::File(f) => match &f.source {
-            Source::Text { data, pos } => Some((Place { data: data.clone(), pos: *pos }, f.line)),
-            _ => None,
-        },
+    text_files(input_stack, cur).filter_map(|f| match &f.source {
+        Source::Text { data, pos } => Some((Place { data: data.clone(), pos: *pos }, f.line)),
         _ => None,
+    })
+}
+
+fn text_files<'a>(input_stack: &'a [InputLevel], cur: &'a InputLevel) -> impl Iterator<Item = &'a FileLevel> {
+    input_stack.iter().chain(std::iter::once(cur)).filter_map(|level| match level {
+        InputLevel::File(f) if matches!(f.source, Source::Text { .. }) => Some(&**f),
+        _ => None,
+    })
+}
+
+/// How far the line being read of a text has been read, and what is left of it.
+#[derive(Clone, Copy)]
+pub(crate) struct RestOfLine {
+    loc: usize,
+    state: LineState,
+    pub text: H128,
+}
+
+pub(crate) fn rests_of_lines<'a>(
+    input_stack: &'a [InputLevel],
+    cur: &'a InputLevel,
+) -> impl Iterator<Item = RestOfLine> + 'a {
+    text_files(input_stack, cur).map(|f| {
+        let mut s = Sink::new("rest of line");
+        s.u32(f.state as u32);
+        s.chars(f.buf.get(f.loc..(f.limit + 1) as usize).unwrap_or_default());
+        RestOfLine { loc: f.loc, state: f.state, text: s.finish() }
     })
 }
 
@@ -415,7 +442,7 @@ impl Engine {
 
     pub(crate) fn surroundings_hash(&self) -> H128 {
         let mut s = Sink::new("surroundings");
-        self.input_into(&mut s);
+        self.input_into(&mut s, false);
         self.surroundings_but_input_into(&mut s);
         s.finish()
     }
@@ -502,6 +529,7 @@ impl Engine {
             before: self.before(),
             places: places.into(),
             lines: lines.into(),
+            rests_of_lines: rests_of_lines(&self.input_stack, &self.cur).collect(),
             call_site: self.spans.call_site,
             term: self.out.term.len(),
             log: self.out.log.len(),
@@ -598,6 +626,14 @@ impl Engine {
         if ends_in_another_text || self.reads_scanned_tokens() || self.lists.pack_begin_line != 0 {
             uses.add(Uses::OUTSIDE);
         }
+        let rests_of_lines = text_files(&self.input_stack, &self.cur)
+            .zip(places.iter().zip(&start.places[..]))
+            .zip(&start.rests_of_lines)
+            .map(|((f, (now, then)), rest)| {
+                let stays = (now.pos, f.loc, f.state) == (then.pos, rest.loc, rest.state);
+                (!stays).then_some(rest.text)
+            })
+            .collect();
         let objects = match self.pdf.objs.made_since(&start.objects) {
             Some(objects) => (!objects.is_empty()).then(|| Box::new(objects)),
             None => {
@@ -648,6 +684,7 @@ impl Engine {
             loaded: start.loaded,
             before: start.before,
             lines: start.lines,
+            rests_of_lines,
             conditionals_kept: self.segments.conditionals_kept,
             contributions: std::mem::take(&mut self.segments.contributions).into(),
             uncalled: if in_call { Box::default() } else { self.cur_list[waiting..].into() },

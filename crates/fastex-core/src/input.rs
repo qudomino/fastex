@@ -4,6 +4,7 @@ use crate::cs::Frozen;
 use crate::engine::{Engine, Interaction, R, STACK_SIZE, ScannerStatus};
 use crate::hash::H128;
 use crate::print::Selector;
+use crate::segments::Uses;
 use crate::state::Meaning;
 use crate::token::{CsId, TokList, Token};
 use fastex_kpse::{Format, Kpse};
@@ -1553,7 +1554,10 @@ impl Engine {
         self.show_token_list(&toks, None, self.out.error_line - 10);
     }
 
+    /// Shows how far each level has been read, which includes text that the segment in
+    /// progress has not read.
     pub fn show_context(&mut self) {
+        self.segments.uses(Uses::OUTSIDE);
         let depth = self.input_stack.len();
         let mut nn: i32 = -1;
         let mut bottom_line = false;

@@ -5,15 +5,15 @@ use crate::codes;
 use crate::engine::{Engine, R, ReadFile};
 use crate::group::SaveStack;
 use crate::hash::H128;
-use crate::input::{FileSystem, InputLevel, Source};
+use crate::input::{FileLevel, FileSystem, InputLevel, Source};
 use crate::nest::ListState;
 use crate::node::{BoxNode, Node, Span, from_same_places, list_hash};
 use crate::page::PageBuilder;
 use crate::print::PrintedUpTo;
 use crate::provenance::{ProvenanceLog, ProvenanceMark};
 use crate::reads::{self, ReadSet};
-use crate::segments::{Effect, Place, ReadStream, Segment, Uses, places_in_files};
-use crate::spans::{LineShift, SourcePos, Spans, moved_through, moves_by_file};
+use crate::segments::{Effect, Place, ReadStream, Segment, Uses, places_in_files, rests_of_lines};
+use crate::spans::{LineShift, Spans, moved_through, moves_by_file};
 use crate::state::{Glue, Level, Loc, MacroRef, Meaning, State, Value};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ops::Range;
@@ -379,33 +379,20 @@ struct PageBefore {
 /// The present state in the terms in which segments are compared.
 struct Here {
     places: Vec<Place>,
+    rests_of_lines: Vec<H128>,
     surroundings: H128,
     waiting: H128,
     loaded: H128,
 }
 
-fn text_levels<'a>(input_stack: &'a mut [InputLevel], cur: &'a mut InputLevel) -> impl Iterator<Item = TextLevel<'a>> {
+fn text_files<'a>(
+    input_stack: &'a mut [InputLevel],
+    cur: &'a mut InputLevel,
+) -> impl Iterator<Item = &'a mut FileLevel> {
     input_stack.iter_mut().chain(std::iter::once(cur)).filter_map(|level| match level {
-        InputLevel::File(f) => match &mut f.source {
-            Source::Text { data, pos } => Some(TextLevel {
-                data,
-                pos,
-                line: &mut f.line,
-                saved_line: &mut f.saved_line,
-                outer_call_site: &mut f.outer_call_site,
-            }),
-            _ => None,
-        },
+        InputLevel::File(f) if matches!(f.source, Source::Text { .. }) => Some(&mut **f),
         _ => None,
     })
-}
-
-struct TextLevel<'a> {
-    data: &'a mut Rc<[u8]>,
-    pos: &'a mut usize,
-    line: &'a mut i32,
-    saved_line: &'a mut i32,
-    outer_call_site: &'a mut SourcePos,
 }
 
 impl Engine {
@@ -476,6 +463,7 @@ impl Engine {
                 && s.call_sites.0 == self.spans.call_site
                 && s.start.iter().zip(&here.places).all(|(a, b)| a.same(b))
                 && (e.surroundings, e.waiting, e.loaded) == (here.surroundings, here.waiting, here.loaded)
+                && e.rests_of_lines.iter().zip(&here.rests_of_lines).all(|(then, now)| then.is_none_or(|t| t == *now))
                 && e.before.looks_like(&before, e.uses)
                 && self.puts_back_same_boxes(e)
         })?;
@@ -521,6 +509,7 @@ impl Engine {
         };
         Here {
             places: places_in_files(&self.input_stack, &self.cur).map(|(place, _)| place).collect(),
+            rests_of_lines: rests_of_lines(&self.input_stack, &self.cur).map(|rest| rest.text).collect(),
             surroundings: surroundings.unwrap_or_else(|| self.surroundings_hash()),
             waiting: list_hash(&self.cur_list),
             loaded: self.loaded_hash(),
@@ -692,11 +681,20 @@ impl Engine {
     fn put_surroundings(&mut self, segment: &Segment) {
         let effect = &*segment.effect;
         let after = &effect.after;
-        let live: Vec<(i32, i32, SourcePos)> = text_levels(&mut self.input_stack, &mut self.cur)
-            .map(|l| (*l.line, *l.saved_line, *l.outer_call_site))
-            .collect();
-        let lines: Vec<i32> = live.iter().zip(&effect.lines).map(|(l, then)| l.0 - then).collect();
-        let innermost = lines.last().copied().unwrap_or(0);
+        let (mut cur, mut input_stack) = (after.input.cur.clone(), after.input.input_stack.clone());
+        let mut innermost = 0;
+        let live = text_files(&mut self.input_stack, &mut self.cur);
+        for (i, (file, live)) in text_files(&mut input_stack, &mut cur).zip(live).enumerate() {
+            let Place { data, pos } = segment.end[i].clone();
+            file.source = Source::Text { data, pos };
+            innermost = live.line - effect.lines[i];
+            file.line += innermost;
+            (file.saved_line, file.outer_call_site) = (live.saved_line, live.outer_call_site);
+            if effect.rests_of_lines[i].is_none() {
+                std::mem::swap(&mut file.buf, &mut live.buf);
+                (file.loc, file.limit, file.state) = (live.loc, live.limit, live.state);
+            }
+        }
 
         self.save.continue_with(&after.grouping.save, innermost);
         self.cur_level = after.grouping.cur_level;
@@ -714,15 +712,8 @@ impl Engine {
             *line = kept.get(i).copied().unwrap_or(*line + innermost);
         }
 
-        let (mut cur, mut input_stack) = (after.input.cur.clone(), after.input.input_stack.clone());
-        for (i, level) in text_levels(&mut input_stack, &mut cur).enumerate() {
-            let place = &segment.end[i];
-            (*level.data, *level.pos) = (place.data.clone(), place.pos);
-            *level.line += lines[i];
-            (*level.saved_line, *level.outer_call_site) = (live[i].1, live[i].2);
-        }
         self.restore_input(&after.input, cur, input_stack);
-        self.line += segment.end.len().checked_sub(1).map_or(0, |i| lines[i]);
+        self.line += innermost;
 
         self.restore_scanner(&after.scanner);
         let list = std::mem::take(&mut self.cur_list);

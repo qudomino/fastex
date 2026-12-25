@@ -327,6 +327,20 @@ fn splitting_boxes() -> Case {
     with_commands_in_paragraphs("splitting", 37, &commands)
 }
 
+/// Paragraphs that typeset others when they have read the first word of a line, before
+/// they read on in it.
+fn looking_ahead() -> Case {
+    let commands = [
+        "\\def\\following{One.\\par Two.\\par Three.\\par}\\futurelet\\next\\following ",
+        "\\def\\following{One.\\par Two \\the\\inputlineno.\\par\\ifx\\next T\\else Three.\\fi\\par}\\futurelet\\next\\following ",
+        "\\def\\following#1#2 {#1.\\par #2.\\par Three.\\par}\\following ",
+        "\\def\\following{One.\\par\\input part Three.\\par}\\futurelet\\next\\following ",
+    ];
+    let mut case = with_commands_in_paragraphs("looking", 41, &commands);
+    case.files.insert("part.tex".into(), "Two.\n\nMore of two.\n\n".into());
+    case
+}
+
 /// Paragraphs that write to a file, which one of them ends and begins again.
 fn writing_notes() -> Case {
     let mut text = String::from("\\input plain\n\\newcount\\notes \\immediate\\openout3=notes\n\n");
@@ -965,6 +979,7 @@ fn plain_cases() -> Vec<Case> {
         writing_notes(),
         stretching_lines("stretching", "", None),
         splitting_boxes(),
+        looking_ahead(),
         asking_about_files("asking", ""),
         asking_about_files("askingout", "out"),
         chapters(1),
@@ -1431,6 +1446,35 @@ fn paragraphs_that_ask_about_files_are_taken_over_if_the_answers_are_the_same() 
         {
             assert!(!taken_over(edit, NEXT_LINE, Some(&lines), &lines), "{edit:?}: another place or file");
         }
+    });
+}
+
+#[test]
+fn paragraphs_made_before_the_rest_of_an_edited_line_is_read_are_taken_over() {
+    const MADE: usize = 40;
+    let setup = format!(
+        "\\input plain\n\nFirst words.\n\n\\def\\following{{{}}}\\def\\look{{\\futurelet\\next\\following}}\n\
+         \\look and one more.",
+        "Some words.\\par ".repeat(MADE)
+    );
+    with_deep_stack(move || {
+        let after = |edit| edit_before_similar_paragraphs(&setup, edit, "", None);
+        let unread = after(("one more", "another"));
+        assert!(unread.segments_taken_over >= MADE - 1, "all but the first: {unread:?}");
+        let read = after(("\\look and", "\\look or"));
+        assert!(read.steps_run >= unread.steps_run + 2 * MADE as u64, "what they start with has changed: {read:?}");
+    });
+}
+
+#[test]
+fn a_warning_that_shows_the_line_being_read_shows_an_edit_of_the_rest_of_it() {
+    const SETUP: &str = "First words.\n\n\\tracingnesting=2 \\def\\following{Some words.\\par\\input opens \
+         Some words.\\endgroup\\par Some words.\\par}\\def\\look{\\futurelet\\next\\following}\n\
+         \\look and one more.";
+    with_deep_stack(|| {
+        let others = [("opens.tex", Some("\\begingroup%\n"), "\\begingroup%\n")];
+        let plain = Some(format("pdfetex.ini", "pdftex"));
+        edit_beside_similar_paragraphs(SETUP, ("one more", "another"), "", plain, &others);
     });
 }
 

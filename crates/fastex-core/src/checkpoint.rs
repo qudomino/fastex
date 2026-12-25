@@ -1321,7 +1321,7 @@ impl Engine {
         }
     }
 
-    fn input_level_hash(&self, s: &mut Sink, level: &InputLevel) {
+    fn input_level_hash(&self, s: &mut Sink, level: &InputLevel, rest_of_line: bool) {
         match level {
             InputLevel::Tokens(t) => {
                 s.u32(0);
@@ -1339,10 +1339,12 @@ impl Engine {
             InputLevel::File(f) => {
                 s.u32(2);
                 file_name(s, &f.name);
-                s.chars(&f.buf);
-                s.usize(f.loc);
-                s.u64(f.limit as u64);
-                s.u32(f.state as u32);
+                if rest_of_line || !matches!(f.source, Source::Text { .. }) {
+                    s.chars(&f.buf);
+                    s.usize(f.loc);
+                    s.u64(f.limit as u64);
+                    s.u32(f.state as u32);
+                }
                 s.usize(f.index);
                 s.bool(f.eof_seen);
                 match &f.source {
@@ -1389,14 +1391,15 @@ impl Engine {
 
     fn input_hash(&self) -> H128 {
         let mut s = Sink::new("input");
-        self.input_into(&mut s);
+        self.input_into(&mut s, true);
         s.finish()
     }
 
-    pub(crate) fn input_into(&self, s: &mut Sink) {
+    /// `rest_of_lines` says whether that includes the lines of the texts being read.
+    pub(crate) fn input_into(&self, s: &mut Sink, rest_of_lines: bool) {
         s.usize(self.input_stack.len());
         for level in self.input_stack.iter().chain(std::iter::once(&self.cur)) {
-            self.input_level_hash(s, level);
+            self.input_level_hash(s, level, rest_of_lines);
         }
         s.usize(self.param_stack.len());
         for p in &self.param_stack {

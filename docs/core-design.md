@@ -110,7 +110,8 @@ Some edits never lead back to a recorded state. If a page break moves, all later
 - which locations the page builder read in the calls that the segment made. These are kept apart, since a run that takes the segment over calls the page builder itself,
 - which values it left behind,
 - what it passed to the page builder, what it printed, and what it wrote to open files at once (`\immediate\write`),
-- how many links, which destinations and which raw objects it made, and
+- how many links, which destinations and which raw objects it made,
+- what was left of the line being read of each open file, if it read on in that line, and
 - a hash of its surroundings: the input, save and condition stacks, the list under construction and the scanner's state.
 
 **When it is taken over.** The re-run keeps a list of the locations whose values differ from those of the recorded run. A segment is taken over if it starts at the same place in the text with the same surroundings, no edit touched the text it read, and it read no location on the list. If it ended groups that began earlier, the boxes it put back must also come from the same places in the source, which the hash of the save stack does not say. This is sound because a run takes the recorded steps until it first reads a value that differs, and that read would be in the record.
