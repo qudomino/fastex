@@ -9,6 +9,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use lsp_types::{Position, Range};
+use memchr::memchr2_iter;
 
 use crate::analysis::{Index, Pos};
 use crate::documents::Encoding;
@@ -23,21 +24,9 @@ pub struct Text {
 
 impl Text {
     pub fn new(text: Arc<str>) -> Text {
-        let mut starts = vec![0];
         let bytes = text.as_bytes();
-        let mut i = 0;
-        while i < bytes.len() {
-            match bytes[i] {
-                b'\n' => starts.push(i + 1),
-                b'\r' if bytes.get(i + 1) == Some(&b'\n') => {
-                    starts.push(i + 2);
-                    i += 1;
-                }
-                b'\r' => starts.push(i + 1),
-                _ => {}
-            }
-            i += 1;
-        }
+        let ends = memchr2_iter(b'\n', b'\r', bytes).filter(|&i| !bytes[i..].starts_with(b"\r\n"));
+        let starts = std::iter::once(0).chain(ends.map(|i| i + 1)).collect();
         Text { text, starts }
     }
 
@@ -302,6 +291,13 @@ impl Doc {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_ends_at_either_character_or_at_both_together() {
+        let text = Text::new("a\nb\r\nc\rd\n\r".into());
+        assert_eq!((1..=text.lines()).map(|n| text.line(n)).collect::<Vec<_>>(), ["a", "b", "c", "d", "", ""]);
+        assert_eq!(text.at(7), (4, 0));
+    }
 
     #[test]
     fn lines_before_and_after_an_edit_keep_their_correspondence() {
