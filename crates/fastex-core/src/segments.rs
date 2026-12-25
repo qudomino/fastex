@@ -157,6 +157,7 @@ pub struct Effect {
     /// The epochs of the state in which it ran.
     pub(crate) epochs: RangeInclusive<u32>,
     pub steps: u64,
+    pub(crate) macro_calls: u64,
     pub line_numbers_read: u64,
     pub(crate) paragraph_ends: u64,
 }
@@ -165,6 +166,9 @@ pub struct Effect {
 #[derive(Clone)]
 pub struct Segment {
     pub effect: Rc<Effect>,
+    /// What the page builder read in the calls that the segment made. The effect leaves this
+    /// out, since it depends on the page and not on the segment.
+    pub page_builder_reads: Rc<ReadSet>,
     /// The open texts when it started, innermost last, and when it ended.
     pub(crate) start: Rc<[Place]>,
     pub(crate) end: Rc<[Place]>,
@@ -190,6 +194,7 @@ struct Start {
     provenance: ProvenanceMark,
     epoch: u32,
     steps: u64,
+    macro_calls: u64,
     line_numbers_read: u64,
     printed_lines: usize,
     written: [usize; 16],
@@ -222,6 +227,7 @@ pub struct Segments {
     loaded: Option<H128>,
     conditionals_kept: usize,
     page_builder_call: Option<PageBuilderCall>,
+    pub(crate) page_builder_reads: Vec<Loc>,
     /// The run has taken segments over, after which it need not have the very same values
     /// in two places where a run from the start would, only equal ones.
     pub(crate) loses_identities: bool,
@@ -311,6 +317,17 @@ impl Segments {
     pub fn badness_read(&mut self) {
         if !self.uses.has(Uses::SETS_BADNESS) {
             self.uses.add(Uses::BADNESS);
+        }
+    }
+
+    /// What the page builder read since this was last asked. Segments in a row mostly share
+    /// the same set.
+    pub(crate) fn take_page_builder_reads(&mut self) -> Rc<ReadSet> {
+        let reads = ReadSet::of(&self.page_builder_reads);
+        self.page_builder_reads.clear();
+        match self.done.last() {
+            Some(last) if *last.page_builder_reads == reads => last.page_builder_reads.clone(),
+            _ => Rc::new(reads),
         }
     }
 
@@ -458,6 +475,7 @@ impl Engine {
             provenance: self.prov.mark(),
             epoch: self.st.epoch(),
             steps: self.steps,
+            macro_calls: self.macro_calls,
             line_numbers_read: self.line_numbers_read,
             printed_lines: self.out.printed_lines.len(),
             written: self.written_to_streams(),
@@ -474,6 +492,7 @@ impl Engine {
         r.uses = if scanned_tokens { Uses::OUTSIDE } else { Uses::default() };
         r.conditionals_kept = self.cond_stack.len();
         r.page_builder_call = None;
+        r.page_builder_reads.clear();
         r.due = false;
         r.output = false;
         r.contributions.clear();
@@ -598,11 +617,14 @@ impl Engine {
             objects,
             epochs: start.epoch..=epoch,
             steps: self.steps - start.steps,
+            macro_calls: self.macro_calls - start.macro_calls,
             line_numbers_read: self.line_numbers_read - start.line_numbers_read,
             paragraph_ends: self.paragraph_ends_seen - start.paragraph_ends,
         };
+        let page_builder_reads = self.segments.take_page_builder_reads();
         self.segments.done.push(Segment {
             effect: Rc::new(effect),
+            page_builder_reads,
             start: start.places,
             end: places.into(),
             call_sites: (start.call_site, self.spans.call_site),
@@ -610,6 +632,15 @@ impl Engine {
             marked: false,
             provenance_changed: false,
         });
+    }
+
+    /// Ends the segment in progress, if any, at the end of the run, which every run reaches
+    /// by itself.
+    pub(crate) fn end_last_segment(&mut self) {
+        if self.segments.in_progress() {
+            self.segments.uses(Uses::OUTSIDE);
+            self.end_segment(false);
+        }
     }
 
     /// Ends the segment in progress, unless it has done nothing yet, and begins one.
@@ -671,19 +702,19 @@ impl Engine {
         });
     }
 
-    /// Leaves what the page builder read out of the segment's record, since a run that
+    /// Keeps what the page builder read apart from what the segment read, since a run that
     /// takes the segment over calls the page builder itself.
     pub(crate) fn page_builder_returned(&mut self) {
         let Some(call) = self.segments.page_builder_call.take() else { return };
-        self.forget_page_builder_call(call);
+        self.set_page_builder_call_apart(call);
         if self.output_active {
             self.segments.uses(Uses::OUTSIDE);
         }
         self.segments.waiting = self.contrib_mut().len();
     }
 
-    fn forget_page_builder_call(&mut self, call: PageBuilderCall) {
-        self.st.forget_reads_since(call.reads);
+    fn set_page_builder_call_apart(&mut self, call: PageBuilderCall) {
+        self.segments.page_builder_reads.extend(self.st.take_reads_since(call.reads));
         let printed = (self.out.term.len(), self.out.log.len()) != call.printed;
         if printed || self.prov.mark() != call.provenance {
             self.segments.uses(Uses::OUTSIDE);
@@ -704,7 +735,7 @@ impl Engine {
             return;
         }
         if let Some(call) = self.segments.page_builder_call.take() {
-            self.forget_page_builder_call(call);
+            self.set_page_builder_call_apart(call);
         }
         if self.segments.in_progress() {
             self.end_segment(true);
@@ -719,6 +750,14 @@ impl Engine {
     pub(crate) fn abandon_segment_just_begun(&mut self) {
         self.segments.start = None;
         self.segments.page_builder_call = None;
+    }
+}
+
+impl Segment {
+    /// The locations, by [`index`](crate::reads::index), whose values when the segment
+    /// started were read while it ran.
+    pub fn reads(&self) -> impl Iterator<Item = u32> + '_ {
+        self.effect.reads.indices().chain(self.page_builder_reads.indices())
     }
 }
 

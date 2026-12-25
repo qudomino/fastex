@@ -78,6 +78,16 @@ impl Project {
     }
 }
 
+/// Whether a running build is to stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cancel {
+    No,
+    /// Something newer waits to be built. The build may still finish if that is sure not to
+    /// take long.
+    ForNewer,
+    AtOnce,
+}
+
 #[derive(Debug)]
 pub enum BuildOutcome {
     /// Pages were produced and published; the string summarises the build.
@@ -118,14 +128,14 @@ pub trait Builder: Send + 'static {
     }
 
     /// Builds `project` and publishes its pages. Long builds poll `cancelled` and stop
-    /// early once it returns true.
-    fn build(&mut self, project: &Project, cancelled: &dyn Fn() -> bool) -> BuildOutcome;
+    /// early as it says.
+    fn build(&mut self, project: &Project, cancelled: &dyn Fn() -> Cancel) -> BuildOutcome;
 
     /// Whether the project built last should be built again although its sources are
     /// the same, because it left files for the next build that differ from those it read,
     /// or something else the build reads has changed. It is asked after each build and
-    /// whenever the builder calls [`Host::wake`], which also cancels a build made because
-    /// this returned true.
+    /// whenever the builder calls [`Host::wake`], which to a build made because this
+    /// returned true is the same as a newer project.
     fn wants_another_build(&mut self) -> bool {
         false
     }

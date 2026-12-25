@@ -3,7 +3,7 @@ use crate::cmd::Cmd;
 use crate::codes;
 use crate::engine::{Engine, R};
 use crate::font::{FONT_MAX, FONT_MEM_SIZE, Font, Letterspace};
-use crate::hash::h3;
+use crate::hash::{Domain, H128, Stream, h3};
 use crate::node::{DiscNode, Node};
 use crate::segments::Uses;
 use crate::state::{FontCharCodeKind, FontDefaults, FontExpansionField, LEVEL_ONE, Loc, Meaning};
@@ -16,6 +16,7 @@ pub const NON_EXISTENT_PATH: &str = "///...";
 
 const EXPANDED_FONT_KEY: u64 = 0x6578_7061_6e64_6564;
 const COPIED_FONT_KEY: u64 = 0x636f_7069_6564_666e;
+const LETTERSPACED_FONT_KEY: u64 = 0x7370_6163_6564_666e;
 
 pub fn divide_scaled(s: i32, m: i32) -> Result<i32, &'static str> {
     let mut sign = 1;
@@ -149,44 +150,23 @@ impl Engine {
         if !self.is_valid_char(f, c) {
             return -1;
         }
-        match self.fonts[f].char_info(c).map(|i| i.tag) {
-            Some(CharTag::Lig) => 1,
-            Some(CharTag::List) => 2,
-            Some(CharTag::Ext) => 4,
-            _ => 0,
+        match self.char_tag(f as u32, c) {
+            CharTag::None => 0,
+            CharTag::Lig => 1,
+            CharTag::List => 2,
+            CharTag::Ext => 4,
         }
     }
 
     fn test_no_ligatures(&self, f: usize) -> i32 {
-        let font = &self.fonts[f];
-        let lig = (font.bc..=font.ec).any(|c| font.char_info(c).is_some_and(|i| i.tag == CharTag::Lig));
+        let (bc, ec) = self.font_char_range(f as u32);
+        let lig = (bc..=ec).any(|c| self.char_tag(f as u32, c) == CharTag::Lig);
         if lig { 0 } else { 1 }
     }
 
     fn remove_tag(&mut self, f: usize, c: u32) {
         let owner = self.fonts[f].char_info_of;
         self.st.write(Loc::FontCharCode(owner as u16, FontCharCodeKind::TagRemoved, c as u8), 1, LEVEL_ONE);
-        for font in self.fonts.iter_mut().filter(|font| font.char_info_of == owner) {
-            if font.loaded_tags.is_none() {
-                font.loaded_tags = Some(font.chars.iter().map(|i| i.tag).collect());
-            }
-            if let Some(i) = font.chars.get_mut((c - font.bc) as usize) {
-                i.tag = CharTag::None;
-            }
-        }
-    }
-
-    pub(crate) fn sync_removed_tags(&mut self) {
-        for k in 0..self.fonts.len() {
-            let Some(loaded) = self.fonts[k].loaded_tags.clone() else { continue };
-            let owner = self.fonts[k].char_info_of;
-            let bc = self.fonts[k].bc;
-            for (i, tag) in loaded.iter().enumerate() {
-                let removed =
-                    self.st.eqtb.font_char_code(owner, FontCharCodeKind::TagRemoved, (bc as usize + i) as u8) != 0;
-                self.fonts[k].chars[i].tag = if removed { CharTag::None } else { *tag };
-            }
-        }
     }
 
     fn set_tag_code(&mut self, f: usize, c: u32, i: i32) {
@@ -194,7 +174,7 @@ impl Engine {
             return;
         }
         let mut fixed = fix_int(i, -7, 0).abs();
-        let tag = self.fonts[f].char_info(c).map_or(CharTag::None, |i| i.tag);
+        let tag = self.char_tag(f as u32, c);
         if fixed >= 4 {
             if tag == CharTag::Ext {
                 self.remove_tag(f, c);
@@ -213,21 +193,17 @@ impl Engine {
     }
 
     fn set_no_ligatures(&mut self, f: usize) {
-        let (bc, ec) = (self.fonts[f].bc, self.fonts[f].ec);
+        let (bc, ec) = self.font_char_range(f as u32);
         for c in bc..=ec {
-            if self.fonts[f].char_info(c).is_some_and(|i| i.tag == CharTag::Lig) {
+            if self.char_tag(f as u32, c) == CharTag::Lig {
                 self.remove_tag(f, c);
             }
         }
     }
 
     pub fn get_kern(&self, f: u32, lc: u32, rc: u32) -> i32 {
+        let Some(mut k) = self.lig_kern_start(f, lc) else { return 0 };
         let font = &self.fonts[f as usize];
-        let Some(i) = font.in_range(lc) else { return 0 };
-        if i.tag != CharTag::Lig {
-            return 0;
-        }
-        let Some(mut k) = font.lig_kern_start(i) else { return 0 };
         loop {
             let j = font.lig_kern[k];
             if j.next as u32 == rc && j.skip <= STOP_FLAG && j.is_kern() {
@@ -248,14 +224,13 @@ impl Engine {
         format!("{}{}{}", self.fonts[f].name, if e > 0 { "+" } else { "" }, e)
     }
 
-    fn push_derived_font(&mut self, font: Font, defaults: FontDefaults, key: u64, f: usize, e: i32) -> R<usize> {
+    fn push_derived_font(&mut self, font: Font, defaults: FontDefaults, content: H128) -> R<usize> {
         if self.font_ptr() + 1 >= FONT_MAX {
             return Err(self.overflow("maximum internal font number (font_max)", FONT_MAX));
         }
         if font.mem_base + font.mem_words >= FONT_MEM_SIZE {
             return Err(self.overflow("number of words of font memory (font_mem_size)", FONT_MEM_SIZE));
         }
-        let content = h3(key, f as u64, e as u32 as u64);
         self.segments.uses(Uses::OUTSIDE);
         let k = self.st.load_font(defaults, content);
         debug_assert_eq!(k, self.fonts.len());
@@ -282,8 +257,6 @@ impl Engine {
         font.loaded_params = self.font_param_count(f);
         font.name = self.expand_font_name(f, e);
         font.check = [0; 4];
-        font.glue = None;
-        font.id_cs = None;
         font.letterspace = None;
         for i in &mut font.chars {
             i.width = self.ar.round_xn_over_d(i.width, 1000 + e, 1000);
@@ -293,7 +266,7 @@ impl Engine {
             *k = self.ar.round_xn_over_d(*k, 1000 + e, 1000);
         }
         let defaults = self.current_font_defaults(f);
-        self.push_derived_font(font, defaults, EXPANDED_FONT_KEY, f, e)
+        self.push_derived_font(font, defaults, h3(EXPANDED_FONT_KEY, f as u64, e as u32 as u64))
     }
 
     fn copy_expand_params(&mut self, k: usize, f: usize, e: i32) {
@@ -643,12 +616,7 @@ impl Engine {
         if self.prov.enabled {
             self.note_assignment(Loc::Meaning(u), level);
         }
-        let id = if f == 0 { self.frozen(crate::cs::Frozen::NullFont) } else { self.cs.font_id(f as u32, &t) };
-        self.st.write(Loc::Meaning(id), Meaning::Simple(Cmd::SET_FONT, f as u32), LEVEL_ONE);
-        if f != 0 {
-            self.fonts[f].id_cs = Some(id);
-        }
-        self.st.write(Loc::FontIdText(f as u16), Rc::<str>::from(t), LEVEL_ONE);
+        self.name_font(f, t);
     }
 
     fn letter_space_font(&mut self, u: crate::token::CsId, f: usize, e: i32) -> R<usize> {
@@ -676,6 +644,11 @@ impl Engine {
             }
             font.name = format!("{}{}{}ls", font.name, if e > 0 { "+" } else { "" }, e);
             font.letterspace = Some(Letterspace { base: f, shift });
+            let mut change = Stream::new(Domain::Font);
+            for x in [LETTERSPACED_FONT_KEY, f as u64, e as u64, delta as u64, shift as u64] {
+                change.push(x);
+            }
+            self.st.change_font_content(k, change.finish());
         }
         Ok(k)
     }
@@ -703,13 +676,18 @@ impl Engine {
         font.loaded_params = count;
         font.area = NON_EXISTENT_PATH.to_string();
         font.check = [0; 4];
-        font.id_cs = None;
-        font.loaded_tags = None;
         let k = self.font_ptr() + 1;
         font.param_font = k;
         font.char_info_of = k;
+        let mut content = Stream::new(Domain::Font);
+        content.push(COPIED_FONT_KEY);
+        content.push(f as u64);
+        for (c, info) in (font.bc..).zip(&mut font.chars) {
+            info.loaded_tag = self.char_tag(f as u32, c);
+            content.push(info.loaded_tag as u64);
+        }
         let defaults = self.current_font_defaults(f);
-        self.push_derived_font(font, defaults, COPIED_FONT_KEY, f, 0)
+        self.push_derived_font(font, defaults, content.finish())
     }
 }
 

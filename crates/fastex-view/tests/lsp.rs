@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use common::{Preview, Server, get, insert, until_quiet, uri};
+use common::{Preview, Server, get, insert, until, until_quiet, until_shown, uri};
 use serde_json::{Value, json};
 
 const MAIN: &str = r"\documentclass{article}
@@ -74,7 +74,7 @@ async fn unsaved_edits_reach_the_preview() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn newer_edits_supersede_a_running_build() {
+async fn newer_edits_wait_until_a_running_build_shows_its_edit_and_are_built_together() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let main = root.join("slow.tex");
@@ -98,15 +98,13 @@ VERSION
     server.change(&main, 2, insert(4, 0, "first "));
     tokio::time::sleep(Duration::from_millis(60)).await;
     server.change(&main, 3, insert(4, 0, "second "));
-    preview.next_build().await;
+    server.change(&main, 4, insert(4, 0, "third "));
+    until_shown(&mut preview, &["firstVERSION"]).await;
+    until(&mut preview, &["thirdsecondfirstVERSION"]).await;
+    until_quiet(&mut preview).await;
     server.drain_logs();
-    assert!(
-        server.logs.iter().any(|l| l.starts_with("fastex: superseded a build")),
-        "the first edit's build was cancelled: {:?}",
-        server.logs
-    );
-    let built = server.logs.iter().filter(|l| l.starts_with("fastex: built ")).count();
-    assert_eq!(built, 1, "only the latest edit finishes building");
+    let builds = server.logs.iter().filter(|l| l.starts_with("fastex: built ") || l.contains("superseded"));
+    assert_eq!(builds.count(), 2, "{:?}", server.logs);
     server.shutdown();
 }
 
@@ -254,7 +252,7 @@ async fn measure(document: &str, line: u32, debounce_ms: u64, edits: usize) -> (
 #[ignore = "measures latency; run with --ignored --nocapture"]
 async fn edit_to_page_latency() {
     for (document, line) in [("latex-ams.tex", 6), ("plain.tex", 5)] {
-        for debounce_ms in [80, 0] {
+        for debounce_ms in [15, 0] {
             let (p50, p95) = measure(document, line, debounce_ms, 50).await;
             println!("{document}, debounce {debounce_ms} ms: edit→page p50 {p50:.0} ms, p95 {p95:.0} ms over 50 edits");
         }

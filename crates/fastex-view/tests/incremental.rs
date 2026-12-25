@@ -1,6 +1,6 @@
 mod common;
 
-use common::{Preview, Server, assert_exact, until_quiet};
+use common::{Preview, Server, assert_exact, text, until_quiet};
 use serde_json::{Value, json};
 
 const WORDS: &[&str] =
@@ -96,13 +96,25 @@ fn edit(rng: &mut Rng, lines: &mut Vec<String>, from: usize) -> Value {
     json!([{"range": range, "text": text}])
 }
 
-async fn edit_and_verify(name: &str, (mut lines, from): (Vec<String>, usize), edits: usize) {
+async fn edit_and_verify(name: &str, document: (Vec<String>, usize), edits: usize) {
+    for language_features in [true, false] {
+        edit_and_verify_with(name, document.clone(), edits, language_features).await;
+    }
+}
+
+async fn edit_and_verify_with(
+    name: &str,
+    (mut lines, from): (Vec<String>, usize),
+    edits: usize,
+    language_features: bool,
+) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let path = root.join(name);
     let text = lines.join("\n") + "\n";
     std::fs::write(&path, &text).unwrap();
-    let (mut server, url) = Server::start_with(&root, json!({"debounceMs": 0}), &["--engine", "fastex"]);
+    let options = json!({"debounceMs": 0, "languageFeatures": language_features});
+    let (mut server, url) = Server::start_with(&root, options, &["--engine", "fastex"]);
     let mut preview = Preview::connect(&url).await;
     server.open(&path, &text);
     let doc = preview.next_build().await;
@@ -139,6 +151,63 @@ async fn incremental_preview_builds_equal_builds_from_scratch() {
 async fn incremental_preview_builds_with_expanded_and_letterspaced_fonts_equal_builds_from_scratch() {
     let opening = ["\\textls[200]{Letterspaced words} open the document.", ""];
     edit_and_verify("microtype.tex", latex_with(80, &["\\usepackage{microtype}"], &opening), 10).await;
+}
+
+/// Builds `lines`, replaces `old` in line `edited` by `new`, and returns the text of the
+/// pages after a re-run that starts after a paragraph.
+async fn text_after_a_rerun(lines: &[String], (edited, old, new): (usize, &str, &str), options: Value) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let path = root.join("edited.tex");
+    let source = lines.join("\n") + "\n";
+    std::fs::write(&path, &source).unwrap();
+    let (mut server, url) = Server::start_with(&root, options, &["--engine", "fastex"]);
+    let mut preview = Preview::connect(&url).await;
+    server.open(&path, &source);
+    preview.next_build().await;
+    until_quiet(&mut preview).await;
+    let start = lines[edited].find(old).unwrap();
+    let range = json!({
+        "start": {"line": edited, "character": start},
+        "end": {"line": edited, "character": start + old.len()},
+    });
+    server.change(&path, 2, json!([{"range": range, "text": new}]));
+    let doc = preview.next_build().await;
+    server.drain_logs();
+    let built = server.logs.iter().rev().find(|l| l.starts_with("fastex: built ")).unwrap();
+    assert!(built.contains("re-ran from paragraph end"), "{built}");
+    assert_exact(&doc);
+    server.shutdown();
+    text(&preview)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_register_set_to_the_value_it_has_keeps_that_value_after_an_edit_gave_it_another() {
+    let (mut lines, _) = plain(40);
+    let (set, set_again) = (lines.len() / 4, lines.len() / 2);
+    lines.insert(set, "\\count200=5".into());
+    lines.insert(set_again, "\\count200=5".into());
+    lines.insert(lines.len() - 1, "The register holds \\the\\count200.".into());
+    for language_features in [true, false] {
+        let options = json!({"debounceMs": 0, "languageFeatures": language_features});
+        let shown = text_after_a_rerun(&lines, (set, "5", "7"), options).await;
+        assert!(shown.contains("Theregisterholds5."), "language features {language_features}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_space_of_a_font_follows_an_edit_wherever_it_is_used() {
+    let space = "\\setbox200\\hbox{\\spaced\\ }";
+    let (mut lines, _) = plain(40);
+    let (set, used) = (lines.len() / 4, lines.len() / 2);
+    lines.insert(set, "\\font\\spaced=cmr7 \\fontdimen2\\spaced=3pt".into());
+    lines.insert(used, space.into());
+    lines.insert(lines.len() - 1, format!("{space}The space is \\the\\wd200."));
+    for language_features in [true, false] {
+        let options = json!({"debounceMs": 0, "languageFeatures": language_features});
+        let shown = text_after_a_rerun(&lines, (set, "3pt", "8pt"), options).await;
+        assert!(shown.contains("Thespaceis8.0pt."), "language features {language_features}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

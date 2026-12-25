@@ -172,7 +172,7 @@ pub const CATALOG: i32 = 0;
 pub enum Content {
     /// Of a stream, this is its dictionary, the word `stream`, the end of a line and the
     /// content.
-    Text(Rc<[u8]>),
+    Text(Arc<[u8]>),
     Form(Arc<Page>),
 }
 
@@ -210,7 +210,7 @@ impl<'a> Objects<'a> {
         }
     }
 
-    fn text(&mut self, number: i32) -> Option<Rc<[u8]>> {
+    fn text(&mut self, number: i32) -> Option<Arc<[u8]>> {
         match (self.content)(number)? {
             Content::Text(text) => Some(text),
             Content::Form(_) => None,
@@ -496,7 +496,7 @@ mod tests {
                     10 => "[5 0 R 6 0 R]",
                     _ => return None,
                 };
-                Some(Content::Text(Rc::from(text.as_bytes())))
+                Some(Content::Text(Arc::from(text.as_bytes())))
             };
             page.resolve(&mut Objects::new(&mut text));
             states.map(|state| !page.parameters(state).hidden)
@@ -524,7 +524,7 @@ mod tests {
                 7 => b"<</ca .5>>",
                 _ => return None,
             };
-            Some(Content::Text(Rc::from(text)))
+            Some(Content::Text(Arc::from(text)))
         };
         for (page, state) in [(&mut page, line), (&mut outer, line.moved(offset))] {
             page.resolve(&mut Objects::new(&mut text));

@@ -135,11 +135,27 @@ Diagnostics are TeX's errors, its box warnings, and messages on the terminal tha
 
 ## Builds and auxiliary files
 
-A build starts once the buffers have been quiet for the debounce interval, and a newer edit cancels a running build. A LaTeX document also reads files that its previous build wrote, such as the `.aux` file with its references. fastex keeps these in memory and repeats the build until they *settle*, that is, until the next build would read what the last one read (`settling.rs` and `carried.rs` in `fastex-view`).
+A build starts once the buffers have been quiet for the debounce interval, and takes in all edits made until then. If a newer edit arrives during the build, one rule holds: **the page being typed on comes first, and every edit is shown.**
+
+- As soon as the build has shown a changed page, it stops for the newer edit (`Requests` in `incremental.rs`). A letter therefore does not wait for the rest of the document.
+- Until then it goes on, so an edit is shown even if its page takes longer to make than the next letter to arrive. It may do at most as much more work as the last complete run took, counted in commands and macro calls. A half-typed loop thus does not hold up the edits after it.
+- While no run has reached the end of the document yet, a newer edit stops the build at once.
+
+The preview shows each page as soon as the running build has shipped it, if it differs from the page shown at that place (`show_early` in `server.rs`).
+
+- **Every page shown comes from a run.** The pages after the last one made stay as they are until the build reaches them or ends. The preview can thus briefly show pages of two runs, for example a line at the end of one page and again at the start of the next.
+- **A build may add a page after the last one shown, but pages are only removed when it ends.** This is also how the pages of the first build arrive.
+- **If a build is cancelled, its pages stay** until another one replaces them. A new page is compared with the one that is shown, and a build that ends replaces all pages, so none can stay wrong.
+- **Opacities come from the last run that reached the end.** TikZ writes them there, after the pages that use them, so a page shown early has those of that run. An opacity that the document has not used before is drawn opaque until the build ends.
+- **Everything else waits for the end of the build:** the source positions, the diagnostics, the log and the language features. Until then, a click on a page shown early finds no source, and a jump from the source goes to where the text was before. It is repeated when the build has ended.
+- **After an edit that changes the rest of a long document, that end can wait for a pause in the typing**, since every newer edit stops the build before it. References keep their old numbers until then, and an error that has been corrected stays marked. An edit that changes only its own page is not affected.
+- **A run from the start in an engine of its own** (see below) shows its pages only when it has ended, since it may not have the latest edits.
+
+A LaTeX document also reads files that its previous build wrote, such as the `.aux` file with its references. fastex keeps these in memory and repeats the build until they *settle*, that is, until the next build would read what the last one read (`settling.rs` and `carried.rs` in `fastex-view`).
 
 - **The files decide, not their names.** Another build follows only if a file that builds read has changed, or if one that was looked for and missing has now been written. An edit that moves no reference is therefore built once.
 - **An edit does not wait for a run from the start.** After the first build of a document, the next one has to begin at the start to read the files that the first has written. It has an engine of its own, which is freed afterwards. An edit made meanwhile is built on the first run, so its references still show question marks. The other run pauses for every edit and goes on with the sources as they were when it began. The edits made since are applied to it once it has ended. Typing thus slows it down, but does not make it begin again, unless an edit needs a run from the start itself, as in the preamble.
-- **An edit does wait for a file that changes later**, for example when a new section moves the numbers of others. The build with the changed file is then an ordinary re-run. An edit that interrupts it is built together with the rest of it, from where the two part.
+- **A file that changes later is read by an ordinary re-run**, for example when a new section moves the numbers of others. It stops for a newer edit like any other build.
 - **Some documents never settle**, for example those that count their own runs. fastex gives up after eight builds and says so in the editor's log. After that, each edit is followed by at most one more build until the document settles.
 - **Files are kept even if a later build does not write them**, so the labels of a chapter left out by `\includeonly` stay known. A file that is written only if it does not exist, as by `filecontents`, is not kept. Otherwise a change to its source would have no effect.
 - **The language features see only the last of these builds**, so an undefined reference that the next build resolves is never reported.

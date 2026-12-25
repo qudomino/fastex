@@ -166,7 +166,7 @@ impl Page {
 
 #[cfg(test)]
 mod tests {
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     use super::*;
     use crate::graphics::DrawnKind;
@@ -178,7 +178,7 @@ mod tests {
         let mut canvas = Canvas::new(page.height, user_to_device());
         canvas.set_resources(b"/Pattern <</p 5 0 R>>");
         canvas.run(&mut page, b"/Pattern cs 1 0 0 /p scn 10 10 20 20 re f");
-        let mut text = |number| (number == 5).then(|| Content::Text(Rc::from(stream.as_bytes())));
+        let mut text = |number| (number == 5).then(|| Content::Text(Arc::from(stream.as_bytes())));
         page.resolve(&mut Objects::new(&mut text));
         page
     }

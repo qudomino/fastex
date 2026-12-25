@@ -6,6 +6,7 @@ use fastex_core::engine::{Engine, Interaction};
 use fastex_core::files::DateTime;
 use fastex_core::format::Format;
 use fastex_core::input::FileSystem;
+use fastex_core::reads::ReadSet;
 use fastex_core::segments::{Segment, Uses};
 use fastex_font::FontStore;
 use std::rc::Rc;
@@ -65,14 +66,19 @@ fn describe(segments: &[Segment]) -> String {
     let using = |u: Uses| text.iter().copied().filter(|s| s.effect.uses.has(u)).collect::<Vec<_>>();
     let sum = |f: fn(&Segment) -> usize| segments.iter().map(f).sum::<usize>();
     let outside = using(Uses::OUTSIDE);
+    let mut sets_of_the_page_builder: Vec<&Rc<ReadSet>> = segments.iter().map(|s| &s.page_builder_reads).collect();
+    sets_of_the_page_builder.dedup_by(|a, b| Rc::ptr_eq(a, b));
     format!(
-        "{} segments with {} locations read ({} kB) and {} written. {} ship pages, in {} commands. Of the {} others, \
-         with {} commands, {} with {} commands are always run; {} read the last item, {} print, {} leave a group or \
-         conditional open and {} use line numbers.",
+        "{} segments with {} locations read ({} kB) and {} written. The page builder read {} more, in {} sets \
+         ({} kB). {} ship pages, in {} commands. Of the {} others, with {} commands, {} with {} commands are always \
+         run; {} read the last item, {} print, {} leave a group or conditional open and {} use line numbers.",
         segments.len(),
         sum(|s| s.effect.reads.len()),
         sum(|s| s.effect.reads.heap_bytes()) / 1000,
         sum(|s| s.effect.writes.len()),
+        sum(|s| s.page_builder_reads.len()),
+        sets_of_the_page_builder.len(),
+        sets_of_the_page_builder.iter().map(|s| s.heap_bytes()).sum::<usize>() / 1000,
         pages.len(),
         steps(&pages),
         text.len(),

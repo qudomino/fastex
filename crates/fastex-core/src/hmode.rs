@@ -387,7 +387,7 @@ impl Engine {
                         label = Label::Move;
                         continue;
                     }
-                    let start = TypesetMetrics::lig_kern_start(self.font_metrics(f), s.main_i);
+                    let start = self.lig_kern_start(f, s.main_i);
                     match start {
                         Some(k) if s.cur_r != NON_CHAR => {
                             s.main_k = k;

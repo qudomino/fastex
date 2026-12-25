@@ -581,34 +581,47 @@ function showPage(slot, page, previous) {
   }
 }
 
+// The page in view, with its place on the screen. While pages of a build arrive one by
+// one, it stays the page that was in view before the first of them, until the user scrolls.
+let anchor = null;
+
 function topPage() {
   const slot = slots.find(s => s.el.getBoundingClientRect().bottom > 0);
-  return slot && { index: slot.index, hash: slot.hash, top: slot.el.getBoundingClientRect().top };
+  if (!slot) return null;
+  const runs = new Set((model.pages.get(slot.hash)?.runs ?? []).map(([key]) => key));
+  return { index: slot.index, hash: slot.hash, top: slot.el.getBoundingClientRect().top, runs, shownAt: slot.index, scrollY };
 }
 
-function keepInView(anchor, doc) {
-  if (!anchor || slots[anchor.index]?.hash === anchor.hash) return;
-  const old = model.pages.get(anchor.hash);
-  if (!old) return;
-  const runs = new Set(old.runs.map(([key]) => key));
+function placeOf({ index: usual, hash: wanted, runs }, doc) {
+  if (doc.pages[usual] === wanted) return usual;
   let best = -1;
   let bestShared = 0;
   doc.pages.forEach((hash, index) => {
     const shared = (model.pages.get(hash)?.runs ?? []).filter(([key]) => runs.has(key)).length;
-    const closer = best < 0 || Math.abs(index - anchor.index) < Math.abs(best - anchor.index);
+    const closer = best < 0 || Math.abs(index - usual) < Math.abs(best - usual);
     if (shared > bestShared || (shared === bestShared && shared > 0 && closer)) {
       best = index;
       bestShared = shared;
     }
   });
-  if (best < 0 || best === anchor.index || bestShared < runs.size / 2) return;
-  window.scrollBy(0, slots[best].el.getBoundingClientRect().top - anchor.top);
+  return bestShared < runs.size / 2 ? -1 : best;
+}
+
+function keepInView(doc) {
+  if (!anchor) return;
+  const place = placeOf(anchor, doc);
+  if (place >= 0 && place !== anchor.shownAt) {
+    window.scrollBy(0, slots[place].el.getBoundingClientRect().top - anchor.top);
+    anchor.shownAt = place;
+  }
+  if (doc.partial) anchor.scrollY = scrollY;
+  else anchor = null;
 }
 
 function applyDoc(doc) {
   const started = performance.now();
-  const firstDoc = currentDoc === null;
-  const anchor = topPage();
+  if (currentDoc === null) restoring = true;
+  if (anchor?.scrollY !== scrollY) anchor = topPage();
   const nextWidest = Math.max(1, ...doc.pages.map(hash => model.pages.get(hash)?.w ?? 1));
   const widthChanged = nextWidest !== widest;
   widest = nextWidest;
@@ -627,12 +640,12 @@ function applyDoc(doc) {
     changed++;
   });
   while (slots.length > doc.pages.length) removeSlot(slots.pop());
-  keepInView(anchor, doc);
-  prune(doc);
+  keepInView(doc);
+  if (!doc.partial) prune(doc);
   currentDoc = doc;
   stats.lastDoc = { gen: doc.gen, changed, ms: performance.now() - started };
   showStatus(doc);
-  if (firstDoc) restorePosition();
+  if (restoring && (restorePosition() || !doc.partial)) restoring = false;
   document.dispatchEvent(new CustomEvent("fastex:doc", { detail: stats.lastDoc }));
 }
 
@@ -923,8 +936,11 @@ function positionKey() {
   return currentDoc?.document || "";
 }
 
+// Whether the saved position is still to be shown, because its page has not arrived yet.
+let restoring = false;
+
 function savePosition() {
-  if (!currentDoc) return;
+  if (!currentDoc || restoring) return;
   const state = host.state();
   const positions = state.positions || {};
   const slot = slots.find(s => s.el.getBoundingClientRect().bottom > 0);
@@ -937,9 +953,10 @@ function savePosition() {
 function restorePosition() {
   const saved = host.state().positions?.[positionKey()];
   const slot = saved && slots[saved.page];
-  if (!slot) return;
+  if (!slot) return false;
   const box = slot.el.getBoundingClientRect();
   window.scrollTo(0, scrollY + box.top + saved.offset * box.height);
+  return true;
 }
 
 let saveTimer = 0;
