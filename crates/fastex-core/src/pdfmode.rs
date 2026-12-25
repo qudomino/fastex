@@ -9,7 +9,7 @@ use crate::engine::{Engine, R};
 use crate::lists::tex_round;
 use crate::node::*;
 use crate::pack::end_lr_type;
-use crate::pdfobj::{Ident as ObjKey, ObjType, PdfObjects};
+use crate::pdfobj::{Ident as ObjKey, ObjType, PdfObjects, Written};
 use crate::pdfwhatsit::*;
 use crate::segments::Uses;
 use crate::state::FontExpansionField;
@@ -19,6 +19,7 @@ use fastex_display::graphics::{Canvas, Group, ImageRef, Matrix, PdfPart, is_tran
 use fastex_display::{FontId, GlyphId, Page};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 pub const ONE_BP: i32 = 65782;
 pub const ONE_HUNDRED_BP: i32 = 6578176;
@@ -876,10 +877,14 @@ impl Engine {
                     }
                 }
                 if let Some(d) = self.display.as_deref_mut() {
-                    d.pages.push(std::sync::Arc::new(page));
+                    d.pages.push(Arc::new(page));
                 }
             } else if let Some(x) = self.pdf.objs.xform_mut(form) {
-                x.display = Some(Rc::new(page));
+                let page = Arc::new(page);
+                x.display = Some(page.clone());
+                if let Some(d) = self.display.as_deref_mut() {
+                    d.pdf_objects.push((form, Written::Form(page)));
+                }
             }
         }
         if shipping_page {
@@ -2196,7 +2201,7 @@ impl Engine {
     pub(crate) fn pdf_write_obj(&mut self, k: i32) -> R<()> {
         let Some(raw) = self.pdf.objs.raw(k).cloned() else { return Ok(()) };
         if let Some(d) = self.display.as_deref_mut() {
-            d.pdf_objects.push((k, Rc::new(raw.clone())));
+            d.pdf_objects.push((k, Written::Raw(Rc::new(raw.clone()))));
         }
         let level = if raw.is_stream { 0 } else { 1 };
         self.check_pdfversion()?;

@@ -1,7 +1,7 @@
 use crate::engine::Engine;
-use crate::pdfobj::{RawObj, WrittenObjects};
+use crate::pdfobj::{RawObj, Written, WrittenObjects};
 use fastex_display::Page;
-use fastex_display::state::{CATALOG, ObjectTexts, Objects, read_objects, refers_to_objects};
+use fastex_display::state::{CATALOG, Content, ObjectTexts, Objects, read_objects, refers_to_objects};
 use fastex_dvi::Converter;
 use fastex_dvi::convert::PageStream;
 use fastex_font::FontStore;
@@ -87,14 +87,14 @@ impl Engine {
     }
 
     /// Reads what `pages`, which begin with those of this engine, have in PDF objects that
-    /// may have been written after them, and returns the texts of these objects.
+    /// may have been written after them, and returns the contents of these objects.
     pub(crate) fn read_objects_of_pages(&mut self, pages: &mut [Arc<Page>], objects: &WrittenObjects) -> ObjectTexts {
         let mut read = ObjectTexts::new();
         if !pages.iter().any(|page| refers_to_objects(page)) {
             return read;
         }
-        let written: FxHashMap<i32, _> = objects.iter().map(|(number, raw)| (*number, raw)).collect();
-        let mut text = |number| {
+        let written: FxHashMap<i32, _> = objects.iter().map(|(number, written)| (*number, written)).collect();
+        let mut content = |number| {
             let mut bytes = |raw: &RawObj| {
                 let data = raw.data.as_ref().filter(|_| !raw.is_file)?;
                 let mut bytes =
@@ -106,16 +106,22 @@ impl Engine {
                     None => data,
                 })
             };
-            let text: Rc<[u8]> = if number == CATALOG {
-                let entries = objects.iter().filter(|(number, _)| *number == CATALOG);
-                entries.filter_map(|(_, raw)| bytes(raw)).collect::<Vec<_>>().join(&b' ').into()
+            let content = if number == CATALOG {
+                let entries = objects.iter().filter_map(|(number, written)| match written {
+                    Written::Raw(raw) if *number == CATALOG => bytes(raw),
+                    _ => None,
+                });
+                Content::Text(entries.collect::<Vec<_>>().join(&b' ').into())
             } else {
-                bytes(written.get(&number)?)?.into()
+                match written.get(&number)? {
+                    Written::Raw(raw) => Content::Text(bytes(raw)?.into()),
+                    Written::Form(page) => Content::Form(page.clone()),
+                }
             };
-            read.insert(number, text.clone());
-            Some(text)
+            read.insert(number, content.clone());
+            Some(content)
         };
-        read_objects(pages, &mut Objects::new(&mut text));
+        read_objects(pages, &mut Objects::new(&mut content));
         if let Some(d) = self.display.as_deref_mut() {
             let own = d.pages.len();
             d.pages.clone_from_slice(&pages[..own]);

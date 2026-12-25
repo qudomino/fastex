@@ -11,6 +11,8 @@ use std::sync::Arc;
 
 use serde::Serialize;
 
+use crate::graphics::Matrix;
+use crate::mask::{self, Mask, MaskIndex};
 use crate::object::{Object, Parser};
 use crate::{Item, Page};
 
@@ -44,6 +46,7 @@ impl Opacity {
 pub struct Parameters {
     pub fill_opacity: Option<Opacity>,
     pub stroke_opacity: Option<Opacity>,
+    pub mask: Option<MaskIndex>,
     /// On a layer that is not shown.
     pub hidden: bool,
 }
@@ -53,6 +56,7 @@ impl Parameters {
         Parameters {
             fill_opacity: self.fill_opacity.or(before.fill_opacity),
             stroke_opacity: self.stroke_opacity.or(before.stroke_opacity),
+            mask: self.mask.or(before.mask),
             hidden: self.hidden || before.hidden,
         }
     }
@@ -64,7 +68,7 @@ impl Parameters {
 
 /// Where a dictionary is: in the object with this number, or in the entry with the name of
 /// the dictionary there.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
 pub(crate) struct Place {
     number: i32,
     name: Option<Vec<u8>>,
@@ -101,7 +105,8 @@ impl Place {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 enum Source {
     Read(Parameters),
-    Dictionary(Place),
+    /// With the matrix in force, which places a mask.
+    Dictionary(Place, Matrix),
     Layer(Place),
     /// The state before, with its opacity of strokes also for fills.
     StrokeForFill,
@@ -125,7 +130,7 @@ impl Hash for State {
 }
 
 /// Entries of the dictionary that change how a page looks on a screen.
-const NOT_DRAWN: [(&[u8], &str); 8] = [
+const NOT_DRAWN: [(&[u8], &str); 7] = [
     (b"LW", "line width"),
     (b"LC", "line cap"),
     (b"LJ", "line join"),
@@ -133,14 +138,20 @@ const NOT_DRAWN: [(&[u8], &str); 8] = [
     (b"D", "dash pattern"),
     (b"Font", "font"),
     (b"BM", "blend mode"),
-    (b"SMask", "soft mask"),
 ];
+
+fn is_initial(value: &Object) -> bool {
+    matches!(value, Object::Name(n) if [&b"Normal"[..], b"Compatible", b"None"].contains(&&n[..]))
+}
 
 fn read(dictionary: &Object) -> (Parameters, Vec<String>) {
     let opacity = |key: &[u8]| dictionary.get(key).and_then(Object::number).map(Opacity::new);
-    let parameters = Parameters { fill_opacity: opacity(b"ca"), stroke_opacity: opacity(b"CA"), hidden: false };
-    let is_initial =
-        |value: &Object| matches!(value, Object::Name(n) if [&b"Normal"[..], b"Compatible", b"None"].contains(&&n[..]));
+    let parameters = Parameters {
+        fill_opacity: opacity(b"ca"),
+        stroke_opacity: opacity(b"CA"),
+        mask: dictionary.get(b"SMask").filter(|mask| is_initial(mask)).map(|_| MaskIndex::NONE),
+        hidden: false,
+    };
     let unsupported = NOT_DRAWN
         .iter()
         .filter(|(key, _)| dictionary.get(key).is_some_and(|value| !is_initial(value)))
@@ -153,34 +164,68 @@ fn read(dictionary: &Object) -> (Parameters, Vec<String>) {
 /// no object has.
 pub const CATALOG: i32 = 0;
 
-/// The texts of PDF objects by their numbers. A stream is its dictionary, the word
-/// `stream`, the end of a line and the content.
-pub type ObjectTexts = HashMap<i32, Rc<[u8]>>;
+/// What a document wrote as a PDF object.
+#[derive(Clone, Debug)]
+pub enum Content {
+    /// Of a stream, this is its dictionary, the word `stream`, the end of a line and the
+    /// content.
+    Text(Rc<[u8]>),
+    Form(Arc<Page>),
+}
+
+/// The contents of PDF objects by their numbers.
+pub type ObjectTexts = HashMap<i32, Content>;
 
 /// Reads PDF objects by their numbers, each at most once.
 pub struct Objects<'a> {
-    text: &'a mut dyn FnMut(i32) -> Option<Rc<[u8]>>,
+    content: &'a mut dyn FnMut(i32) -> Option<Content>,
     read: HashMap<i32, Option<Rc<Object>>>,
+    /// The patterns and forms that are being read, which must not contain themselves.
+    open: Vec<i32>,
 }
 
 impl<'a> Objects<'a> {
-    pub fn new(text: &'a mut dyn FnMut(i32) -> Option<Rc<[u8]>>) -> Objects<'a> {
-        Objects { text, read: HashMap::new() }
+    pub fn new(content: &'a mut dyn FnMut(i32) -> Option<Content>) -> Objects<'a> {
+        Objects { content, read: HashMap::new(), open: Vec::new() }
+    }
+
+    /// Runs `read` on what the object with this number contains.
+    pub(crate) fn within(&mut self, number: i32, read: impl FnOnce(&mut Self)) {
+        if !self.open.contains(&number) {
+            self.open.push(number);
+            read(self);
+            self.open.pop();
+        }
+    }
+
+    pub(crate) fn form(&mut self, number: i32) -> Option<Arc<Page>> {
+        match (self.content)(number)? {
+            Content::Form(page) => Some(page),
+            Content::Text(_) => None,
+        }
+    }
+
+    fn text(&mut self, number: i32) -> Option<Rc<[u8]>> {
+        match (self.content)(number)? {
+            Content::Text(text) => Some(text),
+            Content::Form(_) => None,
+        }
     }
 
     pub(crate) fn get(&mut self, number: i32) -> Option<Rc<Object>> {
-        let text = &mut self.text;
-        let read = || {
-            let text = text(number)?;
-            let object = if number == CATALOG { Object::dictionary(&text) } else { Parser::new(&text).object()? };
-            Some(Rc::new(object))
-        };
-        self.read.entry(number).or_insert_with(read).clone()
+        if let Some(object) = self.read.get(&number) {
+            return object.clone();
+        }
+        let object = self.text(number).and_then(|text| match number {
+            CATALOG => Some(Object::dictionary(&text)),
+            _ => Parser::new(&text).object(),
+        });
+        self.read.entry(number).or_insert(object.map(Rc::new)).clone()
     }
 
     /// The dictionary and the content of the stream with this number.
     pub(crate) fn stream(&mut self, number: i32) -> Option<(Rc<Object>, Vec<u8>)> {
-        let text = (self.text)(number)?;
+        let text = self.text(number)?;
         let mut parser = Parser::new(&text);
         let dictionary = parser.object()?;
         let content = parser.rest().trim_ascii_start().strip_prefix(b"stream\n")?;
@@ -244,9 +289,10 @@ pub fn refers_to_objects(page: &Page) -> bool {
 /// Reads what `pages` have in `objects`, and leaves a page alone that has nothing new.
 pub fn read_objects(pages: &mut [Arc<Page>], objects: &mut Objects) {
     for page in pages.iter_mut().filter(|page| refers_to_objects(page)) {
-        let states = page.resolved_states(objects);
-        if states != page.states {
-            Arc::make_mut(page).states = states;
+        let (states, masks) = page.resolved_states(objects);
+        if states != page.states || masks != page.masks {
+            let page = Arc::make_mut(page);
+            (page.states, page.masks) = (states, masks);
         }
         let patterns = page.resolved_patterns(objects);
         if patterns != page.patterns {
@@ -261,15 +307,31 @@ impl Page {
         state.0.checked_sub(1).and_then(|i| self.states.get(i as usize)).map_or(Parameters::default(), |s| s.parameters)
     }
 
+    /// Reads what this page has in `objects`.
+    pub(crate) fn resolve(&mut self, objects: &mut Objects) {
+        (self.states, self.masks) = self.resolved_states(objects);
+        self.patterns = self.resolved_patterns(objects);
+    }
+
     /// The state after `gs` with this name from the `/ExtGState` entry `states` of the
-    /// resources, or `None` if they have no such name.
-    pub(crate) fn state_after(&mut self, before: StateIndex, states: &Object, name: &[u8]) -> Option<StateIndex> {
+    /// resources, where `matrix` is in force, or `None` if they have no such name.
+    pub(crate) fn state_after(
+        &mut self,
+        before: StateIndex,
+        states: &Object,
+        name: &[u8],
+        matrix: Matrix,
+    ) -> Option<StateIndex> {
         let in_force = self.parameters(before);
         if let Some(place) = Place::of(states, name) {
-            let source = Source::Dictionary(place);
-            return Some(self.intern_state(State { before, source, parameters: in_force, unsupported: Vec::new() }));
+            let source = Source::Dictionary(place, matrix);
+            return Some(self.push_state(State { before, source, parameters: in_force, unsupported: Vec::new() }));
         }
-        let (set, unsupported) = read(states.get(name)?);
+        let dictionary = states.get(name)?;
+        let (set, mut unsupported) = read(dictionary);
+        if set.mask.is_none() && dictionary.get(b"SMask").is_some() {
+            unsupported.push("soft mask that is not in an object of its own".to_string());
+        }
         let parameters = set.after(in_force);
         let (before, set) = if self.is_read(before) { (StateIndex::INITIAL, parameters) } else { (before, set) };
         Some(self.intern_state(State { before, source: Source::Read(set), parameters, unsupported }))
@@ -297,12 +359,15 @@ impl Page {
     }
 
     fn intern_state(&mut self, state: State) -> StateIndex {
-        let known = self.states.iter().position(|s| *s == state);
-        let index = known.unwrap_or_else(|| {
-            self.states.push(state);
-            self.states.len() - 1
-        });
-        StateIndex(index as u32 + 1)
+        match self.states.iter().position(|s| *s == state) {
+            Some(known) => StateIndex(known as u32 + 1),
+            None => self.push_state(state),
+        }
+    }
+
+    fn push_state(&mut self, state: State) -> StateIndex {
+        self.states.push(state);
+        StateIndex(self.states.len() as u32)
     }
 
     fn is_read(&self, state: StateIndex) -> bool {
@@ -310,15 +375,31 @@ impl Page {
         state.is_none_or(|s| s.before == StateIndex::INITIAL && matches!(s.source, Source::Read(_)))
     }
 
-    /// The page's states with those read that are in `objects`.
-    pub(crate) fn resolved_states(&self, objects: &mut Objects) -> Vec<State> {
+    /// The page's states with those read that are in `objects`, and their masks.
+    fn resolved_states(&self, objects: &mut Objects) -> (Vec<State>, Vec<Mask>) {
         let mut resolved: Vec<State> = Vec::with_capacity(self.states.len());
+        let mut masks = Vec::new();
+        let mut dictionaries: HashMap<&Place, Option<Rc<Object>>> = HashMap::new();
         for state in &self.states {
             let before = state.before.0.checked_sub(1).map(|i| resolved[i as usize].parameters).unwrap_or_default();
             let (set, unsupported) = match &state.source {
                 Source::Read(set) => (*set, state.unsupported.clone()),
                 Source::StrokeForFill => (before.stroke_for_fill(), Vec::new()),
-                Source::Dictionary(place) => place.dictionary(objects).map(|d| read(&d)).unwrap_or_default(),
+                Source::Dictionary(place, matrix) => {
+                    let dictionary = dictionaries.entry(place).or_insert_with(|| place.dictionary(objects)).clone();
+                    let (mut set, mut unsupported) = dictionary.as_deref().map(read).unwrap_or_default();
+                    let entry = dictionary.and_then(|dictionary| objects.entry(&dictionary, b"SMask"));
+                    match entry.filter(|entry| !is_initial(entry)).map(|entry| mask::read(&entry, *matrix, objects)) {
+                        Some(Ok(mask)) => {
+                            unsupported.extend(mask.not_drawn().map(str::to_string));
+                            masks.push(mask);
+                            set.mask = Some(MaskIndex(masks.len() as u32));
+                        }
+                        Some(Err(what)) => unsupported.push(what.to_string()),
+                        None => {}
+                    }
+                    (set, unsupported)
+                }
                 Source::Layer(place) => {
                     let hidden = place.number(objects).is_some_and(|number| !objects.shows(number));
                     (Parameters { hidden, ..Parameters::default() }, Vec::new())
@@ -326,7 +407,7 @@ impl Page {
             };
             resolved.push(State { parameters: set.after(before), unsupported, ..state.clone() });
         }
-        resolved
+        (resolved, masks)
     }
 
     /// Adds the states of `from`, whose indices from then on are higher by the result.
@@ -363,13 +444,13 @@ mod tests {
     fn a_state_keeps_what_the_next_one_does_not_set() {
         let mut page = Page::new(1, 1);
         let states = object(b"<</half <</ca .5>> /line <</CA .25>>>>");
-        let half = page.state_after(StateIndex::INITIAL, &states, b"half").unwrap();
-        let both = page.state_after(half, &states, b"line").unwrap();
+        let half = page.state_after(StateIndex::INITIAL, &states, b"half", Matrix::IDENTITY).unwrap();
+        let both = page.state_after(half, &states, b"line", Matrix::IDENTITY).unwrap();
         assert_eq!(opacities(&page, half), [Some(0.5), None]);
         assert_eq!(opacities(&page, both), [Some(0.5), Some(0.25)]);
-        assert_eq!(page.state_after(half, &states, b"other"), None);
+        assert_eq!(page.state_after(half, &states, b"other", Matrix::IDENTITY), None);
         for _ in 0..3 {
-            let half_again = page.state_after(both, &states, b"half").unwrap();
+            let half_again = page.state_after(both, &states, b"half", Matrix::IDENTITY).unwrap();
             assert_eq!(half_again, both, "states that set the same are one");
         }
     }
@@ -392,9 +473,9 @@ mod tests {
                     10 => "[5 0 R 6 0 R]",
                     _ => return None,
                 };
-                Some(Rc::from(text.as_bytes()))
+                Some(Content::Text(Rc::from(text.as_bytes())))
             };
-            page.states = page.resolved_states(&mut Objects::new(&mut text));
+            page.resolve(&mut Objects::new(&mut text));
             states.map(|state| !page.parameters(state).hidden)
         };
         assert_eq!(shown("<<>>"), [true, true, true, false]);
@@ -406,12 +487,12 @@ mod tests {
     #[test]
     fn states_are_read_from_objects_that_come_later() {
         let mut page = Page::new(1, 1);
-        let half = page.state_after(StateIndex::INITIAL, &object(b"5 0 R"), b"half").unwrap();
-        let line = page.state_after(half, &object(b"<</line 6 0 R>>"), b"line").unwrap();
+        let half = page.state_after(StateIndex::INITIAL, &object(b"5 0 R"), b"half", Matrix::IDENTITY).unwrap();
+        let line = page.state_after(half, &object(b"<</line 6 0 R>>"), b"line", Matrix::IDENTITY).unwrap();
         assert_eq!(opacities(&page, line), [None, None]);
 
         let mut outer = Page::new(1, 1);
-        outer.state_after(StateIndex::INITIAL, &object(b"<</x <</ca 0>>>>"), b"x").unwrap();
+        outer.state_after(StateIndex::INITIAL, &object(b"<</x <</ca 0>>>>"), b"x", Matrix::IDENTITY).unwrap();
         let offset = outer.import_states(&page);
         let mut text = |number| {
             let text = match number {
@@ -420,13 +501,13 @@ mod tests {
                 7 => b"<</ca .5>>",
                 _ => return None,
             };
-            Some(Rc::from(text))
+            Some(Content::Text(Rc::from(text)))
         };
         for (page, state) in [(&mut page, line), (&mut outer, line.moved(offset))] {
-            page.states = page.resolved_states(&mut Objects::new(&mut text));
+            page.resolve(&mut Objects::new(&mut text));
             assert_eq!(opacities(page, state), [Some(0.5), Some(0.25)]);
             assert_eq!(page.states[state.0 as usize - 1].unsupported, ["blend mode of a graphics state (/BM)"]);
-            let missing = page.resolved_states(&mut Objects::new(&mut |_| None));
+            let (missing, _) = page.resolved_states(&mut Objects::new(&mut |_| None));
             assert_eq!(missing[state.0 as usize - 1].parameters.stroke_opacity, None);
         }
     }

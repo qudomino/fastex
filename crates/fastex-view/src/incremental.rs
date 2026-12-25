@@ -733,11 +733,11 @@ fn complete_pages(done: &mut Done, out: &RunOutputs, last: &mut ObjectTexts) {
         last.clone_from(&out.objects_of_pages);
         return;
     }
-    let mut text = |number| match number {
+    let mut content = |number| match number {
         CATALOG => last.get(&CATALOG).or_else(|| out.objects_of_pages.get(&CATALOG)).cloned(),
         _ => out.objects_of_pages.get(&number).or_else(|| last.get(&number)).cloned(),
     };
-    read_objects(&mut done.pages, &mut Objects::new(&mut text));
+    read_objects(&mut done.pages, &mut Objects::new(&mut content));
 }
 
 fn millis(d: std::time::Duration) -> String {

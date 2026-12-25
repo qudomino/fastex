@@ -5,13 +5,14 @@ use std::fmt::Write;
 use std::rc::Rc;
 
 use fastex_display::graphics::{self, Affine, DrawnClip, DrawnKind, ImageFormat, ImageRef, PdfPart, Shape};
+use fastex_display::mask::DrawnMask;
 use fastex_display::pattern::DrawnPattern;
 use fastex_display::shading::{Gradient, GradientKind};
 use fastex_display::state::Opacity;
 use fastex_display::{Color, FaceId, GlyphId, GlyphSource, Outline, Page, PathCommand, SP_PER_BP, SP_PER_INCH};
 use tiny_skia::{
-    FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Mask, Paint, Path, PathBuilder, Pixmap, PixmapPaint,
-    Point, RadialGradient, Rect, Shader, SpreadMode, Stroke, StrokeDash, Transform,
+    FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Mask, MaskType, Paint, Path, PathBuilder, Pixmap,
+    PixmapPaint, Point, RadialGradient, Rect, Shader, SpreadMode, Stroke, StrokeDash, Transform,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -185,7 +186,7 @@ impl Rasterizer {
         pixmap: &mut Pixmap,
     ) {
         let (width, height) = (pixmap.width(), pixmap.height());
-        let mut outside_groups: Vec<(Pixmap, Opacity)> = Vec::new();
+        let mut outside_groups: Vec<(Pixmap, Opacity, Option<Mask>)> = Vec::new();
         for drawn in page.drawn() {
             let mask = self.clip_mask(&drawn.clips, device, width, height);
             if !drawn.clips.is_empty() && mask.is_none() {
@@ -202,13 +203,17 @@ impl Rasterizer {
                 }
             };
             match drawn.kind {
-                DrawnKind::GroupStart => {
+                DrawnKind::GroupStart(mask) => {
                     let inside = Pixmap::new(width, height).expect("the page has this size");
-                    outside_groups.push((std::mem::replace(pixmap, inside), drawn.fill_opacity));
+                    let mask = mask.map(|mask| self.soft_mask(&mask, glyphs, options, device, inside.clone()));
+                    outside_groups.push((std::mem::replace(pixmap, inside), drawn.fill_opacity, mask));
                 }
                 DrawnKind::GroupEnd => {
-                    let (outside, opacity) = outside_groups.pop().expect("every group that ends has begun");
-                    let inside = std::mem::replace(pixmap, outside);
+                    let (outside, opacity, mask) = outside_groups.pop().expect("every group that ends has begun");
+                    let mut inside = std::mem::replace(pixmap, outside);
+                    if let Some(mask) = mask {
+                        inside.apply_mask(&mask);
+                    }
                     let paint = PixmapPaint { opacity: opacity.get(), ..PixmapPaint::default() };
                     pixmap.draw_pixmap(0, 0, inside.as_ref(), &paint, Transform::identity(), None);
                 }
@@ -328,6 +333,23 @@ impl Rasterizer {
                 }
             }
         }
+    }
+
+    /// The opacities that `mask` gives to a group, drawn on `pixmap`, which is empty.
+    fn soft_mask(
+        &mut self,
+        mask: &DrawnMask,
+        glyphs: &dyn GlyphSource,
+        options: RasterOptions,
+        device: &Affine,
+        mut pixmap: Pixmap,
+    ) -> Mask {
+        let options = RasterOptions { snap_rules: false, ..options };
+        if mask.of_brightness {
+            pixmap.fill(tiny_skia::Color::BLACK);
+        }
+        self.draw(mask.page, glyphs, options, &device.then(&mask.matrix), &mut pixmap);
+        Mask::from_pixmap(pixmap.as_ref(), if mask.of_brightness { MaskType::Luminance } else { MaskType::Alpha })
     }
 
     /// The tile of a pattern for a shape that `device` maps to pixels, and how the tile's
@@ -618,6 +640,19 @@ pub fn svg_gradient(id: &str, gradient: &Gradient) -> String {
     }
 }
 
+/// The mask with this `id`, where `to_page` maps the page to the units of the group.
+fn svg_mask(id: &str, mask: &DrawnMask, to_page: &Affine, glyphs: &dyn GlyphSource) -> String {
+    let matrix = to_page.then(&mask.matrix);
+    let [left, top, right, bottom] = matrix.bounds(mask.page.width as f64, mask.page.height as f64);
+    let (width, height) = (right - left, bottom - top);
+    let transform = svg_matrix(&matrix.then(&Affine::scale(SP_PER_BP, SP_PER_BP)));
+    let kind = if mask.of_brightness { "luminance" } else { "alpha" };
+    let content = svg_content(mask.page, glyphs, &format!("{id}-"));
+    format!(
+        r#"<mask id="{id}" maskUnits="userSpaceOnUse" x="{left}" y="{top}" width="{width}" height="{height}" style="mask-type:{kind}"><g transform="{transform}">{content}</g></mask>"#
+    )
+}
+
 fn svg_pattern(id: &str, pattern: &DrawnPattern, glyphs: &dyn GlyphSource) -> String {
     let tile = pattern.tile;
     let [width, height] = [tile.width, tile.height].map(|length| length as f64 / SP_PER_BP);
@@ -644,7 +679,7 @@ fn svg_content(page: &Page, glyphs: &dyn GlyphSource, prefix: &str) -> String {
     let mut body = String::new();
     let mut defined = std::collections::HashSet::new();
     let mut clip_ids: HashMap<String, String> = HashMap::new();
-    let mut gradients = 0usize;
+    let (mut gradients, mut masks) = (0usize, 0usize);
     if let Some(bg) = page.background {
         let _ = writeln!(body, r#"<rect width="100%" height="100%" fill="{}"/>"#, css(bg));
     }
@@ -676,8 +711,14 @@ fn svg_content(page: &Page, glyphs: &dyn GlyphSource, prefix: &str) -> String {
         let fill = css(drawn.color);
         let m = to_bp.then(&drawn.matrix);
         let element = match drawn.kind {
-            DrawnKind::GroupStart => {
-                let _ = writeln!(body, "<g{}>", opacity_attribute("opacity", drawn.fill_opacity));
+            DrawnKind::GroupStart(mask) => {
+                let mask = mask.map_or(String::new(), |mask| {
+                    let id = format!("{prefix}m{masks}");
+                    masks += 1;
+                    let _ = writeln!(defs, "{}", svg_mask(&id, &mask, &to_bp, glyphs));
+                    format!(r#" mask="url(#{id})""#)
+                });
+                let _ = writeln!(body, "<g{}{mask}>", opacity_attribute("opacity", drawn.fill_opacity));
                 continue;
             }
             DrawnKind::GroupEnd => {

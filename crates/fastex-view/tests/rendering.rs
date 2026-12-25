@@ -265,3 +265,37 @@ dark pixels at the edges of the picture do not count for much. And that is all.}
 fn tiling_patterns_are_drawn_like_pdftoppm_draws_them() {
     assert_renders_like_pdftex(&[("patterns.tex", PATTERNS.to_string())], false);
 }
+
+const FADINGS: &str = r"\documentclass{article}
+\usepackage{tikz}
+\usetikzlibrary{fadings}
+\begin{tikzfadingfrompicture}[name=letters]
+  \node[transparent!20,scale=2] {\bfseries FADING};
+\end{tikzfadingfrompicture}
+\begin{document}
+\begin{tikzpicture}
+  \fill[blue!60] (-.5,.4) rectangle (11.5,.6);
+  \fill[red,path fading=east] (0,0) rectangle (3,1);
+  \fill[red,path fading=circle with fuzzy edge 20 percent] (5,.5) circle[radius=1];
+  \fill[path fading=west,fading angle=30] (7,0) rectangle (10,1);
+  \begin{scope}[shift={(1,-3)},rotate=15,scale=1.5]
+    \fill[path fading=north,fading transform={rotate=45}] (0,0) rectangle (2,1);
+    \shade[path fading=letters,left color=blue,right color=black] (3,-.5) rectangle (6,1.5);
+  \end{scope}
+  \begin{scope}[opacity=.7]
+    \path[scope fading=east] (-2,-7) rectangle (8,-4);
+    \fill[black!60] (0,-6) rectangle (6,-5) (2,-6.5) rectangle (3,-4.5);
+    \node at (3,-5.5) {Words in a scope that fades};
+  \end{scope}
+\end{tikzpicture}
+
+{\bfseries Some more words for some more ink on this page, which should not depend on how large letters are
+placed. Some more words for some more ink on this page, in a second line and in a third one, so that a few
+dark pixels at the edges of the picture do not count for much. And that is all.}
+\end{document}
+";
+
+#[test]
+fn fadings_are_drawn_like_pdftoppm_draws_them() {
+    assert_renders_like_pdftex(&[("fadings.tex", FADINGS.to_string())], false);
+}

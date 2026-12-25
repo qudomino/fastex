@@ -41,6 +41,7 @@ use crossbeam_channel::Sender;
 use fastex_display::graphics::{
     Affine, Drawn, DrawnKind, FillRule, ImageFormat, ImageRef, StrokeStyle, TransformIndex,
 };
+use fastex_display::mask::DrawnMask;
 use fastex_display::pattern::DrawnPattern;
 use fastex_display::runs::{Run, runs};
 use fastex_display::shading::GradientKind;
@@ -211,8 +212,14 @@ fn vector(drawn: &Drawn, origin: (i32, i32), glyphs: &dyn GlyphSource) -> serde_
         }
     }
     match drawn.kind {
-        DrawnKind::GroupStart => {
+        DrawnKind::GroupStart(mask) => {
             o.insert("group".into(), json!("start"));
+            if let Some(DrawnMask { page, of_brightness, matrix: to_page }) = mask {
+                let drawn: Vec<serde_json::Value> = page.drawn().iter().map(|d| vector(d, (0, 0), glyphs)).collect();
+                let mask = json!({"m": matrix(&to_page), "w": page.width, "h": page.height,
+                                  "brightness": of_brightness, "vectors": drawn});
+                o.insert("mask".into(), mask);
+            }
         }
         DrawnKind::GroupEnd => {
             o.insert("group".into(), json!("end"));
@@ -475,21 +482,19 @@ impl Pages {
         let mut fonts = HashMap::new();
         let mut glyphs = HashMap::new();
         let mut images = HashMap::new();
-        for drawn in page.drawn() {
-            match drawn.kind {
-                DrawnKind::Glyph { font, glyph, .. } => {
-                    if let Some(instance) = self.store.font(font) {
-                        fonts.insert(font, instance);
-                        let key = (instance.face, glyph);
-                        glyphs.entry(key).or_insert_with(|| self.glyph_path(key));
-                    }
+        page.visit_drawn(&mut |drawn| match drawn.kind {
+            DrawnKind::Glyph { font, glyph, .. } => {
+                if let Some(instance) = self.store.font(font) {
+                    fonts.insert(font, instance);
+                    let key = (instance.face, glyph);
+                    glyphs.entry(key).or_insert_with(|| self.glyph_path(key));
                 }
-                DrawnKind::Image { image, .. } => {
-                    images.insert(image_id(image), image.clone());
-                }
-                _ => {}
             }
-        }
+            DrawnKind::Image { image, .. } => {
+                images.insert(image_id(image), image.clone());
+            }
+            _ => {}
+        });
         let page_runs = runs(page, &self.store);
         let entry = Arc::new(PageEntry {
             hash,

@@ -12,6 +12,7 @@ use serde::Serialize;
 pub mod annotation;
 mod compose;
 pub mod graphics;
+pub mod mask;
 mod object;
 pub mod pattern;
 pub mod runs;
@@ -199,6 +200,7 @@ pub struct Page {
     pub images: Vec<graphics::ImageRef>,
     pub groups: Vec<graphics::Group>,
     pub states: Vec<state::State>,
+    pub masks: Vec<mask::Mask>,
     pub patterns: Vec<pattern::Pattern>,
     /// Whether a page that is a group is put together before it is drawn, so that its
     /// opacity holds for the whole and not for each part.
@@ -213,7 +215,7 @@ impl Hash for Page {
     fn hash<H: Hasher>(&self, state: &mut H) {
         (self.width, self.height, self.background, self.transparency_group).hash(state);
         (&self.colors, &self.items, &self.transforms, &self.shapes, &self.clips).hash(state);
-        (&self.glyph_paints, &self.images, &self.groups, &self.states, &self.patterns).hash(state);
+        (&self.glyph_paints, &self.images, &self.groups, &self.states, &self.masks, &self.patterns).hash(state);
     }
 }
 
@@ -232,6 +234,7 @@ impl Page {
             images: Vec::new(),
             groups: Vec::new(),
             states: Vec::new(),
+            masks: Vec::new(),
             patterns: Vec::new(),
             transparency_group: false,
             unsupported: Vec::new(),

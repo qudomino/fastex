@@ -60,10 +60,26 @@ window.canvasInk = function canvasInk(model, cssPerSp) {
     const canvas = document.createElement("canvas");
     canvas.width = pixels(w, Math.hypot(t.a, t.b));
     canvas.height = pixels(h, Math.hypot(t.c, t.d));
-    drawVectors(canvas.getContext("2d"), slot, [canvas.width / w, canvas.height / h], 0, 0, vectors);
+    drawVectors(canvas.getContext("2d"), slot, new DOMMatrix().scale(canvas.width / w, canvas.height / h), vectors);
     const repeated = ctx.createPattern(canvas, "repeat");
     repeated.setTransform(new DOMMatrix(m).scale(w / canvas.width, h / canvas.height));
     return repeated;
+  }
+
+  // The opacities that a mask gives to what is drawn on `target`.
+  function softMask(target, slot, origin, { m, w, h, brightness, vectors }) {
+    const canvas = document.createElement("canvas");
+    canvas.width = target.width;
+    canvas.height = target.height;
+    const ctx = canvas.getContext("2d", { willReadFrequently: brightness });
+    if (brightness) ctx.fillRect(0, 0, canvas.width, canvas.height);
+    drawVectors(ctx, slot, origin.multiply(new DOMMatrix(m)), vectors);
+    if (brightness) {
+      const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height), p = pixels.data;
+      for (let i = 0; i < p.length; i += 4) p[i + 3] = 0.3 * p[i] + 0.59 * p[i + 1] + 0.11 * p[i + 2];
+      ctx.putImageData(pixels, 0, 0);
+    }
+    return canvas;
   }
 
   const opacity = value => value === undefined ? 1 : value;
@@ -80,12 +96,13 @@ window.canvasInk = function canvasInk(model, cssPerSp) {
     ctx.stroke(p);
   }
 
-  function drawVectors(target, slot, [sx, sy], ox, oy, list) {
+  // `origin` maps the origin of the vectors' matrices to pixels.
+  function drawVectors(target, slot, origin, list) {
     const groups = [];
     let ctx = target;
     for (const v of list) {
       if (v.group === "start") {
-        groups.push({ ctx, opacity: opacity(v.fo) });
+        groups.push({ ctx, opacity: opacity(v.fo), mask: v.mask });
         const canvas = document.createElement("canvas");
         canvas.width = target.canvas.width;
         canvas.height = target.canvas.height;
@@ -94,6 +111,11 @@ window.canvasInk = function canvasInk(model, cssPerSp) {
       }
       if (v.group === "end") {
         const drawn = ctx.canvas, outside = groups.pop();
+        if (outside.mask) {
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.globalCompositeOperation = "destination-in";
+          ctx.drawImage(softMask(drawn, slot, origin, outside.mask), 0, 0);
+        }
         ctx = outside.ctx;
         ctx.save();
         ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -102,7 +124,7 @@ window.canvasInk = function canvasInk(model, cssPerSp) {
         ctx.restore();
         continue;
       }
-      const place = m => ctx.setTransform(sx * m[0], sy * m[1], sx * m[2], sy * m[3], sx * (ox + m[4]), sy * (oy + m[5]));
+      const place = m => ctx.setTransform(origin.multiply(new DOMMatrix(m)));
       ctx.save();
       for (const c of v.clips) {
         place(c.m);
@@ -161,7 +183,7 @@ window.canvasInk = function canvasInk(model, cssPerSp) {
         const kind = items[i];
         const color = colors[items[i + 5]];
         if (kind === 3) {
-          drawVectors(ctx, slot, [s, s], ox, oy, vectors[items[i + 1]]);
+          drawVectors(ctx, slot, new DOMMatrix([s, 0, 0, s, s * ox, s * oy]), vectors[items[i + 1]]);
           continue;
         }
         if (kind === 0) {

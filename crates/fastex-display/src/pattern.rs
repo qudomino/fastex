@@ -121,17 +121,17 @@ impl Page {
     pub(crate) fn resolved_patterns(&self, objects: &mut Objects) -> Vec<Pattern> {
         let mut resolve = |pattern: &Pattern| {
             let number = pattern.place.number(objects);
-            let stream = number.and_then(|number| objects.stream(number));
-            let (tile, unsupported) = match stream.map(|(entries, content)| read(&entries, &content, pattern.color)) {
-                Some(Ok(mut tile)) => {
-                    tile.page.states = tile.page.resolved_states(objects);
-                    let mut unsupported: Vec<String> = tile.page.not_drawn().map(str::to_string).collect();
-                    if !tile.page.patterns.is_empty() {
-                        unsupported.push("pattern within a pattern".to_string());
-                    }
+            let read = |number| {
+                let (entries, content) = objects.stream(number)?;
+                Some((number, read(&entries, &content, pattern.color)))
+            };
+            let (tile, unsupported) = match number.and_then(read) {
+                Some((number, Ok(mut tile))) => {
+                    objects.within(number, |objects| tile.page.resolve(objects));
+                    let unsupported: Vec<String> = tile.page.not_drawn().map(str::to_string).collect();
                     (Some(tile), unsupported)
                 }
-                Some(Err(why)) => (None, vec![why]),
+                Some((_, Err(why))) => (None, vec![why]),
                 None if number.is_some_and(|number| objects.get(number).is_some()) => {
                     (None, vec!["pattern other than a tiling".to_string()])
                 }
@@ -170,6 +170,7 @@ mod tests {
 
     use super::*;
     use crate::graphics::DrawnKind;
+    use crate::state::Content;
 
     /// A page with a square filled with the pattern that `stream` describes.
     fn filled(stream: &str) -> Page {
@@ -177,8 +178,8 @@ mod tests {
         let mut canvas = Canvas::new(page.height, user_to_device());
         canvas.set_resources(b"/Pattern <</p 5 0 R>>");
         canvas.run(&mut page, b"/Pattern cs 1 0 0 /p scn 10 10 20 20 re f");
-        let mut text = |number| (number == 5).then(|| Rc::from(stream.as_bytes()));
-        page.patterns = page.resolved_patterns(&mut Objects::new(&mut text));
+        let mut text = |number| (number == 5).then(|| Content::Text(Rc::from(stream.as_bytes())));
+        page.resolve(&mut Objects::new(&mut text));
         page
     }
 

@@ -5,10 +5,12 @@
 //! where its local origin lands on the page and its transform maps local offsets,
 //! measured in sp with y down, to page offsets.
 
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 use serde::Serialize;
 
+use crate::mask::DrawnMask;
 use crate::object::Object;
 use crate::pattern::{DrawnPattern, PatternIndex};
 use crate::state::{Opacity, Parameters, Place, StateIndex};
@@ -125,6 +127,14 @@ impl Affine {
     pub fn apply(&self, x: f64, y: f64) -> (f64, f64) {
         let [a, b, c, d, e, f] = self.0;
         (a * x + c * y + e, b * x + d * y + f)
+    }
+
+    /// The left, top, right and bottom edges of what a rectangle of this size at the origin
+    /// is mapped to.
+    pub fn bounds(&self, width: f64, height: f64) -> [f64; 4] {
+        let corners = [(0.0, 0.0), (width, 0.0), (0.0, height), (width, height)].map(|(x, y)| self.apply(x, y));
+        let start = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+        corners.into_iter().fold(start, |[l, t, r, b], (x, y)| [l.min(x), t.min(y), r.max(x), b.max(y)])
     }
 
     /// Nothing if it maps to a line or a point.
@@ -473,8 +483,8 @@ impl Page {
 
 #[derive(Default)]
 struct ImportMap {
-    shapes: std::collections::HashMap<u32, ShapeIndex>,
-    clips: std::collections::HashMap<u16, ClipIndex>,
+    shapes: HashMap<u32, ShapeIndex>,
+    clips: HashMap<u16, ClipIndex>,
     /// By how much the indices of states and patterns are higher.
     states: u32,
     patterns: u32,
@@ -515,7 +525,7 @@ pub enum DrawnKind<'p> {
     },
     /// What follows up to the matching [`DrawnKind::GroupEnd`] is put together on its own
     /// and then drawn with the fill opacity.
-    GroupStart,
+    GroupStart(Option<DrawnMask<'p>>),
     GroupEnd,
 }
 
@@ -546,6 +556,19 @@ impl Page {
         let mut out = Vec::with_capacity(self.items.len());
         self.draw_items(&self.items, &Outside::page(self), &mut out, 0);
         out
+    }
+
+    /// Calls `visit` with all that the page draws, with groups expanded, and all that its
+    /// patterns and masks draw.
+    pub fn visit_drawn(&self, visit: &mut dyn FnMut(&Drawn)) {
+        for drawn in self.drawn() {
+            match drawn.kind {
+                DrawnKind::Shape(_, Some(pattern)) => pattern.tile.visit_drawn(visit),
+                DrawnKind::GroupStart(Some(mask)) => mask.page.visit_drawn(visit),
+                _ => {}
+            }
+            visit(&drawn);
+        }
     }
 
     /// What one item of the page draws, with groups expanded.
@@ -579,7 +602,7 @@ impl Page {
                 continue;
             }
             let (x, y) = crate::runs::item_origin(&item.kind);
-            let place = outer
+            let mut place = outer
                 .then(&Affine::translate(x as f64, y as f64))
                 .then(&Affine::linear(self.transform(item.transform)));
             let drawn = |kind, matrix, clips| Drawn {
@@ -590,6 +613,15 @@ impl Page {
                 stroke_opacity: parameters.stroke_opacity.unwrap_or(Opacity::OPAQUE),
                 clips,
             };
+            let mask = match self.parameters(item.state).mask {
+                Some(index) => self.mask(index).map(|mask| mask.drawn(outer, outside.height)),
+                None => outside.mask,
+            };
+            let start = |fill_opacity| Drawn {
+                fill_opacity,
+                ..drawn(DrawnKind::GroupStart(mask), Affine::IDENTITY, Vec::new())
+            };
+            let end = drawn(DrawnKind::GroupEnd, Affine::IDENTITY, Vec::new());
             let kind = match item.kind {
                 ItemKind::Glyph { font, glyph, .. } => {
                     DrawnKind::Glyph { font, glyph, paint: self.glyph_paint(item.paint) }
@@ -598,10 +630,8 @@ impl Page {
                 ItemKind::Placeholder { width, height, .. } => DrawnKind::Placeholder { width, height },
                 ItemKind::Path { shape, .. } => {
                     let shape = &self.shapes[shape.0 as usize];
-                    let matrix = place.from_user();
-                    let pattern = self.drawn_pattern(shape, &matrix, outer, outside.height);
-                    out.push(drawn(DrawnKind::Shape(shape, pattern), matrix, clips));
-                    continue;
+                    place = place.from_user();
+                    DrawnKind::Shape(shape, self.drawn_pattern(shape, &place, outer, outside.height))
                 }
                 ItemKind::Image { image, width, height, .. } => {
                     DrawnKind::Image { image: &self.images[image.0 as usize], width, height }
@@ -610,13 +640,12 @@ impl Page {
                     if depth < 32
                         && let Some(g) = self.groups.get(group.0 as usize)
                     {
-                        let start = drawn(DrawnKind::GroupStart, place, Vec::new());
-                        let end = drawn(DrawnKind::GroupEnd, place, Vec::new());
-                        let mut inside = Outside { matrix: place, height: g.height, clips, parameters };
-                        let put_together = g.transparency_group && start.fill_opacity != Opacity::OPAQUE;
+                        let opacity = parameters.fill_opacity.unwrap_or(Opacity::OPAQUE);
+                        let mut inside = Outside { matrix: place, height: g.height, clips, parameters, mask };
+                        let put_together = g.transparency_group && (opacity != Opacity::OPAQUE || mask.is_some());
                         if put_together {
-                            out.push(start);
-                            inside.parameters = Parameters::default();
+                            out.push(start(opacity));
+                            (inside.parameters, inside.mask) = (Parameters::default(), None);
                         }
                         self.draw_items(&g.items, &inside, out, depth + 1);
                         if put_together {
@@ -626,7 +655,11 @@ impl Page {
                     continue;
                 }
             };
-            out.push(drawn(kind, place, clips));
+            let item = drawn(kind, place, clips);
+            match mask {
+                Some(_) => out.extend([start(Opacity::OPAQUE), item, end]),
+                None => out.push(item),
+            }
         }
     }
 }
@@ -638,12 +671,13 @@ struct Outside<'p> {
     height: Sp,
     clips: Vec<DrawnClip<'p>>,
     parameters: Parameters,
+    mask: Option<DrawnMask<'p>>,
 }
 
 impl Outside<'_> {
     fn page(page: &Page) -> Outside<'static> {
         let (matrix, parameters) = (Affine::IDENTITY, Parameters::default());
-        Outside { matrix, height: page.height, clips: Vec::new(), parameters }
+        Outside { matrix, height: page.height, clips: Vec::new(), parameters, mask: None }
     }
 }
 
@@ -653,7 +687,11 @@ pub fn hash_item<H: Hasher>(page: &Page, item: &Item, origin: (Sp, Sp), state: &
     let (ox, oy) = origin;
     page.color(item.color).hash(state);
     page.transform(item.transform).hash(state);
-    page.parameters(item.state).hash(state);
+    let parameters = page.parameters(item.state);
+    Parameters { mask: None, ..parameters }.hash(state);
+    if let Some(index) = parameters.mask {
+        page.mask(index).map(|mask| (mask, origin, page.height)).hash(state);
+    }
     hash_clip(page, item.clip, origin, state);
     match item.kind {
         ItemKind::Glyph { font, glyph, x, y } => {
@@ -794,6 +832,8 @@ pub struct Canvas {
     resources: Object,
     /// The marked content around what is drawn now, with the layer that it belongs to.
     marked: Vec<Option<Place>>,
+    /// The states that `gs` led to, by the state before, the name and the matrix in force.
+    states: HashMap<(StateIndex, Vec<u8>, Matrix), StateIndex>,
     unsupported: std::collections::BTreeMap<String, usize>,
 }
 
@@ -835,6 +875,7 @@ impl Canvas {
             leading: 0.0,
             resources: Object::Other,
             marked: Vec::new(),
+            states: HashMap::new(),
             unsupported: Default::default(),
         }
     }
@@ -847,6 +888,7 @@ impl Canvas {
     /// Makes the entries of a PDF resource dictionary available to its operators.
     pub fn set_resources(&mut self, entries: &[u8]) {
         self.resources = Object::dictionary(entries);
+        self.states.clear();
     }
 
     /// Prepares for the content of a pattern's tile.
@@ -1268,9 +1310,18 @@ impl Canvas {
 
     fn set_parameters(&mut self, page: &mut Page, operands: &[Operand]) {
         let Some(Operand::Name(name)) = operands.last() else { return };
+        let before = self.state.parameters;
+        let key = (before, name.clone(), self.state.ctm);
         let states = self.resources.get(b"ExtGState");
-        match states.and_then(|states| page.state_after(self.state.parameters, states, name)) {
-            Some(state) => self.state.parameters = state,
+        let state = self.states.get(&key).copied().or_else(|| {
+            let to_user = Matrix(self.state.ctm.0.map(|v| v / SP_PER_BP));
+            page.state_after(before, states?, name, to_user)
+        });
+        match state {
+            Some(state) => {
+                self.states.insert(key, state);
+                self.state.parameters = state;
+            }
             None => self.note("graphics state not in the resources (gs)"),
         }
     }

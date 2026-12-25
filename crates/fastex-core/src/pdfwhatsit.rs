@@ -5,7 +5,7 @@ use crate::codes;
 use crate::engine::{Engine, R, Stop};
 use crate::hash::Stream;
 use crate::node::{NULL_FLAG, Node, Whatsit};
-use crate::pdfobj::{Ident as ObjKey, ObjType, RawObj};
+use crate::pdfobj::{Ident as ObjKey, ObjType, RawObj, Written};
 use crate::segments::Uses;
 use crate::state::Glue;
 use crate::token::TokList;
@@ -1026,7 +1026,7 @@ impl Engine {
             && let Some(d) = self.display.as_deref_mut()
         {
             let entries = RawObj { data: Some(t.clone()), is_stream: false, stream_attr: None, is_file: false };
-            d.pdf_objects.push((CATALOG, Rc::new(entries)));
+            d.pdf_objects.push((CATALOG, Written::Raw(Rc::new(entries))));
         }
         if self.int_par(codes::PDF_OUTPUT_CODE) > 0 || c == codes::PDF_NAMES_CODE {
             self.pdf.document_toks.push((c, t));
