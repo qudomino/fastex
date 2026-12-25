@@ -24,7 +24,7 @@ use std::rc::Rc;
 /// How a segment depends on state that is neither a location of the table of equivalents
 /// nor compared whole.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Uses(u8);
+pub struct Uses(u16);
 
 impl Uses {
     /// It read or changed something no record describes, so it is always run.
@@ -44,6 +44,9 @@ impl Uses {
     /// It used the number of an earlier line, or left a meaning that holds one, which may
     /// be of any text that was open when it started.
     pub const LINE_NUMBERS: Uses = Uses(128);
+    /// It read `\prevgraf` of the main vertical list before setting it.
+    pub const PREV_GRAF: Uses = Uses(256);
+    pub const SETS_PREV_GRAF: Uses = Uses(512);
 
     #[inline]
     pub fn add(&mut self, u: Uses) {
@@ -70,7 +73,8 @@ pub(crate) struct Surroundings {
     pub error_count: i32,
 }
 
-/// What a segment may read of the page builder and the printer, as it found them.
+/// What a segment may read of the main vertical list, the page builder and the printer, as
+/// it found them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Before {
     pub last_penalty: i32,
@@ -78,6 +82,7 @@ pub(crate) struct Before {
     pub last_glue: Option<Glue>,
     pub last_node_type: i32,
     pub badness: i32,
+    pub prev_graf: i32,
     pub term_offset: usize,
     pub file_offset: usize,
 }
@@ -88,6 +93,7 @@ impl Before {
         let item = |b: &Before| (b.last_penalty, b.last_kern, b.last_glue, b.last_node_type);
         (!uses.has(Uses::LAST_ITEM) || item(self) == item(o))
             && (!uses.has(Uses::BADNESS) || self.badness == o.badness)
+            && (!uses.has(Uses::PREV_GRAF) || self.prev_graf == o.prev_graf)
             && (!uses.has(Uses::PRINTER) || (self.term_offset, self.file_offset) == (o.term_offset, o.file_offset))
     }
 }
@@ -486,6 +492,19 @@ impl Segments {
         }
     }
 
+    /// Notes that `\prevgraf` of the list `level` levels within the main one is used.
+    pub fn prev_graf_read_at(&mut self, level: usize) {
+        if level == 0 && !self.uses.has(Uses::SETS_PREV_GRAF) {
+            self.uses.add(Uses::PREV_GRAF);
+        }
+    }
+
+    pub fn prev_graf_set_at(&mut self, level: usize) {
+        if level == 0 {
+            self.uses.add(Uses::SETS_PREV_GRAF);
+        }
+    }
+
     /// What the page builder read since this was last asked. Segments in a row mostly share
     /// the same set.
     pub(crate) fn take_page_builder_reads(&mut self) -> Rc<ReadSet> {
@@ -541,6 +560,7 @@ impl Engine {
             last_glue: self.last_glue,
             last_node_type: self.last_node_type,
             badness: self.last_badness,
+            prev_graf: self.prev_graf,
             term_offset: self.out.term_offset,
             file_offset: self.out.file_offset,
         }
@@ -556,7 +576,7 @@ impl Engine {
     pub(crate) fn surroundings_but_input_into(&self, s: &mut Sink) {
         self.grouping_into(s);
         self.conditions_into(s);
-        for x in [self.mag_set, self.shown_mode, self.mode, self.prev_depth, self.space_factor, self.prev_graf] {
+        for x in [self.mag_set, self.shown_mode, self.mode, self.prev_depth, self.space_factor] {
             s.i32(x);
         }
         s.i32(self.lists.clang);

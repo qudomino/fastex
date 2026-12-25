@@ -191,6 +191,7 @@ impl Engine {
     fn trial_surroundings(&mut self) -> H128 {
         let mut s = Sink::new("trial");
         self.surroundings_but_input_into(&mut s);
+        s.i32(self.prev_graf);
         s.usize(self.in_open);
         s.i32(self.align_state);
         s.h(list_hash(&self.cur_list));

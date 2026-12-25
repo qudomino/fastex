@@ -775,7 +775,9 @@ impl Engine {
         self.restore_scanner(&after.scanner);
         let list = std::mem::take(&mut self.cur_list);
         let (mode_line, mode_line_file) = (self.lists.mode_line, self.lists.mode_line_file);
-        self.install_list_state(ListState { list, mode_line, mode_line_file, ..after.level.clone() });
+        let sets_prev_graf = effect.uses.has(Uses::SETS_PREV_GRAF);
+        let prev_graf = if sets_prev_graf { after.level.prev_graf } else { self.prev_graf };
+        self.install_list_state(ListState { list, prev_graf, mode_line, mode_line_file, ..after.level.clone() });
         self.in_paragraph = after.in_paragraph;
         self.lists.reswitch = after.reswitch;
         self.error_count = after.error_count;

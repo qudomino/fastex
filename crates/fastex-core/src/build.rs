@@ -281,6 +281,7 @@ impl Engine {
         }
         self.note_material();
         self.prev_graf = 0;
+        self.prev_graf_set();
         if self.mode == codes::VMODE as i32 || !self.cur_list.is_empty() {
             let g = self.st.eqtb.glue(codes::PAR_SKIP_CODE);
             self.cur_list.push(Node::Glue(GlueNode::param(g, codes::PAR_SKIP_CODE)));

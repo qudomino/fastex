@@ -1643,6 +1643,24 @@ fn paragraphs_that_load_fonts_are_taken_over_after_the_same_fonts() {
     }
 }
 
+/// The edit adds a line to the paragraph before the one that starts with these commands.
+#[test]
+fn a_paragraph_depends_on_the_length_of_the_one_before_it_only_if_it_asks() {
+    let taken_over_before = |commands: &str| {
+        let setup = format!("\\input plain\n\nFirst words.\n\n\\count201=1 More words.\n\n{commands}");
+        with_deep_stack(move || {
+            let edit = ("\\count201=1 More", "\\count201=2 More\\hfil\\penalty-10000 ");
+            let inner = "\\advance\\count202 by 1 ";
+            edit_beside_similar_paragraphs(&setup, edit, "", None, &[("inner.tex", Some(inner), inner)])
+        })
+        .segments_taken_over
+    };
+    assert_eq!(taken_over_before("\\message{\\the\\prevgraf}") + 1, taken_over_before("\\message{Any number}"));
+    let after_files = "\\input inner \\input inner ";
+    let asking_after_files = format!("{after_files}\\message{{\\the\\prevgraf}}");
+    assert_eq!(taken_over_before(&asking_after_files) + 1, taken_over_before(after_files));
+}
+
 /// `\\count201` keeps the runs apart, so that every paragraph is taken over or run again.
 #[test]
 fn line_numbers_of_a_text_that_a_paragraph_begins_do_not_depend_on_lines_before_it() {
