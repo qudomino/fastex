@@ -122,7 +122,8 @@ pub trait Builder: Send + 'static {
     }
 
     /// Called when the project built last is not to be built again for now. Returns a
-    /// warning when formatting changed what the project's pages look like.
+    /// warning when formatting changed what the project's pages look like, or when the
+    /// preview cannot draw something on them.
     fn settled(&mut self, project: &Project) -> Option<String> {
         let _ = project;
         None
