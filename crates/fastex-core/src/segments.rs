@@ -177,6 +177,8 @@ pub struct Segment {
     /// The call sites when it started and when it ended.
     pub(crate) call_sites: (SourcePos, SourcePos),
     pub(crate) provenance: (ProvenanceMark, ProvenanceMark),
+    /// It grows from each segment of a run to the next.
+    pub(crate) order: u64,
     /// A mark was taken where the segment ends.
     pub(crate) marked: bool,
     /// A later segment changed the last entry this one made in the provenance record.
@@ -632,6 +634,7 @@ impl Engine {
             end: places.into(),
             call_sites: (start.call_site, self.spans.call_site),
             provenance: (start.provenance, self.prov.mark()),
+            order: 0,
             marked: false,
             provenance_changed: false,
         });

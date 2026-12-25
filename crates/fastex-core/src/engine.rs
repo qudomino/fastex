@@ -194,6 +194,9 @@ pub struct Engine {
     pub segments: Box<crate::segments::Segments>,
     /// Whether a re-run takes over the segments that a change does not affect.
     pub takes_over_segments: bool,
+    /// Whether a re-run checks, against hashes of the whole table of equivalents, that it
+    /// knows all locations that differ from the recorded run.
+    pub checks_differences: bool,
     pub paused: bool,
     /// The command loop stopped because the host asked it to.
     pub(crate) held_up: bool,
@@ -374,6 +377,7 @@ impl Engine {
             in_paragraph: false,
             segments: Box::default(),
             takes_over_segments: true,
+            checks_differences: false,
             paused: false,
             held_up: false,
             lineage: crate::checkpoint::Lineage::default(),

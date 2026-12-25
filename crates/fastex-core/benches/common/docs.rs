@@ -149,10 +149,20 @@ pub enum EditKind {
     DeleteParagraph,
     InsertSection,
     BreakLinesElsewhere,
+    AssignValue,
     SwapParagraphs,
 }
 
-pub const EDIT_KINDS: [EditKind; 10] = [
+const ASSIGNMENTS: [&str; 6] = [
+    "\\count200=3 ",
+    "\\global\\count200=4 ",
+    "\\global\\advance\\count200 by 1 ",
+    "\\skip200=2pt ",
+    "\\toks200={other}",
+    "\\def\\normal{the other size}",
+];
+
+pub const EDIT_KINDS: [EditKind; 11] = [
     EditKind::RetypeWord,
     EditKind::ChangeWord,
     EditKind::InsertWords,
@@ -162,6 +172,7 @@ pub const EDIT_KINDS: [EditKind; 10] = [
     EditKind::DeleteParagraph,
     EditKind::InsertSection,
     EditKind::BreakLinesElsewhere,
+    EditKind::AssignValue,
     EditKind::SwapParagraphs,
 ];
 
@@ -244,6 +255,10 @@ pub fn edit_in_paragraph(rng: &mut SplitMix, text: &str, p: usize, kind: EditKin
             let end = text[paragraph_end..].find(|c| c != '\n').map_or(text.len(), |i| paragraph_end + i);
             let end = end + text[end..].find("\n\n").unwrap_or(0);
             (p..end, lines_broken_elsewhere(rng, &text[p..end]))
+        }
+        EditKind::AssignValue => {
+            let start = word(rng).start;
+            (start..start, ASSIGNMENTS[rng.below(ASSIGNMENTS.len() as u64) as usize].to_string())
         }
         EditKind::SwapParagraphs => {
             let next = (paragraph_end + 2).min(text.len());

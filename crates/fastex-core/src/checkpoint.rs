@@ -510,6 +510,7 @@ impl Engine {
             in_paragraph,
             segments: _,
             takes_over_segments: _,
+            checks_differences: _,
             paused: _,
             held_up: _,
             lineage,
@@ -1157,6 +1158,7 @@ impl Sink {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct StateHashes {
     pub eqtb: H128,
+    pub fonts: H128,
     pub hyphenation: H128,
     pub grouping: H128,
     pub conditions: H128,
@@ -1178,13 +1180,15 @@ pub struct StateHashes {
     pub pdf_objects: H128,
     pub constants: H128,
     pub lines: H128,
+    pub lines_in_meanings: H128,
     pub dvi_layout: H128,
 }
 
 impl StateHashes {
-    pub fn components(&self) -> [(&'static str, H128); 21] {
+    pub fn components(&self) -> [(&'static str, H128); 23] {
         [
             ("eqtb", self.eqtb),
+            ("fonts", self.fonts),
             ("hyphenation", self.hyphenation),
             ("grouping", self.grouping),
             ("conditions", self.conditions),
@@ -1204,6 +1208,7 @@ impl StateHashes {
             ("pdf_objects", self.pdf_objects),
             ("constants", self.constants),
             ("lines", self.lines),
+            ("lines_in_meanings", self.lines_in_meanings),
             ("dvi_layout", self.dvi_layout),
         ]
     }
@@ -1213,13 +1218,15 @@ impl StateHashes {
     }
 
     pub fn without_lines(&self) -> H128 {
-        self.combined_except(&["dvi_layout", "lines"])
+        self.combined_except(&["dvi_layout", "lines", "lines_in_meanings"])
     }
 
-    /// The state apart from what a mark holds beside it: line numbers, where the open
-    /// files are in their texts, the texts of written files, and the PDF objects.
+    /// The state apart from what a re-run compares in other ways: the table of equivalents,
+    /// line numbers, where the open files are in their texts, the texts of written files, and
+    /// the PDF objects.
     pub fn beside_mark(&self) -> H128 {
-        self.combined_except(&["dvi_layout", "lines", "positions", "written", "pdf_objects"])
+        let compared_apart = ["eqtb", "lines", "lines_in_meanings", "positions", "written", "pdf_objects"];
+        self.combined_except(&[&["dvi_layout"], &compared_apart[..]].concat())
     }
 
     fn combined_except(&self, left_out: &[&str]) -> H128 {
@@ -1260,6 +1267,7 @@ impl Engine {
     pub fn state_hashes(&self) -> StateHashes {
         StateHashes {
             eqtb: self.st.hash(),
+            fonts: self.fonts_hash(),
             hyphenation: self.hyphenation.hash(),
             grouping: self.grouping_hash(),
             conditions: self.conditions_hash(),
@@ -1279,8 +1287,15 @@ impl Engine {
             pdf_objects: self.pdf.objs.table().hash(),
             constants: self.constants_hash(),
             lines: self.lines_hash(),
+            lines_in_meanings: self.st.line_number_meanings_hash(),
             dvi_layout: self.dvi_layout_hash(),
         }
+    }
+
+    fn fonts_hash(&self) -> H128 {
+        let mut s = Sink::new("fonts");
+        self.st.font_contents().iter().for_each(|&content| s.h(content));
+        s.finish()
     }
 
     fn grouping_hash(&self) -> H128 {
@@ -1683,7 +1698,6 @@ impl Engine {
         }
         s.i32(self.lists.mode_line);
         s.i32(self.lists.pack_begin_line);
-        s.h(self.st.line_number_meanings_hash());
         s.h(self.save.line_number_hash());
         s.finish()
     }
