@@ -354,6 +354,19 @@ fn columns_are_lined_up_where_every_row_fits_on_its_line() {
 }
 
 #[test]
+fn a_comment_behind_what_begins_a_table_stays_there() {
+    for between in ["", "\\hline\n"] {
+        let indented = if between.is_empty() { String::new() } else { format!("  {between}") };
+        check(
+            &format!("\\begin{{tabular}}{{ll}} % note\n{between}a & b \\\\\nlonger & c \\\\\n\\end{{tabular}}\n"),
+            &format!(
+                "\\begin{{tabular}}{{ll}} % note\n{indented}  a      & b \\\\\n  longer & c \\\\\n\\end{{tabular}}\n"
+            ),
+        );
+    }
+}
+
+#[test]
 fn a_long_last_cell_is_continued_behind_its_beginning() {
     check(
         "\\begin{align}

@@ -94,7 +94,7 @@ impl Layout<'_> {
             };
             let begins_line = match words[first].before {
                 White::Nothing => false,
-                White::Space(_) => self.style.refill && (first > 0 || has_own_lines),
+                White::Space(_) => self.style.refill && !words[first].comment && (first > 0 || has_own_lines),
                 White::LineEnd(_) => true,
             };
             match item {
@@ -357,7 +357,7 @@ fn line_end(words: &[Word], k: usize) -> usize {
 fn are_commands(words: &[Word], formula: bool) -> bool {
     let makes_nothing = |w: &Word| w.comment || !w.outermost || w.between_rows || formula && !w.typesets;
     let first = &words[0];
-    (first.between_rows || formula && first.begins_with_command)
+    (first.between_rows || first.comment || formula && first.begins_with_command)
         && words.iter().all(|w| w.part == Part::Text && makes_nothing(w))
 }
 
