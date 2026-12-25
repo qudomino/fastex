@@ -28,7 +28,7 @@ use lsp_types::{
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::analysis::{Index, NameId, Origin};
+use crate::analysis::{Analysis, Index, NameId, Origin};
 use crate::documents::{Encoding, apply_change};
 use crate::features::{self, BibFile, Client, DocCache, TOKEN_TYPES};
 use crate::format::Format;
@@ -371,12 +371,11 @@ impl Language {
         }
     }
 
-    /// Answers from `index` from now on. A run that stopped at an error only
-    /// gives its diagnostics, as long as there is a complete one of the document.
+    /// Answers from `index` from now on, or takes only its diagnostics if it does not
+    /// replace the one there is.
     fn adopt(&mut self, index: Arc<Index>, sender: &Sender<Message>, session: &Session) {
         self.refresh_bibs(session);
-        let covers = |old: &Arc<Index>| old.analysis.complete && old.analysis.main == index.analysis.main;
-        if !index.analysis.complete && self.index.as_ref().is_some_and(covers) {
+        if self.index.as_ref().is_some_and(|old| !replaces(&index.analysis, &old.analysis)) {
             let docs = DocCache::default();
             let context = features::Context { index: Some(&index), docs: &docs, ..self.context(session) };
             let found = diagnostics_of(&context, sender);
@@ -437,6 +436,12 @@ impl Language {
         }
         self.diagnosed = found.into_keys().collect();
     }
+}
+
+/// Whether the server answers from `new` rather than go on with `old`: a run that stopped
+/// at an error does not replace a complete one of the same document.
+fn replaces(new: &Analysis, old: &Analysis) -> bool {
+    new.complete || !old.complete || new.main != old.main
 }
 
 type Found = HashMap<PathBuf, Vec<Diagnostic>>;
@@ -950,14 +955,25 @@ impl Trying<'_> {
     }
 }
 
+/// What a build recorded, and how long it took to export.
+type Record = (Analysis, Duration);
+
 fn build_loop(mut builder: impl Builder, shared: &Arc<Shared>, sender: &Sender<Message>, indexes: &Sender<Finished>) {
-    let (analyses, to_index) = crossbeam_channel::unbounded::<(crate::analysis::Analysis, Duration)>();
+    let (analyses, to_index) = crossbeam_channel::unbounded::<Record>();
     let indexer = {
         let (shared, sender, indexes) = (shared.clone(), sender.clone(), indexes.clone());
         std::thread::Builder::new()
             .name("fastex-index".to_string())
             .spawn(move || {
-                for (analysis, exported) in &to_index {
+                let mut waiting = Vec::new();
+                loop {
+                    if waiting.is_empty() {
+                        let Ok(record) = to_index.recv() else { break };
+                        waiting.push(record);
+                    }
+                    waiting.extend(to_index.try_iter());
+                    drop_outdated(&mut waiting);
+                    let (analysis, exported) = waiting.remove(0);
                     let indexing = Instant::now();
                     let events = analysis.end();
                     let index = Arc::new(Index::new(analysis));
@@ -968,7 +984,7 @@ fn build_loop(mut builder: impl Builder, shared: &Arc<Shared>, sender: &Sender<M
                         ms(exported),
                         ms(indexed)
                     );
-                    let superseded = || !to_index.is_empty() || shared.lock().stopping;
+                    let superseded = || !waiting.is_empty() || !to_index.is_empty() || shared.lock().stopping;
                     let mut trials = Trying::of(&index);
                     trials.go_on(&|| superseded() || indexing.elapsed() > indexed + TRIALS_BEFORE_ANSWERS);
                     log(&sender, MessageType::LOG, summary);
@@ -993,12 +1009,16 @@ fn build_loop(mut builder: impl Builder, shared: &Arc<Shared>, sender: &Sender<M
     let _ = indexer.join();
 }
 
+/// Leaves the last record and, if its run stopped at an error, the last one before it of a
+/// complete run, from which the server is to go on answering.
+fn drop_outdated(records: &mut Vec<Record>) {
+    let Some(last) = records.pop() else { return };
+    let complete = records.drain(..).rfind(|(analysis, _)| analysis.complete && !last.0.complete);
+    records.extend(complete.into_iter().chain([last]));
+}
+
 /// Sends the record of the last build on to be indexed; returns whether there was one.
-fn export(
-    builder: &mut impl Builder,
-    superseded: &dyn Fn() -> bool,
-    analyses: &Sender<(crate::analysis::Analysis, Duration)>,
-) -> bool {
+fn export(builder: &mut impl Builder, superseded: &dyn Fn() -> bool, analyses: &Sender<Record>) -> bool {
     let exporting = Instant::now();
     let analysis = builder.analysis(superseded);
     let exported = analysis.is_some();
@@ -1012,7 +1032,7 @@ fn build_loop_with(
     builder: &mut impl Builder,
     shared: &Shared,
     sender: &Sender<Message>,
-    analyses: &Sender<(crate::analysis::Analysis, Duration)>,
+    analyses: &Sender<Record>,
     indexes: &Sender<Finished>,
 ) {
     let mut built = 0;
@@ -1107,6 +1127,36 @@ fn build_loop_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The run from which the server answers once it has taken `records` in turn, as whether
+    /// it is complete and its generation, and its document.
+    fn answers_from<'a>(records: impl IntoIterator<Item = &'a Record>) -> ((bool, u64), PathBuf) {
+        let analyses = records.into_iter().map(|(analysis, _)| analysis);
+        let run = analyses.reduce(|old, new| if replaces(new, old) { new } else { old }).unwrap();
+        ((run.complete, run.generation), run.main.clone())
+    }
+
+    #[test]
+    fn leaving_records_out_makes_no_answer_worse() {
+        let kinds = [(true, "one"), (false, "one"), (true, "two"), (false, "two")];
+        let record = |kind: usize, generation| {
+            let (complete, main) = kinds[kind];
+            (Analysis { complete, main: main.into(), generation, ..Analysis::default() }, Duration::ZERO)
+        };
+        for number in 0..kinds.len().pow(5) {
+            let records = || (0..5).map(|i| record(number / kinds.len().pow(i) % kinds.len(), u64::from(i)));
+            let all: Vec<Record> = records().collect();
+            let mut waiting: Vec<Record> = records().skip(1).collect();
+            drop_outdated(&mut waiting);
+            assert!(waiting.len() <= 2);
+            assert_eq!(waiting.last().unwrap().0.generation, 4, "its diagnostics and formatting need the last one");
+
+            let (best, document) = answers_from(&all);
+            let (found, of) = answers_from(all[..1].iter().chain(&waiting));
+            assert_eq!(of, document);
+            assert!(found >= best, "answers from {found:?} instead of {best:?}");
+        }
+    }
 
     #[test]
     fn a_client_gets_only_what_it_says_it_supports() {
