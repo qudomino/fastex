@@ -424,8 +424,12 @@ impl Page {
                     (set, unsupported)
                 }
                 Source::Layer(place) => {
-                    let hidden = place.number(objects).is_some_and(|number| !objects.shows(number));
-                    (Parameters { hidden, ..Parameters::default() }, Vec::new())
+                    let number = place.number(objects);
+                    let hidden = number.is_some_and(|number| !objects.shows(number));
+                    let layer = number.and_then(|number| objects.get(number));
+                    let expression = layer.filter(|layer| layer.get(b"VE").is_some());
+                    let unsupported = expression.map(|_| "visibility expression of layers (/VE)".to_string());
+                    (Parameters { hidden, ..Parameters::default() }, unsupported.into_iter().collect())
                 }
             };
             resolved.push((set.after(before), unsupported));
@@ -491,7 +495,7 @@ mod tests {
                     CATALOG => catalog,
                     5 | 6 => "<</Type /OCG>>",
                     7 => "<</Type /OCMD /OCGs [5 0 R 6 0 R]>>",
-                    8 => "<</Type /OCMD /OCGs 10 0 R /P /AllOff>>",
+                    8 => "<</Type /OCMD /OCGs 10 0 R /P /AllOff /VE [/Not 5 0 R]>>",
                     9 => defaults,
                     10 => "[5 0 R 6 0 R]",
                     _ => return None,
@@ -505,6 +509,7 @@ mod tests {
         assert_eq!(shown("<</OFF [6 0 R]>>"), [true, false, true, false]);
         assert_eq!(shown("<</BaseState /OFF /ON 10 0 R>>"), [true, true, true, false]);
         assert_eq!(shown("<</BaseState /OFF>>"), [false, false, false, true]);
+        assert_eq!(page.not_drawn().collect::<Vec<_>>(), ["visibility expression of layers (/VE)"]);
     }
 
     #[test]
