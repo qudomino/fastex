@@ -260,7 +260,6 @@ pub(crate) struct Away {
     left: Left,
     fonts: Vec<Font>,
     /// What each font holds beside its metrics: its interword glue and its identifier.
-    font_notes: Vec<(Option<Glue>, Option<CsId>)>,
     paused: bool,
     term: Vec<u8>,
     log: Vec<u8>,
@@ -853,17 +852,14 @@ impl Engine {
         let segment = self.set_segment_aside();
         let here = self.checkpoint();
         let paused = self.paused;
-        let font_notes = self.fonts.iter().map(|f| (f.glue, f.id_cs)).collect();
         let left = self.st.leave(&cp.st);
         let fonts = self.fonts.split_off(self.st.font_count());
-        self.sync_fonts_with_state();
         let writes = cp.files.writes.iter().map(|w| w.as_ref().map(|_| Vec::new())).collect();
         let write_names = cp.files.writes.iter().map(|w| w.as_ref().map(|w| w.name.clone())).collect();
         let away = Away {
             there: cp.st,
             left,
             fonts,
-            font_notes,
             paused,
             term: std::mem::take(&mut self.out.term),
             log: std::mem::take(&mut self.out.log),
@@ -900,10 +896,6 @@ impl Engine {
         self.fonts.truncate(self.st.font_count());
         self.st.come_back(away.left);
         self.fonts.extend(away.fonts);
-        self.sync_fonts_with_state();
-        for (font, notes) in self.fonts.iter_mut().zip(away.font_notes) {
-            (font.glue, font.id_cs) = notes;
-        }
         self.hyphenation.restore(&here.hyphenation);
         self.put_back(&here, here.input.cur.clone(), here.input.input_stack.clone());
         self.out.term = away.term;

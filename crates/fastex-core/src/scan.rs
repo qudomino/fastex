@@ -849,7 +849,7 @@ impl Engine {
                     self.cur_val_level = INT_VAL;
                 }
                 Cmd::ASSIGN_FONT_DIMEN => {
-                    let slot = self.find_font_dimen(false)?;
+                    let slot = self.find_font_dimen()?;
                     self.cur_val = slot.map_or(0, |(f, n)| self.font_dimen(f, n));
                     self.cur_val_level = DIMEN_VAL;
                 }
@@ -1390,7 +1390,7 @@ impl Engine {
         self.scan_something_internal(TOK_VAL, false)?;
         if self.cur_val_level >= IDENT_VAL {
             if self.cur_val_level == IDENT_VAL {
-                let cs = self.fonts[self.cur_val as usize].id_cs.unwrap_or_else(|| self.frozen(Frozen::NullFont));
+                let cs = self.font_id_cs(self.cur_val as usize);
                 return Ok(vec![Token::cs(cs)]);
             }
             return Ok(self.cur_toks.take().map(|t| t.toks.to_vec()).unwrap_or_default());

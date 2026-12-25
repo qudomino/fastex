@@ -701,7 +701,7 @@ impl Engine {
                 }
             }
             Cmd::ASSIGN_FONT_DIMEN => {
-                let slot = self.find_font_dimen(true)?;
+                let slot = self.find_font_dimen()?;
                 self.scan_optional_equals()?;
                 self.scan_normal_dimen()?;
                 if let Some((f, n)) = slot {
