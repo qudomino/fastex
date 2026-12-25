@@ -96,13 +96,25 @@ fn edit(rng: &mut Rng, lines: &mut Vec<String>, from: usize) -> Value {
     json!([{"range": range, "text": text}])
 }
 
-async fn edit_and_verify(name: &str, (mut lines, from): (Vec<String>, usize), edits: usize) {
+async fn edit_and_verify(name: &str, document: (Vec<String>, usize), edits: usize) {
+    for language_features in [true, false] {
+        edit_and_verify_with(name, document.clone(), edits, language_features).await;
+    }
+}
+
+async fn edit_and_verify_with(
+    name: &str,
+    (mut lines, from): (Vec<String>, usize),
+    edits: usize,
+    language_features: bool,
+) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let path = root.join(name);
     let text = lines.join("\n") + "\n";
     std::fs::write(&path, &text).unwrap();
-    let (mut server, url) = Server::start_with(&root, json!({"debounceMs": 0}), &["--engine", "fastex"]);
+    let options = json!({"debounceMs": 0, "languageFeatures": language_features});
+    let (mut server, url) = Server::start_with(&root, options, &["--engine", "fastex"]);
     let mut preview = Preview::connect(&url).await;
     server.open(&path, &text);
     let doc = preview.next_build().await;

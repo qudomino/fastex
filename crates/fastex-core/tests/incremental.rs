@@ -29,6 +29,7 @@ fn work_dir() -> PathBuf {
     d
 }
 
+#[derive(Clone)]
 struct Case {
     name: &'static str,
     files: BTreeMap<String, String>,
@@ -160,12 +161,34 @@ fn reported_chapters(edited: &str) -> Case {
     Case { edited: edited.into(), paragraphs, ..case }
 }
 
+/// A plain TeX document whose paragraphs begin with `commands` in turn, as often as all of
+/// them fit in.
+fn with_commands_in_paragraphs(name: &'static str, seed: u64, commands: &[&str]) -> Case {
+    const PARAGRAPHS: usize = 60;
+    let g = docs::plain_document(PARAGRAPHS, seed);
+    let mut text = g.text.clone();
+    let whole_rounds = PARAGRAPHS - PARAGRAPHS % commands.len();
+    for (i, &at) in g.paragraph_starts[..whole_rounds].iter().enumerate().rev() {
+        text.insert_str(at, commands[i % commands.len()]);
+    }
+    let body = text.find("\\headline").unwrap();
+    let paragraphs = paragraph_starts_after(&text, body);
+    let main = format!("{name}.tex");
+    Case {
+        name,
+        files: BTreeMap::from([(main.clone(), text)]),
+        edited: main,
+        paragraphs,
+        section: PLAIN_SECTION,
+        format: None,
+        records_provenance: true,
+    }
+}
+
 /// A document whose names often have the very same macro, not just equal ones, so that
 /// assigning one to another changes nothing. The provenance record tells the two apart.
 fn sharing_macros() -> Case {
-    let g = docs::plain_document(60, 33);
-    let mut text = g.text.clone();
-    let kinds = [
+    let commands = [
         "\\def\\normal{the size}",
         "\\let\\current\\normal ",
         "{\\let\\current\\normal \\def\\normal{the size}\\let\\current\\normal}",
@@ -174,20 +197,21 @@ fn sharing_macros() -> Case {
         "\\begingroup\\let\\current\\normal ",
         "\\let\\normal\\current \\endgroup ",
     ];
-    for (i, &at) in g.paragraph_starts.iter().enumerate().rev().filter(|(i, _)| i + 7 - i % 7 < 60) {
-        text.insert_str(at, kinds[i % 7]);
-    }
-    let body = text.find("\\headline").unwrap();
-    let paragraphs = paragraph_starts_after(&text, body);
-    Case {
-        name: "sharing",
-        files: BTreeMap::from([("sharing.tex".into(), text)]),
-        edited: "sharing.tex".into(),
-        paragraphs,
-        section: PLAIN_SECTION,
-        format: None,
-        records_provenance: true,
-    }
+    with_commands_in_paragraphs("sharing", 33, &commands)
+}
+
+/// A document that assigns values which its locations hold already in some of its sections,
+/// and asks for names that not all of them have made.
+fn repeating_assignments() -> Case {
+    let commands = [
+        "\\count200=\\secno \\skip201=3pt \\skip200=\\skip201 \\csname seen\\the\\secno\\endcsname ",
+        "\\count200=3 \\skip200=\\skip201 \\catcode`\\|=12 \\toks200={}",
+        "\\message{\\the\\count200, \\the\\skip200, \\the\\catcode`\\|, \\the\\toks200}",
+        "\\ifodd\\secno \\skip200=1pt \\catcode`\\|=13 \\toks200={odd}\\fi ",
+        "\\begingroup\\count200=3 \\skip200=\\skip201 ",
+        "\\ifcsname seen3\\endcsname\\message{seen}\\fi\\endgroup ",
+    ];
+    with_commands_in_paragraphs("repeating", 34, &commands)
 }
 
 fn chapters(edited: usize) -> Case {
@@ -716,8 +740,9 @@ fn check_edit_sequence(
         let problems = differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
         if !problems.is_empty() {
             return Err(format!(
-                "{} (seed {seed:#x}, {order:?}), edit {} of {edits}, {kind:?} at {:?} inserting {:?} ({report:?}):\n{}",
+                "{} (seed {seed:#x}, {order:?}, provenance {}), edit {} of {edits}, {kind:?} at {:?} inserting {:?} ({report:?}):\n{}",
                 case.name,
+                case.records_provenance,
                 i + 1,
                 edit.range,
                 edit.insert,
@@ -751,17 +776,11 @@ fn run_cases(
         let mut failures = Vec::new();
         for mut case in make() {
             for (seed, order) in with_extra_seeds(seeds) {
-                let mut case_copy = Case {
-                    name: case.name,
-                    files: case.files.clone(),
-                    edited: case.edited.clone(),
-                    paragraphs: case.paragraphs.clone(),
-                    section: case.section,
-                    format: case.format.clone(),
-                    records_provenance: case.records_provenance,
-                };
-                if let Err(e) = check_edit_sequence(&mut case_copy, seed, order, edits, takes_over, &mut tally) {
-                    failures.push(e);
+                for records_provenance in [true, false] {
+                    let mut case = Case { records_provenance, ..case.clone() };
+                    if let Err(e) = check_edit_sequence(&mut case, seed, order, edits, takes_over, &mut tally) {
+                        failures.push(e);
+                    }
                 }
             }
             case.files.clear();
@@ -791,6 +810,7 @@ fn plain_cases() -> Vec<Case> {
         story(),
         observing_line_numbers(),
         sharing_macros(),
+        repeating_assignments(),
         writing_notes(),
         chapters(1),
         chapters(2),
