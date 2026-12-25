@@ -106,8 +106,13 @@ pub fn plain_document(paragraphs: usize, seed: u64) -> Generated {
 /// A LaTeX article of sections with labels and references, lists, numbered
 /// equations and footnotes; about six paragraphs make a page.
 pub fn latex_document(paragraphs: usize, seed: u64) -> Generated {
+    latex_document_with("\\usepackage{amsmath}\n", paragraphs, seed)
+}
+
+/// As [`latex_document`], with another preamble.
+pub fn latex_document_with(preamble: &str, paragraphs: usize, seed: u64) -> Generated {
     let mut rng = SplitMix::new(seed);
-    let mut text = String::from("\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\n\n");
+    let mut text = format!("\\documentclass{{article}}\n{preamble}\\begin{{document}}\n\n");
     let mut paragraph_starts = Vec::new();
     for p in 0..paragraphs {
         if p % 10 == 0 {
