@@ -259,7 +259,6 @@ pub(crate) struct Away {
     there: Checkpoint,
     left: Left,
     fonts: Vec<Font>,
-    /// What each font holds beside its metrics: its interword glue and its identifier.
     paused: bool,
     term: Vec<u8>,
     log: Vec<u8>,
