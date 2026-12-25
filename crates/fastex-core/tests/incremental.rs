@@ -2170,7 +2170,7 @@ fn not_read_before_written(segments: &[Segment], locations: impl Iterator<Item =
     }
     let mut written = Vec::new();
     for s in segments {
-        s.effect.reads.indices().for_each(|i| drop(waiting.remove(&i)));
+        s.reads().for_each(|i| drop(waiting.remove(&i)));
         for w in &s.effect.writes {
             if let Some(alike) = waiting.get_mut(&(reads::index(w.loc) as u32))
                 && let Some(i) = alike.iter().position(|&loc| loc == w.loc)
@@ -2253,8 +2253,8 @@ fn locations_that_show(
             let problems = differences_with_other_values(e, checkpoint, &locations[..count], expected, steps);
             problems.into_iter().next()
         };
-        assert_eq!(shows(0), None, "running on from a mark gives other output");
         let Some(mut how) = shows(locations.len()) else { return found };
+        assert_eq!(shows(0), None, "running on from a mark gives other output");
         let (mut without, mut with) = (0, locations.len());
         while with - without > 1 {
             let middle = usize::midpoint(without, with);
@@ -2319,14 +2319,61 @@ fn reading_state() -> Case {
     }
 }
 
+/// Nothing but the page builder reads the `\skip` of the insertion class, and only at the
+/// first insertion on a page.
 #[test]
-#[ignore = "reads of the page builder, of a font's space once it is known and after the last segment are not recorded"]
-fn a_value_that_no_segment_reads_before_writing_it_does_not_show_in_the_output() {
+fn a_rerun_that_breaks_pages_elsewhere_records_what_the_page_builder_reads_now() {
+    const INSERTIONS: usize = 20;
+    const SETUP: &str = "\\count200=1000 \\dimen200=300pt \\output={\\shipout\\box255 \\setbox200\\box201 }";
+    const EDITS: usize = 12;
+    let text_after = |edits: usize| {
+        let added = "An added paragraph.\n\n".repeat(edits);
+        let without = "A paragraph without one.\n\n".repeat(3);
+        let body = format!("A paragraph\\insert200{{\\hbox{{x}}}} with an insertion.\n\n{without}").repeat(INSERTIONS);
+        (format!("\\input plain\n{SETUP}\n\nOpening words.\n\n{added}"), format!("{body}\\bye\n"))
+    };
+    let run = |text: String| {
+        let mut fs = FileSystem::new(work_dir());
+        fs.add_overlay("breaks.tex".into(), Rc::from(text.as_bytes()));
+        let mut e = Engine::new(fs);
+        e.interaction = Interaction::Batch;
+        e.fix_mark_spacing(1);
+        let rec = e.run_recorded("breaks").expect("not interrupted");
+        (e, rec)
+    };
+    let marks_before_a_read = |rec: &Recorded| {
+        let read_after =
+            |first: usize| not_read_before_written(&rec.segments[first..], [Loc::Skip(200)].into_iter()).is_empty();
+        rec.marks.iter().map(|m| read_after(m.segments)).collect::<Vec<bool>>()
+    };
+    with_deep_stack(move || {
+        let (before, after) = text_after(0);
+        let (mut e, mut rec) = run(format!("{before}{after}"));
+        let mut last_reads = Vec::new();
+        for edit in 1..=EDITS {
+            let (longer, after) = text_after(edit);
+            let at = text_after(edit - 1).0.len();
+            e.fs.apply_edit("breaks.tex", at..at, &longer.as_bytes()[at..]).unwrap();
+            let report = e.rerun_recorded(&mut rec, &["breaks.tex".to_string()]);
+            assert!(report.segments_taken_over > INSERTIONS, "{report:?}");
+            let (_, fresh) = run(format!("{longer}{after}"));
+            let now = marks_before_a_read(&rec);
+            assert_eq!(now, marks_before_a_read(&fresh), "after {edit} edits: {report:?}");
+            last_reads.push(now.iter().rposition(|&read| read).expect("the last page has an insertion") - edit);
+        }
+        last_reads.dedup();
+        assert!(last_reads.len() > 1, "no edit moved the first insertion of the last page to another paragraph");
+    });
+}
+
+/// How the output of the documents changes with the values that their records say are not
+/// read before they are written.
+fn values_that_show_unread(make: impl FnOnce() -> Vec<Case> + Send + 'static) -> Vec<String> {
     const MARKS: usize = 5;
-    let failures = with_deep_stack(|| {
+    with_deep_stack(move || {
         let mut failures = Vec::new();
         let mut rng = SplitMix::new(0x9e);
-        for case in plain_cases().into_iter().chain([reading_state()]).chain(pdf_mode_cases()) {
+        for case in make() {
             for records_provenance in [true, false] {
                 let case = Case { records_provenance, ..case.clone() };
                 let mut e = case.engine();
@@ -2358,6 +2405,17 @@ fn a_value_that_no_segment_reads_before_writing_it_does_not_show_in_the_output()
             }
         }
         failures
-    });
+    })
+}
+
+#[test]
+fn no_value_that_a_plain_document_leaves_unread_shows_in_its_output() {
+    let failures = values_that_show_unread(|| plain_cases().into_iter().chain([reading_state()]).collect());
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn no_value_that_a_document_with_a_tex_live_format_leaves_unread_shows_in_its_output() {
+    let failures = values_that_show_unread(pdf_mode_cases);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
