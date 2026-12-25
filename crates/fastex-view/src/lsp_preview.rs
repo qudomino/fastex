@@ -120,7 +120,6 @@ pub struct PreviewBuilder {
     texlive: TexLive,
     fastex: Option<FastexEngine>,
     pages: Pages,
-    current: Arc<Snapshot>,
     publish: watch::Sender<Arc<Snapshot>>,
     language: bool,
     /// The generation of the last build fastex recorded, until it is exported.
@@ -158,7 +157,6 @@ impl PreviewBuilder {
             choice,
             fastex,
             pages: Pages::default(),
-            current: Arc::new(Snapshot::default()),
             publish,
             language: false,
             recorded: None,
@@ -176,8 +174,7 @@ impl PreviewBuilder {
     fn publish(&mut self, snapshot: Snapshot, project: &Project) -> String {
         let snapshot = Arc::new(snapshot.built_from(project));
         let summary = snapshot.summary();
-        self.current = snapshot.clone();
-        let _ = self.publish.send(snapshot);
+        self.publish.send_replace(snapshot);
         summary
     }
 
@@ -209,6 +206,7 @@ impl PreviewBuilder {
             output_directory: settings.output_directory.clone(),
             bibliographies: bibliography.clone(),
             store: std::mem::take(&mut self.pages.store),
+            on_page: Some(self.pages.sink(&project.main, &self.publish)),
             language: self.language,
         };
         let done: Done = match fastex.build(job, cancelled) {
@@ -248,7 +246,7 @@ impl PreviewBuilder {
             success,
             sources: done.spans.clone().map(|spans| (spans, dir)),
         };
-        let snapshot = self.pages.snapshot_of_pages(&done.pages, report, &self.current);
+        let snapshot = self.pages.snapshot_of_pages(&done.pages, report, &self.publish.borrow());
         let summary = self.publish(snapshot, project);
         if let Some(fastex) = &self.fastex {
             fastex.idle(std::mem::take(&mut self.pages.store));
@@ -290,7 +288,7 @@ impl PreviewBuilder {
         let Some((run, overlay)) = self.texlive.run(project, settings, format, cancelled)? else {
             return Ok(None);
         };
-        let snapshot = self.pages.snapshot(run, &self.current);
+        let snapshot = self.pages.snapshot(run, &self.publish.borrow());
         let mut summary = self.publish(snapshot, project);
         if !overlay.outside.is_empty() {
             summary.push_str(&format!(
@@ -371,7 +369,7 @@ impl Builder for PreviewBuilder {
         let settings = match &project.settings {
             Ok(settings) => settings,
             Err(error) => {
-                let snapshot = self.pages.snapshot(Err(anyhow!("{error}")), &self.current);
+                let snapshot = self.pages.snapshot(Err(anyhow!("{error}")), &self.publish.borrow());
                 self.publish(snapshot, project);
                 return BuildOutcome::Failed(error.clone());
             }

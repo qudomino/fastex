@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TryRecvError};
+use fastex_core::display::PageSink;
 use fastex_core::engine::{Engine as Tex, Interaction, Unsupported};
 use fastex_core::format::Format as Dumped;
 use fastex_core::input::FileSystem;
@@ -53,6 +54,8 @@ pub struct Job {
     /// take precedence over the buffers and the files on disk.
     pub bibliographies: Vec<NamedFile>,
     pub store: FontStore,
+    /// Gets each page of the document as soon as it is made.
+    pub on_page: Option<PageSink>,
     /// Record the run for the language server.
     pub language: bool,
 }

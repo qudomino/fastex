@@ -406,6 +406,17 @@ impl Preview {
     pub async fn next_build(&mut self) -> Value {
         self.sent.clear();
         loop {
+            let doc = self.next_doc().await;
+            if doc["gen"].as_u64().unwrap() > self.generation {
+                self.generation = doc["gen"].as_u64().unwrap();
+                return doc;
+            }
+        }
+    }
+
+    /// Waits for the next `doc` message, which may show pages of a build that is running.
+    pub async fn next_doc(&mut self) -> Value {
+        loop {
             let next = tokio::time::timeout(BUILD_WAIT, self.socket.next())
                 .await
                 .unwrap_or_else(|_| panic!("no preview update within {BUILD_WAIT:?}"));
@@ -440,6 +451,9 @@ impl Preview {
             if value["t"] == "doc" {
                 self.pages =
                     value["pages"].as_array().unwrap().iter().map(|h| h.as_str().unwrap().to_string()).collect();
+                if value["partial"] == true {
+                    return value;
+                }
                 self.page_store.retain(|h, _| self.pages.contains(h));
                 let used: HashSet<String> = self
                     .page_store
@@ -448,10 +462,7 @@ impl Preview {
                     .map(|r| r[0].as_str().unwrap().to_string())
                     .collect();
                 self.runs.retain(|k, _| used.contains(k));
-                if value["gen"].as_u64().unwrap() > self.generation {
-                    self.generation = value["gen"].as_u64().unwrap();
-                    return value;
-                }
+                return value;
             }
         }
     }

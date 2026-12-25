@@ -22,6 +22,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Instant, SystemTime};
 
 use fastex_core::checkpoint::EngineCheckpoint;
+use fastex_core::display::DisplayOutput;
 use fastex_core::engine::{Engine as Tex, History, Interaction};
 use fastex_core::files::DateTime;
 use fastex_core::format::Format as Dumped;
@@ -292,9 +293,12 @@ impl Session {
         self.document.as_ref().is_some_and(|d| d.recorded.has_idle_work())
     }
 
+    fn display(&mut self) -> &mut DisplayOutput {
+        self.engine.display.as_mut().expect("the session's engine displays its pages")
+    }
+
     fn swap_store(&mut self, store: &mut FontStore) {
-        let display = self.engine.display.as_mut().expect("the session's engine displays its pages");
-        std::mem::swap(&mut display.store, store);
+        std::mem::swap(&mut self.display().store, store);
     }
 
     /// Does `work` with `store` lent to the engine for its pages.
@@ -303,6 +307,14 @@ impl Session {
         let done = catch_unwind(AssertUnwindSafe(|| work(self)));
         self.swap_store(store);
         done.unwrap_or_else(|payload| resume_unwind(payload))
+    }
+
+    /// As [`Session::with_store`], and hands each page over as soon as it is made.
+    fn showing_pages<T>(&mut self, job: &Job, store: &mut FontStore, work: impl FnOnce(&mut Session) -> T) -> T {
+        self.display().on_page = job.on_page.clone();
+        let done = self.with_store(store, work);
+        self.display().on_page = None;
+        done
     }
 }
 
@@ -596,7 +608,7 @@ impl Engines {
             }
             document.given = latest.clone();
         }
-        match self.shown.with_store(store, |shown| rebuild(shown, job, &inputs)) {
+        match self.shown.showing_pages(job, store, |shown| rebuild(shown, job, &inputs)) {
             Rebuilt::Done(report) => Built::Edited(report),
             Rebuilt::Interrupted => Built::Interrupted,
             Rebuilt::NeedsRunFromStart => self.start(job, latest, requests, store),
@@ -610,7 +622,7 @@ impl Engines {
         *document = None;
         let inputs = Inputs::of(job, given);
         engine.restart_with(start, inputs.file_system(job)).expect(NO_FILES_OPEN);
-        let recorded = self.shown.with_store(store, |shown| shown.engine.run_recorded(&job.main));
+        let recorded = self.shown.showing_pages(job, store, |shown| shown.engine.run_recorded(&job.main));
         let Some(recorded) = recorded else { return Built::Interrupted };
         let mut disk = Disk::default();
         disk.update(job, &self.shown.engine.fs, &recorded.reads, &inputs.texts);
@@ -661,7 +673,7 @@ impl Engines {
         let now = Inputs::of(job, &given);
         session.document = Some(Document::of(job, given, inputs, recorded, disk));
         self.done_with = Some(std::mem::replace(&mut self.shown, session));
-        match self.shown.with_store(store, |shown| rebuild(shown, job, &now)) {
+        match self.shown.showing_pages(job, store, |shown| rebuild(shown, job, &now)) {
             Rebuilt::Done(report) => Built::Settled(report.restored.is_some().then_some(report)),
             Rebuilt::Interrupted => Built::Interrupted,
             Rebuilt::NeedsRunFromStart => self.start(job, latest, requests, store),
@@ -832,6 +844,11 @@ mod tests {
 
     use super::*;
     use crate::fastex::{Loaded, load_or_dump};
+    use crate::server::{Pages, Report, Snapshot};
+    use fastex_core::display::PageSink;
+    use fastex_lsp::{Project, Settings};
+    use std::sync::Mutex;
+    use tokio::sync::watch;
 
     /// A document that shows what the run before it wrote, as LaTeX's do with references.
     const REFERS_BACK: &str = "\\newread\\last \\newwrite\\next \\def\\pages{??}\n\\openin\\last=pages.tex \
@@ -845,6 +862,7 @@ mod tests {
         sites: Arc<FormatSites>,
         store: Option<FontStore>,
         requests: Requests,
+        on_page: Option<PageSink>,
         dir: tempfile::TempDir,
     }
 
@@ -856,7 +874,7 @@ mod tests {
             };
             let sessions = Sessions { verify: true, ..Sessions::new(dir.path().to_path_buf()) };
             let store = Some(FontStore::default());
-            Preview { sessions, format, sites, store, requests: Requests::default(), dir }
+            Preview { sessions, format, sites, store, requests: Requests::default(), on_page: None, dir }
         }
 
         fn build(&mut self, text: &str) -> Done {
@@ -868,6 +886,7 @@ mod tests {
                 output_directory: None,
                 bibliographies: Vec::new(),
                 store: FontStore::default(),
+                on_page: self.on_page.clone(),
                 language: true,
             };
             let mut done = Done::with_store(self.store.take().unwrap());
@@ -1046,6 +1065,97 @@ mod tests {
         preview.requests.newer_edit.store(true, Ordering::Relaxed);
         preview.requests.stop.store(true, Ordering::Relaxed);
         assert!(matches!(preview.build(&after_a_paragraph("two")).outcome, Outcome::Interrupted));
+    }
+
+    /// Edits a document of fifty short pages, most builds of which are stopped after some
+    /// of their pages, and compares what a client is shown with the pages made.
+    #[test]
+    fn pages_shown_early_are_those_of_a_run_and_give_way_to_those_of_the_last() {
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        let mut below = |n: usize| {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) as usize % n
+        };
+        let mut preview = Preview::new();
+        let mut pages = Pages::default();
+        let (publish, shown) = watch::channel(Arc::new(Snapshot::default()));
+        let hashes = || shown.borrow().page_hashes();
+        let mut words: Vec<String> = (0..50).map(|i| format!("Page {i}.")).collect();
+        let report = |done: &Done| Report {
+            engine: "fastex",
+            elapsed: done.run,
+            errors: Vec::new(),
+            warnings: Vec::new(),
+            log: String::new(),
+            bibliography_log: String::new(),
+            success: true,
+            sources: None,
+        };
+        let project = Project {
+            main: PathBuf::from("main.tex"),
+            buffers: Default::default(),
+            settings: Ok(Settings::default()),
+            generation: 1,
+            reformats: None,
+        };
+        let (mut stopped, mut replaced_at_the_end) = (0, 0);
+        for edit in 0..120 {
+            let at = below(words.len());
+            match below(4) {
+                0 if words.len() < 60 => words.insert(at, format!("New {edit}.")),
+                1 if words.len() > 40 => drop(words.remove(at)),
+                _ => words[at] = format!("Edit {edit}."),
+            }
+            let text: String = words.iter().map(|w| format!("{w}\n\n\\vfill\\eject\n")).collect();
+            let before = hashes();
+            let made = Arc::new(Mutex::new(Vec::new()));
+            let stop_after = if [0, 119].contains(&edit) { usize::MAX } else { 1 + below(50) };
+            preview.on_page = Some({
+                let (show, made, requests) =
+                    (pages.sink(Path::new("main.tex"), &publish), made.clone(), preview.requests.clone());
+                Arc::new(move |index, page, store| {
+                    show(index, page, store);
+                    let mut made = made.lock().unwrap();
+                    made.push((index, page.content_hash()));
+                    if made.len() == stop_after {
+                        requests.stop.store(true, Ordering::Relaxed);
+                        requests.newer_edit.store(true, Ordering::Relaxed);
+                    }
+                })
+            });
+            preview.requests.stop.store(false, Ordering::Relaxed);
+            preview.requests.newer_edit.store(false, Ordering::Relaxed);
+            let done = preview.build(&format!("{text}\\bye\n"));
+            let made = std::mem::take(&mut *made.lock().unwrap());
+            if matches!(done.outcome, Outcome::Interrupted) {
+                let mut expected = before;
+                for (index, hash) in made {
+                    match expected.get_mut(index) {
+                        Some(place) => *place = hash,
+                        None => expected.push(hash),
+                    }
+                }
+                assert_eq!(hashes(), expected, "edit {edit}");
+                stopped += 1;
+                continue;
+            }
+            assert_eq!(done.errors, Vec::<String>::new(), "edit {edit}");
+            let last: Vec<u64> = done.pages.iter().map(|page| page.content_hash()).collect();
+            assert!(
+                made.iter().all(|&(index, hash)| last[index] == hash),
+                "edit {edit}: a page of the run is taken back"
+            );
+            replaced_at_the_end += usize::from(hashes() != last);
+            pages.store = preview.store.take().unwrap();
+            let snapshot = pages.snapshot_of_pages(&done.pages, report(&done), &shown.borrow());
+            preview.store = Some(std::mem::take(&mut pages.store));
+            publish.send_replace(Arc::new(snapshot.built_from(&project)));
+            assert_eq!((hashes(), shown.borrow().is_partial()), (last, false), "edit {edit}");
+        }
+        assert!(
+            stopped > 40 && replaced_at_the_end > 0,
+            "{stopped} stopped, {replaced_at_the_end} replaced at the end"
+        );
     }
 
     #[test]

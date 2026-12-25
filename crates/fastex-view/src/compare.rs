@@ -273,6 +273,7 @@ fn fastex_pages(
             output_directory: settings.output_directory.clone(),
             bibliographies,
             store: std::mem::take(store),
+            on_page: None,
             language: false,
         };
         let mut done = engine.build(job, &|| Cancel::No)?;

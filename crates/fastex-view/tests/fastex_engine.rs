@@ -361,3 +361,32 @@ async fn latex_pages_from_fastex_equal_those_of_pdflatex() {
         eprintln!("{name}: {} pages identical", ours.len());
     }
 }
+
+/// The first two runs come to a loop without an end, so that their pages can only be
+/// shown while they are running.
+#[tokio::test(flavor = "multi_thread")]
+async fn pages_are_shown_before_the_run_that_makes_them_has_ended() {
+    let pages = "First.\\vfill\\eject\nSecond.\\vfill\\eject\nThird.\\vfill\\eject\n";
+    let looping = format!("{pages}\\loop\\iftrue\\repeat\n\\bye\n");
+    let (_dir, root) = common::project(&[("main.tex", &looping)]);
+    let (mut server, mut preview, main) = common::open(&root, json!({"debounceMs": 20})).await;
+    while preview.pages.len() < 3 {
+        let doc = preview.next_doc().await;
+        assert_eq!([&doc["gen"], &doc["partial"]], [&json!(0), &json!(true)], "{doc}");
+    }
+    let first = preview.pages.clone();
+
+    server.change(&main, 2, json!([{"text": looping.replace("Second", "Changed")}]));
+    while preview.pages[1] == first[1] {
+        let doc = preview.next_doc().await;
+        assert_eq!([&doc["gen"], &doc["partial"]], [&json!(0), &json!(true)], "{doc}");
+    }
+    assert!(common::text(&preview).contains("Changed."));
+    assert_eq!([&preview.pages[0], &preview.pages[2]], [&first[0], &first[2]], "the other pages stay");
+    assert_eq!(preview.pages.len(), 3);
+
+    server.change(&main, 3, json!([{"text": "Only.\n\\bye\n"}]));
+    let doc = preview.next_build().await;
+    assert_eq!((&doc["partial"], preview.pages.len()), (&json!(false), 1), "{doc}");
+    server.shutdown();
+}

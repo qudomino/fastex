@@ -137,6 +137,14 @@ Diagnostics are TeX's errors, its box warnings, and messages on the terminal tha
 
 A build starts once the buffers have been quiet for the debounce interval, and takes in all edits made until then. Once a newer edit waits, a running build may do at most as much more work as the last complete run took, counted in commands and macro calls (`Requests` in `incremental.rs`). It therefore usually finishes, so the preview goes on changing while someone types. If it does not finish, as in a half-typed loop, the newer edit is built instead. Until a run has reached the end of the document, a newer edit cancels a build at once.
 
+The preview shows each page as soon as the running build has shipped it, if it differs from the page shown at that place (`show_early` in `server.rs`).
+
+- **Every page shown comes from a run.** The pages after the last one made stay as they are until the build reaches them or ends. The preview can thus briefly show pages of two runs, for example a line at the end of one page and again at the start of the next.
+- **A build may add a page after the last one shown, but pages are only removed when it ends.** This is also how the pages of the first build arrive.
+- **If a build is cancelled, its pages stay** until another one replaces them. A new page is compared with the one that is shown, and a build that ends replaces all pages, so none can stay wrong.
+- **Everything else waits for the end of the build:** the source positions, the diagnostics, the log and the language features. Until then, a click on a page shown early finds no source, and a jump from the source goes to where the text was before. It is repeated when the build has ended.
+- **A run from the start in an engine of its own** (see below) shows its pages only when it has ended, since it may not have the latest edits.
+
 A LaTeX document also reads files that its previous build wrote, such as the `.aux` file with its references. fastex keeps these in memory and repeats the build until they *settle*, that is, until the next build would read what the last one read (`settling.rs` and `carried.rs` in `fastex-view`).
 
 - **The files decide, not their names.** Another build follows only if a file that builds read has changed, or if one that was looked for and missing has now been written. An edit that moves no reference is therefore built once.
