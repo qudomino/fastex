@@ -1,7 +1,7 @@
 use crate::engine::Engine;
 use crate::pdfobj::WrittenObjects;
 use fastex_display::Page;
-use fastex_display::state::Objects;
+use fastex_display::state::{ObjectTexts, Objects, read_objects};
 use fastex_dvi::Converter;
 use fastex_dvi::convert::PageStream;
 use fastex_font::FontStore;
@@ -87,27 +87,25 @@ impl Engine {
     }
 
     /// Reads what `pages`, which begin with those of this engine, have in PDF objects that
-    /// may have been written after them.
-    pub(crate) fn read_objects_of_pages(&mut self, pages: &mut [Arc<Page>], objects: &WrittenObjects) {
+    /// may have been written after them, and returns the texts of these objects.
+    pub(crate) fn read_objects_of_pages(&mut self, pages: &mut [Arc<Page>], objects: &WrittenObjects) -> ObjectTexts {
+        let mut read = ObjectTexts::new();
         if pages.iter().all(|page| page.states.is_empty()) {
-            return;
+            return read;
         }
         let written: FxHashMap<i32, _> = objects.iter().map(|(number, raw)| (*number, raw)).collect();
         let mut text = |number| {
             let data = written.get(&number).filter(|raw| !raw.is_stream && !raw.is_file)?.data.as_ref()?;
-            Some(self.tokens_to_string(data).into_iter().map(|c| c as u8).collect())
+            let text: Rc<[u8]> = self.tokens_to_string(data).into_iter().map(|c| c as u8).collect();
+            read.insert(number, text.clone());
+            Some(text)
         };
-        let mut objects = Objects::new(&mut text);
-        for page in pages.iter_mut().filter(|page| !page.states.is_empty()) {
-            let states = page.resolved_states(&mut objects);
-            if states != page.states {
-                Arc::make_mut(page).states = states;
-            }
-        }
+        read_objects(pages, &mut Objects::new(&mut text));
         if let Some(d) = self.display.as_deref_mut() {
             let own = d.pages.len();
             d.pages.clone_from_slice(&pages[..own]);
         }
+        read
     }
 
     pub(crate) fn display_page(&mut self, content: std::ops::Range<usize>) {

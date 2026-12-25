@@ -15,6 +15,7 @@ use crate::segments::{Segment, Segments};
 use crate::spans::{LineShift, line_moved_through, moves_by_file};
 use fastex_display::Page;
 use fastex_display::spans::SpanTable;
+use fastex_display::state::ObjectTexts;
 use rustc_hash::FxHashMap;
 use std::ops::Range;
 use std::rc::Rc;
@@ -101,6 +102,8 @@ pub struct RunOutputs {
     pub pages: Vec<Arc<Page>>,
     pub page_errors: Vec<String>,
     pub pdf_objects: WrittenObjects,
+    /// The texts of those that a page refers to.
+    pub objects_of_pages: ObjectTexts,
     pub page_marks: Vec<Rc<PageMarks>>,
     pub unsupported: Vec<Unsupported>,
     pub dvi: Option<DviOutput>,
@@ -590,7 +593,7 @@ impl Engine {
             })
         });
         let (mut pages, page_errors, pdf_objects) = self.displayed();
-        self.read_objects_of_pages(&mut pages, &pdf_objects);
+        let objects_of_pages = self.read_objects_of_pages(&mut pages, &pdf_objects);
         RunOutputs {
             term: self.out.term.clone(),
             log: self.out.log.clone(),
@@ -599,6 +602,7 @@ impl Engine {
             pages,
             page_errors,
             pdf_objects,
+            objects_of_pages,
             page_marks: self.pdf_page_marks().to_vec(),
             unsupported: self.unsupported.clone(),
             dvi,
@@ -1062,7 +1066,7 @@ impl Engine {
         pages.extend_from_slice(&rec.out.pages[old.pages..]);
         page_errors.extend(rec.out.page_errors[old.page_errors..].iter().cloned());
         written_objects.extend_from_slice(&rec.out.pdf_objects[old.pdf_objects..]);
-        self.read_objects_of_pages(&mut pages, &written_objects);
+        let objects_of_pages = self.read_objects_of_pages(&mut pages, &written_objects);
         let mut page_marks = self.pdf_page_marks().to_vec();
         page_marks.extend(rec.out.page_marks[old.page_marks..].iter().cloned());
         let mut unsupported = self.unsupported.clone();
@@ -1164,6 +1168,7 @@ impl Engine {
                 pages,
                 page_errors,
                 pdf_objects: written_objects,
+                objects_of_pages,
                 page_marks,
                 unsupported,
                 dvi,

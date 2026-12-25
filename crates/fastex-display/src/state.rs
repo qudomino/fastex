@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use serde::Serialize;
 
@@ -112,20 +113,33 @@ fn read(dictionary: &Object) -> (Parameters, Vec<String>) {
     (parameters, unsupported)
 }
 
+/// The texts of PDF objects by their numbers.
+pub type ObjectTexts = HashMap<i32, Rc<[u8]>>;
+
 /// Reads PDF objects by their numbers, each at most once.
 pub struct Objects<'a> {
-    text: &'a mut dyn FnMut(i32) -> Option<Vec<u8>>,
+    text: &'a mut dyn FnMut(i32) -> Option<Rc<[u8]>>,
     read: HashMap<i32, Option<Rc<Object>>>,
 }
 
 impl<'a> Objects<'a> {
-    pub fn new(text: &'a mut dyn FnMut(i32) -> Option<Vec<u8>>) -> Objects<'a> {
+    pub fn new(text: &'a mut dyn FnMut(i32) -> Option<Rc<[u8]>>) -> Objects<'a> {
         Objects { text, read: HashMap::new() }
     }
 
     fn get(&mut self, number: i32) -> Option<Rc<Object>> {
         let text = &mut self.text;
         self.read.entry(number).or_insert_with(|| Parser::new(&text(number)?).object().map(Rc::new)).clone()
+    }
+}
+
+/// Reads what `pages` have in `objects`, and leaves a page alone that has nothing new.
+pub fn read_objects(pages: &mut [Arc<Page>], objects: &mut Objects) {
+    for page in pages.iter_mut().filter(|page| !page.states.is_empty()) {
+        let states = page.resolved_states(objects);
+        if states != page.states {
+            Arc::make_mut(page).states = states;
+        }
     }
 }
 
@@ -200,7 +214,7 @@ impl Page {
     }
 
     /// The page's states with those read that are in `objects`.
-    pub fn resolved_states(&self, objects: &mut Objects) -> Vec<State> {
+    fn resolved_states(&self, objects: &mut Objects) -> Vec<State> {
         let mut resolved: Vec<State> = Vec::with_capacity(self.states.len());
         for state in &self.states {
             let before = state.before.0.checked_sub(1).map(|i| resolved[i as usize].parameters).unwrap_or_default();
@@ -269,11 +283,14 @@ mod tests {
         let mut outer = Page::new(1, 1);
         outer.state_after(StateIndex::INITIAL, &object(b"<</x <</ca 0>>>>"), b"x").unwrap();
         let offset = outer.import_states(&page);
-        let mut text = |number| match number {
-            5 => Some(b"<</half 7 0 R>>".to_vec()),
-            6 => Some(b"<</CA .25 /BM /Multiply /SMask /None>>".to_vec()),
-            7 => Some(b"<</ca .5>>".to_vec()),
-            _ => None,
+        let mut text = |number| {
+            let text = match number {
+                5 => &b"<</half 7 0 R>>"[..],
+                6 => b"<</CA .25 /BM /Multiply /SMask /None>>",
+                7 => b"<</ca .5>>",
+                _ => return None,
+            };
+            Some(Rc::from(text))
         };
         for (page, state) in [(&mut page, line), (&mut outer, line.moved(offset))] {
             page.states = page.resolved_states(&mut Objects::new(&mut text));
