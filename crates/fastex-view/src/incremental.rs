@@ -1088,7 +1088,7 @@ mod tests {
             let mut preview = settled_preview();
             preview.on_page = Some(Arc::new(move |_, _, _| changed));
             preview.requests.newer_edit.store(newer_edit, Ordering::Relaxed);
-            let built = preview.build(&after_a_paragraph("two\\vfill\\eject"));
+            let built = preview.build(&after_a_paragraph("two\\global\\advance\\hsize by-9pt"));
             assert_eq!(matches!(built.outcome, Outcome::Finished { .. }), finishes, "{changed}, {newer_edit}");
         }
     }
