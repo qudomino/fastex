@@ -258,6 +258,15 @@ fn a_footnote_is_no_part_of_a_formula() {
 }
 
 #[test]
+fn a_command_that_names_the_environment_of_the_document_begins_none() {
+    let before = "\\def\\env#1{\\emph{#1}}\n\\begin{center}\n  a\n\\end{center}\n";
+    check(
+        &format!("{before}The\n\\env{{document}} environment\nis the outermost.\n"),
+        &format!("{before}The \\env{{document}} environment is the outermost.\n"),
+    );
+}
+
+#[test]
 fn an_argument_carried_out_later_keeps_the_lines_that_begin_with_commands() {
     check(
         &format!("so \\parbox{{9cm}}{{%\n\\emph{{{WORDS} a}}\n\\vskip2pt\n\\noindent\\emph{{a}}\nb}}\n"),

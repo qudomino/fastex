@@ -1401,8 +1401,9 @@ fn first_argument(texts: &HashMap<u32, Text>, site: Pos) -> Option<String> {
 }
 
 /// The command whose calls ended the groups that calls of another began with the
-/// same first argument. The last call read also ends what the earlier calls with
-/// its argument began, unless they begin such groups, as `\end{document}` does.
+/// same first argument. When no group shows what the command of the last call read
+/// ends, as when `\end{document}` is the only `\end`, that is what the earlier calls
+/// with its argument began.
 fn closing_commands(
     analysis: &Analysis,
     texts: &HashMap<u32, Text>,
@@ -1440,6 +1441,7 @@ fn closing_commands(
         }
     }
     if let Some((end, site)) = last
+        && !counts.keys().any(|&(_, ends)| ends == end)
         && let Some(argument) = first_argument(texts, site)
     {
         let begun: HashSet<NameId> = counts.keys().map(|&(begin, _)| begin).collect();
