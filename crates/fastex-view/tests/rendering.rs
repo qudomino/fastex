@@ -52,6 +52,11 @@ fn rows(output: &str) -> Vec<Row> {
 /// 0.5% of the ink outside the comparison's 1px tolerance and, with `check_layout`,
 /// every glyph present, named as in the PDF and within 0.1bp of its origin there.
 fn assert_renders_like_pdftex(files: &[(&str, String)], check_layout: bool) {
+    assert_renders_like_pdftex_at(150, files, check_layout);
+}
+
+/// The same at `dpi` pixels per inch.
+fn assert_renders_like_pdftex_at(dpi: u32, files: &[(&str, String)], check_layout: bool) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     for (name, text) in files {
@@ -61,6 +66,7 @@ fn assert_renders_like_pdftex(files: &[(&str, String)], check_layout: bool) {
     let output = Command::new(env!("CARGO_BIN_EXE_fastex"))
         .arg("compare")
         .arg("--fastex")
+        .args(["--dpi", &dpi.to_string()])
         .arg("--work-dir")
         .arg(root.join("work"))
         .args(documents.iter().map(|name| root.join(name)))
@@ -227,10 +233,6 @@ const LAYERS: &str = r"\documentclass{article}
 \begin{document}
 \section{Layers}\label{one}
 Section~\ref{one} and \url{https://example.org/a/path}, which take their colour from a layer.
-
-{\bfseries Some more words for some more ink on this page, which should not depend on how large letters are
-placed. Some more words for some more ink on this page, in a second line and in a third one, so that a few
-dark pixels at the edges of the picture do not count for much. And that is all.}
 \end{document}
 ";
 
@@ -254,10 +256,6 @@ const PATTERNS: &str = r"\documentclass{article}
 
 \sbox0{\tikz\fill[pattern={Lines[angle=60,distance=9pt,line width=4pt]}] (0,0) rectangle (4,1);}%
 \immediate\pdfxform resources{\the\pdfpageresources}0 \pdfrefxform\pdflastxform\ \pdfrefxform\pdflastxform
-
-{\bfseries Some more words for some more ink on this page, which should not depend on how large letters are
-placed. Some more words for some more ink on this page, in a second line and in a third one, so that a few
-dark pixels at the edges of the picture do not count for much. And that is all.}
 \end{document}
 ";
 
@@ -266,11 +264,28 @@ fn tiling_patterns_are_drawn_like_pdftoppm_draws_them() {
     assert_renders_like_pdftex(&[("patterns.tex", PATTERNS.to_string())], false);
 }
 
+const THIN_PATTERN: &str = r"\documentclass{article}
+\usepackage{tikz}
+\usetikzlibrary{patterns}
+\begin{document}
+\begin{tikzpicture}
+  \fill[pattern=north east lines] (0,0) rectangle (6,4);
+\end{tikzpicture}
+\end{document}
+";
+
+/// At lower resolutions, pdftoppm rounds the tile to whole pixels, which changes how far
+/// apart the lines are.
+#[test]
+fn thin_lines_of_a_pattern_are_drawn_like_pdftoppm_draws_them() {
+    assert_renders_like_pdftex_at(300, &[("thin.tex", THIN_PATTERN.to_string())], false);
+}
+
 const FADINGS: &str = r"\documentclass{article}
 \usepackage{tikz}
 \usetikzlibrary{fadings}
 \begin{tikzfadingfrompicture}[name=letters]
-  \node[transparent!20,scale=2] {\bfseries FADING};
+  \node[transparent!20,scale=2] {FADING};
 \end{tikzfadingfrompicture}
 \begin{document}
 \begin{tikzpicture}
@@ -288,10 +303,6 @@ const FADINGS: &str = r"\documentclass{article}
     \node at (3,-5.5) {Words in a scope that fades};
   \end{scope}
 \end{tikzpicture}
-
-{\bfseries Some more words for some more ink on this page, which should not depend on how large letters are
-placed. Some more words for some more ink on this page, in a second line and in a third one, so that a few
-dark pixels at the edges of the picture do not count for much. And that is all.}
 \end{document}
 ";
 
