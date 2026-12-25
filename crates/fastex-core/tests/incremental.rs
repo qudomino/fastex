@@ -912,9 +912,8 @@ fn check_edit_sequence(
     }
     let mut e = case.engine();
     e.enable_display(FontStore::new());
-    if seed % 4 < 3 {
-        e.fix_mark_spacing(1 << (seed % 4));
-    }
+    let spacing_varies = seed % 4 == 3;
+    e.fix_mark_spacing(1 << if spacing_varies { typing.below(4) } else { seed % 4 });
     e.takes_over_segments = builds != Builds::TakingNothingOver;
     let start = e.checkpoint();
     let mut rec: Recorded = e.run_recorded(&case.first_line()).expect("not interrupted");
@@ -989,6 +988,9 @@ fn check_edit_sequence(
                 e.fs.replace_base(&name, text.as_bytes().into());
                 changed.insert(name);
             }
+        }
+        if spacing_varies {
+            e.fix_mark_spacing(1 << typing.below(4));
         }
         if builds == Builds::Interrupted && i + 1 < edits && typing.below(3) > 0 {
             let before_edit = rec.work * edit.range.start as u64 / case.files[&case.edited].len() as u64;
