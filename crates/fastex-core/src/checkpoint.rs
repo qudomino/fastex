@@ -20,6 +20,7 @@ use crate::print::{MAX_ERROR_LINE, PrintedLine, Selector};
 use crate::segments::Segments;
 use crate::spans::{SpansAside, SpansMark};
 use crate::state::{Checkpoint, Glue, Left, Level, RecordAside};
+use crate::text::{EditedBefore, Place, Text};
 use crate::token::{CsId, TokList, Token, token_bytes};
 use crate::tounicode::GlyphUnicodeMap;
 use crate::trie::HyphCheckpoint;
@@ -511,6 +512,7 @@ impl Engine {
             in_paragraph,
             segments: _,
             takes_over_segments: _,
+            checks_differences: _,
             paused: _,
             held_up: _,
             lineage,
@@ -757,18 +759,17 @@ impl Engine {
         let mut input_stack = cp.input.input_stack.clone();
         for level in input_stack.iter_mut().chain(std::iter::once(&mut cur)) {
             if let InputLevel::File(f) = level
-                && let Source::Text { data, pos } = &mut f.source
+                && let Source::Text(place) = &mut f.source
             {
-                (*data, *pos) = self.fs.current_version(data, *pos)?;
-                if let FileName::File(name) = &f.name {
-                    self.fs.check_unreplaced(name, data)?;
-                }
+                let FileName::File(name) = &f.name else { unreachable!("only files have a text") };
+                *place = place_before_edits(name, place)?;
+                self.fs.check_unreplaced(name, place.text())?;
             }
         }
         let mut read_files = cp.files.read_files.clone();
         for r in read_files.iter_mut().flatten() {
-            (r.data, r.pos) = self.fs.current_version(&r.data, r.pos)?;
-            self.fs.check_unreplaced(&r.path, &r.data)?;
+            r.place = place_before_edits(&r.path, &r.place)?;
+            self.fs.check_unreplaced(&r.path, r.place.text())?;
         }
         Ok(OpenFiles { cur, input_stack, read_files })
     }
@@ -1068,6 +1069,14 @@ impl Engine {
     }
 }
 
+fn place_before_edits(file: &str, place: &Place) -> Result<Place, AnchorError> {
+    place.before_edits().map_err(|EditedBefore { edit_start }| AnchorError::EditBeforePosition {
+        file: file.to_string(),
+        edit_start,
+        position: place.pos(),
+    })
+}
+
 pub(crate) struct Sink(Xxh3);
 
 impl Sink {
@@ -1161,6 +1170,7 @@ impl Sink {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct StateHashes {
     pub eqtb: H128,
+    pub fonts: H128,
     pub hyphenation: H128,
     pub grouping: H128,
     pub conditions: H128,
@@ -1182,13 +1192,15 @@ pub struct StateHashes {
     pub pdf_objects: H128,
     pub constants: H128,
     pub lines: H128,
+    pub lines_in_meanings: H128,
     pub dvi_layout: H128,
 }
 
 impl StateHashes {
-    pub fn components(&self) -> [(&'static str, H128); 21] {
+    pub fn components(&self) -> [(&'static str, H128); 23] {
         [
             ("eqtb", self.eqtb),
+            ("fonts", self.fonts),
             ("hyphenation", self.hyphenation),
             ("grouping", self.grouping),
             ("conditions", self.conditions),
@@ -1208,6 +1220,7 @@ impl StateHashes {
             ("pdf_objects", self.pdf_objects),
             ("constants", self.constants),
             ("lines", self.lines),
+            ("lines_in_meanings", self.lines_in_meanings),
             ("dvi_layout", self.dvi_layout),
         ]
     }
@@ -1217,13 +1230,15 @@ impl StateHashes {
     }
 
     pub fn without_lines(&self) -> H128 {
-        self.combined_except(&["dvi_layout", "lines"])
+        self.combined_except(&["dvi_layout", "lines", "lines_in_meanings"])
     }
 
-    /// The state apart from what a mark holds beside it: line numbers, where the open
-    /// files are in their texts, the texts of written files, and the PDF objects.
+    /// The state apart from what a re-run compares in other ways: the table of equivalents,
+    /// line numbers, where the open files are in their texts, the texts of written files, and
+    /// the PDF objects.
     pub fn beside_mark(&self) -> H128 {
-        self.combined_except(&["dvi_layout", "lines", "positions", "written", "pdf_objects"])
+        let compared_apart = ["eqtb", "lines", "lines_in_meanings", "positions", "written", "pdf_objects"];
+        self.combined_except(&[&["dvi_layout"], &compared_apart[..]].concat())
     }
 
     fn combined_except(&self, left_out: &[&str]) -> H128 {
@@ -1264,6 +1279,7 @@ impl Engine {
     pub fn state_hashes(&self) -> StateHashes {
         StateHashes {
             eqtb: self.st.hash(),
+            fonts: self.fonts_hash(),
             hyphenation: self.hyphenation.hash(),
             grouping: self.grouping_hash(),
             conditions: self.conditions_hash(),
@@ -1283,8 +1299,15 @@ impl Engine {
             pdf_objects: self.pdf.objs.table().hash(),
             constants: self.constants_hash(),
             lines: self.lines_hash(),
+            lines_in_meanings: self.st.line_number_meanings_hash(),
             dvi_layout: self.dvi_layout_hash(),
         }
+    }
+
+    fn fonts_hash(&self) -> H128 {
+        let mut s = Sink::new("fonts");
+        self.st.font_contents().iter().for_each(|&content| s.h(content));
+        s.finish()
     }
 
     fn grouping_hash(&self) -> H128 {
@@ -1347,7 +1370,7 @@ impl Engine {
                 s.bool(f.eof_seen);
                 match &f.source {
                     Source::None => s.u32(0),
-                    Source::Text { .. } => s.u32(1),
+                    Source::Text(_) => s.u32(1),
                     Source::Pseudo(lines) => {
                         s.u32(2);
                         s.usize(lines.len());
@@ -1362,25 +1385,25 @@ impl Engine {
 
     /// Each open text with its read position: the input stack's files, innermost last, then
     /// the files open for `\read`.
-    pub fn open_texts(&self) -> Vec<(Rc<[u8]>, usize)> {
+    pub(crate) fn open_texts(&self) -> Vec<Place> {
         let levels = self.input_stack.iter().chain(std::iter::once(&self.cur));
         let inputs = levels.filter_map(|level| match level {
             InputLevel::File(f) => match &f.source {
-                Source::Text { data, pos } => Some((data.clone(), *pos)),
+                Source::Text(place) => Some(place.clone()),
                 _ => None,
             },
             _ => None,
         });
-        let reads = self.read_files.iter().flatten().map(|r| (r.data.clone(), r.pos));
+        let reads = self.read_files.iter().flatten().map(|r| r.place.clone());
         inputs.chain(reads).collect()
     }
 
     /// Identifies the text each of `texts` has left to read, so that a position after an
     /// edit hashes as the same position before it.
-    pub fn positions_hash(&self, texts: &[(Rc<[u8]>, usize)]) -> H128 {
+    pub(crate) fn positions_hash(&self, texts: &[Place]) -> H128 {
         let mut s = Sink::new("positions");
-        for (data, pos) in texts {
-            let (origin, remaining) = self.fs.suffix_identity(data, *pos);
+        for place in texts {
+            let (origin, remaining) = place.identity_of_text_left();
             s.h(origin);
             s.usize(remaining);
         }
@@ -1500,7 +1523,7 @@ impl Engine {
     fn written_hash(&self) -> H128 {
         let mut s = Sink::new("written");
         for name in self.files_found_written() {
-            s.h(self.fs.overlay.get(name).map_or(H128::default(), |text| self.fs.content_hash(text)));
+            s.h(self.fs.overlay(name).map_or(H128::default(), Text::identity));
         }
         s.finish()
     }
@@ -1686,7 +1709,6 @@ impl Engine {
         }
         s.i32(self.lists.mode_line);
         s.i32(self.lists.pack_begin_line);
-        s.h(self.st.line_number_meanings_hash());
         s.h(self.save.line_number_hash());
         s.finish()
     }

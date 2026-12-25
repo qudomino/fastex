@@ -1,4 +1,6 @@
-use fastex_bib::bibtex::{self, Failure, FileKind, History, Message, Options, Output, Severity};
+use fastex_bib::bibtex::{
+    self, Failure, FileKind, History, Item, Message, Options, Output, Severity, TokenKind, items,
+};
 use std::borrow::Cow;
 use std::cell::Cell;
 
@@ -140,4 +142,63 @@ fn deeply_nested_input_is_read() {
     );
     let database = format!("@article{{a, title = {{{}{}}}}}\n", "{".repeat(depth), "}".repeat(depth));
     assert_eq!(run(&style, &database).history, History::Spotless);
+}
+
+fn tokens(item: &Item, text: &str) -> Vec<(TokenKind, String)> {
+    item.tokens.iter().map(|t| (t.kind, text[t.range.clone()].to_string())).collect()
+}
+
+#[test]
+fn items_are_the_tokens_that_are_read() {
+    use TokenKind::*;
+    let text = "text @ Book {a%b, x = {1 {2}\n 3} # \"4\" # y\r\n , Z=5,\n}\n@comment{ @misc{b}}@String{s\n= {}}";
+    let found = items(text.as_bytes());
+    let expected = |tokens: &[(TokenKind, &str)]| -> Vec<(TokenKind, String)> {
+        tokens.iter().map(|&(kind, text)| (kind, text.to_string())).collect()
+    };
+    let item = |i: usize| tokens(&found[i], text);
+    assert_eq!(
+        item(0),
+        expected(&[
+            (At, "@"),
+            (Type, "Book"),
+            (Open, "{"),
+            (Key, "a%b"),
+            (Comma, ","),
+            (Name, "x"),
+            (Equals, "="),
+            (Part, "{1 {2}\n 3}"),
+            (Hash, "#"),
+            (Part, "\"4\""),
+            (Hash, "#"),
+            (Part, "y"),
+            (Comma, ","),
+            (Name, "Z"),
+            (Equals, "="),
+            (Part, "5"),
+            (Comma, ","),
+            (Close, "}"),
+        ])
+    );
+    assert_eq!(item(1), expected(&[(At, "@"), (Type, "comment")]));
+    assert_eq!(item(2), expected(&[(At, "@"), (Type, "misc"), (Open, "{"), (Key, "b"), (Close, "}")]));
+    assert_eq!(
+        item(3),
+        expected(&[(At, "@"), (Type, "String"), (Open, "{"), (Name, "s"), (Equals, "="), (Part, "{}"), (Close, "}")])
+    );
+    assert_eq!(found.len(), 4);
+    assert!(found.iter().all(|i| i.error.is_none()));
+    assert_eq!(&text[found[2].end..][..8], "}@String");
+}
+
+#[test]
+fn an_item_with_an_error_ends_where_it_is_noticed() {
+    let text = "@book{a, title {x}}\n@book{b, title = {x}, % no\n year = 1}\nme@home.org\n@book{c, note =\n{open}\n";
+    let found = items(text.as_bytes());
+    let errors: Vec<_> = found.iter().map(|i| (i.error.as_deref().unwrap(), &text[i.end..])).collect();
+    assert_eq!(errors[0], ("I was expecting an \"=\"", &text[15..]));
+    assert_eq!(errors[1].0, "You're missing a field name");
+    assert!(errors[1].1.starts_with("% no\n"), "{errors:?}");
+    assert_eq!(errors[2], ("I was expecting a `{' or a `('", "@book{c, note =\n{open}\n"));
+    assert_eq!(errors[3], ("Illegal end of database file", "\n"));
 }

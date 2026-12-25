@@ -12,9 +12,10 @@ use crate::page::PageBuilder;
 use crate::print::PrintedUpTo;
 use crate::provenance::{ProvenanceLog, ProvenanceMark};
 use crate::reads::{self, ReadSet};
-use crate::segments::{Effect, Place, ReadStream, Segment, Uses, places_in_files};
+use crate::segments::{Effect, ReadStream, Segment, Uses, places_in_files};
 use crate::spans::{LineShift, SourcePos, Spans, moved_through, moves_by_file};
 use crate::state::{Glue, Level, Loc, MacroRef, Meaning, State, Value};
+use crate::text::Place;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ops::Range;
 use std::rc::Rc;
@@ -163,14 +164,16 @@ impl Progress {
 /// The segments of the run recorded before that come after the restored mark, with their
 /// texts' latest versions, and what tells the two runs' states apart.
 pub struct EarlierRun {
-    effects: Vec<Rc<Effect>>,
+    segments: Vec<Segment>,
     /// Those that may be taken over.
-    segments: Vec<Option<Segment>>,
-    /// The segments that start at each place, by the address of its text and its position.
-    starting_at: FxHashMap<(usize, usize), Vec<u32>>,
+    reusable: Vec<Option<Segment>>,
+    /// The segments that start at each position of any text.
+    starting_at: FxHashMap<usize, Vec<u32>>,
     /// The segments before this one have been passed in the recorded run.
     next: usize,
     differing: Differing,
+    /// What the recorded run does next with locations that differ, as far as it was asked.
+    next_uses: FxHashMap<Loc, NextUse>,
     /// The edits since the recorded run, by the file number of the positions they move.
     moves: Vec<Vec<LineShift>>,
     provenance: ProvenanceLog,
@@ -186,30 +189,6 @@ pub struct Progress {
     counterparts: Counterparts,
 }
 
-fn key(place: &Place) -> (usize, usize) {
-    (Rc::as_ptr(&place.data) as *const u8 as usize, place.pos)
-}
-
-/// Where a segment that read `start..end` of a text did so in the text's latest version,
-/// or `None` if an edit since touched what it read.
-fn moved_through_edits(fs: &FileSystem, start: &Place, end: Option<&Place>) -> Option<(Place, Option<Place>)> {
-    let mut data = start.data.clone();
-    let mut from = start.pos;
-    let mut to = end.map(|p| p.pos);
-    while let Some(e) = fs.edit_of(&data) {
-        let before = to.is_some_and(|to| {
-            to < e.range.start || to == e.range.start && to < data.len() && to > 0 && data[to - 1] == b'\n'
-        });
-        if !before {
-            from = e.shift(from)?;
-            to = to.map(|to| e.shift(to).expect("a segment ends after it starts"));
-        }
-        data = e.to.clone();
-    }
-    let end = to.map(|pos| Place { data: data.clone(), pos });
-    Some((Place { data, pos: from }, end))
-}
-
 impl Segment {
     /// Keeps the segment for a run that was cut off before it.
     pub(crate) fn follow_cut_off(&mut self, moves: &[Vec<LineShift>], old: &ProvenanceMark, new: &ProvenanceMark) {
@@ -217,20 +196,22 @@ impl Segment {
         self.provenance = (self.provenance.0.rebased(old, new), self.provenance.1.rebased(old, new));
     }
 
-    /// The segment in the texts' latest versions, unless it must run again there.
-    fn followed(&self, fs: &FileSystem, moves: &[Vec<LineShift>]) -> Option<Segment> {
+    /// Moves the segment to where it is in the texts' latest versions, and returns it as it
+    /// is there, unless it must run again.
+    fn followed(&mut self, moves: &[Vec<LineShift>]) -> Option<Segment> {
         if self.effect.output || self.provenance_changed || self.effect.uses.has(Uses::OUTSIDE) {
             return None;
         }
         let mut start = Vec::with_capacity(self.start.len());
         let mut end = Vec::with_capacity(self.end.len());
         for (i, place) in self.start.iter().enumerate() {
-            let (from, to) = moved_through_edits(fs, place, self.end.get(i))?;
+            let (from, to) = place.moved_with(self.end.get(i))?;
             start.push(from);
             end.extend(to);
         }
+        (self.start, self.end) = (start.into(), end.into());
         let call_sites = (moved_through(moves, self.call_sites.0), moved_through(moves, self.call_sites.1));
-        Some(Segment { start: start.into(), end: end.into(), call_sites, ..self.clone() })
+        Some(Segment { call_sites, ..self.clone() })
     }
 }
 
@@ -239,19 +220,18 @@ impl EarlierRun {
     /// record, where `edits` have changed its texts since.
     pub fn new(
         fs: &FileSystem,
-        segments: &[Segment],
+        mut segments: Vec<Segment>,
         edits: Range<usize>,
         provenance: &ProvenanceLog,
         files: &[Rc<str>],
         progress: Progress,
     ) -> EarlierRun {
         let moves = moves_by_file(files, &fs.edits()[edits]);
-        let effects = segments.iter().map(|s| s.effect.clone()).collect();
-        let segments: Vec<Option<Segment>> = segments.iter().map(|s| s.followed(fs, &moves)).collect();
-        let mut starting_at: FxHashMap<(usize, usize), Vec<u32>> = FxHashMap::default();
-        for (i, s) in segments.iter().enumerate().skip(progress.next) {
+        let reusable: Vec<Option<Segment>> = segments.iter_mut().map(|s| s.followed(&moves)).collect();
+        let mut starting_at: FxHashMap<usize, Vec<u32>> = FxHashMap::default();
+        for (i, s) in reusable.iter().enumerate().skip(progress.next) {
             if let Some(place) = s.as_ref().and_then(|s| s.start.last()) {
-                starting_at.entry(key(place)).or_default().push(i as u32);
+                starting_at.entry(place.pos()).or_default().push(i as u32);
             }
         }
         let mut differing = Differing { counterparts: progress.counterparts, ..Differing::default() };
@@ -260,16 +240,26 @@ impl EarlierRun {
             differing.count(loc, 1);
         }
         EarlierRun {
-            effects,
             segments,
+            reusable,
             starting_at,
             next: progress.next,
             differing,
+            next_uses: FxHashMap::default(),
             moves,
             provenance: provenance.clone(),
             taken_over: 0,
             steps_taken_over: 0,
         }
+    }
+
+    pub(crate) fn segments(&self) -> &[Segment] {
+        &self.segments
+    }
+
+    /// Gives back the segments of the recorded run.
+    pub(crate) fn into_segments(self) -> Vec<Segment> {
+        self.segments
     }
 
     pub fn progress(&self) -> Progress {
@@ -287,10 +277,14 @@ impl EarlierRun {
         }
     }
 
-    /// Moves on in the recorded run to its segment `to`.
-    fn pass(&mut self, st: &State, spans: &Spans, to: usize) {
+    /// Moves on in the recorded run to its segment `to`. Returns whether it is there now,
+    /// which it is not if it had come further.
+    pub(crate) fn pass(&mut self, st: &State, spans: &Spans, to: usize) -> bool {
+        if to < self.next {
+            return false;
+        }
         let mut last_writes = FxHashMap::default();
-        for effect in &self.effects[self.next..to] {
+        for effect in self.segments[self.next..to].iter().map(|s| &*s.effect) {
             self.differing.counterparts.epochs_passed.extend(effect.epochs.clone());
             last_writes.extend(effect.writes.iter().enumerate().map(|(i, w)| (w.loc, (effect, i))));
         }
@@ -300,22 +294,140 @@ impl EarlierRun {
             self.differing.recorded_holds(st, spans, w.loc, &w.value, w.level);
         }
         self.next = to;
+        true
     }
 
-    /// Whether this run may go on as the recorded one did from its segment `to`, given
-    /// that their states are equal there: no location may tell them apart but by a line
-    /// number.
-    pub fn agrees_at(&mut self, st: &State, spans: &Spans, to: usize) -> bool {
-        if to > self.next {
-            self.pass(st, spans, to);
-        }
-        self.differing.recorded.iter().all(|(&loc, (then, _))| {
-            let now = st.held(loc).map(|(now, _)| now);
-            match (macro_in(then), now.as_ref().and_then(macro_in)) {
-                (Some(then), Some(now)) => then.holds_line_number && !then.same_text(now),
-                _ => false,
+    /// For each location that differs, what it changes in the hash of the recorded run's
+    /// table of equivalents where that has been passed.
+    pub(crate) fn hash_changes<'a>(&'a self, st: &'a State) -> impl Iterator<Item = (Loc, H128)> + 'a {
+        let differing = self.differing.recorded.iter();
+        differing.map(|(&loc, (then, level))| (loc, st.hash_change(loc, then, *level)))
+    }
+
+    /// Whether the recorded run, from its segment `from` on, reads no location that differs
+    /// before writing it. It may read one that differs only by a line number if it has no
+    /// use for line numbers then.
+    pub(crate) fn leaves_unread(
+        &mut self,
+        st: &State,
+        from: usize,
+        last_readers: &LastReaders,
+        uses_line_numbers: bool,
+    ) -> bool {
+        let differs_by_line_number = |loc: Loc, then: &Value, level: Level| {
+            let Some((now, level_now)) = st.held(loc) else { return false };
+            let (Some(then), Some(now)) = (macro_in(then), macro_in(&now)) else { return false };
+            level == level_now && then.differs_by_line_number(now)
+        };
+        let differing = self.differing.recorded.iter();
+        let locations: Vec<Loc> = differing
+            .filter(|&(&loc, (then, level))| uses_line_numbers || !differs_by_line_number(loc, then, *level))
+            .map(|(&loc, _)| loc)
+            .collect();
+        let Some(first) = self.segments.get(from) else { return true };
+        let mut undecided: FxHashSet<Loc> = FxHashSet::default();
+        for loc in locations {
+            if matches!(loc, Loc::IntPar(code) if reads::always_read(code as u32)) {
+                return false;
             }
-        })
+            match self.next_uses.get(&loc) {
+                Some(next) if next.segment >= from && next.reads => return false,
+                Some(next) if next.segment >= from => {}
+                _ if last_readers.reads_none_from(loc, first.order) => {}
+                _ => _ = undecided.insert(loc),
+            }
+        }
+        for (i, segment) in self.segments.iter().enumerate().skip(from) {
+            if undecided.is_empty() {
+                break;
+            }
+            let read: FxHashSet<u32> = undecided.iter().map(|&loc| reads::index(loc) as u32).collect();
+            let read: FxHashSet<u32> = segment.reads().filter(|number| read.contains(number)).collect();
+            let mut reads_one = false;
+            undecided.retain(|&loc| {
+                let reads = read.contains(&(reads::index(loc) as u32));
+                let writes = || segment.effect.writes.iter().any(|w| w.loc == loc);
+                let uses = reads || writes();
+                if uses {
+                    self.next_uses.insert(loc, NextUse { segment: i, reads });
+                }
+                reads_one |= reads;
+                !uses
+            });
+            if reads_one {
+                return false;
+            }
+        }
+        let never_used = NextUse { segment: usize::MAX, reads: false };
+        self.next_uses.extend(undecided.into_iter().map(|loc| (loc, never_used)));
+        true
+    }
+}
+
+/// The next segment that reads or writes a location, and whether it reads it before
+/// writing it.
+#[derive(Clone, Copy)]
+struct NextUse {
+    segment: usize,
+    reads: bool,
+}
+
+/// How far apart the orders of the segments of a new run are, and of those that a re-run
+/// adds, which leaves room for segments that later re-runs add between them.
+const APART: u64 = 1 << 40;
+const APART_WHERE_ADDED: u64 = 1 << 20;
+
+/// For each number of a location, no less than the order of the last segment of a run that
+/// reads it, or 0 if none does.
+#[derive(Default)]
+pub struct LastReaders {
+    orders: Vec<u64>,
+}
+
+impl LastReaders {
+    /// Gives `segments`, those of a whole run, their orders.
+    pub(crate) fn of(segments: &mut [Segment]) -> LastReaders {
+        let mut last = LastReaders::default();
+        for (segment, i) in segments.iter_mut().zip(1..) {
+            segment.order = i * APART;
+        }
+        segments.iter().for_each(|s| last.add(s));
+        last
+    }
+
+    /// Follows the replacement of `removed` by the segments in `added` of `segments`.
+    pub(crate) fn replace(&mut self, segments: &mut [Segment], added: Range<usize>, removed: &[Segment]) {
+        let before = added.start.checked_sub(1).map_or(0, |i| segments[i].order);
+        let after = segments.get(added.end).map_or(u64::MAX, |s| s.order);
+        let step = ((after - before) / (added.len() as u64 + 1)).min(APART_WHERE_ADDED);
+        if step == 0 {
+            *self = LastReaders::of(segments);
+            return;
+        }
+        for number in removed.iter().flat_map(Segment::reads) {
+            let last = &mut self.orders[number as usize];
+            if (before..after).contains(last) {
+                *last = before;
+            }
+        }
+        for (segment, i) in segments[added].iter_mut().zip(1..) {
+            segment.order = before + i * step;
+            self.add(segment);
+        }
+    }
+
+    fn add(&mut self, segment: &Segment) {
+        for number in segment.reads() {
+            let number = number as usize;
+            if number >= self.orders.len() {
+                self.orders.resize(number + 1, 0);
+            }
+            self.orders[number] = self.orders[number].max(segment.order);
+        }
+    }
+
+    fn reads_none_from(&self, loc: Loc, order: u64) -> bool {
+        self.orders.get(reads::index(loc)).is_none_or(|&last| last < order)
     }
 }
 
@@ -387,9 +499,8 @@ struct Here {
 fn text_levels<'a>(input_stack: &'a mut [InputLevel], cur: &'a mut InputLevel) -> impl Iterator<Item = TextLevel<'a>> {
     input_stack.iter_mut().chain(std::iter::once(cur)).filter_map(|level| match level {
         InputLevel::File(f) => match &mut f.source {
-            Source::Text { data, pos } => Some(TextLevel {
-                data,
-                pos,
+            Source::Text(place) => Some(TextLevel {
+                place,
                 line: &mut f.line,
                 saved_line: &mut f.saved_line,
                 outer_call_site: &mut f.outer_call_site,
@@ -401,8 +512,7 @@ fn text_levels<'a>(input_stack: &'a mut [InputLevel], cur: &'a mut InputLevel) -
 }
 
 struct TextLevel<'a> {
-    data: &'a mut Rc<[u8]>,
-    pos: &'a mut usize,
+    place: &'a mut Place,
     line: &'a mut i32,
     saved_line: &'a mut i32,
     outer_call_site: &'a mut SourcePos,
@@ -422,8 +532,9 @@ impl Engine {
         let mut after: Option<usize> = None;
         let mut calls_page_builder = false;
         let mut at_place = false;
+        let mut interrupt = Ok(());
         while let Some(i) = self.next_to_take_over(&mut run, after) {
-            let segment = run.segments[i].clone().expect("a segment found to be taken over");
+            let segment = run.reusable[i].clone().expect("a segment found to be taken over");
             if !self.page_builder_goes_on(&segment.effect) {
                 break;
             }
@@ -442,10 +553,14 @@ impl Engine {
             if at_place || self.paused {
                 break;
             }
-            self.check_interrupt()?;
+            interrupt = self.check_interrupt();
+            if interrupt.is_err() {
+                break;
+            }
         }
         self.append_provenance(&run, provenance);
         self.segments.earlier = Some(run);
+        interrupt?;
         if after.is_none() {
             return Ok(false);
         }
@@ -467,20 +582,20 @@ impl Engine {
     /// is the segment that the run has just taken over, if any.
     fn next_to_take_over(&mut self, run: &mut EarlierRun, after: Option<usize>) -> Option<usize> {
         let here = self.here(run, after);
-        let candidates = run.starting_at.get(&key(here.places.last()?))?;
+        let candidates = run.starting_at.get(&here.places.last()?.pos())?;
         let before = self.before();
         let found = candidates.iter().map(|&i| i as usize).find(|&i| {
-            let Some(s) = run.segments[i].as_ref().filter(|_| i >= run.next) else { return false };
+            let Some(s) = run.reusable[i].as_ref().filter(|_| i >= run.next) else { return false };
             let e = &s.effect;
             s.start.len() == here.places.len()
                 && s.call_sites.0 == self.spans.call_site
-                && s.start.iter().zip(&here.places).all(|(a, b)| a.same(b))
+                && s.start.iter().zip(&here.places).all(|(a, b)| a.is_same(b))
                 && (e.surroundings, e.waiting, e.loaded) == (here.surroundings, here.waiting, here.loaded)
                 && e.before.looks_like(&before, e.uses)
                 && self.puts_back_same_boxes(e)
         })?;
         run.pass(&self.st, &self.spans, found);
-        let s = run.segments[found].as_ref()?;
+        let s = run.reusable[found].as_ref()?;
         let uses = s.effect.uses;
         let read_other_lines =
             uses.has(Uses::LINE_NUMBERS) && !self.lines_being_read().eq(s.effect.lines.iter().copied());
@@ -497,9 +612,7 @@ impl Engine {
     fn finds_read_streams(&self, streams: &[ReadStream]) -> bool {
         streams.iter().all(|s| match (&s.before, &self.read_files[s.stream]) {
             (None, _) | (Some(None), None) => true,
-            (Some(Some(then)), Some(now)) => {
-                (&then.path, then.pos) == (&now.path, now.pos) && self.fs.is_same_text(&then.data, &now.data)
-            }
+            (Some(Some(then)), Some(now)) => then.path == now.path && then.place.is_in_equal_text(&now.place),
             _ => false,
         })
     }
@@ -517,7 +630,7 @@ impl Engine {
     fn here(&mut self, run: &EarlierRun, after: Option<usize>) -> Here {
         let surroundings = match after {
             None => self.segments.surroundings_at_start(),
-            Some(i) => run.effects.get(i + 1).map(|next| next.surroundings),
+            Some(i) => run.segments.get(i + 1).map(|next| next.effect.surroundings),
         };
         Here {
             places: places_in_files(&self.input_stack, &self.cur).map(|(place, _)| place).collect(),
@@ -641,9 +754,9 @@ impl Engine {
         self.fs.read_again(&effect.questions);
         for s in &effect.read_streams {
             let after = s.after.as_ref().map(|then| {
-                let open = self.read_files[s.stream].as_ref().filter(|_| !s.opened).map(|now| now.data.clone());
-                let data = open.or_else(|| self.fs.contents(&then.path)).expect("a file that has the same text");
-                ReadFile { data, ..then.clone() }
+                let open = self.read_files[s.stream].as_ref().filter(|_| !s.opened).map(|now| now.place.text().clone());
+                let text = open.or_else(|| self.fs.read_unlogged(&then.path)).expect("a file that has the same text");
+                ReadFile { path: then.path.clone(), place: text.at(then.place.pos()) }
             });
             self.read_files[s.stream] = after;
         }
@@ -712,8 +825,7 @@ impl Engine {
 
         let (mut cur, mut input_stack) = (after.input.cur.clone(), after.input.input_stack.clone());
         for (i, level) in text_levels(&mut input_stack, &mut cur).enumerate() {
-            let place = &segment.end[i];
-            (*level.data, *level.pos) = (place.data.clone(), place.pos);
+            *level.place = segment.end[i].clone();
             *level.line += lines[i];
             (*level.saved_line, *level.outer_call_site) = (live[i].1, live[i].2);
         }

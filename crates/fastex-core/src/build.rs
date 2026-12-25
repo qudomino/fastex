@@ -214,6 +214,7 @@ impl Engine {
 
     pub fn append_glue(&mut self) -> R<()> {
         let s = self.cur_chr;
+        let macros = if self.prov.enabled { self.math_calls_read() } else { Vec::new() };
         let mut node = match s {
             codes::FIL_CODE => GlueNode::new(FIL_GLUE),
             codes::FILL_CODE => GlueNode::new(FILL_GLUE),
@@ -227,6 +228,9 @@ impl Engine {
         };
         if s > codes::SKIP_CODE {
             node.subtype = MU_GLUE;
+        }
+        if !macros.is_empty() {
+            self.note_math_space(&macros, node.spec.width, node.subtype == MU_GLUE);
         }
         self.cur_list.push(Node::Glue(node));
         Ok(())

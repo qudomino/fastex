@@ -34,7 +34,7 @@ fn files_the_job_writes_hide_those_on_disk() {
     std::fs::write(dir.path().join("out/main.aux"), "saved").unwrap();
     let mut fs = FileSystem::new(dir.path());
     fs.set_output_directory("out");
-    let read = |fs: &FileSystem| fs.read(&fs.find("main.aux").unwrap()).unwrap().to_vec();
+    let read = |fs: &FileSystem| fs.read(&fs.find("main.aux").unwrap()).unwrap().bytes().to_vec();
     assert_eq!(read(&fs), b"saved");
     fs.add_written(fs.written_name("main.aux"), b"written".to_vec().into());
     assert_eq!(read(&fs), b"written");

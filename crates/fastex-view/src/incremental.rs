@@ -142,7 +142,7 @@ impl Disk {
         self.read = read.iter().map(|p| stamp(p)).collect();
         for name in fs.unused_candidates_since(self.lookups_seen) {
             let path = job.dir.join(&name);
-            let installed = fs.overlay.contains_key(&name) || fs.overlay.contains_key(&format!("./{name}"));
+            let installed = fs.overlay(&name).or_else(|| fs.overlay(&format!("./{name}"))).is_some();
             if !installed && !path.exists() {
                 self.absent.insert(path);
             }
@@ -221,7 +221,7 @@ impl Document {
                     && l.found.as_deref() != Some(name.as_str())
             };
             let found_another = engine.fs.lookups().iter().any(names_another);
-            Some((name.clone(), read.data.clone().filter(|_| !found_another)?))
+            Some((name.clone(), read.bytes().filter(|_| !found_another)?))
         });
         read.collect()
     }
@@ -269,6 +269,7 @@ impl Session {
     fn another(&self, format: &Dumped, scratch: &Path, job_format: Format, sites: Option<&FormatSites>) -> Session {
         let mut engine = Tex::from_format(format, FileSystem::with_progname(scratch, job_format.progname()));
         engine.set_clock_and_seed(self.date, self.seed);
+        engine.checks_differences = self.engine.checks_differences;
         Session::around(engine, sites, Some(&self.start))
     }
 
@@ -469,8 +470,9 @@ impl Sessions {
     /// The language server's analysis of the last document built, when its
     /// session records runs.
     /// `store` holds the fonts of the pages, for their text and outlines.
-    pub fn export(&mut self, interrupt: &AtomicBool, store: Option<&FontStore>) -> Option<Analysis> {
-        let session = &mut self.engines.get_mut(&self.last?)?.shown;
+    pub fn export(&mut self, interrupt: &Arc<AtomicBool>, store: Option<&FontStore>) -> Option<Analysis> {
+        let format = self.last?;
+        let session = &mut self.engines.get_mut(&format)?.shown;
         let document = session.document.as_ref()?;
         let exporter = session.exporter.as_mut()?;
         let main = document.dir.join(&document.main);
@@ -485,6 +487,14 @@ impl Sessions {
             let spans = session.engine.span_table();
             let typeset = self.typeset.view(document.dir.clone(), &recorded.out.pages, spans, store, interrupt)?;
             analysis.typeset = Some(Arc::new(typeset));
+        }
+        let ran = Ran { dir: &document.dir, recorded };
+        let holding = trials::guarded(&mut session.engine, self.verify, |engine| {
+            trials::still_holding(engine, exporter, &mut session.known_trials, &ran, interrupt)
+        });
+        match holding {
+            Some(tried) => analysis.tried = tried,
+            None => _ = self.engines.remove(&format),
         }
         Some(analysis)
     }
@@ -525,6 +535,7 @@ impl Sessions {
             done_with: None,
             work_of_last_run: None,
         });
+        engines.shown.engine.checks_differences = self.verify;
         let latest = self.carried.entry(main_path.clone()).or_default();
         let another = |session: &Session| session.another(format, scratch, job.format, sites);
         let built = catch_unwind(AssertUnwindSafe(|| engines.build(job, latest, another, requests, &mut done.store)));
@@ -603,7 +614,7 @@ fn leave(carried: &mut CarriedFiles, document: &mut Document, fs: &FileSystem) -
     let read = reads.iter().filter(|r| r.name.ends_with(".bbl"));
     (!out.fatal).then(|| Traces {
         written: out.written.iter().filter(|w| Traces::concerns(&w.name)).map(|w| shared(&w.name, &w.data)).collect(),
-        read: read.filter_map(|r| Some(shared(&r.name, r.data.as_ref()?))).collect(),
+        read: read.filter_map(|r| Some(shared(&r.name, &r.bytes()?))).collect(),
         settled,
     })
 }
@@ -744,7 +755,7 @@ fn try_rebuild(session: &mut Session, job: &Job, inputs: &Inputs) -> Option<Rebu
         let (range, text) = difference(&doc.installed[&names[0]], new);
         engine.fs.apply_edit(&names[0], range, &text).ok()?;
         for name in names {
-            let now = engine.fs.overlay.get(name).cloned().unwrap_or_else(|| new.clone());
+            let now = engine.fs.overlay(name).map_or_else(|| new.clone(), |text| text.bytes());
             doc.installed.insert(name.clone(), now);
         }
     }

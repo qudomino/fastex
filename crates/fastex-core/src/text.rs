@@ -1,0 +1,212 @@
+use crate::checkpoint::Sink;
+use crate::hash::H128;
+use std::cell::{OnceCell, RefCell};
+use std::ops::Range;
+use std::rc::Rc;
+use xxhash_rust::xxh3::xxh3_128;
+
+/// A text that can be read, and the edits made to it. A clone is the same text and sees
+/// the same edits. Only the latest version is kept.
+#[derive(Clone)]
+pub struct Text(Rc<RefCell<Versions>>);
+
+struct Versions {
+    latest: Rc<[u8]>,
+    edits: Vec<Edit>,
+    first_len: usize,
+    first_identity: OnceCell<H128>,
+}
+
+struct Edit {
+    range: Range<usize>,
+    new_len: usize,
+    /// The edit begins at the start of a line, neither the first one nor after the end.
+    at_later_line: bool,
+    /// The length of the text after the edit.
+    len: usize,
+    /// Identifies the text after the edit.
+    identity: H128,
+}
+
+impl Edit {
+    fn shift(&self, pos: usize) -> Option<usize> {
+        (pos >= self.range.end).then(|| pos - self.range.len() + self.new_len)
+    }
+}
+
+impl Versions {
+    fn len(&self, version: u32) -> usize {
+        version.checked_sub(1).map_or(self.first_len, |i| self.edits[i as usize].len)
+    }
+
+    fn identity(&self, version: u32) -> H128 {
+        match version.checked_sub(1) {
+            Some(i) => self.edits[i as usize].identity,
+            None => *self.first_identity.get_or_init(|| content_hash(&self.latest)),
+        }
+    }
+}
+
+fn content_hash(bytes: &[u8]) -> H128 {
+    let h = xxh3_128(bytes);
+    H128(h as u64, (h >> 64) as u64)
+}
+
+impl Text {
+    pub fn new(bytes: Rc<[u8]>) -> Text {
+        let first_len = bytes.len();
+        let versions = Versions { latest: bytes, edits: Vec::new(), first_len, first_identity: OnceCell::new() };
+        Text(Rc::new(RefCell::new(versions)))
+    }
+
+    /// The latest version.
+    pub fn bytes(&self) -> Rc<[u8]> {
+        self.0.borrow().latest.clone()
+    }
+
+    pub fn is(&self, o: &Text) -> bool {
+        Rc::ptr_eq(&self.0, &o.0)
+    }
+
+    /// Identifies the latest version, by its contents if the text was never edited.
+    pub fn identity(&self) -> H128 {
+        self.0.borrow().identity(self.version())
+    }
+
+    fn version(&self) -> u32 {
+        self.0.borrow().edits.len() as u32
+    }
+
+    /// A position in the latest version.
+    pub fn at(&self, pos: usize) -> Place {
+        Place { text: self.clone(), version: self.version(), pos }
+    }
+
+    /// Replaces `range`, which must lie in the text.
+    pub(crate) fn edit(&self, range: Range<usize>, new: &[u8]) {
+        let before = self.identity();
+        let mut versions = self.0.borrow_mut();
+        let from = versions.latest.clone();
+        let latest: Rc<[u8]> = [&from[..range.start], new, &from[range.end..]].concat().into();
+        let mut identity = Sink::new("edited text");
+        identity.h(before);
+        identity.usize(range.start);
+        identity.usize(range.end);
+        identity.bytes(new);
+        versions.edits.push(Edit {
+            at_later_line: range.start < from.len() && range.start > 0 && from[range.start - 1] == b'\n',
+            range,
+            new_len: new.len(),
+            len: latest.len(),
+            identity: identity.finish(),
+        });
+        versions.latest = latest;
+    }
+}
+
+/// A position in a version of a text.
+#[derive(Clone)]
+pub struct Place {
+    text: Text,
+    version: u32,
+    pos: usize,
+}
+
+/// An edit that was made before a place, where one was expected only after it.
+pub struct EditedBefore {
+    pub edit_start: usize,
+}
+
+impl Place {
+    pub fn text(&self) -> &Text {
+        &self.text
+    }
+
+    pub fn pos(&self) -> usize {
+        self.pos
+    }
+
+    pub fn is_same(&self, o: &Place) -> bool {
+        self.pos == o.pos && self.version == o.version && self.text.is(&o.text)
+    }
+
+    /// Whether the other one is the same position in an equal text.
+    pub(crate) fn is_in_equal_text(&self, o: &Place) -> bool {
+        let identity = |place: &Place| place.text.0.borrow().identity(place.version);
+        self.is_same(o) || self.pos == o.pos && identity(self) == identity(o)
+    }
+
+    /// Whether the text has not been edited since this place was made or last followed.
+    pub fn is_latest(&self) -> bool {
+        self.version == self.text.version()
+    }
+
+    /// How much there is to read from here on.
+    pub fn text_left(&self) -> usize {
+        self.text.0.borrow().len(self.version).saturating_sub(self.pos)
+    }
+
+    /// Reads the next line of the latest version into `out`, unless there is none.
+    pub(crate) fn next_line(&mut self, out: &mut Vec<u32>) -> bool {
+        assert!(self.is_latest(), "a text is read on only after its place has been moved through the edits");
+        crate::input::next_text_line(&self.text.0.borrow().latest, &mut self.pos, out)
+    }
+
+    /// Moves the place through the edits made since, to the same place in the latest
+    /// version. Returns `None` when an edit replaced text around the position, and
+    /// otherwise whether some edit came after the position, which changes the text left to
+    /// read.
+    pub fn follow_edits(&mut self) -> Option<bool> {
+        let versions = self.text.0.borrow();
+        let mut text_left_changed = false;
+        for edit in &versions.edits[self.version as usize..] {
+            if self.pos <= edit.range.start {
+                text_left_changed = true;
+            } else {
+                self.pos = edit.shift(self.pos)?;
+            }
+            self.version += 1;
+        }
+        Some(text_left_changed)
+    }
+
+    /// The same position in the latest version, unless some edit since was made before it.
+    pub(crate) fn before_edits(&self) -> Result<Place, EditedBefore> {
+        let versions = self.text.0.borrow();
+        let since = &versions.edits[self.version as usize..];
+        match since.iter().find(|e| e.range.start < self.pos) {
+            Some(edit) => Err(EditedBefore { edit_start: edit.range.start }),
+            None => Ok(Place { text: self.text.clone(), version: versions.edits.len() as u32, pos: self.pos }),
+        }
+    }
+
+    /// Where text read from here on, up to `end` in the same version if that is given,
+    /// lies in the latest version, or `None` if an edit since touched it.
+    pub(crate) fn moved_with(&self, end: Option<&Place>) -> Option<(Place, Option<Place>)> {
+        let versions = self.text.0.borrow();
+        let (mut from, mut to) = (self.pos, end.map(|p| p.pos));
+        for edit in &versions.edits[self.version as usize..] {
+            let start = edit.range.start;
+            if !to.is_some_and(|to| to < start || to == start && edit.at_later_line) {
+                from = edit.shift(from)?;
+                to = to.map(|to| edit.shift(to).expect("a segment ends after it starts"));
+            }
+        }
+        let latest = |pos| Place { text: self.text.clone(), version: versions.edits.len() as u32, pos };
+        Some((latest(from), to.map(latest)))
+    }
+
+    /// Identifies the text left to read, so that a position after an edit has the identity
+    /// that it had before the edit.
+    pub(crate) fn identity_of_text_left(&self) -> (H128, usize) {
+        let versions = self.text.0.borrow();
+        let (mut version, mut pos) = (self.version, self.pos);
+        while let Some(edit) = version.checked_sub(1).map(|i| &versions.edits[i as usize])
+            && pos >= edit.range.start + edit.new_len
+        {
+            pos = pos - edit.new_len + edit.range.len();
+            version -= 1;
+        }
+        (versions.identity(version), versions.len(version).saturating_sub(pos))
+    }
+}

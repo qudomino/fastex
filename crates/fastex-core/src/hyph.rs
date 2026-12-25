@@ -191,7 +191,7 @@ mod tests {
     fn run_after(source: &str, prepare: impl FnOnce(&mut Engine)) -> Engine {
         let mut fs = FileSystem::without_search_paths(std::env::temp_dir());
         let preamble = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 ";
-        fs.overlay.insert("hyphtest.tex".into(), format!("{preamble}{source}\n\\end\n").into_bytes().into());
+        fs.add_overlay("hyphtest.tex".into(), format!("{preamble}{source}\n\\end\n").into_bytes().into());
         let mut e = Engine::new(fs);
         e.interaction = Interaction::Batch;
         prepare(&mut e);

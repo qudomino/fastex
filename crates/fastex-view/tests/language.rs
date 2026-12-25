@@ -5,7 +5,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
-use common::{Server, insert, uri};
+use common::{QUIET, Server, insert, uri};
 use serde_json::{Value, json};
 
 const DOC: &str = r"\documentclass{article}
@@ -987,6 +987,67 @@ fn a_switch_is_not_renamed_without_the_commands_that_set_it() {
     for renamed in ["\\ifunused", "\\own."] {
         let answer = reply(renamed);
         assert!(answer["result"]["changes"].is_object(), "{renamed}: {answer}");
+    }
+    fixture.server.shutdown();
+}
+
+fn tokens(server: &mut Server, main: &Path) -> Value {
+    server.request("textDocument/semanticTokens/full", document(main))["data"].take()
+}
+
+#[test]
+fn tokens_after_many_edits_are_those_of_a_server_that_saw_only_the_last_text() {
+    let sensitive = r"\iffalse \one@two |three $x_1$ \fi % \relax";
+    let paragraph = format!("Some words. {sensitive}\n\n");
+    let begin = "\\documentclass{article}\n\\begin{document}\n";
+    let mut lines: Vec<String> =
+        format!("{begin}{}\\end{{document}}\n", paragraph.repeat(8)).lines().map(str::to_string).collect();
+    let text = |lines: &[String]| lines.join("\n") + "\n";
+    let added = [
+        r"\catcode`\@=11",
+        r"\catcode`\|=0",
+        r"\catcode`\%=12",
+        r"\catcode`\_=11 Some words. \catcode`\_=8",
+        r"\catcode`\@=12 \catcode`\|=12 \catcode`\%=14",
+        r"More words. \iffalse \one@two |three \fi",
+    ];
+    let mut fixture = fixture_of(&text(&lines), &[]);
+    let main = fixture.main.clone();
+    let mut chosen = 7;
+    let mut any_of = |n: usize| {
+        chosen = (chosen * 1103515245 + 12345) % (1 << 31);
+        (chosen >> 16) % n
+    };
+    let mut seen = Vec::new();
+    for edit in 0..12 {
+        let line = 3 + any_of(lines.len() - 4);
+        let end = |line, character| json!({"line": line, "character": character});
+        let (range, new) = if edit % 3 == 2 {
+            lines.remove(line);
+            (json!({"start": end(line, 0), "end": end(line + 1, 0)}), String::new())
+        } else {
+            let added = added[any_of(added.len())];
+            lines.insert(line, added.to_string());
+            (json!({"start": end(line, 0), "end": end(line, 0)}), format!("{added}\n"))
+        };
+        fixture.server.change(&main, edit + 4, json!([{"range": range, "text": new}]));
+        tokens(&mut fixture.server, &main);
+        if edit % 2 == 1 {
+            fixture.server.wait_for_index();
+            tokens(&mut fixture.server, &main);
+        }
+        if edit % 6 == 5 {
+            fixture.server.drain_for(QUIET);
+            let mut fresh = fixture_of(&text(&lines), &[]);
+            fresh.server.drain_for(QUIET);
+            let diagnostics = &fresh.server.diagnostics;
+            assert!(diagnostics.values().all(|d| *d == json!([])), "{diagnostics:?}");
+            let expected = tokens(&mut fresh.server, &fresh.main);
+            assert_eq!(tokens(&mut fixture.server, &main), expected, "after edit {edit} of\n{}", text(&lines));
+            assert!(!seen.contains(&expected), "the edits change the tokens");
+            seen.push(expected);
+            fresh.server.shutdown();
+        }
     }
     fixture.server.shutdown();
 }

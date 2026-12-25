@@ -104,6 +104,11 @@ impl MacroRef {
             && self.hash == o.hash
             && (!self.holds_line_number || self.toks == o.toks)
     }
+
+    /// Whether the two have different texts that hold line numbers, whose use is counted.
+    pub fn differs_by_line_number(&self, o: &MacroRef) -> bool {
+        self.holds_line_number && o.holds_line_number && self.flags == o.flags && !self.same_text(o)
+    }
 }
 
 impl std::ops::Deref for MacroRef {
@@ -960,6 +965,13 @@ impl Eqtb {
         self.char_code(&self.math, Loc::Math(c), c)
     }
 
+    /// The math code and the delimiter code of `c`, for a host that asks between runs: this
+    /// is not noted as something the run read.
+    pub fn math_codes_unnoted(&self, c: u32) -> (i32, i32) {
+        let value = |table: &CharTable<i32>| table.peek_cell(c).map_or_else(|| table.default_for(c), |cell| cell.v);
+        (value(&self.math), value(&self.del))
+    }
+
     pub fn del(&self, c: u32) -> i32 {
         self.char_code(&self.del, Loc::Del(c), c)
     }
@@ -1785,6 +1797,12 @@ impl State {
     /// Whether `loc` holds this very value at this level, asked without reading it.
     pub fn holds(&self, loc: Loc, value: &Value, level: Level) -> bool {
         self.held(loc).is_some_and(|(now, level_now)| level_now == level && now.same(value))
+    }
+
+    /// What the hash of the state changes by if `loc` holds `value` at `level` instead of
+    /// what it holds now.
+    pub fn hash_change(&self, loc: Loc, value: &Value, level: Level) -> H128 {
+        current_term(&self.eqtb, loc) ^ value_term(&self.eqtb, loc, value, level)
     }
 
     /// What `loc` holds, asked without reading it, or `None` for a font not loaded.

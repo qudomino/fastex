@@ -175,8 +175,9 @@ struct Made {
     sound: bool,
     log: String,
     messages: Vec<BibliographyMessage>,
-    /// What the last run was given.
+    /// What the last run was given, and the one before it.
     given: Option<Arc<Inputs>>,
+    given_before: Option<Arc<Inputs>>,
     databases: Vec<(PathBuf, Arc<str>)>,
 }
 
@@ -223,7 +224,7 @@ impl Bibliographies {
         let read = self.last_read(&name).cloned();
         let made = self.made.entry(name.clone()).or_default();
         made.databases = finished.inputs.databases();
-        made.given = Some(finished.inputs.clone());
+        made.given_before = made.given.replace(finished.inputs.clone());
         let messages = match finished.result {
             Ok(output) => {
                 let sound = output.history < History::Errors;
@@ -244,6 +245,17 @@ impl Bibliographies {
         let changed = read_another || made.messages != messages;
         made.messages = messages;
         changed
+    }
+
+    /// Whether each `.bbl` file that is not as in `before` was made anew only because the
+    /// editor's buffers are no longer `buffers`.
+    pub fn differ_only_by_edits(&self, before: &[NamedFile], buffers: &BTreeMap<PathBuf, Arc<str>>) -> bool {
+        self.made.iter().all(|(name, made)| {
+            let bbl = made.bbl.as_ref().map(|(_, bbl)| bbl);
+            let earlier = before.iter().find(|(n, _)| n.strip_suffix(".bbl") == Some(name)).map(|(_, bbl)| bbl);
+            let runs = made.given_before.as_ref().zip(made.given.as_ref());
+            bbl == earlier || runs.is_some_and(|(earlier, now)| now.is_edited(earlier, buffers))
+        })
     }
 
     /// The logs of the last runs, to follow TeX's own.
@@ -384,5 +396,35 @@ mod tests {
         assert!(b.finish(finished(History::Spotless, "newer", "")));
         b.built(&traces(&[("./main.bbl", "newer")]));
         assert!(b.finish(finished(History::Warnings, "newer", "a warning")), "its messages are shown as well");
+    }
+
+    #[test]
+    fn a_bibliography_differs_by_edits_if_the_run_before_saw_the_earlier_text() {
+        let path = PathBuf::from("/p/refs.bib");
+        let run = |database: &str, commands: &str, bbl: &str| {
+            let mut run = finished(History::Spotless, bbl, "");
+            let source = inputs::Source {
+                name: "refs".to_string(),
+                kind: inputs::SourceKind::Database,
+                path: Some(path.clone()),
+                bytes: Some(database.as_bytes().into()),
+            };
+            let given = Inputs { commands: commands.into(), sources: vec![source], ..(*run.inputs).clone() };
+            run.inputs = Arc::new(given);
+            run
+        };
+        let buffers = BTreeMap::from([(path.clone(), Arc::from("old"))]);
+        let differ_only_by_edits = |runs: [(&str, &str, &str); 2]| {
+            let mut b = Bibliographies::default();
+            let [first, second] = runs.map(|(database, commands, bbl)| run(database, commands, bbl));
+            b.finish(first);
+            let before = b.files();
+            b.finish(second);
+            b.differ_only_by_edits(&before, &buffers)
+        };
+        assert!(differ_only_by_edits([("old", "cite a", "one"), ("new", "cite a", "two")]));
+        assert!(!differ_only_by_edits([("older", "cite a", "one"), ("new", "cite a", "two")]));
+        assert!(!differ_only_by_edits([("old", "cite a", "one"), ("new", "cite b", "two")]));
+        assert!(differ_only_by_edits([("older", "cite a", "one"), ("new", "cite b", "one")]), "it is the same");
     }
 }

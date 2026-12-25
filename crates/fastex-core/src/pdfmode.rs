@@ -2424,7 +2424,7 @@ impl Engine {
         } else {
             self.fs.cwd.join(&found).to_string_lossy().into_owned()
         };
-        let data = self.fs.read(&found).unwrap_or_else(|| Rc::from(&[][..]));
+        let data = self.fs.read(&found).map_or_else(|| Rc::from(&[][..]), |text| text.bytes());
         let named: Option<String> = named.map(|n| n.iter().filter_map(|&c| char::from_u32(c)).collect());
         let req = crate::image::PdfRequest {
             page,

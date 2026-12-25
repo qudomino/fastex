@@ -52,7 +52,7 @@ fn unescape_hex(s: &[u8]) -> Vec<u8> {
 pub fn convert(code: u32, arg: &[u32], file: bool, fs: &FileSystem) -> Vec<u32> {
     let a = bytes(arg);
     let name = String::from_utf8_lossy(&a).into_owned();
-    let read = |asked| fs.find(&name).and_then(|f| fs.read_to_ask(asked, &f));
+    let read = |asked| fs.find(&name).and_then(|f| fs.read_to_ask(asked, &f)).map(|text| text.bytes());
     match code {
         codes::PDF_ESCAPE_STRING_CODE => chars(&escape_string(&a)),
         codes::PDF_ESCAPE_NAME_CODE => chars(&escape_name(&a)),
@@ -80,7 +80,7 @@ pub fn convert(code: u32, arg: &[u32], file: bool, fs: &FileSystem) -> Vec<u32> 
 fn modification_time(fs: &FileSystem, found: &str) -> Option<i64> {
     let since_epoch =
         |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs() as i64);
-    if fs.overlay.contains_key(found) {
+    if fs.overlay(found).is_some() {
         return since_epoch(std::time::SystemTime::now());
     }
     let path = if std::path::Path::new(found).is_absolute() { found.into() } else { fs.cwd.join(found) };

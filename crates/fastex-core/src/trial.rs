@@ -15,6 +15,7 @@ use crate::page::PageBuilder;
 use crate::provenance::{Event, Provenance};
 use crate::segments::Uses;
 use crate::state::{Level, Loc, Meaning, Value};
+use crate::text::Text;
 use crate::token::{CsId, Token};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeSet;
@@ -172,8 +173,9 @@ impl Engine {
         }
     }
 
-    /// Makes a trial start on an empty page without errors, so that what it does cannot
-    /// depend on how full the page is, and records what it reads from here on.
+    /// Makes a trial start on an empty page, without errors and as if no page had been
+    /// shipped, so that what it does cannot depend on how far the pages have come, and
+    /// records what it reads from here on.
     fn begin_trial(&mut self) {
         self.interaction = Interaction::Nonstop;
         self.error_count = 0;
@@ -183,6 +185,8 @@ impl Engine {
         self.insert_penalties = 0;
         self.dead_cycles = 0;
         self.last_badness = 0;
+        self.mag_set = 0;
+        self.in_paragraph = false;
         self.segments.uses = Uses::default();
         self.st.discard_record(self.cur_level);
     }
@@ -303,7 +307,7 @@ impl Engine {
 
     fn read_trial_text(&mut self, text: &str) -> R<()> {
         self.lists.reswitch = false;
-        let source = Source::Text { data: Rc::from(text.as_bytes()), pos: 0 };
+        let source = Source::Text(Text::new(text.as_bytes().into()).at(0));
         self.begin_file_reading(FileName::File(TRIAL_FILE.into()), source)?;
         if let InputLevel::File(f) = &mut self.cur {
             f.state = LineState::NewLine;

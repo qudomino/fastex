@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -6,10 +7,10 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use crossbeam_channel::{Receiver, Sender};
-use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
+use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
 use lsp_types::notification::{
-    DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, LogMessage, Notification as _,
-    PublishDiagnostics, ShowMessage,
+    Cancel as CancelRequest, DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, LogMessage,
+    Notification as _, PublishDiagnostics, ShowMessage,
 };
 use lsp_types::request::{Request as _, ShowDocument, Shutdown};
 use lsp_types::{
@@ -28,12 +29,14 @@ use lsp_types::{
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::analysis::{Index, NameId, Origin};
+use crate::analysis::{Analysis, Index, NameId, Origin};
 use crate::documents::{Encoding, apply_change};
 use crate::features::{self, BibFile, Client, DocCache, TOKEN_TYPES};
 use crate::format::Format;
 use crate::formatting;
 use crate::pdf::{PDF_REQUEST, PdfMaker, PdfRuns};
+use crate::pending::{Ended, PendingRequests};
+use crate::requests::{self, Waiting};
 use crate::root::{normalise, read_from_disk, root_of};
 use crate::source::{Doc, Text, byte_column, unit_column};
 use crate::trials::NotYet;
@@ -92,7 +95,7 @@ pub fn serve_stdio(builder: impl Builder, options: Options) -> Result<()> {
 }
 
 /// Runs the server until the client shuts it down or disconnects.
-pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Options) -> Result<()> {
+pub fn serve(mut connection: Connection, mut builder: impl Builder, mut options: Options) -> Result<()> {
     let (id, params) = connection.initialize_start().context("the client did not initialize")?;
     let params: InitializeParams = serde_json::from_value(params).context("malformed initialize parameters")?;
     let mut editor = Settings::default();
@@ -141,6 +144,8 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
     connection
         .initialize_finish(id, serde_json::to_value(result)?)
         .context("the client did not complete initialization")?;
+    let waiting = Waiting::default();
+    connection.receiver = waiting.read_ahead(connection.receiver);
     log(&connection.sender, MessageType::INFO, format!("fastex: preview at {}", options.preview_url));
 
     let (indexes, built) = crossbeam_channel::unbounded();
@@ -165,9 +170,11 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
         index: None,
         latest: None,
         formatting: Vec::new(),
+        pending: PendingRequests::new(),
         bibs: Vec::new(),
         diagnosed: HashSet::new(),
     };
+    let trial_ended = language.pending.ended.clone();
     let mut pdfs = PdfRuns::new(options.pdf.clone());
     let pdf_finished = pdfs.finished.clone();
     loop {
@@ -177,12 +184,17 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
                 match message {
                     Message::Request(request) => {
                         if request.method == Shutdown::METHOD {
+                            language.give_up_trials(&connection.sender);
                             for response in pdfs.stop() {
                                 connection.sender.send(response.into())?;
                             }
                         }
                         if connection.handle_shutdown(&request)? {
                             break;
+                        }
+                        if let Err(cancelled) = waiting.take(&request.id) {
+                            connection.sender.send(cancelled.into())?;
+                            continue;
                         }
                         if request.method == PDF_REQUEST {
                             match session.pdf_document(&request) {
@@ -198,12 +210,15 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
                             language.take(finished, &connection.sender, &mut session);
                         }
                         if language.enabled && FORMATTING_REQUESTS.contains(&request.method.as_str()) {
-                            language.formatting.push(request);
-                            language.format(&connection.sender, &mut session);
+                            language.asked_to_format(request, &connection.sender, &mut session);
                             continue;
                         }
-                        let response = respond(&request, &options, &session, &language);
-                        connection.sender.send(response.into())?;
+                        if request.method == PREVIEW_REQUEST {
+                            let response = Response::new_ok(request.id, json!({ "url": options.preview_url }));
+                            connection.sender.send(response.into())?;
+                            continue;
+                        }
+                        language.answer(request, &connection.sender, &session);
                     }
                     Message::Notification(notification) if notification.method == REVEAL_NOTIFICATION => {
                         match session.revealed(notification.params) {
@@ -211,9 +226,15 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
                             Err(error) => log(&connection.sender, MessageType::WARNING, format!("{error:#}")),
                         }
                     }
+                    Message::Notification(notification) if notification.method == CancelRequest::METHOD => {
+                        if let Some(request) = requests::cancelled_by(&notification).and_then(|id| language.cancel(&id)) {
+                            connection.sender.send(requests::cancelled(request.id).into())?;
+                        }
+                    }
                     Message::Notification(notification) => match session.notify(notification) {
                         Ok(Some(path)) => {
                             language.docs.clear();
+                            language.give_up_trials(&connection.sender);
                             language.give_up_formatting(
                                 ErrorCode::ContentModified,
                                 "the document changed before fastex could format it",
@@ -235,6 +256,10 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
             recv(built) -> finished => {
                 let Ok(finished) = finished else { continue };
                 language.take(finished, &connection.sender, &mut session);
+            }
+            recv(trial_ended) -> ended => {
+                let Ok(ended) = ended else { continue };
+                language.answer_after(ended, &connection.sender, &session);
             }
             recv(pdf_finished) -> finished => {
                 let Ok(finished) = finished else { continue };
@@ -298,6 +323,7 @@ struct Language {
     latest: Option<Finished>,
     /// The requests for formatting that wait for the build of the text as it is now.
     formatting: Vec<Request>,
+    pending: PendingRequests,
     bibs: Vec<BibFile>,
     diagnosed: HashSet<PathBuf>,
 }
@@ -305,6 +331,7 @@ struct Language {
 const FORMATTING_REQUESTS: [&str; 2] = ["textDocument/formatting", "textDocument/rangeFormatting"];
 
 /// What a build left for the language features.
+#[derive(Clone)]
 enum Finished {
     Indexed(Arc<Index>),
     /// The build of this generation has no record.
@@ -313,11 +340,59 @@ enum Finished {
 
 impl Language {
     fn take(&mut self, finished: Finished, sender: &Sender<Message>, session: &mut Session) {
-        if let Finished::Indexed(index) = &finished {
-            self.adopt(index.clone(), sender, session);
+        let replaced = (self.index.clone(), self.latest.replace(finished.clone()));
+        if let Finished::Indexed(index) = finished {
+            self.adopt(index, sender, session);
         }
-        self.latest = Some(finished);
+        std::thread::spawn(move || drop(replaced));
+        for pending in self.pending.take_all() {
+            self.answer(pending.request, sender, session);
+        }
         self.format(sender, session);
+    }
+
+    /// Takes a request for formatting, and answers it at once if it is about a `.bib` file.
+    fn asked_to_format(&mut self, request: Request, sender: &Sender<Message>, session: &mut Session) {
+        if formatting_target(&request).is_ok_and(|(path, _)| path.extension().is_some_and(|e| e == "bib")) {
+            answer_formatting(request, None, session, sender);
+        } else {
+            self.formatting.push(request);
+            self.format(sender, session);
+        }
+    }
+
+    /// Answers `request`, or lets it wait if the answer depends on a trial.
+    fn answer(&mut self, request: Request, sender: &Sender<Message>, session: &Session) {
+        let (response, awaited) = respond(&request, session, self);
+        if let (Some(trial), Some(index)) = (awaited, &self.index) {
+            self.pending.add(request, response, index.clone(), trial);
+        } else {
+            let _ = sender.send(response.into());
+        }
+    }
+
+    /// The request `id`, which waits for a build or a trial, and does not any more.
+    fn cancel(&mut self, id: &RequestId) -> Option<Request> {
+        if let Some(at) = self.formatting.iter().position(|r| r.id == *id) {
+            return Some(self.formatting.remove(at));
+        }
+        self.pending.cancel(id).map(|p| p.request)
+    }
+
+    fn answer_after(&mut self, trial: Ended, sender: &Sender<Message>, session: &Session) {
+        let Some(pending) = self.pending.take(&trial) else { return };
+        if trial.known {
+            self.answer(pending.request, sender, session);
+        } else {
+            let _ = sender.send(pending.without.into());
+        }
+    }
+
+    /// Answers the requests that wait for trials without those, as their text is gone.
+    fn give_up_trials(&mut self, sender: &Sender<Message>) {
+        for pending in self.pending.take_all() {
+            let _ = sender.send(pending.without.into());
+        }
     }
 
     /// Answers the requests for formatting if the last build was one of the text as it is
@@ -339,15 +414,7 @@ impl Language {
             _ => return,
         };
         for request in std::mem::take(&mut self.formatting) {
-            let formatted = || answer_formatting(&request, &index, session);
-            let response = match answered(&request, formatted) {
-                Ok((edits, formatted)) => {
-                    session.formatted = Some(formatted);
-                    Response::new_ok(request.id, edits)
-                }
-                Err(Failure(code, message)) => Response::new_err(request.id, code as i32, message),
-            };
-            let _ = sender.send(response.into());
+            answer_formatting(request, Some(&index), session, sender);
         }
     }
 
@@ -364,24 +431,22 @@ impl Language {
             client: self.client,
             bibs: &self.bibs,
             docs: &self.docs,
+            awaited: Cell::default(),
         }
     }
 
-    /// Answers from `index` from now on. A run that stopped at an error only
-    /// gives its diagnostics, as long as there is a complete one of the document.
+    /// Answers from `index` from now on, or takes only its diagnostics if it does not
+    /// replace the one there is.
     fn adopt(&mut self, index: Arc<Index>, sender: &Sender<Message>, session: &Session) {
         self.refresh_bibs(session);
-        let covers = |old: &Arc<Index>| old.analysis.complete && old.analysis.main == index.analysis.main;
-        if !index.analysis.complete && self.index.as_ref().is_some_and(covers) {
+        if self.index.as_ref().is_some_and(|old| !replaces(&index.analysis, &old.analysis)) {
             let docs = DocCache::default();
             let context = features::Context { index: Some(&index), docs: &docs, ..self.context(session) };
             let found = diagnostics_of(&context, sender);
             self.publish_diagnostics(found, sender);
             return;
         }
-        if let Some(old) = self.index.replace(index) {
-            std::thread::spawn(move || drop(old));
-        }
+        self.index = Some(index);
         self.docs.clear();
         let found = diagnostics_of(&self.context(session), sender);
         self.publish_diagnostics(found, sender);
@@ -435,6 +500,12 @@ impl Language {
     }
 }
 
+/// Whether the server answers from `new` rather than go on with `old`: a run that stopped
+/// at an error does not replace a complete one of the same document.
+fn replaces(new: &Analysis, old: &Analysis) -> bool {
+    new.complete || !old.complete || new.main != old.main
+}
+
 type Found = HashMap<PathBuf, Vec<Diagnostic>>;
 
 /// The diagnostics of a build, or none and a line in the log if finding them panics.
@@ -461,7 +532,7 @@ fn refresh(sender: &Sender<Message>, supported: [bool; 2]) {
 
 static REFRESHES: AtomicU64 = AtomicU64::new(0);
 
-/// Makes the client show a warning.
+/// Has the editor show a warning.
 fn warn(sender: &Sender<Message>, message: String) {
     let params = ShowMessageParams { typ: MessageType::WARNING, message };
     let _ = sender.send(Notification::new(ShowMessage::METHOD.to_string(), params).into());
@@ -524,22 +595,18 @@ fn language_capabilities(sync: ServerCapabilities) -> ServerCapabilities {
     }
 }
 
-fn respond(request: &Request, options: &Options, session: &Session, language: &Language) -> Response {
-    if request.method == PREVIEW_REQUEST {
-        return Response::new_ok(request.id.clone(), json!({ "url": options.preview_url }));
-    }
+/// The answer to `request` as far as it is known, and a trial that would tell more.
+fn respond(request: &Request, session: &Session, language: &Language) -> (Response, Option<NotYet>) {
     if !language.enabled {
-        return Response::new_err(
-            request.id.clone(),
-            ErrorCode::MethodNotFound as i32,
-            format!("fastex's language features are off; it does not handle {}", request.method),
-        );
+        let why = format!("fastex's language features are off; it does not handle {}", request.method);
+        return (Response::new_err(request.id.clone(), ErrorCode::MethodNotFound as i32, why), None);
     }
     let context = language.context(session);
-    match answered(request, || answer(request, &context)) {
+    let response = match answered(request, || answer(request, &context)) {
         Ok(value) => Response::new_ok(request.id.clone(), value),
         Err(Failure(code, message)) => Response::new_err(request.id.clone(), code as i32, message),
-    }
+    };
+    (response, context.awaited.take())
 }
 
 /// What `answer` gives for `request`, with a panic in it as a failure.
@@ -550,31 +617,58 @@ fn answered<T>(request: &Request, answer: impl FnOnce() -> Result<T, Failure>) -
     })
 }
 
-/// The edits a request for formatting asks for, and what the document then reads.
-fn answer_formatting(
-    request: &Request,
-    index: &Index,
-    session: &Session,
-) -> Result<(serde_json::Value, Formatted), Failure> {
+/// The file that a request for formatting is about, and the range if it is not all of it.
+fn formatting_target(request: &Request) -> Result<(PathBuf, Option<Range>), Failure> {
     let (document, range) = if request.method == FORMATTING_REQUESTS[0] {
         (parse::<DocumentFormattingParams>(request)?.text_document, None)
     } else {
         let params: DocumentRangeFormattingParams = parse(request)?;
         (params.text_document, Some(params.range))
     };
+    Ok((path_of(&document.uri)?, range))
+}
+
+/// Answers a request for formatting. `index` is that of a build of the text as it is now;
+/// a `.bib` file needs none.
+fn answer_formatting(request: Request, index: Option<&Index>, session: &mut Session, sender: &Sender<Message>) {
+    let response = match answered(&request, || format_document(&request, index, session)) {
+        Ok((edits, warning, formatted)) => {
+            if let Some(warning) = warning {
+                warn(sender, warning);
+            }
+            session.formatted = Some(formatted);
+            Response::new_ok(request.id, edits)
+        }
+        Err(Failure(code, message)) => Response::new_err(request.id, code as i32, message),
+    };
+    let _ = sender.send(response.into());
+}
+
+/// The edits a request for formatting asks for, a warning to go with them, and what the
+/// document then reads.
+fn format_document(
+    request: &Request,
+    index: Option<&Index>,
+    session: &Session,
+) -> Result<(serde_json::Value, Option<String>, Formatted), Failure> {
+    let (path, range) = formatting_target(request)?;
     let failed = |why: String| Failure(ErrorCode::RequestFailed, why);
-    let path = path_of(&document.uri)?;
-    if path.extension().is_some_and(|e| e == "bib") {
-        return Err(failed("fastex formats TeX sources, but no .bib files yet".to_string()));
-    }
     let text = session.documents.get(&path).ok_or_else(|| failed(format!("{} is not open", path.display())))?;
     let settings = session.settings_for(&path).map_err(failed)?;
-    let style = formatting::Style { refill: settings.refill_paragraphs.unwrap_or(true) };
-    let file = index.file_id(&path);
-    let doc = Doc::new(&path, text.clone(), file.and_then(|f| index.text(f)), file, session.encoding);
-    let edits = formatting::edits(index, &doc, style, range).map_err(failed)?;
+    let style = formatting::Style {
+        refill: settings.refill_paragraphs.unwrap_or(true),
+        width: settings.line_width.map_or(formatting::Style::default().width, |width| width.get() as usize),
+    };
+    let file = index.and_then(|index| index.file_id(&path));
+    let built = index.zip(file).and_then(|(index, file)| index.text(file));
+    let doc = Doc::new(&path, text.clone(), built, file, session.encoding);
+    let (edits, warning) = match index {
+        Some(index) => formatting::edits(index, &doc, style, range),
+        None => formatting::database_edits(&doc, style, range),
+    }
+    .map_err(failed)?;
     let text = formatting::applied(&doc, &edits);
-    Ok((json!(edits), Formatted { path, text, generation: session.generation }))
+    Ok((json!(edits), warning, Formatted { path, text, generation: session.generation }))
 }
 
 struct Failure(ErrorCode, String);
@@ -907,11 +1001,11 @@ impl Scheduler {
     }
 }
 
-/// While the items depend on a trial that goes on, the editor gets a list to ask for again.
+/// Without the trial that the items depend on, the editor gets a list to ask for again.
 fn completion_response(offered: Result<Vec<CompletionItem>, NotYet>) -> CompletionResponse {
     match offered {
         Ok(items) => CompletionResponse::Array(items),
-        Err(NotYet) => CompletionResponse::List(CompletionList { is_incomplete: true, items: Vec::new() }),
+        Err(NotYet { .. }) => CompletionResponse::List(CompletionList { is_incomplete: true, items: Vec::new() }),
     }
 }
 
@@ -952,14 +1046,25 @@ impl Trying<'_> {
     }
 }
 
+/// What a build recorded, and how long it took to export.
+type Record = (Analysis, Duration);
+
 fn build_loop(mut builder: impl Builder, shared: &Arc<Shared>, sender: &Sender<Message>, indexes: &Sender<Finished>) {
-    let (analyses, to_index) = crossbeam_channel::unbounded::<(crate::analysis::Analysis, Duration)>();
+    let (analyses, to_index) = crossbeam_channel::unbounded::<Record>();
     let indexer = {
         let (shared, sender, indexes) = (shared.clone(), sender.clone(), indexes.clone());
         std::thread::Builder::new()
             .name("fastex-index".to_string())
             .spawn(move || {
-                for (analysis, exported) in &to_index {
+                let mut waiting = Vec::new();
+                loop {
+                    if waiting.is_empty() {
+                        let Ok(record) = to_index.recv() else { break };
+                        waiting.push(record);
+                    }
+                    waiting.extend(to_index.try_iter());
+                    drop_outdated(&mut waiting);
+                    let (analysis, exported) = waiting.remove(0);
                     let indexing = Instant::now();
                     let events = analysis.end();
                     let index = Arc::new(Index::new(analysis));
@@ -970,7 +1075,7 @@ fn build_loop(mut builder: impl Builder, shared: &Arc<Shared>, sender: &Sender<M
                         ms(exported),
                         ms(indexed)
                     );
-                    let superseded = || !to_index.is_empty() || shared.lock().stopping;
+                    let superseded = || !waiting.is_empty() || !to_index.is_empty() || shared.lock().stopping;
                     let mut trials = Trying::of(&index);
                     trials.go_on(&|| superseded() || indexing.elapsed() > indexed + TRIALS_BEFORE_ANSWERS);
                     log(&sender, MessageType::LOG, summary);
@@ -995,12 +1100,16 @@ fn build_loop(mut builder: impl Builder, shared: &Arc<Shared>, sender: &Sender<M
     let _ = indexer.join();
 }
 
+/// Leaves the last record and, if its run stopped at an error, the last one before it of a
+/// complete run, from which the server is to go on answering.
+fn drop_outdated(records: &mut Vec<Record>) {
+    let Some(last) = records.pop() else { return };
+    let complete = records.drain(..).rfind(|(analysis, _)| analysis.complete && !last.0.complete);
+    records.extend(complete.into_iter().chain([last]));
+}
+
 /// Sends the record of the last build on to be indexed; returns whether there was one.
-fn export(
-    builder: &mut impl Builder,
-    superseded: &dyn Fn() -> bool,
-    analyses: &Sender<(crate::analysis::Analysis, Duration)>,
-) -> bool {
+fn export(builder: &mut impl Builder, superseded: &dyn Fn() -> bool, analyses: &Sender<Record>) -> bool {
     let exporting = Instant::now();
     let analysis = builder.analysis(superseded);
     let exported = analysis.is_some();
@@ -1014,10 +1123,11 @@ fn build_loop_with(
     builder: &mut impl Builder,
     shared: &Shared,
     sender: &Sender<Message>,
-    analyses: &Sender<(crate::analysis::Analysis, Duration)>,
+    analyses: &Sender<Record>,
     indexes: &Sender<Finished>,
 ) {
     let mut built = 0;
+    let mut told = 0;
     loop {
         let (project, again) = {
             let mut pending = shared.lock();
@@ -1054,9 +1164,12 @@ fn build_loop_with(
                 || pending.woken
                 || pending.project.as_ref().is_some_and(|p| p.generation > project.generation)
         };
-        let export = |builder: &mut _| {
-            if !export(builder, &superseded, analyses) && !superseded() {
-                let _ = indexes.send(Finished::Unrecorded(project.generation));
+        let mut export = |builder: &mut _| {
+            if export(builder, &superseded, analyses) {
+                told = project.generation;
+            } else if told != project.generation && !superseded() {
+                told = project.generation;
+                let _ = indexes.send(Finished::Unrecorded(told));
             }
         };
         if again && !builder.wants_another_build() {
@@ -1109,6 +1222,77 @@ fn build_loop_with(
 mod tests {
     use super::*;
 
+    /// Records each build once, and reports when it is asked for the record.
+    struct Recording {
+        record: Option<crate::analysis::Analysis>,
+        asked: Sender<()>,
+    }
+
+    impl Builder for Recording {
+        fn build(&mut self, project: &Project, _: &dyn Fn() -> Cancel) -> BuildOutcome {
+            self.record = Some(crate::analysis::Analysis { generation: project.generation, ..Default::default() });
+            BuildOutcome::Built(String::new())
+        }
+
+        fn analysis(&mut self, _: &dyn Fn() -> bool) -> Option<crate::analysis::Analysis> {
+            let _ = self.asked.send(());
+            self.record.take()
+        }
+    }
+
+    #[test]
+    fn a_record_counts_until_the_next_build() {
+        let (sender, _messages) = crossbeam_channel::unbounded();
+        let (asked, was_asked) = crossbeam_channel::unbounded();
+        let (indexes, finished) = crossbeam_channel::unbounded();
+        let scheduler = Scheduler::start(Recording { record: None, asked }, Duration::ZERO, sender, indexes);
+        scheduler.submit(Project {
+            main: PathBuf::from("/main.tex"),
+            buffers: BTreeMap::new(),
+            settings: Ok(Settings::default()),
+            generation: 1,
+            reformats: None,
+        });
+        was_asked.recv().unwrap();
+        assert!(matches!(finished.recv(), Ok(Finished::Indexed(_))));
+        for _ in 0..2 {
+            scheduler.shared.wake();
+            was_asked.recv().unwrap();
+        }
+        assert!(finished.try_recv().is_err(), "the build has its record although nothing new was made");
+        scheduler.stop();
+    }
+
+    /// The run from which the server answers once it has taken `records` in turn, as whether
+    /// it is complete and its generation, and its document.
+    fn answers_from<'a>(records: impl IntoIterator<Item = &'a Record>) -> ((bool, u64), PathBuf) {
+        let analyses = records.into_iter().map(|(analysis, _)| analysis);
+        let run = analyses.reduce(|old, new| if replaces(new, old) { new } else { old }).unwrap();
+        ((run.complete, run.generation), run.main.clone())
+    }
+
+    #[test]
+    fn leaving_records_out_makes_no_answer_worse() {
+        let kinds = [(true, "one"), (false, "one"), (true, "two"), (false, "two")];
+        let record = |kind: usize, generation| {
+            let (complete, main) = kinds[kind];
+            (Analysis { complete, main: main.into(), generation, ..Analysis::default() }, Duration::ZERO)
+        };
+        for number in 0..kinds.len().pow(5) {
+            let records = || (0..5).map(|i| record(number / kinds.len().pow(i) % kinds.len(), u64::from(i)));
+            let all: Vec<Record> = records().collect();
+            let mut waiting: Vec<Record> = records().skip(1).collect();
+            drop_outdated(&mut waiting);
+            assert!(waiting.len() <= 2);
+            assert_eq!(waiting.last().unwrap().0.generation, 4, "its diagnostics and formatting need the last one");
+
+            let (best, document) = answers_from(&all);
+            let (found, of) = answers_from(all[..1].iter().chain(&waiting));
+            assert_eq!(of, document);
+            assert!(found >= best, "answers from {found:?} instead of {best:?}");
+        }
+    }
+
     #[test]
     fn a_client_gets_only_what_it_says_it_supports() {
         let capabilities = |json| serde_json::from_value::<ClientCapabilities>(json).unwrap();
@@ -1128,8 +1312,9 @@ mod tests {
     }
 
     #[test]
-    fn a_completion_that_waits_for_a_trial_is_to_be_asked_for_again() {
-        assert_eq!(json!(completion_response(Err(NotYet))), json!({"isIncomplete": true, "items": []}));
+    fn a_completion_without_its_trial_is_to_be_asked_for_again() {
+        let not_yet = NotYet { command: 0, origin: Origin::Initial };
+        assert_eq!(json!(completion_response(Err(not_yet))), json!({"isIncomplete": true, "items": []}));
         assert_eq!(json!(completion_response(Ok(Vec::new()))), json!([]));
     }
 }

@@ -67,6 +67,18 @@ impl Inputs {
         of(self) == of(other) && self.commands == other.commands && self.sources == other.sources
     }
 
+    /// Whether these are `earlier` but for edits to files that were as in `buffers`.
+    pub fn is_edited(&self, earlier: &Inputs, buffers: &BTreeMap<PathBuf, Arc<str>>) -> bool {
+        let is_edited = |now: &Source, earlier: &Source| {
+            let buffer = earlier.path.as_ref().and_then(|path| buffers.get(path));
+            (&now.name, now.kind, &now.path) == (&earlier.name, earlier.kind, &earlier.path)
+                && buffer.map(|text| text.as_bytes()) == earlier.bytes.as_deref()
+        };
+        self.commands == earlier.commands
+            && self.sources.len() == earlier.sources.len()
+            && self.sources.iter().zip(&earlier.sources).all(|(now, earlier)| now == earlier || is_edited(now, earlier))
+    }
+
     /// The style or database the document calls `name`.
     pub fn source(&self, name: &str, kind: SourceKind) -> Option<&Arc<[u8]>> {
         self.sources.iter().find(|s| s.kind == kind && s.name == name)?.bytes.as_ref()

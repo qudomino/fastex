@@ -6,22 +6,24 @@
 # Linux counts instructions in user mode, macOS those in the kernel as well.
 #
 # x86_64-linux   aarch64-macos  case
-       1643.06         1856.97  short: the first builds
-         16.74           17.52  short: a letter at the end
-         17.75           18.86  short: a letter in the middle
-         15.03           16.56  short: a letter at the beginning
-        289.54          296.00  short: a line in the middle
-        117.39          122.25  short: the costliest of 24 letters at the beginning, with the work after the update
-        243.56          230.17  short: a letter in the middle, with the work after the update and the language index
-          1.09            2.48  short: completion of a label
-         10.07            8.70  short: completion of a command
-       6906.49         7224.56  long: the first builds
-         43.88           40.53  long: a letter at the end
-         33.79           32.62  long: a letter in the middle
-         35.77           38.71  long: a letter at the beginning
-         88.72           86.39  long: a line in the middle
-       1282.09         1316.55  long: the costliest of 24 letters at the beginning, with the work after the update
-       1454.30         1420.71  long: a letter in the middle, with the work after the update and the language index
-          8.69           10.90  long: completion of a label
-         10.12            8.72  long: completion of a command
-         31.53           30.43  long without headings: a letter in the middle
+       1681.29         1898.84  short: the first builds
+         16.53           18.16  short: a letter at the end
+         18.23           19.64  short: a letter in the middle
+         15.60           17.61  short: a letter at the beginning
+         18.37           19.49  short: a letter in the middle after 300 others
+        300.56          310.64  short: a line in the middle
+        122.85          128.20  short: the costliest of 24 letters at the beginning, with the work after the update
+        246.53          232.73  short: a letter in the middle, with the work after the update and the language index
+          1.06            1.51  short: completion of a label
+         10.07            8.77  short: completion of a command
+       7269.13         7614.71  long: the first builds
+         33.24           35.20  long: a letter at the end
+         25.67           28.69  long: a letter in the middle
+         33.01           37.08  long: a letter at the beginning
+         25.34           27.62  long: a letter in the middle after 300 others
+         85.10           87.77  long: a line in the middle
+       1341.57         1378.32  long: the costliest of 24 letters at the beginning, with the work after the update
+       1485.36         1449.09  long: a letter in the middle, with the work after the update and the language index
+          8.60            9.53  long: completion of a label
+         10.23            8.85  long: completion of a command
+         24.67           27.50  long without headings: a letter in the middle

@@ -17,6 +17,7 @@ use crate::reads::ReadSet;
 use crate::reuse::{EarlierRun, Trial};
 use crate::spans::SourcePos;
 use crate::state::{Glue, Loc, Written};
+use crate::text::Place;
 use std::ops::RangeInclusive;
 use std::rc::Rc;
 
@@ -116,19 +117,6 @@ pub(crate) struct WrittenToStream {
     pub text: Box<[u8]>,
 }
 
-/// A read position in a version of a text.
-#[derive(Clone)]
-pub(crate) struct Place {
-    pub data: Rc<[u8]>,
-    pub pos: usize,
-}
-
-impl Place {
-    pub fn same(&self, o: &Place) -> bool {
-        self.pos == o.pos && Rc::ptr_eq(&self.data, &o.data)
-    }
-}
-
 /// What a segment did. It holds for every run that reaches a state the segment cannot
 /// tell from the one it started from, wherever the text it read has moved to.
 pub struct Effect {
@@ -191,6 +179,8 @@ pub struct Segment {
     /// The call sites when it started and when it ended.
     pub(crate) call_sites: (SourcePos, SourcePos),
     pub(crate) provenance: (ProvenanceMark, ProvenanceMark),
+    /// It grows from each segment of a run to the next.
+    pub(crate) order: u64,
     /// A mark was taken where the segment ends.
     pub(crate) marked: bool,
     /// The run took a checkpoint for [`Engine::places_to_visit`] where the segment ends.
@@ -278,7 +268,7 @@ pub(crate) fn places_in_files<'a>(
 ) -> impl Iterator<Item = (Place, i32)> + 'a {
     input_stack.iter().chain(std::iter::once(cur)).filter_map(|level| match level {
         InputLevel::File(f) => match &f.source {
-            Source::Text { data, pos } => Some((Place { data: data.clone(), pos: *pos }, f.line)),
+            Source::Text(place) => Some((place.clone(), f.line)),
             _ => None,
         },
         _ => None,
@@ -665,6 +655,7 @@ impl Engine {
             end: places.into(),
             call_sites: (start.call_site, self.spans.call_site),
             provenance: (start.provenance, self.prov.mark()),
+            order: 0,
             marked: false,
             ends_at_place: false,
             provenance_changed: false,
@@ -736,7 +727,7 @@ impl Engine {
     pub(crate) fn note_text_of_read_stream(&self, stream: usize) {
         let opened = self.segments.read_streams.iter().any(|s| s.stream == stream && s.opened);
         if let Some(file) = self.read_files[stream].as_ref().filter(|_| opened) {
-            self.fs.note_contents(AskedOfFile::Text, &file.path, &Some(file.data.clone()));
+            self.fs.note_contents(AskedOfFile::Text, &file.path, &Some(file.place.text().at(0)));
         }
     }
 
@@ -745,7 +736,7 @@ impl Engine {
         for s in &mut used {
             s.after = self.read_files[s.stream].clone();
             if let Some(file) = s.after.as_ref().filter(|_| s.opened) {
-                self.fs.note_contents(AskedOfFile::Text, &file.path, &Some(file.data.clone()));
+                self.fs.note_contents(AskedOfFile::Text, &file.path, &Some(file.place.text().at(0)));
             }
         }
         used.into()
@@ -816,6 +807,7 @@ impl Engine {
     /// the call is the last thing the current command does, the segment ends here and one
     /// for the page begins.
     pub(crate) fn page_is_shipped(&mut self) {
+        self.forget_noted_argument();
         if !self.segments.recording || self.segments.output {
             return;
         }

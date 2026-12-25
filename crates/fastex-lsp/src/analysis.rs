@@ -9,13 +9,13 @@ use std::sync::{Arc, OnceLock};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-pub use fastex_record::{Event, MessageKind, OpenKind, Pos, Record};
+pub use fastex_record::{Event, MathClass, MessageKind, OpenKind, Pos, Record};
 
 use crate::arguments::Params;
 use crate::source::Text;
 use crate::structure::Structure;
 use crate::syntax::{brace_texts, following_groups, list_items};
-use crate::trials::{Findings, Trials};
+use crate::trials::{Findings, Results, Trials};
 
 pub type NameId = u32;
 pub type MeaningId = u32;
@@ -44,6 +44,8 @@ pub struct MeaningInfo {
     pub kind: MeaningKind,
     /// TeX accepts the token only in math mode.
     pub math_only: bool,
+    /// The class of the atom it makes in a formula, or begins to make. Macros have none.
+    pub atom: Option<MathClass>,
     pub params: Option<Params>,
     /// For registers: the register's kind (`count`, `dimen`, …) and number.
     pub register: Option<(Arc<str>, u32)>,
@@ -54,6 +56,13 @@ pub struct MeaningInfo {
     /// For macros: the names the body builds with `\csname` around one of its
     /// parameters, as (prefix, suffix).
     pub csname_patterns: Vec<NamePattern>,
+}
+
+impl MeaningInfo {
+    /// Whether both are spelled out alike, and so stand for the same meaning.
+    pub fn reads_as(&self, other: &MeaningInfo) -> bool {
+        self.kind == other.kind && self.text == other.text && self.refs == other.refs
+    }
 }
 
 /// A name built as `prefix + argument + suffix`.
@@ -136,6 +145,9 @@ pub trait Library: Send + Sync {
     fn names(&self, extension: &str) -> Arc<[String]>;
 }
 
+/// The category code of each character.
+pub type CatcodeTable = Arc<[u8; 256]>;
+
 /// A build's record, in terms the language server can use on any thread.
 #[derive(Default)]
 pub struct Analysis {
@@ -157,7 +169,7 @@ pub struct Analysis {
     /// The meanings, catcode tables and texts by the engine's numbers, with gaps where a
     /// number is not in use.
     pub meanings: Vec<Option<Arc<MeaningInfo>>>,
-    pub catcodes: Vec<Option<Arc<[u8; 256]>>>,
+    pub catcodes: Vec<Option<CatcodeTable>>,
     pub strings: Vec<Option<Arc<str>>>,
     /// For each text that names a file the run opened or wrote, the index in `strings` of
     /// its path; for a written file, the path from which TeX reads it back.
@@ -167,12 +179,17 @@ pub struct Analysis {
     pub initial: Vec<(NameId, MeaningId)>,
     /// Where the format assigned the initial meanings, when it recorded that.
     pub initial_sites: HashMap<NameId, (PathBuf, u32, u32)>,
-    pub initial_catcodes: Option<Arc<[u8; 256]>>,
+    pub initial_catcodes: Option<CatcodeTable>,
+    /// The classes of the ASCII characters in formulas. Those that open or close something
+    /// but cannot be delimiters, such as `!`, count as ordinary.
+    pub math_classes: Option<Arc<[MathClass; 128]>>,
     pub typeset: Option<Arc<dyn Typeset>>,
     /// The bibliographies the build asked for.
     pub bibliographies: Vec<Bibliography>,
     pub library: Option<Arc<dyn Library>>,
     pub trials: Option<Arc<dyn Trials>>,
+    /// What earlier trials showed, where a trial in this run would show the same.
+    pub tried: Results,
 }
 
 impl Analysis {
@@ -192,8 +209,8 @@ impl Analysis {
         self.meanings[i as usize].as_deref().expect("a meaning that an entry refers to is kept")
     }
 
-    pub fn catcodes(&self, i: u32) -> &[u8; 256] {
-        self.catcodes[i as usize].as_deref().expect("a catcode table that an entry refers to is kept")
+    pub fn catcodes(&self, i: u32) -> &CatcodeTable {
+        self.catcodes[i as usize].as_ref().expect("a catcode table that an entry refers to is kept")
     }
 
     /// An entry as recorded, with its names numbered as in `names` and its files as in
@@ -204,6 +221,10 @@ impl Analysis {
             Event::Define { name, .. }
             | Event::Restore { name, .. }
             | Event::Call { name, .. }
+            | Event::Atom { name, .. }
+            | Event::WideSpace { name }
+            | Event::Row { name }
+            | Event::NoAlign { name }
             | Event::Lookup { name, .. } => *name = self.names_of[*name as usize],
             Event::Open { path, .. } => *path = self.opened[path],
             Event::Write { file, .. } => *file = self.written[file],
@@ -856,27 +877,27 @@ impl Index {
     }
 
     /// The catcode table in force at run time `time`.
-    pub fn catcodes_at(&self, time: u32) -> Option<&[u8; 256]> {
+    pub fn catcodes_at(&self, time: u32) -> Option<&CatcodeTable> {
         let i = self.catcodes.partition_point(|&(t, ..)| t < time);
         match i.checked_sub(1) {
             Some(i) => Some(self.analysis.catcodes(self.catcodes[i].1)),
-            None => self.analysis.initial_catcodes.as_deref(),
+            None => self.analysis.initial_catcodes.as_ref(),
         }
     }
 
     /// The catcode tables for `line` of `file`: the table at its start and each
     /// change part-way through it, as (byte column, table).
-    pub fn line_tables(&self, file: u32, line: u32) -> Vec<(u32, &[u8; 256])> {
+    pub fn line_tables(&self, file: u32, line: u32) -> Vec<(u32, CatcodeTable)> {
         let Some(start) = self.time_at(file, line, 0) else { return Vec::new() };
         let mut tables = Vec::new();
         if let Some(t) = self.catcodes_at(start) {
-            tables.push((0, t));
+            tables.push((0, t.clone()));
         }
         let Some(read) = self.readings.of(file, line) else { return tables };
         let first = self.catcodes.partition_point(|&(t, ..)| t < start);
         for &(_, table, at) in self.catcodes[first..].iter().take_while(|&&(t, ..)| t < read.end) {
             if (at.file, at.line) == (file, line) {
-                tables.push((at.column, self.analysis.catcodes(table)));
+                tables.push((at.column, self.analysis.catcodes(table).clone()));
             }
         }
         tables
@@ -1027,11 +1048,23 @@ pub fn position_of(e: &Event) -> Option<Pos> {
         | Event::Count { site, .. }
         | Event::Outline { site, .. }
         | Event::Destination { site, .. }
-        | Event::Material { site } => Some(site),
+        | Event::Material { site }
+        | Event::Span { site } => Some(site),
         Event::Group { at, .. } => Some(at),
         Event::Lookup { end, .. } | Event::Open { end, .. } | Event::Message { end, .. } => Some(end),
-        Event::Catcodes { at, .. } | Event::Math { at, .. } | Event::Paragraph { at, .. } => Some(at),
-        Event::Restore { .. } | Event::Line { .. } | Event::LineBreak | Event::LineEnd { .. } => None,
+        Event::Catcodes { at, .. } | Event::Math { at, .. } | Event::Paragraph { at, .. } | Event::Argument { at } => {
+            Some(at)
+        }
+        Event::Restore { .. }
+        | Event::Line { .. }
+        | Event::LineBreak
+        | Event::Beginning { .. }
+        | Event::Atom { .. }
+        | Event::WideSpace { .. }
+        | Event::MathArgument
+        | Event::Row { .. }
+        | Event::NoAlign { .. }
+        | Event::LineEnd { .. } => None,
     }
 }
 
@@ -1380,8 +1413,9 @@ fn first_argument(texts: &HashMap<u32, Text>, site: Pos) -> Option<String> {
 }
 
 /// The command whose calls ended the groups that calls of another began with the
-/// same first argument. The last call read also ends what the earlier calls with
-/// its argument began, unless they begin such groups, as `\end{document}` does.
+/// same first argument. When no group shows what the command of the last call read
+/// ends, as when `\end{document}` is the only `\end`, that is what the earlier calls
+/// with its argument began.
 fn closing_commands(
     analysis: &Analysis,
     texts: &HashMap<u32, Text>,
@@ -1419,6 +1453,7 @@ fn closing_commands(
         }
     }
     if let Some((end, site)) = last
+        && !counts.keys().any(|&(_, ends)| ends == end)
         && let Some(argument) = first_argument(texts, site)
     {
         let begun: HashSet<NameId> = counts.keys().map(|&(begin, _)| begin).collect();
@@ -1583,6 +1618,7 @@ mod tests {
                 text: n.to_string().into(),
                 kind: MeaningKind::Macro,
                 math_only: false,
+                atom: None,
                 params: None,
                 register: None,
                 refs: Vec::new(),

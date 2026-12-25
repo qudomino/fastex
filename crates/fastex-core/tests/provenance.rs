@@ -299,6 +299,25 @@ f}
 }
 
 #[test]
+fn the_origin_of_the_beginning_of_a_paragraph_is_noted() {
+    let main = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\$=3
+\font\tenrm=cmr10 \tenrm \hsize=100pt \parindent=0pt
+\def\item{\setbox1\hbox{*}\everypar{\everypar{}\unhbox1 }}\def\word{word}
+\item One\par
+\item\word\par
+Two \word\par
+\word\par
+\end
+";
+    let (_, log) = run(main, &[]);
+    let made = log.record.entries().filter_map(|event| match event {
+        Event::Beginning { site } => Some((site.line, site.column)),
+        _ => None,
+    });
+    assert_eq!(made.collect::<Vec<_>>(), [(4, 5), (5, 5), (6, 1), (7, 5)]);
+}
+
+#[test]
 fn an_alignment_has_no_paragraphs_and_a_line_end_character_is_recorded() {
     let main = r"
 \halign{#&#\cr \vbox{\hsize=10pt \noindent
@@ -310,6 +329,135 @@ fn an_alignment_has_no_paragraphs_and_a_line_end_character_is_recorded() {
     let expected =
         ["line 3 false", "line 4 false", "line 5 false", "line end -1", "line 6 false", "line end 13", "line 7 false"];
     assert_eq!(paragraphs(main), expected);
+}
+
+fn formula_entries(main: &str) -> Vec<String> {
+    let (e, log) = run(&format!("{PLAIN_CATCODES}\n{main}"), &[]);
+    let events = log.record.entries().filter_map(|ev| match ev {
+        Event::Line { line, .. } => Some(format!("line {line}")),
+        Event::Atom { name, class } => Some(format!("{} {class:?}", e.cs_text(CsId(name)))),
+        Event::WideSpace { name } => Some(format!("wide space {}", e.cs_text(CsId(name)))),
+        Event::MathArgument => Some("math argument".to_string()),
+        Event::Span { site } => Some(format!("span {}:{}", site.line, site.column)),
+        Event::Argument { at } => Some(format!("argument {}:{}", at.line, at.column)),
+        Event::Row { name } => Some(format!("row {}", e.cs_text(CsId(name)))),
+        Event::NoAlign { name } => Some(format!("between {}", e.cs_text(CsId(name)))),
+        _ => None,
+    });
+    events.skip_while(|e| e != "line 3").collect()
+}
+
+const FORMULAS: &str = r"\catcode`\_=8 \def\,{\mskip3mu }\def\to{\mathrel{\mathchar`b}}\def\gets{\,\to}\def\id#1{#1}\def\type#1{\hbox{#1}}\def\both#1{\setbox0\hbox{#1}\to}\mathchardef\plus=`+ \mathcode`<=`<";
+
+#[test]
+fn macros_get_the_class_of_the_first_atom_they_make() {
+    let main = format!(
+        r"{FORMULAS}
+$a\to b \gets c \id\to \type x$
+$\id<\left<x\right.\,\mathopen{{\to}}$
+$\both{{$\gets$}}\id{{\gets}}$
+\end
+"
+    );
+    let entries = formula_entries(&main);
+    let atoms: Vec<&str> = entries.iter().filter(|e| !e.starts_with("line")).map(String::as_str).collect();
+    assert_eq!(
+        atoms,
+        [
+            "to Relation",
+            "gets Relation",
+            "to Relation",
+            "type Ordinary",
+            "to Relation",
+            "gets Relation",
+            "both Relation",
+            "gets Relation"
+        ]
+    );
+}
+
+#[test]
+fn macros_that_make_wide_spaces_in_formulas_are_noted() {
+    let main = format!(
+        r"{FORMULAS}\fontdimen6\font=10pt \def\quad{{\hskip1em\relax}}\let\apart\quad\def\mod{{\mskip18mu\to}}\def\near{{\hskip9pt}}
+$\apart\near\,\mod$\apart
+\end
+"
+    );
+    assert_eq!(formula_entries(&main), ["line 3", "wide space apart", "wide space mod", "mod Relation", "line 4"]);
+}
+
+#[test]
+fn a_formula_that_a_macro_begins_and_puts_its_argument_into_is_noted() {
+    let main = format!(
+        r"{FORMULAS}\def\math#1{{$\plus#1$}}\def\text#1{{#1 $a$}}
+\def\rows#1{{\halign{{$##$&$##$\cr#1\crcr}}}}\def\begins{{$}}
+\math{{x}}\text{{$x$}}
+\begins\id{{x}}$
+\rows{{x&y\cr x&y}}
+\end
+"
+    );
+    let entries = formula_entries(&main);
+    let entries: Vec<&str> = entries.iter().filter(|e| !e.starts_with("row")).map(String::as_str).collect();
+    assert_eq!(entries, ["line 3", "line 4", "math argument", "line 5", "line 6", "math argument", "line 7"]);
+}
+
+#[test]
+fn arguments_are_noted_where_white_space_before_them_would_be_skipped() {
+    let main = r"\def\two#1#2{}\def\more#1{\peeked}\def\peeked#1{}\def\peeking#1{\futurelet\next\peeked}
+\two{a}{b}\two a {b}\two
+{a}
+  {b}\more{a}{b}\peeking{a}{b}\two{{a}}b
+\end
+";
+    let expected = [
+        "line 3",
+        "argument 3:8",
+        "argument 3:18",
+        "line 4",
+        "argument 4:1",
+        "line 5",
+        "argument 5:3",
+        "argument 5:14",
+        "line 6",
+    ];
+    assert_eq!(formula_entries(main), expected);
+}
+
+#[test]
+fn joined_cells_name_the_macro_that_joined_them() {
+    let main = r"\def\both#1{\omit\span\omit#1}
+\halign{#&#&#\cr \both a&b\cr a&\both b\cr a&b&c\cr}
+\end
+";
+    let entries = formula_entries(main);
+    assert_eq!(entries, ["line 3", "span 3:22", "row cr", "span 3:37", "row cr", "row cr", "line 4"]);
+}
+
+#[test]
+fn the_commands_that_end_rows_are_those_in_the_text_of_the_alignment() {
+    let main = r"\def\nl{\relax\nlb}\def\nlb{\ifnum1=1 \cr\fi}\def\id#1{#1}\def\rule{\noalign{\id{}}}\def\begintable#1{\halign{\relax##&\relax##\cr#1\crcr}}
+\halign{#&#\cr\rule\id a&b\nl \nl a&\id{b}\cr a&\id{\vbox{\halign{#\cr a\cr\id b\nl}}}\nl}
+\begintable{a&\id b\nl a&\id b\nl\noalign{}\id a&\id b}
+\end
+";
+    let expected = [
+        "line 3",
+        "between rule",
+        "row nl",
+        "row nl",
+        "row cr",
+        "row cr",
+        "row nl",
+        "row nl",
+        "line 4",
+        "row nl",
+        "row nl",
+        "between noalign",
+    ];
+    let entries = formula_entries(main).into_iter().filter(|e| !e.starts_with("argument"));
+    assert_eq!(entries.collect::<Vec<_>>(), [&expected[..], &["line 5"]].concat());
 }
 
 #[test]
