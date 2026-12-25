@@ -55,6 +55,7 @@ pub mod shipout;
 pub mod spans;
 pub mod state;
 pub mod stats;
+pub mod stretched;
 pub mod terminal;
 pub mod tfm;
 pub mod token;

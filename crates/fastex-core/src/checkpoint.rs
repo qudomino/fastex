@@ -304,6 +304,7 @@ pub struct EngineCheckpoint {
     pdf: Pdf,
     steps: u64,
     line_numbers_read: u64,
+    font_order_uses: u64,
     in_paragraph: bool,
     paragraph_pause_spacing: u32,
     paragraph_ends_seen: u64,
@@ -493,6 +494,7 @@ impl Engine {
             pause_request: _,
             steps,
             line_numbers_read,
+            font_order_uses,
             input_line_numbers_scanned: _,
             pause_at_step: _,
             pause_at_paragraph_ends: _,
@@ -597,6 +599,7 @@ impl Engine {
             pdf: Pdf { glyph_unicode: glyph_unicode.clone(), last_match: last_match.clone(), backend: pdf.clone() },
             steps: *steps,
             line_numbers_read: *line_numbers_read,
+            font_order_uses: *font_order_uses,
             in_paragraph: *in_paragraph,
             paragraph_pause_spacing: *paragraph_pause_spacing,
             paragraph_ends_seen: *paragraph_ends_seen,
@@ -733,8 +736,7 @@ impl Engine {
         if let (Some(d), Some(m)) = (self.display.as_deref_mut(), &sh.display) {
             d.rollback(m);
         }
-        let font_count = self.fonts.len();
-        self.pdf.restore_from(&cp.pdf.backend, font_count);
+        self.pdf.restore_from(&cp.pdf.backend, self.st.font_count());
         self.spans.truncate(&cp.spans);
         self.prov.truncate(&cp.prov);
         self.paused = false;
@@ -814,6 +816,7 @@ impl Engine {
         self.last_match = cp.pdf.last_match.clone();
         self.steps = cp.steps;
         self.line_numbers_read = cp.line_numbers_read;
+        self.font_order_uses = cp.font_order_uses;
         self.in_paragraph = cp.in_paragraph;
         self.paragraph_pause_spacing = cp.paragraph_pause_spacing;
         self.paragraph_ends_seen = cp.paragraph_ends_seen;
@@ -996,6 +999,7 @@ impl Engine {
             return Err(RestoreError::FilesOpen);
         }
         self.restore(start)?;
+        self.forget_stretched_fonts_not_made();
         self.fs = fs;
         Ok(())
     }

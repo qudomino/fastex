@@ -228,9 +228,10 @@ impl Engine {
         self.dvi.output_file_name = Some(name);
     }
 
-    fn dvi_font_def(&mut self, f: u32) {
-        let n = f - 1;
-        if f <= 256 {
+    /// Defines the font that pdfTeX gives this number.
+    fn dvi_font_def(&mut self, number: usize) {
+        let n = number - 1;
+        if number <= 256 {
             self.dvi.out(FNT_DEF1);
             self.dvi.out(n as u8);
         } else {
@@ -238,7 +239,7 @@ impl Engine {
             self.dvi.out((n / 256) as u8);
             self.dvi.out((n % 256) as u8);
         }
-        let font = &self.fonts[f as usize];
+        let font = &self.fonts[self.st.fonts_made.font_numbered(number)];
         let (check, size, dsize) = (font.check, font.size, font.dsize);
         let (area, name) = (font.area.clone(), font.name.clone());
         for b in check {
@@ -256,23 +257,24 @@ impl Engine {
     }
 
     fn change_font(&mut self, f: u32) {
-        let fu = f as usize;
-        if self.dvi.font_used.len() <= fu {
-            self.dvi.font_used.resize(fu + 1, false);
+        let number = self.font_number_in_pdftex(f);
+        if self.dvi.font_used.len() <= number {
+            self.dvi.font_used.resize(number + 1, false);
         }
-        if !self.dvi.font_used[fu] {
-            self.dvi_font_def(f);
-            self.dvi.font_used[fu] = true;
+        if !self.dvi.font_used[number] {
+            self.dvi_font_def(number);
+            self.dvi.font_used[number] = true;
         }
-        if f <= 64 {
-            self.dvi.out((f - 1) as u8 + FNT_NUM_0);
-        } else if f <= 256 {
+        let n = number - 1;
+        if number <= 64 {
+            self.dvi.out(n as u8 + FNT_NUM_0);
+        } else if number <= 256 {
             self.dvi.out(FNT1);
-            self.dvi.out((f - 1) as u8);
+            self.dvi.out(n as u8);
         } else {
             self.dvi.out(FNT1 + 1);
-            self.dvi.out(((f - 1) / 256) as u8);
-            self.dvi.out(((f - 1) % 256) as u8);
+            self.dvi.out((n / 256) as u8);
+            self.dvi.out((n % 256) as u8);
         }
         self.dvi.dvi_f = f;
     }
@@ -826,9 +828,9 @@ impl Engine {
         self.dvi.out((max_push % 256) as u8);
         self.dvi.out(((total / 256) % 256) as u8);
         self.dvi.out((total % 256) as u8);
-        for f in (1..self.fonts.len()).rev() {
-            if self.dvi.font_used.get(f).copied().unwrap_or(false) {
-                self.dvi_font_def(f as u32);
+        for number in (0..self.dvi.font_used.len()).rev() {
+            if self.dvi.font_used[number] {
+                self.dvi_font_def(number);
             }
         }
         self.dvi.out(POST_POST);
