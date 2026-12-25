@@ -15,7 +15,7 @@ use crate::arguments::Params;
 use crate::source::Text;
 use crate::structure::Structure;
 use crate::syntax::{brace_texts, following_groups, list_items};
-use crate::trials::{Findings, Trials};
+use crate::trials::{Findings, Results, Trials};
 
 pub type NameId = u32;
 pub type MeaningId = u32;
@@ -54,6 +54,13 @@ pub struct MeaningInfo {
     /// For macros: the names the body builds with `\csname` around one of its
     /// parameters, as (prefix, suffix).
     pub csname_patterns: Vec<NamePattern>,
+}
+
+impl MeaningInfo {
+    /// Whether both are spelled out alike, and so stand for the same meaning.
+    pub fn reads_as(&self, other: &MeaningInfo) -> bool {
+        self.kind == other.kind && self.text == other.text && self.refs == other.refs
+    }
 }
 
 /// A name built as `prefix + argument + suffix`.
@@ -176,6 +183,8 @@ pub struct Analysis {
     pub bibliographies: Vec<Bibliography>,
     pub library: Option<Arc<dyn Library>>,
     pub trials: Option<Arc<dyn Trials>>,
+    /// What earlier trials showed, where a trial in this run would show the same.
+    pub tried: Results,
 }
 
 impl Analysis {

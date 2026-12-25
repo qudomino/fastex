@@ -469,8 +469,9 @@ impl Sessions {
     /// The language server's analysis of the last document built, when its
     /// session records runs.
     /// `store` holds the fonts of the pages, for their text and outlines.
-    pub fn export(&mut self, interrupt: &AtomicBool, store: Option<&FontStore>) -> Option<Analysis> {
-        let session = &mut self.engines.get_mut(&self.last?)?.shown;
+    pub fn export(&mut self, interrupt: &Arc<AtomicBool>, store: Option<&FontStore>) -> Option<Analysis> {
+        let format = self.last?;
+        let session = &mut self.engines.get_mut(&format)?.shown;
         let document = session.document.as_ref()?;
         let exporter = session.exporter.as_mut()?;
         let main = document.dir.join(&document.main);
@@ -485,6 +486,14 @@ impl Sessions {
             let spans = session.engine.span_table();
             let typeset = self.typeset.view(document.dir.clone(), &recorded.out.pages, spans, store, interrupt)?;
             analysis.typeset = Some(Arc::new(typeset));
+        }
+        let ran = Ran { dir: &document.dir, recorded };
+        let holding = trials::guarded(&mut session.engine, self.verify, |engine| {
+            trials::still_holding(engine, exporter, &mut session.known_trials, &ran, interrupt)
+        });
+        match holding {
+            Some(tried) => analysis.tried = tried,
+            None => _ = self.engines.remove(&format),
         }
         Some(analysis)
     }

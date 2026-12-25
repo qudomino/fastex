@@ -179,6 +179,9 @@ fn files_named(sought: &[String]) -> Vec<String> {
     files
 }
 
+/// What trials of commands showed, with the meaning that each command had.
+pub type Results = HashMap<NameId, Vec<(Arc<MeaningInfo>, Arc<Learnt>)>>;
+
 /// The answer to a request for a trial.
 #[derive(Clone, Debug)]
 pub enum Reply {
@@ -229,7 +232,10 @@ impl Index {
         if let Some(known) = self.findings.known().get(&(command, id)) {
             return Ok(known.clone());
         }
-        self.macro_to_try(id).map_or(Ok(None), |_| Err(NotYet { command, origin }))
+        let Some(meaning) = self.macro_to_try(id) else { return Ok(None) };
+        let mut tried = self.analysis.tried.get(&command).into_iter().flatten();
+        let found = tried.find(|(tried, _)| tried.reads_as(meaning));
+        found.map(|(_, learnt)| Some(learnt.clone())).ok_or(NotYet { command, origin })
     }
 
     /// What [`Index::known`] gives, after a trial if need be. [`NotYet`] when `give_up`

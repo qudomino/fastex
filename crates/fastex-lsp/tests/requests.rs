@@ -315,3 +315,15 @@ fn a_completion_that_waits_ends_with_its_text_or_when_it_is_cancelled() {
     let list = server.answer(2).response_result.unwrap();
     assert_eq!(list, json!({"isIncomplete": true, "items": []}), "the editor is to ask again");
 }
+
+#[test]
+fn a_result_that_came_with_the_build_needs_no_trial() {
+    let (begun, begins) = crossbeam_channel::unbounded();
+    let (_end, results) = crossbeam_channel::unbounded();
+    let mut analysis = analysis(Trying { begun, results });
+    analysis.tried.insert(0, vec![(analysis.meanings[0].clone().unwrap(), refers())]);
+    let server = Server::with_index(analysis);
+    server.ask_for_completion(1);
+    assert_eq!(server.labels(1), ["one"]);
+    assert!(begins.is_empty());
+}
