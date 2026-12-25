@@ -167,7 +167,7 @@ async function startServer(): Promise<void> {
       { scheme: "file", language: "bibtex" },
     ],
     initializationOptions: {
-      debounceMs: config.get<number>("debounceMs", 80),
+      debounceMs: config.get<number>("debounceMs", 15),
       main: mainDocument(config.get<string>("main", "")),
       format: unlessEmpty(config.get<string>("format", "")),
       outputDirectory: unlessEmpty(config.get<string>("outputDirectory", "")),

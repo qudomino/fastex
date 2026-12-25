@@ -188,9 +188,6 @@ impl Engine {
         s.i32(self.align_state);
         s.h(list_hash(&self.cur_list));
         s.h(self.loaded_hash());
-        for (open, name) in self.out.writes.iter().zip(&self.write_names) {
-            s.opt_str(if open.is_some() { name } else { &None });
-        }
         for file in &self.read_files {
             s.bool(file.is_some());
         }

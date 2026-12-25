@@ -6,6 +6,7 @@ use fastex_core::engine::{Engine, Interaction};
 use fastex_core::files::DateTime;
 use fastex_core::format::Format;
 use fastex_core::input::FileSystem;
+use fastex_core::reads::ReadSet;
 use fastex_core::segments::{Segment, Uses};
 use fastex_font::FontStore;
 use std::rc::Rc;
@@ -14,6 +15,9 @@ use std::time::Instant;
 const JOB: &str = "edited";
 const PASSES: usize = 3;
 const PLACES: [f64; 3] = [0.25, 0.5, 0.75];
+const INSERTED_EQUATION: &str = "An inserted equation\n\\begin{equation}\n  a = b\n\\end{equation}\nstands here.\n\n";
+/// Lines are justified by stretching their characters too.
+const STRETCHED_FONTS: &str = "\\usepackage{amsmath}\n\\usepackage{microtype}\n";
 
 struct Document {
     label: String,
@@ -65,14 +69,19 @@ fn describe(segments: &[Segment]) -> String {
     let using = |u: Uses| text.iter().copied().filter(|s| s.effect.uses.has(u)).collect::<Vec<_>>();
     let sum = |f: fn(&Segment) -> usize| segments.iter().map(f).sum::<usize>();
     let outside = using(Uses::OUTSIDE);
+    let mut sets_of_the_page_builder: Vec<&Rc<ReadSet>> = segments.iter().map(|s| &s.page_builder_reads).collect();
+    sets_of_the_page_builder.dedup_by(|a, b| Rc::ptr_eq(a, b));
     format!(
-        "{} segments with {} locations read ({} kB) and {} written. {} ship pages, in {} commands. Of the {} others, \
-         with {} commands, {} with {} commands are always run; {} read the last item, {} print, {} leave a group or \
-         conditional open and {} use line numbers.",
+        "{} segments with {} locations read ({} kB) and {} written. The page builder read {} more, in {} sets \
+         ({} kB). {} ship pages, in {} commands. Of the {} others, with {} commands, {} with {} commands are always \
+         run; {} read the last item, {} print, {} leave a group or conditional open and {} use line numbers.",
         segments.len(),
         sum(|s| s.effect.reads.len()),
         sum(|s| s.effect.reads.heap_bytes()) / 1000,
         sum(|s| s.effect.writes.len()),
+        sum(|s| s.page_builder_reads.len()),
+        sets_of_the_page_builder.len(),
+        sets_of_the_page_builder.iter().map(|s| s.heap_bytes()).sum::<usize>() / 1000,
         pages.len(),
         steps(&pages),
         text.len(),
@@ -145,7 +154,8 @@ fn measure(d: &Document, store: &mut FontStore) {
                     let from = checkpoint.expect("a restored mark has its checkpoint").steps();
                     rest = report.steps_run as f64 / (total - from) as f64;
                     if takes_over {
-                        taken_over = format!(", {} segments taken over", report.segments_taken_over);
+                        let end = if report.cut_off.is_some() { "stopped early" } else { "ran to the end" };
+                        taken_over = format!(", {} segments taken over, {end}", report.segments_taken_over);
                     }
                     costs.push(cost);
                     take_store(&mut e, store);
@@ -186,8 +196,14 @@ fn run() {
         Document {
             label: format!("latex-{pages}"),
             generated: docs::latex_document(pages * 6, 1),
+            format: latex.clone(),
+            numbered_item: INSERTED_EQUATION,
+        },
+        Document {
+            label: format!("stretched-{pages}"),
+            generated: docs::latex_document_with(STRETCHED_FONTS, pages * 6, 1),
             format: latex,
-            numbered_item: "An inserted equation\n\\begin{equation}\n  a = b\n\\end{equation}\nstands here.\n\n",
+            numbered_item: INSERTED_EQUATION,
         },
     ];
     let wanted = std::env::var("FASTEX_BENCH_DOCS").unwrap_or_default();

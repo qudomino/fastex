@@ -1,0 +1,13 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\pdfoutput=1 \pdfmapline{-cmr12}
+\font\f=cmr10 \letterspacefont\s\f 50 \font\g=cmr12 \letterspacefont\r\g 50
+\def\see#1{\immediate\pdfobj{x}\message{[#1: \the\pdflastobj]}}
+\def\text{one two three four five six seven eight nine ten eleven twelve thirteen fourteen\par}
+\hsize=100pt \parindent=0pt \parfillskip=0pt plus1fil \tolerance=9999 \baselineskip=12pt
+\pdfadjustspacing=2 \pdffontexpand\s 30 30 5 autoexpand \pdffontexpand\r 30 30 5 autoexpand
+\see{start}
+\shipout\hbox{\s letterspaced}\see{letterspaced}
+\shipout\vbox{\s\text}\see{letterspaced and stretched}
+\shipout\hbox{\f as it is}\see{as it is}
+\shipout\vbox{\r\text}\see{from a font that is not in the map file}
+\end

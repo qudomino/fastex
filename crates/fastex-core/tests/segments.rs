@@ -132,6 +132,8 @@ fn what_a_segment_wrote_itself_or_a_group_put_back_is_no_read() {
             ("{\\count200=1 }\\dimen255=\\count200sp", true),
             ("{\\count200=1 {\\count200=2 }\\dimen255=\\count200sp}", false),
             ("{\\global\\count200=1 }\\dimen255=\\count200sp", false),
+            ("\\count200=0 ", true),
+            ("\\count200=1 \\count200=1 ", false),
         ] {
             let (_, segments) = run("", &format!("A {body} paragraph.\\par"));
             assert_eq!(reads(&segments, Loc::Count(200)), read, "{body}");
@@ -209,6 +211,8 @@ fn a_segment_that_depends_on_state_outside_the_locations_is_marked() {
         }
         let write_when = |setup: &str| run(setup, "A \\immediate\\write3{x} paragraph.\\par").1;
         assert_eq!(count(&write_when(""), Uses::OUTSIDE), baseline, "a \\write to a stream not open only prints");
-        assert!(count(&write_when("\\immediate\\openout3=x.tmp "), Uses::OUTSIDE) > baseline, "a \\write to a file");
+        let to_a_file = write_when("\\immediate\\openout3=x.tmp ");
+        assert_eq!(count(&to_a_file, Uses::OUTSIDE), baseline, "what a \\write adds to an open file is on record");
+        assert_eq!(count(&to_a_file, Uses::PRINTER), count(&plain, Uses::PRINTER), "it prints nothing");
     });
 }

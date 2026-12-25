@@ -43,7 +43,14 @@ impl Built {
     fn first_difference(&self, page: &Page, old: &Page) -> Option<String> {
         let looks = |page: &Page, i: usize| {
             let item = page.items[i];
-            (item.kind, item.transform, item.clip, item.paint, page.colors[item.color.0 as usize])
+            (
+                item.kind,
+                item.transform,
+                item.clip,
+                item.paint,
+                page.parameters(item.state),
+                page.colors[item.color.0 as usize],
+            )
         };
         let shared = page.items.len().min(old.items.len());
         let first = (0..shared).find(|&i| looks(page, i) != looks(old, i)).unwrap_or(shared);

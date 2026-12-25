@@ -66,6 +66,9 @@ fn placed(page: &Page, index: usize, source: &dyn GlyphSource) -> Option<Placed>
     let ItemKind::Glyph { font, glyph, x, y } = page.items[index].kind else {
         return None;
     };
+    if !page.shows(&page.items[index]) {
+        return None;
+    }
     let instance = source.font(font);
     let size = instance.map_or(0, |f| f.size);
     let advance = instance

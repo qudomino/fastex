@@ -5,10 +5,11 @@ use crate::codes;
 use crate::engine::{Engine, R, Stop};
 use crate::hash::Stream;
 use crate::node::{NULL_FLAG, Node, Whatsit};
-use crate::pdfobj::{Ident as ObjKey, ObjType};
+use crate::pdfobj::{Ident as ObjKey, ObjType, RawObj, Written};
 use crate::segments::Uses;
 use crate::state::Glue;
 use crate::token::TokList;
+use fastex_display::state::CATALOG;
 use std::rc::Rc;
 
 pub const SET_ORIGIN: u8 = 0;
@@ -976,8 +977,8 @@ impl Engine {
         self.scan_optional_space()?;
         let dims = if kind == DEST_FITR { self.scan_alt_rule()? } else { Dims { width: 0, height: 0, depth: 0 } };
         let key = self.obj_key(&id);
-        let used = self.pdf.objs.find(typ, &key).is_some_and(|k| self.pdf.objs.dest_set(k));
-        if used {
+        if self.pdf.objs.is_made(typ, &key) {
+            self.segments.uses(Uses::OUTSIDE);
             self.warn_dest_dup(&id, "ext4", "has been already used, duplicate ignored");
             self.cur_list.pop();
         } else {
@@ -1021,6 +1022,12 @@ impl Engine {
         };
         self.check_pdfoutput(name, is_error)?;
         let t = self.scan_pdf_toks()?;
+        if c == codes::PDF_CATALOG_CODE
+            && let Some(d) = self.display.as_deref_mut()
+        {
+            let entries = RawObj { data: Some(t.clone()), is_stream: false, stream_attr: None, is_file: false };
+            d.pdf_objects.push((CATALOG, Written::Raw(Rc::new(entries))));
+        }
         if self.int_par(codes::PDF_OUTPUT_CODE) > 0 || c == codes::PDF_NAMES_CODE {
             self.pdf.document_toks.push((c, t));
         }
@@ -1317,7 +1324,7 @@ impl Engine {
                 self.pdf_use_font_object(f);
                 let owner = self.pdf.font_owner(f);
                 if c == codes::PDF_FONT_NAME_CODE {
-                    owner.to_string()
+                    self.font_number_in_pdftex(owner).to_string()
                 } else {
                     self.pdf.font_num.get(owner as usize).copied().unwrap_or(0).to_string()
                 }

@@ -5,10 +5,15 @@
 //! where its local origin lands on the page and its transform maps local offsets,
 //! measured in sp with y down, to page offsets.
 
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 use serde::Serialize;
 
+use crate::mask::DrawnMask;
+use crate::object::Object;
+use crate::pattern::{DrawnPattern, PatternIndex};
+use crate::state::{Opacity, Parameters, Place, StateIndex};
 use crate::{Color, Item, ItemKind, Page, PathCommand, SP_PER_BP, Sp};
 
 /// Index into [`Page::transforms`], offset by one; 0 is the identity.
@@ -83,6 +88,12 @@ impl Hash for Linear {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Affine(pub [f64; 6]);
 
+impl Default for Affine {
+    fn default() -> Affine {
+        Affine::IDENTITY
+    }
+}
+
 impl Affine {
     pub const IDENTITY: Affine = Affine([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
 
@@ -116,6 +127,22 @@ impl Affine {
     pub fn apply(&self, x: f64, y: f64) -> (f64, f64) {
         let [a, b, c, d, e, f] = self.0;
         (a * x + c * y + e, b * x + d * y + f)
+    }
+
+    /// The left, top, right and bottom edges of what a rectangle of this size at the origin
+    /// is mapped to.
+    pub fn bounds(&self, width: f64, height: f64) -> [f64; 4] {
+        let corners = [(0.0, 0.0), (width, 0.0), (0.0, height), (width, height)].map(|(x, y)| self.apply(x, y));
+        let start = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+        corners.into_iter().fold(start, |[l, t, r, b], (x, y)| [l.min(x), t.min(y), r.max(x), b.max(y)])
+    }
+
+    /// Nothing if it maps to a line or a point.
+    pub fn inverse(&self) -> Option<Affine> {
+        let [a, b, c, d, e, f] = self.0;
+        let determinant = a * d - b * c;
+        let linear = Affine([d, -b, -c, a, 0.0, 0.0].map(|v| v / determinant));
+        determinant.is_normal().then(|| linear.then(&Affine::translate(-e, -f)))
     }
 
     /// Maps shape coordinates (bp, y up) at an item's origin into page sp.
@@ -211,6 +238,8 @@ pub struct Shape {
     pub stroke: Option<StrokeStyle>,
     /// Paints the fill with a shading instead of the item's colour.
     pub gradient: Option<crate::shading::Gradient>,
+    /// The same for a pattern.
+    pub pattern: Option<PatternIndex>,
 }
 
 fn command_bits(c: &PathCommand) -> (u8, [u32; 6]) {
@@ -227,6 +256,7 @@ impl PartialEq for Shape {
         self.fill == other.fill
             && self.stroke == other.stroke
             && self.gradient == other.gradient
+            && self.pattern == other.pattern
             && self.commands.iter().map(command_bits).eq(other.commands.iter().map(command_bits))
     }
 }
@@ -238,6 +268,7 @@ impl Hash for Shape {
         self.fill.hash(state);
         self.stroke.hash(state);
         self.gradient.hash(state);
+        self.pattern.hash(state);
         self.commands.len().hash(state);
         for c in &self.commands {
             command_bits(c).hash(state);
@@ -277,10 +308,21 @@ pub struct ImageRef {
     /// Absolute path of the file.
     pub path: String,
     pub format: ImageFormat,
-    /// Page of a PDF image, from 1.
+    /// Which part of a PDF file this is.
+    pub part: Option<PdfPart>,
+}
+
+/// A rectangle of a page of a PDF file as a viewer shows it, turned by the page's
+/// `/Rotate`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+pub struct PdfPart {
+    /// Counted from 1.
     pub page: u32,
-    pub pixel_width: u32,
-    pub pixel_height: u32,
+    /// The distances from the left and top edges of the page's `/MediaBox`.
+    pub left: Sp,
+    pub top: Sp,
+    pub width: Sp,
+    pub height: Sp,
 }
 
 /// A reusable group of items, such as a pdfTeX form XObject, whose local origin is
@@ -290,6 +332,20 @@ pub struct Group {
     pub width: Sp,
     pub height: Sp,
     pub items: Vec<Item>,
+    /// As in [`Page::transparency_group`].
+    pub transparency_group: bool,
+}
+
+impl Group {
+    fn of(form: &Page, items: Vec<Item>) -> Group {
+        Group { width: form.width, height: form.height, items, transparency_group: form.transparency_group }
+    }
+}
+
+/// Whether the entries of a form's dictionary make it a transparency group.
+pub fn is_transparency_group(entries: &[u8]) -> bool {
+    let kind = Object::dictionary(entries).get(b"Group").and_then(|group| group.get(b"S")).cloned();
+    matches!(kind, Some(Object::Name(name)) if name == b"Transparency")
 }
 
 impl Page {
@@ -357,9 +413,12 @@ impl Page {
 
     /// Copies `form`'s items, with everything they reference, into this page as a group.
     pub fn import_group(&mut self, form: &Page) -> GroupIndex {
-        let mut map = ImportMap::default();
+        let patterns = self.patterns.len() as u32;
+        self.patterns.extend_from_slice(&form.patterns);
+        let mut map = ImportMap { states: self.import_states(form), patterns, ..ImportMap::default() };
         let items = form.items.iter().map(|item| self.import_item(form, item, &mut map)).collect();
-        self.groups.push(Group { width: form.width, height: form.height, items });
+        self.groups.push(Group::of(form, items));
+        self.unsupported.extend_from_slice(&form.unsupported);
         GroupIndex(self.groups.len() as u32 - 1)
     }
 
@@ -372,6 +431,7 @@ impl Page {
             Some(paint) => self.intern_glyph_paint(paint.clone()),
             None => GlyphPaintIndex::FILL,
         };
+        out.state = item.state.moved(map.states);
         out.kind = match item.kind {
             ItemKind::Path { shape, x, y } => ItemKind::Path { shape: self.import_shape(from, shape, map), x, y },
             ItemKind::Image { image, x, y, width, height } => {
@@ -380,7 +440,7 @@ impl Page {
             ItemKind::Group { group, x, y } => {
                 let g = &from.groups[group.0 as usize];
                 let items = g.items.iter().map(|i| self.import_item(from, i, map)).collect();
-                self.groups.push(Group { width: g.width, height: g.height, items });
+                self.groups.push(Group { items, ..*g });
                 ItemKind::Group { group: GroupIndex(self.groups.len() as u32 - 1), x, y }
             }
             other => other,
@@ -392,7 +452,11 @@ impl Page {
         if let Some(&s) = map.shapes.get(&shape.0) {
             return s;
         }
-        let s = self.push_shape(from.shapes[shape.0 as usize].clone());
+        let mut imported = from.shapes[shape.0 as usize].clone();
+        if let Some(pattern) = &mut imported.pattern {
+            pattern.0 += map.patterns;
+        }
+        let s = self.push_shape(imported);
         map.shapes.insert(shape.0, s);
         s
     }
@@ -419,8 +483,11 @@ impl Page {
 
 #[derive(Default)]
 struct ImportMap {
-    shapes: std::collections::HashMap<u32, ShapeIndex>,
-    clips: std::collections::HashMap<u16, ClipIndex>,
+    shapes: HashMap<u32, ShapeIndex>,
+    clips: HashMap<u16, ClipIndex>,
+    /// By how much the indices of states and patterns are higher.
+    states: u32,
+    patterns: u32,
 }
 
 /// One clip outline that applies to a drawn item, in page coordinates.
@@ -448,13 +515,18 @@ pub enum DrawnKind<'p> {
         width: Sp,
         height: Sp,
     },
-    /// A shape in user units; the matrix already maps them into page sp.
-    Shape(&'p Shape),
+    /// A shape in user units, which the matrix maps into page sp, and the pattern that
+    /// fills it.
+    Shape(&'p Shape, Option<DrawnPattern<'p>>),
     Image {
         image: &'p ImageRef,
         width: Sp,
         height: Sp,
     },
+    /// What follows up to the matching [`DrawnKind::GroupEnd`] is put together on its own
+    /// and then drawn with the fill opacity.
+    GroupStart(Option<DrawnMask<'p>>),
+    GroupEnd,
 }
 
 /// An item with everything resolved: how its local coordinates map to page sp, its
@@ -464,21 +536,45 @@ pub struct Drawn<'p> {
     pub kind: DrawnKind<'p>,
     pub matrix: Affine,
     pub color: Color,
+    pub fill_opacity: Opacity,
+    pub stroke_opacity: Opacity,
     pub clips: Vec<DrawnClip<'p>>,
 }
 
 impl Page {
+    /// Maps this page to where it is drawn if `matrix` maps its user space to that of a page
+    /// or group of this `height`, which `outer` maps there.
+    pub(crate) fn placed(&self, matrix: &Matrix, outer: &Affine, height: Sp) -> Affine {
+        let units = 1.0 / SP_PER_BP;
+        let to_user = Affine([units, 0.0, 0.0, -units, 0.0, self.height as f64 * units]);
+        let from_user = outer.then(&Affine::translate(0.0, height as f64)).from_user();
+        from_user.then(&Affine(matrix.0)).then(&to_user)
+    }
+
     /// Every item of the page in painting order, with groups expanded.
     pub fn drawn(&self) -> Vec<Drawn<'_>> {
         let mut out = Vec::with_capacity(self.items.len());
-        self.draw_items(&self.items, &Affine::IDENTITY, &[], &mut out, 0);
+        self.draw_items(&self.items, &Outside::page(self), &mut out, 0);
         out
+    }
+
+    /// Calls `visit` with all that the page draws, with groups expanded, and all that its
+    /// patterns and masks draw.
+    pub fn visit_drawn(&self, visit: &mut dyn FnMut(&Drawn)) {
+        for drawn in self.drawn() {
+            match drawn.kind {
+                DrawnKind::Shape(_, Some(pattern)) => pattern.tile.visit_drawn(visit),
+                DrawnKind::GroupStart(Some(mask)) => mask.page.visit_drawn(visit),
+                _ => {}
+            }
+            visit(&drawn);
+        }
     }
 
     /// What one item of the page draws, with groups expanded.
     pub fn drawn_item<'p>(&'p self, item: &'p Item) -> Vec<Drawn<'p>> {
         let mut out = Vec::new();
-        self.draw_items(std::slice::from_ref(item), &Affine::IDENTITY, &[], &mut out, 0);
+        self.draw_items(std::slice::from_ref(item), &Outside::page(self), &mut out, 0);
         out
     }
 
@@ -496,22 +592,36 @@ impl Page {
         into[start..].reverse();
     }
 
-    fn draw_items<'p>(
-        &'p self,
-        items: &'p [Item],
-        outer: &Affine,
-        outer_clips: &[DrawnClip<'p>],
-        out: &mut Vec<Drawn<'p>>,
-        depth: usize,
-    ) {
+    fn draw_items<'p>(&'p self, items: &'p [Item], outside: &Outside<'p>, out: &mut Vec<Drawn<'p>>, depth: usize) {
+        let outer = &outside.matrix;
         for item in items {
-            let mut clips = outer_clips.to_vec();
+            let mut clips = outside.clips.clone();
             self.clip_chain(outer, item.clip, &mut clips);
+            let parameters = self.parameters(item.state).after(outside.parameters);
+            if parameters.hidden {
+                continue;
+            }
             let (x, y) = crate::runs::item_origin(&item.kind);
-            let place = outer
+            let mut place = outer
                 .then(&Affine::translate(x as f64, y as f64))
                 .then(&Affine::linear(self.transform(item.transform)));
-            let color = self.color(item.color);
+            let drawn = |kind, matrix, clips| Drawn {
+                kind,
+                matrix,
+                color: self.color(item.color),
+                fill_opacity: parameters.fill_opacity.unwrap_or(Opacity::OPAQUE),
+                stroke_opacity: parameters.stroke_opacity.unwrap_or(Opacity::OPAQUE),
+                clips,
+            };
+            let mask = match self.parameters(item.state).mask {
+                Some(index) => self.mask(index).map(|mask| mask.drawn(outer, outside.height)),
+                None => outside.mask,
+            };
+            let start = |fill_opacity| Drawn {
+                fill_opacity,
+                ..drawn(DrawnKind::GroupStart(mask), Affine::IDENTITY, Vec::new())
+            };
+            let end = drawn(DrawnKind::GroupEnd, Affine::IDENTITY, Vec::new());
             let kind = match item.kind {
                 ItemKind::Glyph { font, glyph, .. } => {
                     DrawnKind::Glyph { font, glyph, paint: self.glyph_paint(item.paint) }
@@ -519,13 +629,9 @@ impl Page {
                 ItemKind::Rule { width, height, .. } => DrawnKind::Rule { width, height },
                 ItemKind::Placeholder { width, height, .. } => DrawnKind::Placeholder { width, height },
                 ItemKind::Path { shape, .. } => {
-                    out.push(Drawn {
-                        kind: DrawnKind::Shape(&self.shapes[shape.0 as usize]),
-                        matrix: place.from_user(),
-                        color,
-                        clips,
-                    });
-                    continue;
+                    let shape = &self.shapes[shape.0 as usize];
+                    place = place.from_user();
+                    DrawnKind::Shape(shape, self.drawn_pattern(shape, &place, outer, outside.height))
                 }
                 ItemKind::Image { image, width, height, .. } => {
                     DrawnKind::Image { image: &self.images[image.0 as usize], width, height }
@@ -534,13 +640,44 @@ impl Page {
                     if depth < 32
                         && let Some(g) = self.groups.get(group.0 as usize)
                     {
-                        self.draw_items(&g.items, &place, &clips, out, depth + 1);
+                        let opacity = parameters.fill_opacity.unwrap_or(Opacity::OPAQUE);
+                        let mut inside = Outside { matrix: place, height: g.height, clips, parameters, mask };
+                        let put_together = g.transparency_group && (opacity != Opacity::OPAQUE || mask.is_some());
+                        if put_together {
+                            out.push(start(opacity));
+                            (inside.parameters, inside.mask) = (Parameters::default(), None);
+                        }
+                        self.draw_items(&g.items, &inside, out, depth + 1);
+                        if put_together {
+                            out.push(end);
+                        }
                     }
                     continue;
                 }
             };
-            out.push(Drawn { kind, matrix: place, color, clips });
+            let item = drawn(kind, place, clips);
+            match mask {
+                Some(_) => out.extend([start(Opacity::OPAQUE), item, end]),
+                None => out.push(item),
+            }
         }
+    }
+}
+
+/// What holds around the items of a page or group.
+struct Outside<'p> {
+    matrix: Affine,
+    /// The height of the page or group.
+    height: Sp,
+    clips: Vec<DrawnClip<'p>>,
+    parameters: Parameters,
+    mask: Option<DrawnMask<'p>>,
+}
+
+impl Outside<'_> {
+    fn page(page: &Page) -> Outside<'static> {
+        let (matrix, parameters) = (Affine::IDENTITY, Parameters::default());
+        Outside { matrix, height: page.height, clips: Vec::new(), parameters, mask: None }
     }
 }
 
@@ -550,6 +687,11 @@ pub fn hash_item<H: Hasher>(page: &Page, item: &Item, origin: (Sp, Sp), state: &
     let (ox, oy) = origin;
     page.color(item.color).hash(state);
     page.transform(item.transform).hash(state);
+    let parameters = page.parameters(item.state);
+    Parameters { mask: None, ..parameters }.hash(state);
+    if let Some(index) = parameters.mask {
+        page.mask(index).map(|mask| (mask, origin, page.height)).hash(state);
+    }
     hash_clip(page, item.clip, origin, state);
     match item.kind {
         ItemKind::Glyph { font, glyph, x, y } => {
@@ -560,6 +702,7 @@ pub fn hash_item<H: Hasher>(page: &Page, item: &Item, origin: (Sp, Sp), state: &
         ItemKind::Path { shape, x, y } => {
             (3u8, x - ox, y - oy).hash(state);
             page.shapes[shape.0 as usize].hash(state);
+            page.hash_pattern(&page.shapes[shape.0 as usize], origin, state);
         }
         ItemKind::Image { image, x, y, width, height } => {
             (4u8, x - ox, y - oy, width, height).hash(state);
@@ -568,7 +711,7 @@ pub fn hash_item<H: Hasher>(page: &Page, item: &Item, origin: (Sp, Sp), state: &
         ItemKind::Group { group, x, y } => {
             (5u8, x - ox, y - oy).hash(state);
             let g = &page.groups[group.0 as usize];
-            (g.width, g.height, g.items.len()).hash(state);
+            (g.width, g.height, g.items.len(), g.transparency_group).hash(state);
             for inner in &g.items {
                 hash_item(page, inner, (0, 0), state);
             }
@@ -587,11 +730,29 @@ fn hash_clip<H: Hasher>(page: &Page, mut clip: ClipIndex, (ox, oy): (Sp, Sp), st
 }
 
 /// A PDF transformation matrix `[a b c d e f]`: `x' = a x + c y + e`, `y' = b x + d y + f`.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Serialize)]
 pub struct Matrix(pub [f64; 6]);
+
+impl PartialEq for Matrix {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.map(f64::to_bits) == other.0.map(f64::to_bits)
+    }
+}
+
+impl Eq for Matrix {}
+
+impl Hash for Matrix {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.map(f64::to_bits).hash(state);
+    }
+}
 
 impl Matrix {
     pub const IDENTITY: Matrix = Matrix([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+
+    pub fn translate(x: f64, y: f64) -> Matrix {
+        Matrix([1.0, 0.0, 0.0, 1.0, x, y])
+    }
 
     /// `m` applied first, then `self`, as the PDF `cm` operator composes.
     pub fn pre(&self, m: &Matrix) -> Matrix {
@@ -626,6 +787,8 @@ struct GState {
     ctm: Matrix,
     fill: Color,
     stroke: Color,
+    /// Fills areas instead of the colour.
+    fill_pattern: Option<PatternIndex>,
     fill_space: ColorSpace,
     stroke_space: ColorSpace,
     line_width: f32,
@@ -637,6 +800,8 @@ struct GState {
     /// The operand of `Tr`, from 0 to 7.
     text_mode: u8,
     clip: ClipIndex,
+    /// What `gs` has set.
+    parameters: StateIndex,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -664,7 +829,11 @@ pub struct Canvas {
     text_line: Matrix,
     text_size: f64,
     leading: f64,
-    shadings: std::collections::HashMap<Vec<u8>, Result<crate::shading::Gradient, &'static str>>,
+    resources: Object,
+    /// The marked content around what is drawn now, with the layer that it belongs to.
+    marked: Vec<Option<Place>>,
+    /// The states that `gs` led to, by the state before, the name and the matrix in force.
+    states: HashMap<(StateIndex, Vec<u8>, Matrix), StateIndex>,
     unsupported: std::collections::BTreeMap<String, usize>,
 }
 
@@ -681,6 +850,7 @@ impl Canvas {
                 ctm,
                 fill: Color::BLACK,
                 stroke: Color::BLACK,
+                fill_pattern: None,
                 fill_space: ColorSpace::Gray,
                 stroke_space: ColorSpace::Gray,
                 line_width: 1.0,
@@ -691,6 +861,7 @@ impl Canvas {
                 dash_phase: 0.0,
                 text_mode: 0,
                 clip: ClipIndex::NONE,
+                parameters: StateIndex::INITIAL,
             },
             stack: Vec::new(),
             path: Vec::new(),
@@ -702,7 +873,9 @@ impl Canvas {
             text_line: Matrix::IDENTITY,
             text_size: 0.0,
             leading: 0.0,
-            shadings: Default::default(),
+            resources: Object::Other,
+            marked: Vec::new(),
+            states: HashMap::new(),
             unsupported: Default::default(),
         }
     }
@@ -712,9 +885,26 @@ impl Canvas {
         &self.unsupported
     }
 
-    /// Makes the shadings of a PDF resource dictionary available to `sh`.
-    pub fn add_resources(&mut self, resources: &[u8]) {
-        self.shadings.extend(crate::shading::shadings_in(resources));
+    /// Makes the entries of a PDF resource dictionary available to its operators.
+    pub fn set_resources(&mut self, entries: &[u8]) {
+        self.resources = Object::dictionary(entries);
+        self.states.clear();
+    }
+
+    /// Begins what belongs to a form or an image with these entries in its dictionary, which
+    /// may put it on a layer.
+    pub fn begin_xobject(&mut self, entries: &[u8]) {
+        self.marked.push(Place::of(&Object::dictionary(entries), b"OC"));
+    }
+
+    pub fn end_xobject(&mut self) {
+        self.marked.pop();
+    }
+
+    /// Prepares for the content of a pattern's tile.
+    pub(crate) fn begin_tile(&mut self, color: Color, resources: Option<&Object>) {
+        (self.state.fill, self.state.stroke) = (color, color);
+        self.resources = resources.cloned().unwrap_or(Object::Other);
     }
 
     pub fn depth(&self) -> usize {
@@ -744,10 +934,11 @@ impl Canvas {
 
     /// Moves the user origin by an amount in sp.
     pub fn translate_sp(&mut self, x: Sp, y: Sp) {
-        self.concat(Matrix([1.0, 0.0, 0.0, 1.0, x as f64 / SP_PER_BP, y as f64 / SP_PER_BP]));
+        self.concat(Matrix::translate(x as f64 / SP_PER_BP, y as f64 / SP_PER_BP));
     }
 
-    fn note(&mut self, what: &str) {
+    /// Notes that something is not drawn.
+    pub fn note(&mut self, what: &str) {
         *self.unsupported.entry(what.to_string()).or_default() += 1;
     }
 
@@ -766,7 +957,15 @@ impl Canvas {
         v as f64 / SP_PER_BP
     }
 
-    fn push(&self, page: &mut Page, kind: ItemKind, color: Color) {
+    /// The state of an item that is drawn now.
+    fn item_state(&self, page: &mut Page) -> StateIndex {
+        self.marked.iter().flatten().fold(self.state.parameters, |state, layer| page.on_layer(state, layer))
+    }
+
+    fn push(&mut self, page: &mut Page, kind: ItemKind, color: Color) {
+        if self.state.fill_pattern.is_some() && matches!(kind, ItemKind::Glyph { .. } | ItemKind::Rule { .. }) {
+            self.note("pattern as the colour of text and rules");
+        }
         let item = Item {
             kind,
             color: page.intern_color(color),
@@ -774,6 +973,7 @@ impl Canvas {
             transform: page.intern_transform(self.page_linear()),
             clip: self.state.clip,
             paint: GlyphPaintIndex::FILL,
+            state: self.item_state(page),
         };
         page.items.push(item);
     }
@@ -823,6 +1023,10 @@ impl Canvas {
         let (px, py) = self.page_point(Self::sp_to_user(x), Self::sp_to_user(y + height));
         let color = if stroked { self.state.stroke } else { self.state.fill };
         self.push(page, ItemKind::Rule { x: px, y: py, width, height }, color);
+        if stroked {
+            let last = page.items.len() - 1;
+            page.items[last].state = page.stroke_for_fill(page.items[last].state);
+        }
     }
 
     pub fn placeholder(&mut self, page: &mut Page, x: Sp, y: Sp, width: Sp, height: Sp) {
@@ -842,6 +1046,19 @@ impl Canvas {
         let height = page.groups[group.0 as usize].height;
         let (px, py) = self.page_point(Self::sp_to_user(x), Self::sp_to_user(y + height));
         self.push(page, ItemKind::Group { group, x: px, y: py }, Color::BLACK);
+    }
+
+    /// Leaves out what is drawn from here on outside the rectangle with bottom-left corner
+    /// `(x, y)` sp in user space.
+    pub fn clip_to(&mut self, page: &mut Page, x: Sp, y: Sp, width: Sp, height: Sp) {
+        self.clip(page, [x, y, width, height].map(|v| Self::sp_to_user(v) as f32));
+    }
+
+    /// The same for a rectangle in user units.
+    pub(crate) fn clip(&mut self, page: &mut Page, [x, y, width, height]: [f32; 4]) {
+        self.rectangle(x, y, width, height);
+        self.pending_clip = Some(FillRule::NonZero);
+        self.paint(page, None, false);
     }
 
     /// Runs a PDF content stream fragment, such as the text of a `\pdfliteral`.
@@ -906,6 +1123,9 @@ impl Canvas {
             self.text_operator(page, op, operands, &n);
             return;
         }
+        if matches!(op, b"g" | b"rg" | b"k" | b"cs" | b"sc" | b"scn") {
+            self.state.fill_pattern = None;
+        }
         match op {
             b"q" => self.save(),
             b"Q" => self.restore(),
@@ -928,7 +1148,7 @@ impl Canvas {
                     self.note("text as a clipping path (Tr 4 to 7)");
                 }
             }
-            b"gs" => self.note("graphics state parameters (gs)"),
+            b"gs" => self.set_parameters(page, operands),
             b"m" => self.move_to(num(0) as f32, num(1) as f32),
             b"l" => {
                 if self.current.is_none() {
@@ -955,13 +1175,8 @@ impl Canvas {
             }
             b"h" => self.close_subpath(),
             b"re" => {
-                let (x, y, w, h) = (num(0) as f32, num(1) as f32, num(2) as f32, num(3) as f32);
-                self.move_to(x, y);
-                self.path.push(PathCommand::LineTo(x + w, y));
-                self.path.push(PathCommand::LineTo(x + w, y + h));
-                self.path.push(PathCommand::LineTo(x, y + h));
-                self.path.push(PathCommand::Close);
-                self.current = Some((x, y));
+                let [x, y, width, height] = [0, 1, 2, 3].map(|i| num(i) as f32);
+                self.rectangle(x, y, width, height);
             }
             b"S" => self.paint(page, None, true),
             b"s" => {
@@ -1013,9 +1228,6 @@ impl Canvas {
                     _ => None,
                 });
                 let (space, initial) = Self::space_named(name.as_deref().unwrap_or(b""));
-                if space == ColorSpace::Other {
-                    self.note("colour space other than DeviceGray, DeviceRGB or DeviceCMYK");
-                }
                 if op == b"cs" {
                     self.state.fill_space = space;
                     self.state.fill = initial;
@@ -1024,10 +1236,16 @@ impl Canvas {
                     self.state.stroke = initial;
                 }
             }
-            b"sc" | b"scn" => match Self::color_from(self.state.fill_space, &n) {
-                Some(c) => self.state.fill = c,
-                None => self.note("colour in an unsupported colour space"),
+            b"sc" | b"scn" => match operands.last() {
+                Some(Operand::Name(name)) => self.fill_with_pattern(page, name, &n),
+                _ => match Self::color_from(self.state.fill_space, &n) {
+                    Some(c) => self.state.fill = c,
+                    None => self.note("colour in an unsupported colour space"),
+                },
             },
+            b"SCN" if matches!(operands.last(), Some(Operand::Name(_))) => {
+                self.note("pattern as the colour of lines");
+            }
             b"SC" | b"SCN" => match Self::color_from(self.state.stroke_space, &n) {
                 Some(c) => self.state.stroke = c,
                 None => self.note("colour in an unsupported colour space"),
@@ -1039,7 +1257,14 @@ impl Canvas {
             }
             b"Do" => self.note("XObject drawn by name (Do)"),
             b"sh" => self.shade(page, operands),
-            b"BMC" | b"BDC" | b"EMC" | b"MP" | b"DP" | b"BX" | b"EX" | b"d0" | b"d1" => {}
+            b"BMC" | b"BDC" => self.marked.push(match operands {
+                [Operand::Name(tag), Operand::Name(name)] if tag == b"OC" => {
+                    self.resources.get(b"Properties").and_then(|layers| Place::of(layers, name))
+                }
+                _ => None,
+            }),
+            b"EMC" => _ = self.marked.pop(),
+            b"MP" | b"DP" | b"BX" | b"EX" | b"d0" | b"d1" => {}
             other => {
                 let name = String::from_utf8_lossy(other).into_owned();
                 self.note(&format!("operator {name}"));
@@ -1057,7 +1282,7 @@ impl Canvas {
                 if op == b"TD" {
                     self.leading = -num(1);
                 }
-                self.text_line = self.text_line.pre(&Matrix([1.0, 0.0, 0.0, 1.0, num(0), num(1)]));
+                self.text_line = self.text_line.pre(&Matrix::translate(num(0), num(1)));
                 self.text_matrix = self.text_line;
             }
             b"Tm" if n.len() >= 6 => {
@@ -1065,12 +1290,12 @@ impl Canvas {
                 self.text_matrix = self.text_line;
             }
             b"T*" => {
-                self.text_line = self.text_line.pre(&Matrix([1.0, 0.0, 0.0, 1.0, 0.0, -self.leading]));
+                self.text_line = self.text_line.pre(&Matrix::translate(0.0, -self.leading));
                 self.text_matrix = self.text_line;
             }
             b"Tj" | b"TJ" | b"'" | b"\"" => {
                 if op != b"Tj" && op != b"TJ" {
-                    self.text_line = self.text_line.pre(&Matrix([1.0, 0.0, 0.0, 1.0, 0.0, -self.leading]));
+                    self.text_line = self.text_line.pre(&Matrix::translate(0.0, -self.leading));
                     self.text_matrix = self.text_line;
                 }
                 let strings = operands.iter().filter(|o| **o == Operand::String).count().max(1);
@@ -1079,13 +1304,13 @@ impl Canvas {
                 let width = (size * 0.5 * strings as f64 * SP_PER_BP) as Sp;
                 let height = (size * SP_PER_BP) as Sp;
                 let saved = self.state.ctm;
-                self.state.ctm = saved.pre(&Matrix([1.0, 0.0, 0.0, 1.0, ux, uy]));
+                self.state.ctm = saved.pre(&Matrix::translate(ux, uy));
                 self.placeholder(page, 0, 0, width, height);
                 self.state.ctm = saved;
                 self.note("text shown by a literal (BT ... ET)");
             }
             b"q" | b"Q" | b"cm" | b"w" | b"J" | b"j" | b"M" | b"d" | b"Tr" | b"g" | b"G" | b"rg" | b"RG" | b"k"
-            | b"K" | b"cs" | b"CS" | b"sc" | b"SC" | b"scn" | b"SCN" | b"gs" => {
+            | b"K" | b"cs" | b"CS" | b"sc" | b"SC" | b"scn" | b"SCN" | b"gs" | b"BMC" | b"BDC" | b"EMC" => {
                 self.in_text = false;
                 self.operator(page, op, operands);
                 self.in_text = true;
@@ -1094,10 +1319,43 @@ impl Canvas {
         }
     }
 
+    fn set_parameters(&mut self, page: &mut Page, operands: &[Operand]) {
+        let Some(Operand::Name(name)) = operands.last() else { return };
+        let before = self.state.parameters;
+        let key = (before, name.clone(), self.state.ctm);
+        let states = self.resources.get(b"ExtGState");
+        let state = self.states.get(&key).copied().or_else(|| {
+            let to_user = Matrix(self.state.ctm.0.map(|v| v / SP_PER_BP));
+            page.state_after(before, states?, name, to_user)
+        });
+        match state {
+            Some(state) => {
+                self.states.insert(key, state);
+                self.state.parameters = state;
+            }
+            None => self.note("graphics state not in the resources (gs)"),
+        }
+    }
+
+    fn fill_with_pattern(&mut self, page: &mut Page, name: &[u8], color: &[f64]) {
+        let space = match color.len() {
+            1 => ColorSpace::Gray,
+            3 => ColorSpace::Rgb,
+            4 => ColorSpace::Cmyk,
+            _ => ColorSpace::Other,
+        };
+        let color = Self::color_from(space, color).unwrap_or(Color::BLACK);
+        match self.resources.get(b"Pattern").and_then(|patterns| Place::of(patterns, name)) {
+            Some(place) => self.state.fill_pattern = Some(page.intern_pattern(place, color)),
+            None => self.note("pattern not in the resources (scn)"),
+        }
+    }
+
     fn shade(&mut self, page: &mut Page, operands: &[Operand]) {
         let Some(Operand::Name(name)) = operands.last() else { return };
-        let gradient = match self.shadings.get(name) {
-            Some(Ok(g)) => g.clone(),
+        let shading = self.resources.get(b"Shading").and_then(|shadings| shadings.get(name));
+        let gradient = match shading.map(crate::shading::gradient) {
+            Some(Ok(gradient)) => gradient,
             Some(Err(why)) => return self.note(why),
             None => return self.note("shading not in the resources (sh)"),
         };
@@ -1107,9 +1365,23 @@ impl Canvas {
         }
         let color = gradient.stops.first().map_or(Color::BLACK, |s| s.1);
         let (x, y) = self.page_point(0.0, 0.0);
-        let shape =
-            page.push_shape(Shape { commands, fill: Some(FillRule::NonZero), stroke: None, gradient: Some(gradient) });
+        let shape = page.push_shape(Shape {
+            commands,
+            fill: Some(FillRule::NonZero),
+            stroke: None,
+            gradient: Some(gradient),
+            pattern: None,
+        });
         self.push(page, ItemKind::Path { shape, x, y }, color);
+    }
+
+    fn rectangle(&mut self, x: f32, y: f32, width: f32, height: f32) {
+        self.move_to(x, y);
+        self.path.push(PathCommand::LineTo(x + width, y));
+        self.path.push(PathCommand::LineTo(x + width, y + height));
+        self.path.push(PathCommand::LineTo(x, y + height));
+        self.path.push(PathCommand::Close);
+        self.current = Some((x, y));
     }
 
     fn close_subpath(&mut self) {
@@ -1130,8 +1402,10 @@ impl Canvas {
         let transform = page.intern_transform(self.page_linear());
         if fill.is_some() || stroke {
             let stroke = stroke.then(|| self.stroke_style());
-            let shape = page.push_shape(Shape { commands: commands.clone(), fill, stroke, gradient: None });
+            let pattern = fill.and(self.state.fill_pattern);
+            let shape = page.push_shape(Shape { commands: commands.clone(), fill, stroke, gradient: None, pattern });
             let color = page.intern_color(self.state.fill);
+            let state = self.item_state(page);
             page.items.push(Item {
                 kind: ItemKind::Path { shape, x, y },
                 color,
@@ -1139,10 +1413,11 @@ impl Canvas {
                 transform,
                 clip: self.state.clip,
                 paint: GlyphPaintIndex::FILL,
+                state,
             });
         }
         if let Some(rule) = clip {
-            let shape = page.push_shape(Shape { commands, fill: None, stroke: None, gradient: None });
+            let shape = page.push_shape(Shape { commands, fill: None, stroke: None, gradient: None, pattern: None });
             self.state.clip = page.push_clip(Clip { parent: self.state.clip, shape, rule, x, y, transform });
         }
     }

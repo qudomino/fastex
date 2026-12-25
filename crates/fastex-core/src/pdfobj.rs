@@ -6,10 +6,12 @@ use crate::hash::{Domain, H128, Stream};
 use crate::node::{BoxNode, Span, from_same_places};
 use crate::pdfwhatsit::Dims;
 use crate::token::TokList;
+use fastex_display::Page;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::hash::BuildHasher;
 use std::rc::Rc;
+use std::sync::Arc;
 
 pub const MAX_HALFWORD: i32 = 0xFFF_FFFF;
 pub const PDFMEM_OBJ_SIZE: i32 = 4;
@@ -50,12 +52,21 @@ pub struct RawObj {
     pub is_file: bool,
 }
 
+#[derive(Clone, Debug)]
+pub enum Written {
+    Raw(Rc<RawObj>),
+    Form(Arc<Page>),
+}
+
+/// Raw objects and forms in the order in which they were written, with their numbers.
+pub type WrittenObjects = Vec<(i32, Written)>;
+
 #[derive(Clone)]
 pub struct XForm {
     pub attr: Option<TokList>,
     pub resources: Option<TokList>,
     pub content: Rc<BoxNode>,
-    pub display: Option<Rc<fastex_display::Page>>,
+    pub display: Option<Arc<Page>>,
 }
 
 #[derive(Clone)]
@@ -91,6 +102,15 @@ struct Entry {
 }
 
 impl Entry {
+    fn is_made(&self) -> bool {
+        matches!(self.aux, Aux::Set)
+    }
+
+    /// Whether it is as `new_objnum` makes it.
+    fn is_for_a_link(&self) -> bool {
+        self.typ == ObjType::Others && self.status == Status::Fresh && matches!(self.aux, Aux::None)
+    }
+
     /// Whether two objects of equal hashes, if they are forms, show the same places.
     fn shows_same_places(&self, other: &Entry, same_place: &impl Fn(Span, Span) -> bool) -> bool {
         let (Aux::XForm(a), Aux::XForm(b)) = (&self.aux, &other.aux) else { return true };
@@ -309,18 +329,27 @@ pub enum ObjectUse {
     Number(ObjType, Ident),
     /// It made sure that there is such an object.
     Existence(ObjType, Ident),
+    /// It asked whether such an object has been made, and not just referred to.
+    Made(ObjType, Ident),
     /// It went through all objects of this type.
     Members(ObjType),
     /// It went through those of them that were referred to but never made.
     Missing(ObjType),
 }
 
+/// The object of a name in one of two tables.
+#[derive(Clone, Copy)]
+struct Named {
+    number: i32,
+    made: bool,
+}
+
 /// The objects about which two tables differ.
 #[derive(Default)]
 pub struct Differing {
     numbers: Vec<i32>,
-    /// The number of each of them in the one table and in the other.
-    by_name: FxHashMap<(ObjType, Ident), [Option<i32>; 2]>,
+    /// Each of them in the one table and in the other.
+    by_name: FxHashMap<(ObjType, Ident), [Option<Named>; 2]>,
     types: FxHashSet<ObjType>,
     types_missing: FxHashSet<ObjType>,
 }
@@ -329,9 +358,10 @@ impl Differing {
     fn add(&mut self, n: i32, a: &Entry, b: &Entry) {
         self.numbers.push(n);
         for (table, e) in [a, b].into_iter().enumerate() {
-            self.by_name.entry((e.typ, e.info.clone())).or_default()[table] = Some(n);
+            self.by_name.entry((e.typ, e.info.clone())).or_default()[table] =
+                Some(Named { number: n, made: e.is_made() });
             self.types.insert(e.typ);
-            if !matches!(e.aux, Aux::Set) {
+            if !e.is_made() {
                 self.types_missing.insert(e.typ);
             }
         }
@@ -344,13 +374,37 @@ impl Differing {
     /// The uses by which a run could go another way with the one table than with the other.
     pub fn telling_uses(&self) -> impl Iterator<Item = ObjectUse> + '_ {
         let names = self.by_name.iter();
-        let numbers = names.clone().filter(|(_, [a, b])| a != b);
-        let existing = names.filter(|(_, [a, b])| a.is_some() != b.is_some());
+        let numbers = names.clone().filter(|(_, [a, b])| a.map(|a| a.number) != b.map(|b| b.number));
+        let existing = names.clone().filter(|(_, [a, b])| a.is_some() != b.is_some());
+        let made = names.filter(|(_, [a, b])| a.is_some_and(|a| a.made) != b.is_some_and(|b| b.made));
         (self.numbers.iter().map(|&n| ObjectUse::Entry(n)))
             .chain(numbers.map(|((t, info), _)| ObjectUse::Number(*t, info.clone())))
             .chain(existing.map(|((t, info), _)| ObjectUse::Existence(*t, info.clone())))
+            .chain(made.map(|((t, info), _)| ObjectUse::Made(*t, info.clone())))
             .chain(self.types.iter().map(|&t| ObjectUse::Members(t)))
             .chain(self.types_missing.iter().map(|&t| ObjectUse::Missing(t)))
+    }
+}
+
+/// How many objects there were at a place in a run, and how often they had been used.
+#[derive(Clone, Copy)]
+pub(crate) struct ObjectsBefore {
+    highest: i32,
+    uses: usize,
+}
+
+/// What a part of a run did with objects that made links and destinations. A link takes a
+/// number, and a destination asks whether there is one of its name already.
+pub(crate) struct LinkObjects {
+    highest_before: i32,
+    links: i32,
+    /// The destinations asked for, none of which had been made.
+    not_made: Box<[ObjectUse]>,
+}
+
+impl LinkObjects {
+    pub fn is_empty(&self) -> bool {
+        self.links == 0 && self.not_made.is_empty()
     }
 }
 
@@ -393,9 +447,46 @@ impl PdfObjects {
         self.uses.get_or_insert_default();
     }
 
-    /// How often objects have been used in the whole run.
-    pub fn uses_ever(&self) -> usize {
-        self.uses_ever.get()
+    pub(crate) fn before(&self) -> ObjectsBefore {
+        ObjectsBefore { highest: self.sys_obj_ptr, uses: self.uses_ever.get() }
+    }
+
+    /// What the run has done with objects since `before`, unless it did more than make links
+    /// and destinations without a duplicate.
+    pub(crate) fn link_objects_since(&self, before: &ObjectsBefore) -> Option<LinkObjects> {
+        let used = self.uses_ever.get() - before.uses;
+        let not_made: Box<[ObjectUse]> = match &self.uses {
+            _ if used == 0 => Box::default(),
+            Some(uses) => {
+                let uses = uses.borrow();
+                uses[uses.len().checked_sub(used)?..].into()
+            }
+            None => return None,
+        };
+        let no_others = not_made.iter().all(|used| self.is_not_made(used))
+            && (before.highest + 1..=self.sys_obj_ptr).all(|n| self.table.get(n).is_some_and(Entry::is_for_a_link));
+        no_others.then(|| LinkObjects {
+            highest_before: before.highest,
+            links: self.sys_obj_ptr - before.highest,
+            not_made,
+        })
+    }
+
+    fn is_not_made(&self, used: &ObjectUse) -> bool {
+        let ObjectUse::Made(t, info) = used else { return false };
+        !self.made(*t, info)
+    }
+
+    /// Whether what `then` describes would happen again, with the same numbers.
+    pub(crate) fn would_make_same(&self, then: &LinkObjects) -> bool {
+        (then.links == 0 || then.highest_before == self.sys_obj_ptr)
+            && then.not_made.iter().all(|used| self.is_not_made(used))
+    }
+
+    /// Does what `then` describes. Returns the number of the last link it makes, if any.
+    pub(crate) fn make_again(&mut self, then: &LinkObjects) -> Option<i32> {
+        then.not_made.iter().for_each(|used| self.note(used.clone()));
+        (0..then.links).map(|_| self.new_objnum()).last()
     }
 
     /// What has been used since the last call, without repetitions.
@@ -458,6 +549,16 @@ impl PdfObjects {
         self.index.find(&self.table, t, info)
     }
 
+    /// Whether there is an object of this type and name that has been made.
+    pub fn is_made(&self, t: ObjType, info: &Ident) -> bool {
+        self.note(ObjectUse::Made(t, info.clone()));
+        self.made(t, info)
+    }
+
+    fn made(&self, t: ObjType, info: &Ident) -> bool {
+        self.index.find(&self.table, t, info).is_some_and(|n| self.table.get(n).is_some_and(Entry::is_made))
+    }
+
     /// `get_obj` where nothing depends on the number.
     pub fn refer_to(&mut self, t: ObjType, info: Ident) {
         self.note(ObjectUse::Existence(t, info.clone()));
@@ -486,7 +587,7 @@ impl PdfObjects {
     /// The pages, destinations or threads that were referred to but never made.
     pub fn missing(&self, t: ObjType) -> Vec<i32> {
         self.note(ObjectUse::Missing(t));
-        let made = |n: i32| self.table.get(n).is_some_and(|e| matches!(e.aux, Aux::Set));
+        let made = |n: i32| self.table.get(n).is_some_and(Entry::is_made);
         self.lists.get(&t).into_iter().flatten().copied().filter(|&n| !made(n)).collect()
     }
 
@@ -594,7 +695,7 @@ impl PdfObjects {
 
     /// Whether an annotation or destination object already has its node.
     pub fn annot_set(&self, n: i32) -> bool {
-        self.entry(n).is_some_and(|e| matches!(e.aux, Aux::Set))
+        self.entry(n).is_some_and(Entry::is_made)
     }
 
     pub fn dest_set(&self, n: i32) -> bool {
@@ -728,9 +829,10 @@ impl Entry {
                 let i = &x.info;
                 s.bytes(i.path.as_bytes());
                 s.bytes(i.name.as_bytes());
-                for v in
-                    [i.width, i.height, i.x_res, i.y_res, i.rotate, i.pages, i.page, i.color_depth, i.orig_x, i.orig_y]
-                {
+                for v in [i.width, i.height, i.x_res, i.y_res, i.rotate, i.pages, i.page, i.color_depth] {
+                    s.int(v as i64);
+                }
+                for v in [i.orig_x, i.orig_y, i.left, i.top] {
                     s.int(v as i64);
                 }
                 for b in [i.has_group, i.has_alpha, i.palette, i.png_copyable, i.png_gamma_chunk, i.png_trns] {

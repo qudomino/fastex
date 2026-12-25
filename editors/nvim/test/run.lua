@@ -244,6 +244,18 @@ test("the preview follows the cursor in insert mode, after the text it refers to
   end)
 end)
 
+test("every change is sent at once", function()
+  with_fake({}, function(child)
+    open_preview(child)
+    equal(3, child:lua([[
+      local function changes() return #_G.fake.messages("textDocument/didChange") end
+      local before = changes()
+      for _, letter in ipairs({ "a", "b", "c" }) do vim.api.nvim_buf_set_text(0, 0, 0, 0, 0, { letter }) end
+      return changes() - before
+    ]]))
+  end)
+end)
+
 test("moving quickly sends few positions and always the last one", function()
   with_fake({}, function(child)
     open_preview(child)

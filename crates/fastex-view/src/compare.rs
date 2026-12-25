@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 use fastex_display::Page;
 use fastex_dvi::Converter;
 use fastex_font::FontStore;
-use fastex_lsp::Settings;
+use fastex_lsp::{Cancel, Settings};
 use fastex_render::{RasterOptions, Rasterizer, to_gray};
 
 use crate::bibliography::{Maker, build_until_settled};
@@ -188,6 +188,7 @@ fn check_layout(page: &fastex_display::Page, store: &FontStore, traced: &[Traced
     let ours: Vec<(String, f64, f64)> = page
         .items
         .iter()
+        .filter(|item| page.shows(item))
         .filter_map(|item| match item.kind {
             ItemKind::Glyph { font, glyph, x, y } => {
                 let face = store.font(font)?.face;
@@ -273,9 +274,10 @@ fn fastex_pages(
             output_directory: settings.output_directory.clone(),
             bibliographies,
             store: std::mem::take(store),
+            on_page: None,
             language: false,
         };
-        let mut done = engine.build(job, &|| false)?;
+        let mut done = engine.build(job, &|| Cancel::No)?;
         *store = std::mem::take(&mut done.store);
         let traces = done.traces.take();
         Ok((done, traces))
@@ -334,6 +336,9 @@ pub fn run(sources: &[PathBuf], dpi: f64, work_dir: &Path, options: RasterOption
         };
         for (index, page) in pages.iter().enumerate() {
             let number = index + 1;
+            for what in page.not_drawn() {
+                eprintln!("{stem}: page {number}: not drawn: {what}");
+            }
             let base = work_dir.join(format!("{stem}-p{number}"));
             let reference = rasterise_reference(&pdf, number, dpi, &base.with_extension("ref.pgm"))?;
             let pixmap = rasterizer.render_into(page, &store, options, reference.width as u32, reference.height as u32);

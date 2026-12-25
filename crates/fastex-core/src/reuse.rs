@@ -480,8 +480,9 @@ impl Engine {
         let uses = s.effect.uses;
         let read_other_lines =
             uses.has(Uses::LINE_NUMBERS) && !self.lines_being_read().eq(s.effect.lines.iter().copied());
-        let depends_on_change = read_other_lines || run.differing.meets(&s.effect.reads);
-        (!depends_on_change).then_some(found)
+        let other_objects = s.effect.objects.as_ref().is_some_and(|o| !self.pdf.objs.would_make_same(o));
+        let depends_on_change = read_other_lines || other_objects || run.differing.meets(&s.effect.reads);
+        (!depends_on_change && self.has_room_for_stretched_fonts(&s.effect.stretched)).then_some(found)
     }
 
     /// Whether the boxes that the segment put back when it ended earlier groups are also
@@ -532,9 +533,11 @@ impl Engine {
             }
         }
         self.segments.trial = Trial::default();
-        self.st.forget_reads_since(reads);
+        let reads = self.st.take_reads_since(reads);
         if failed {
             self.put_page_back(before);
+        } else {
+            self.segments.page_builder_reads = reads;
         }
         !failed
     }
@@ -575,6 +578,7 @@ impl Engine {
     fn apply(&mut self, run: &mut EarlierRun, segment: &Segment, provenance: &mut Range<usize>) {
         let effect = &*segment.effect;
         run.differing.counterparts.epochs_passed.extend(effect.epochs.clone());
+        self.have_stretched_fonts(&effect.stretched);
         for w in &effect.writes {
             if let Some(m) = macro_in(&w.value) {
                 run.differing.counterparts.take(m);
@@ -610,7 +614,14 @@ impl Engine {
             self.out.term_offset = printed.term_offset;
             self.out.file_offset = printed.file_offset;
         }
+        for w in &effect.written {
+            self.out.writes[w.stream].as_mut().expect("a stream that was open then").extend_from_slice(&w.text);
+        }
+        if let Some(objects) = &effect.objects {
+            self.pdf.last_link = self.pdf.objs.make_again(objects).unwrap_or(self.pdf.last_link);
+        }
         self.steps += effect.steps;
+        self.macro_calls += effect.macro_calls;
         self.line_numbers_read += effect.line_numbers_read;
         self.paragraph_ends_seen += effect.paragraph_ends;
         self.segments.loses_identities = true;
@@ -624,7 +635,8 @@ impl Engine {
         provenance.end = to;
         let end = self.prov.mark().0 + provenance.len();
         let entries = (ProvenanceMark(end - (to - from)), ProvenanceMark(end));
-        self.segments.done.push(Segment { provenance: entries, marked: false, ..segment.clone() });
+        let page_builder_reads = self.segments.take_page_builder_reads();
+        self.segments.done.push(Segment { page_builder_reads, provenance: entries, marked: false, ..segment.clone() });
     }
 
     fn append_provenance(&mut self, run: &EarlierRun, range: Range<usize>) {

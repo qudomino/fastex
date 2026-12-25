@@ -259,8 +259,6 @@ pub(crate) struct Away {
     there: Checkpoint,
     left: Left,
     fonts: Vec<Font>,
-    /// What each font holds beside its metrics: its interword glue and its identifier.
-    font_notes: Vec<(Option<Glue>, Option<CsId>)>,
     paused: bool,
     term: Vec<u8>,
     log: Vec<u8>,
@@ -305,7 +303,9 @@ pub struct EngineCheckpoint {
     random: Random,
     pdf: Pdf,
     steps: u64,
+    macro_calls: u64,
     line_numbers_read: u64,
+    font_order_uses: u64,
     in_paragraph: bool,
     paragraph_pause_spacing: u32,
     paragraph_ends_seen: u64,
@@ -492,9 +492,12 @@ impl Engine {
             last_match,
             pdf,
             interrupt: _,
+            reprieve: _,
             pause_request: _,
             steps,
+            macro_calls,
             line_numbers_read,
+            font_order_uses,
             input_line_numbers_scanned: _,
             pause_at_step: _,
             pause_at_paragraph_ends: _,
@@ -598,7 +601,9 @@ impl Engine {
             random: Random { seed: *random_seed, randoms: randoms.clone() },
             pdf: Pdf { glyph_unicode: glyph_unicode.clone(), last_match: last_match.clone(), backend: pdf.clone() },
             steps: *steps,
+            macro_calls: *macro_calls,
             line_numbers_read: *line_numbers_read,
+            font_order_uses: *font_order_uses,
             in_paragraph: *in_paragraph,
             paragraph_pause_spacing: *paragraph_pause_spacing,
             paragraph_ends_seen: *paragraph_ends_seen,
@@ -735,8 +740,7 @@ impl Engine {
         if let (Some(d), Some(m)) = (self.display.as_deref_mut(), &sh.display) {
             d.rollback(m);
         }
-        let font_count = self.fonts.len();
-        self.pdf.restore_from(&cp.pdf.backend, font_count);
+        self.pdf.restore_from(&cp.pdf.backend, self.st.font_count());
         self.spans.truncate(&cp.spans);
         self.prov.truncate(&cp.prov);
         self.paused = false;
@@ -815,7 +819,9 @@ impl Engine {
         self.glyph_unicode = cp.pdf.glyph_unicode.clone();
         self.last_match = cp.pdf.last_match.clone();
         self.steps = cp.steps;
+        self.macro_calls = cp.macro_calls;
         self.line_numbers_read = cp.line_numbers_read;
+        self.font_order_uses = cp.font_order_uses;
         self.in_paragraph = cp.in_paragraph;
         self.paragraph_pause_spacing = cp.paragraph_pause_spacing;
         self.paragraph_ends_seen = cp.paragraph_ends_seen;
@@ -853,17 +859,14 @@ impl Engine {
         let segment = self.set_segment_aside();
         let here = self.checkpoint();
         let paused = self.paused;
-        let font_notes = self.fonts.iter().map(|f| (f.glue, f.id_cs)).collect();
         let left = self.st.leave(&cp.st);
         let fonts = self.fonts.split_off(self.st.font_count());
-        self.sync_fonts_with_state();
         let writes = cp.files.writes.iter().map(|w| w.as_ref().map(|_| Vec::new())).collect();
         let write_names = cp.files.writes.iter().map(|w| w.as_ref().map(|w| w.name.clone())).collect();
         let away = Away {
             there: cp.st,
             left,
             fonts,
-            font_notes,
             paused,
             term: std::mem::take(&mut self.out.term),
             log: std::mem::take(&mut self.out.log),
@@ -900,10 +903,6 @@ impl Engine {
         self.fonts.truncate(self.st.font_count());
         self.st.come_back(away.left);
         self.fonts.extend(away.fonts);
-        self.sync_fonts_with_state();
-        for (font, notes) in self.fonts.iter_mut().zip(away.font_notes) {
-            (font.glue, font.id_cs) = notes;
-        }
         self.hyphenation.restore(&here.hyphenation);
         self.put_back(&here, here.input.cur.clone(), here.input.input_stack.clone());
         self.out.term = away.term;
@@ -1005,6 +1004,7 @@ impl Engine {
             return Err(RestoreError::FilesOpen);
         }
         self.restore(start)?;
+        self.forget_stretched_fonts_not_made();
         self.fs = fs;
         Ok(())
     }
@@ -1167,6 +1167,8 @@ pub struct StateHashes {
     pub diagnostics: H128,
     pub printer: H128,
     pub files: H128,
+    /// The texts of the files that the run has written and closed.
+    pub written: H128,
     pub nest: H128,
     pub page: H128,
     pub dvi: H128,
@@ -1180,7 +1182,7 @@ pub struct StateHashes {
 }
 
 impl StateHashes {
-    pub fn components(&self) -> [(&'static str, H128); 20] {
+    pub fn components(&self) -> [(&'static str, H128); 21] {
         [
             ("eqtb", self.eqtb),
             ("hyphenation", self.hyphenation),
@@ -1192,6 +1194,7 @@ impl StateHashes {
             ("diagnostics", self.diagnostics),
             ("printer", self.printer),
             ("files", self.files),
+            ("written", self.written),
             ("nest", self.nest),
             ("page", self.page),
             ("dvi", self.dvi),
@@ -1214,9 +1217,9 @@ impl StateHashes {
     }
 
     /// The state apart from what a mark holds beside it: line numbers, where the open
-    /// files are in their texts, and the PDF objects.
+    /// files are in their texts, the texts of written files, and the PDF objects.
     pub fn beside_mark(&self) -> H128 {
-        self.combined_except(&["dvi_layout", "lines", "positions", "pdf_objects"])
+        self.combined_except(&["dvi_layout", "lines", "positions", "written", "pdf_objects"])
     }
 
     fn combined_except(&self, left_out: &[&str]) -> H128 {
@@ -1266,6 +1269,7 @@ impl Engine {
             diagnostics: self.diagnostics_hash(),
             printer: self.printer_hash(),
             files: self.files_hash(),
+            written: self.written_hash(),
             nest: self.lists_hash(),
             page: self.page_hash(),
             dvi: self.dvi_hash(),
@@ -1483,20 +1487,26 @@ impl Engine {
             s.bool(w.is_some());
             s.opt_str(name);
         }
-        let mut written: Vec<&str> = self.fs.written_overlays_since(0).collect();
-        written.sort_unstable();
-        written.dedup();
-        for name in written {
+        for name in self.files_found_written() {
             s.str(name);
-            match self.fs.overlay.get(name) {
-                None => s.u32(0),
-                Some(d) => {
-                    s.u32(1);
-                    s.h(self.fs.content_hash(d));
-                }
-            }
         }
         s.finish()
+    }
+
+    fn written_hash(&self) -> H128 {
+        let mut s = Sink::new("written");
+        for name in self.files_found_written() {
+            s.h(self.fs.overlay.get(name).map_or(H128::default(), |text| self.fs.content_hash(text)));
+        }
+        s.finish()
+    }
+
+    /// The names under which files that the run writes can be found.
+    fn files_found_written(&self) -> Vec<&str> {
+        let mut names: Vec<&str> = self.fs.written_overlays_since(0).collect();
+        names.sort_unstable();
+        names.dedup();
+        names
     }
 
     fn lists_hash(&self) -> H128 {

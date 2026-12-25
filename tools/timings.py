@@ -162,7 +162,7 @@ class Viewer:
             if message.startswith(b'{"t":"page"'):
                 continue
             message = json.loads(message)
-            if message["t"] == "doc":
+            if message["t"] == "doc" and not message.get("partial"):
                 with self.arrived:
                     self.updates.append((now, message))
                     self.arrived.notify_all()

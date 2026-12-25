@@ -28,7 +28,7 @@ The time until the preview has the changed pages, in milliseconds. One edit in t
 
 A line or a section can move the page breaks after it, so more pages change. A new section also changes the numbers of later ones. The preview first shows it with the old references, and corrects them after the time in the last column.
 
-Two things are left out: drawing the pages on the screen, and the 80 ms that fastex waits after you stop typing. You can change that pause in your editor's settings.
+Two things are left out: drawing the pages on the screen, and the 15 ms that fastex waits after each change. You can change that pause in your editor's settings.
 
 ## Repeating the measurement
 

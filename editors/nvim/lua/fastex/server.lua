@@ -199,6 +199,7 @@ M.client_config = {
     params.initializationOptions = config.initialization_options(client_config.root_dir)
   end,
   exit_timeout = 2000,
+  flags = { debounce_text_changes = 0 },
   handlers = {
     ["window/showDocument"] = function(...) return require("fastex.preview").show_document(...) end,
   },

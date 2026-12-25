@@ -7,11 +7,26 @@ pub enum Object {
     Name(Vec<u8>),
     Array(Vec<Object>),
     Dict(Vec<(Vec<u8>, Object)>),
-    Reference,
+    /// The number of an object that is written elsewhere.
+    Reference(i32),
     Other,
 }
 
 impl Object {
+    /// The dictionary with these entries, which stand without `<<` and `>>`.
+    pub fn dictionary(entries: &[u8]) -> Object {
+        let mut parser = Parser::new(entries);
+        let mut found = Vec::new();
+        while let Some(object) = parser.object() {
+            if let Object::Name(key) = object
+                && let Some(value) = parser.object()
+            {
+                found.push((key, value));
+            }
+        }
+        Object::Dict(found)
+    }
+
     pub fn get(&self, key: &[u8]) -> Option<&Object> {
         match self {
             Object::Dict(entries) => entries.iter().find(|(k, _)| k == key).map(|(_, v)| v),
@@ -33,6 +48,12 @@ impl Object {
         }
     }
 
+    /// The numbers of the objects that an array names.
+    pub fn references(&self) -> Vec<i32> {
+        let Object::Array(items) = self else { return Vec::new() };
+        items.iter().filter_map(|o| if let Object::Reference(number) = o { Some(*number) } else { None }).collect()
+    }
+
     pub fn number(&self) -> Option<f32> {
         match self {
             Object::Number(n) => Some(*n as f32),
@@ -49,6 +70,11 @@ pub struct Parser<'a> {
 impl<'a> Parser<'a> {
     pub fn new(data: &'a [u8]) -> Parser<'a> {
         Parser { data, pos: 0 }
+    }
+
+    /// What has not been read.
+    pub fn rest(&self) -> &'a [u8] {
+        &self.data[self.pos..]
     }
 
     fn skip_space(&mut self) {
@@ -161,7 +187,7 @@ impl<'a> Parser<'a> {
                         Some(n) => {
                             let save = self.pos;
                             if self.reference_follows() {
-                                return Some(Object::Reference);
+                                return Some(Object::Reference(n as i32));
                             }
                             self.pos = save;
                             Some(Object::Number(n))

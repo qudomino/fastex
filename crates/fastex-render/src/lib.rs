@@ -4,12 +4,15 @@ use std::collections::HashMap;
 use std::fmt::Write;
 use std::rc::Rc;
 
-use fastex_display::graphics::{self, Affine, DrawnClip, DrawnKind, ImageFormat, ImageRef, Shape};
+use fastex_display::graphics::{self, Affine, DrawnClip, DrawnKind, ImageFormat, ImageRef, PdfPart, Shape};
+use fastex_display::mask::DrawnMask;
+use fastex_display::pattern::DrawnPattern;
 use fastex_display::shading::{Gradient, GradientKind};
+use fastex_display::state::Opacity;
 use fastex_display::{Color, FaceId, GlyphId, GlyphSource, Outline, Page, PathCommand, SP_PER_BP, SP_PER_INCH};
 use tiny_skia::{
-    FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Mask, Paint, Path, PathBuilder, Pixmap, PixmapPaint,
-    Point, RadialGradient, Rect, SpreadMode, Stroke, StrokeDash, Transform,
+    FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Mask, MaskType, Paint, Path, PathBuilder, Pixmap,
+    PixmapPaint, Point, RadialGradient, Rect, Shader, SpreadMode, Stroke, StrokeDash, Transform,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -46,7 +49,7 @@ pub fn page_pixels(page: &Page, dpi: f64) -> (u32, u32) {
 #[derive(Default)]
 pub struct Rasterizer {
     paths: HashMap<(FaceId, GlyphId), Option<Path>>,
-    images: HashMap<(String, u32, u32, u32), Option<Rc<Pixmap>>>,
+    images: HashMap<(ImageRef, u32, u32), Option<Rc<Pixmap>>>,
 }
 
 fn commands_path(commands: &[PathCommand]) -> Option<Path> {
@@ -70,21 +73,22 @@ fn shape_path(shape: &Shape) -> Option<Path> {
     commands_path(&shape.commands)
 }
 
-fn paint_for(color: Color) -> Paint<'static> {
-    let [r, g, b] = color.to_rgb();
-    let mut paint = Paint::default();
-    paint.set_color_rgba8((r * 255.0).round() as u8, (g * 255.0).round() as u8, (b * 255.0).round() as u8, 255);
-    paint.anti_alias = true;
-    paint
+fn paint_for(color: Color, opacity: Opacity) -> Paint<'static> {
+    let [r, g, b] = color.to_rgb().map(|v| (v * 255.0).round() / 255.0);
+    let color = tiny_skia::Color::from_rgba(r, g, b, opacity.get()).expect("components are between 0 and 1");
+    Paint { shader: Shader::SolidColor(color), anti_alias: true, ..Paint::default() }
 }
 
-fn gradient_paint(gradient: &Gradient) -> Option<Paint<'static>> {
+fn gradient_paint(gradient: &Gradient, opacity: Opacity) -> Option<Paint<'static>> {
     let stops: Vec<GradientStop> = gradient
         .focal_stops()
         .into_iter()
         .map(|(offset, color)| {
             let [r, g, b] = color.to_rgb();
-            GradientStop::new(offset, tiny_skia::Color::from_rgba(r, g, b, 1.0).unwrap_or(tiny_skia::Color::BLACK))
+            GradientStop::new(
+                offset,
+                tiny_skia::Color::from_rgba(r, g, b, opacity.get()).unwrap_or(tiny_skia::Color::BLACK),
+            )
         })
         .collect();
     let (x0, y0) = gradient.start();
@@ -139,9 +143,8 @@ fn stroke_for(style: &graphics::StrokeStyle, m: &Affine) -> Stroke {
         }
         stroke.dash = StrokeDash::new(pattern, style.dash_phase);
     }
-    let thinnest = (1.0 / mean_scale(m)) as f32;
-    if stroke.width < thinnest {
-        stroke.width = thinnest;
+    if stroke.width == 0.0 {
+        stroke.width = (1.0 / mean_scale(m)) as f32;
     }
     stroke
 }
@@ -168,14 +171,28 @@ impl Rasterizer {
         let background = page.background.unwrap_or(Color::Gray(1.0)).to_rgb();
         pixmap.fill(tiny_skia::Color::from_rgba(background[0], background[1], background[2], 1.0).unwrap());
         let scale = options.dpi / SP_PER_INCH;
-        let device = Affine::scale(scale, scale);
+        self.draw(page, glyphs, options, &Affine::scale(scale, scale), &mut pixmap);
+        pixmap
+    }
+
+    /// Draws `page`, whose points `device` maps to pixels, onto `pixmap`.
+    fn draw(
+        &mut self,
+        page: &Page,
+        glyphs: &dyn GlyphSource,
+        options: RasterOptions,
+        device: &Affine,
+        pixmap: &mut Pixmap,
+    ) {
+        let (width, height) = (pixmap.width(), pixmap.height());
+        let mut outside_groups: Vec<(Pixmap, Opacity, Option<Mask>)> = Vec::new();
         for drawn in page.drawn() {
-            let mask = self.clip_mask(&drawn.clips, &device, width, height);
+            let mask = self.clip_mask(&drawn.clips, device, width, height);
             if !drawn.clips.is_empty() && mask.is_none() {
                 continue;
             }
             let mask = mask.as_ref();
-            let paint = paint_for(drawn.color);
+            let paint = paint_for(drawn.color, drawn.fill_opacity);
             let m = device.then(&drawn.matrix);
             let axis_aligned = m.0[1].abs() < 1e-9 && m.0[2].abs() < 1e-9;
             let outline = |pixmap: &mut Pixmap, w: i32, h: i32| {
@@ -185,6 +202,20 @@ impl Rasterizer {
                 }
             };
             match drawn.kind {
+                DrawnKind::GroupStart(mask) => {
+                    let inside = Pixmap::new(width, height).expect("the page has this size");
+                    let mask = mask.map(|mask| self.soft_mask(&mask, glyphs, options, device, inside.clone()));
+                    outside_groups.push((std::mem::replace(pixmap, inside), drawn.fill_opacity, mask));
+                }
+                DrawnKind::GroupEnd => {
+                    let (outside, opacity, mask) = outside_groups.pop().expect("every group that ends has begun");
+                    let mut inside = std::mem::replace(pixmap, outside);
+                    if let Some(mask) = mask {
+                        inside.apply_mask(&mask);
+                    }
+                    let paint = PixmapPaint { opacity: opacity.get(), ..PixmapPaint::default() };
+                    pixmap.draw_pixmap(0, 0, inside.as_ref(), &paint, Transform::identity(), None);
+                }
                 DrawnKind::Glyph { font, glyph, paint: glyph_paint } => {
                     let Some(instance) = glyphs.font(font) else {
                         continue;
@@ -201,7 +232,8 @@ impl Rasterizer {
                             pixmap.fill_path(path, &paint, FillRule::Winding, skia(&t), mask);
                         }
                         if let Some(style) = glyph_paint.stroke_in(&instance) {
-                            pixmap.stroke_path(path, &paint_for(style.color), &stroke_for(&style, &t), skia(&t), mask);
+                            let paint = paint_for(style.color, drawn.stroke_opacity);
+                            pixmap.stroke_path(path, &paint, &stroke_for(&style, &t), skia(&t), mask);
                         }
                         continue;
                     }
@@ -228,17 +260,29 @@ impl Rasterizer {
                         pixmap.fill_path(&PathBuilder::from_rect(rect), &paint, FillRule::Winding, skia(&m), mask);
                     }
                 }
-                DrawnKind::Placeholder { width: w, height: h } => outline(&mut pixmap, w, h),
-                DrawnKind::Shape(shape) => {
+                DrawnKind::Placeholder { width: w, height: h } => outline(pixmap, w, h),
+                DrawnKind::Shape(shape, pattern) => {
                     let Some(path) = shape_path(shape) else { continue };
-                    if let Some(rule) = shape.fill {
-                        let shaded = shape.gradient.as_ref().and_then(gradient_paint);
-                        pixmap.fill_path(&path, shaded.as_ref().unwrap_or(&paint), fill_rule(rule), skia(&m), mask);
+                    let rule = shape.fill.map(fill_rule);
+                    if let (Some(rule), Some(_)) = (rule, shape.pattern) {
+                        let tile = pattern.and_then(|pattern| self.tile(&pattern, glyphs, options, &m));
+                        if let Some((tile, place)) = tile {
+                            let quality = tiny_skia::FilterQuality::Bilinear;
+                            let opacity = drawn.fill_opacity.get();
+                            let shader =
+                                tiny_skia::Pattern::new(tile.as_ref(), SpreadMode::Repeat, quality, opacity, place);
+                            let paint = Paint { shader, anti_alias: true, ..Paint::default() };
+                            pixmap.fill_path(&path, &paint, rule, skia(&m), mask);
+                        }
+                    } else if let Some(rule) = rule {
+                        let shaded = shape.gradient.as_ref().and_then(|g| gradient_paint(g, drawn.fill_opacity));
+                        pixmap.fill_path(&path, shaded.as_ref().unwrap_or(&paint), rule, skia(&m), mask);
                     }
                     if let Some(style) = &shape.stroke {
-                        let stroke_paint = paint_for(style.color);
+                        let stroke_paint = paint_for(style.color, drawn.stroke_opacity);
                         let snapped = options.snap_rules
                             && axis_aligned
+                            && drawn.stroke_opacity == Opacity::OPAQUE
                             && straight_stroke_rects(shape, style, &m).is_some_and(|rects| {
                                 for rect in rects {
                                     pixmap.fill_rect(rect, &stroke_paint, Transform::identity(), mask);
@@ -257,7 +301,7 @@ impl Rasterizer {
                         (h as f64 * mean_scale(&m)).round().max(1.0) as u32,
                     );
                     let Some(bitmap) = self.image(image, pixels) else {
-                        outline(&mut pixmap, w, h);
+                        outline(pixmap, w, h);
                         continue;
                     };
                     let mut place =
@@ -279,12 +323,52 @@ impl Rasterizer {
                             if fy < 0.0 { y1 as f64 } else { y0 as f64 },
                         ]);
                     }
-                    let paint = PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..PixmapPaint::default() };
+                    let paint = PixmapPaint {
+                        quality: tiny_skia::FilterQuality::Bilinear,
+                        opacity: drawn.fill_opacity.get(),
+                        ..PixmapPaint::default()
+                    };
                     pixmap.draw_pixmap(0, 0, bitmap.as_ref().as_ref(), &paint, skia(&place), mask);
                 }
             }
         }
-        pixmap
+    }
+
+    /// The opacities that `mask` gives to a group, drawn on `pixmap`, which is empty.
+    fn soft_mask(
+        &mut self,
+        mask: &DrawnMask,
+        glyphs: &dyn GlyphSource,
+        options: RasterOptions,
+        device: &Affine,
+        mut pixmap: Pixmap,
+    ) -> Mask {
+        let options = RasterOptions { snap_rules: false, ..options };
+        if mask.of_brightness {
+            pixmap.fill(tiny_skia::Color::BLACK);
+        }
+        self.draw(mask.page, glyphs, options, &device.then(&mask.matrix), &mut pixmap);
+        Mask::from_pixmap(pixmap.as_ref(), if mask.of_brightness { MaskType::Luminance } else { MaskType::Alpha })
+    }
+
+    /// The tile of a pattern for a shape that `device` maps to pixels, and how the tile's
+    /// pixels map to the units of the shape.
+    fn tile(
+        &mut self,
+        pattern: &DrawnPattern,
+        glyphs: &dyn GlyphSource,
+        options: RasterOptions,
+        device: &Affine,
+    ) -> Option<(Pixmap, Transform)> {
+        const LARGEST: f64 = 4096.0;
+        let page = pattern.tile;
+        let [a, b, c, d, _, _] = device.then(&pattern.matrix).0;
+        let pixels = |length: i32, scale: f64| (length as f64 * scale).round().clamp(1.0, LARGEST);
+        let (width, height) = (pixels(page.width, a.hypot(b)), pixels(page.height, c.hypot(d)));
+        let mut pixmap = Pixmap::new(width as u32, height as u32)?;
+        let device = Affine::scale(width / page.width as f64, height / page.height as f64);
+        self.draw(page, glyphs, RasterOptions { snap_rules: false, ..options }, &device, &mut pixmap);
+        Some((pixmap, skia(&pattern.matrix.then(&device.inverse()?))))
     }
 
     fn clip_mask(&mut self, clips: &[DrawnClip], device: &Affine, width: u32, height: u32) -> Option<Mask> {
@@ -306,7 +390,7 @@ impl Rasterizer {
 
     fn image(&mut self, image: &ImageRef, (width, height): (u32, u32)) -> Option<Rc<Pixmap>> {
         let size = if image.format == ImageFormat::Pdf { (width, height) } else { (0, 0) };
-        let key = (image.path.clone(), image.page, size.0, size.1);
+        let key = (image.clone(), size.0, size.1);
         self.images.entry(key).or_insert_with(|| decode_image(image, width, height).map(Rc::new)).clone()
     }
 }
@@ -417,7 +501,7 @@ fn decode_image(image: &ImageRef, width: u32, height: u32) -> Option<Pixmap> {
     match image.format {
         ImageFormat::Png => decode_png(&std::fs::read(&image.path).ok()?),
         ImageFormat::Jpeg => decode_jpeg(&std::fs::read(&image.path).ok()?),
-        ImageFormat::Pdf => rasterise_pdf(image, width, height),
+        ImageFormat::Pdf => rasterise_pdf(&image.path, image.part.as_ref()?, width, height).ok(),
         ImageFormat::Jbig2 => None,
     }
 }
@@ -462,30 +546,29 @@ pub fn decode_jpeg(data: &[u8]) -> Option<Pixmap> {
     pixmap_from_rgba(w as u32, h as u32, &pixels)
 }
 
-/// A page of a PDF image at `width` × `height` pixels, rasterised by poppler's
-/// `pdftoppm` when it is installed.
-pub fn rasterise_pdf(image: &ImageRef, width: u32, height: u32) -> Option<Pixmap> {
-    let dir = std::env::temp_dir().join(format!("fastex-pdf-images-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).ok()?;
-    let stem = dir.join(format!("{}-{}x{}", image.page, width, height));
-    let page = image.page.to_string();
-    let status = std::process::Command::new("pdftoppm")
-        .args(["-png", "-singlefile", "-f", &page, "-l", &page])
-        .args(["-scale-to-x", &width.to_string(), "-scale-to-y", &height.to_string()])
-        .arg(&image.path)
-        .arg(&stem)
+/// A part of a PDF file at `width` × `height` pixels, transparent where the page draws
+/// nothing, or why there is none. Poppler's `pdftocairo` draws it.
+pub fn rasterise_pdf(path: &str, part: &PdfPart, width: u32, height: u32) -> Result<Pixmap, String> {
+    let per_sp = [width as f64 / part.width as f64, height as f64 / part.height as f64];
+    let [x_resolution, y_resolution] = per_sp.map(|scale| (scale * SP_PER_INCH).to_string());
+    let [left, top] = [part.left as f64 * per_sp[0], part.top as f64 * per_sp[1]].map(|at| at.round().to_string());
+    let page = part.page.to_string();
+    let output = std::process::Command::new("pdftocairo")
+        .args(["-png", "-transp", "-singlefile", "-f", &page, "-l", &page])
+        .args(["-rx", &x_resolution, "-ry", &y_resolution, "-x", &left, "-y", &top])
+        .args(["-W", &width.to_string(), "-H", &height.to_string(), path, "-"])
         .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .ok()?;
-    if !status.success() {
-        return None;
-    }
-    let file = stem.with_extension("png");
-    let data = std::fs::read(&file).ok()?;
-    let _ = std::fs::remove_file(&file);
-    decode_png(&data)
+        .output()
+        .map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => "included PDF files need the program pdftocairo, which is not installed. \
+                It is part of Poppler"
+                .to_string(),
+            _ => format!("pdftocairo does not start: {error}"),
+        })?;
+    decode_png(&output.stdout).filter(|_| output.status.success()).ok_or_else(|| {
+        let messages = String::from_utf8_lossy(&output.stderr);
+        format!("pdftocairo cannot draw {path}: {}", messages.lines().next().unwrap_or("it gives no reason"))
+    })
 }
 
 /// Luminance in 0..=255 with the weights poppler uses for `pdftoppm -gray`.
@@ -527,16 +610,23 @@ fn stroke_attributes(s: &graphics::StrokeStyle) -> String {
     let mut attrs = format!(
         r#" stroke="{}" stroke-width="{}" stroke-linecap="{}" stroke-linejoin="{}" stroke-miterlimit="{}""#,
         css(s.color),
-        s.width,
+        if s.width == 0.0 { 1.0 } else { s.width },
         ["butt", "round", "square"][s.cap as usize % 3],
         ["miter", "round", "bevel"][s.join as usize % 3],
         s.miter_limit.max(1.0)
     );
+    if s.width == 0.0 {
+        attrs.push_str(r#" vector-effect="non-scaling-stroke""#);
+    }
     if !s.dash.is_empty() {
         let dash: Vec<String> = s.dash.iter().map(|v| v.to_string()).collect();
         let _ = write!(attrs, r#" stroke-dasharray="{}" stroke-dashoffset="{}""#, dash.join(" "), s.dash_phase);
     }
     attrs
+}
+
+fn opacity_attribute(name: &str, opacity: Opacity) -> String {
+    if opacity == Opacity::OPAQUE { String::new() } else { format!(r#" {name}="{:.4}""#, opacity.get()) }
 }
 
 /// An SVG paint server for `gradient`, in the user space of the element it fills.
@@ -559,14 +649,46 @@ pub fn svg_gradient(id: &str, gradient: &Gradient) -> String {
     }
 }
 
+/// The mask with this `id`, where `to_page` maps the page to the units of the group.
+fn svg_mask(id: &str, mask: &DrawnMask, to_page: &Affine, glyphs: &dyn GlyphSource) -> String {
+    let matrix = to_page.then(&mask.matrix);
+    let [left, top, right, bottom] = matrix.bounds(mask.page.width as f64, mask.page.height as f64);
+    let (width, height) = (right - left, bottom - top);
+    let transform = svg_matrix(&matrix.then(&Affine::scale(SP_PER_BP, SP_PER_BP)));
+    let kind = if mask.of_brightness { "luminance" } else { "alpha" };
+    let content = svg_content(mask.page, glyphs, &format!("{id}-"));
+    format!(
+        r#"<mask id="{id}" maskUnits="userSpaceOnUse" x="{left}" y="{top}" width="{width}" height="{height}" style="mask-type:{kind}"><g transform="{transform}">{content}</g></mask>"#
+    )
+}
+
+fn svg_pattern(id: &str, pattern: &DrawnPattern, glyphs: &dyn GlyphSource) -> String {
+    let tile = pattern.tile;
+    let [width, height] = [tile.width, tile.height].map(|length| length as f64 / SP_PER_BP);
+    let transform = svg_matrix(&pattern.matrix.then(&Affine::scale(SP_PER_BP, SP_PER_BP)));
+    let content = svg_content(tile, glyphs, &format!("{id}-"));
+    format!(
+        r#"<pattern id="{id}" patternUnits="userSpaceOnUse" width="{width}" height="{height}" patternTransform="{transform}">{content}</pattern>"#
+    )
+}
+
 /// Standalone SVG of a page, in big points, with each glyph outline and clip defined once.
 pub fn render_svg(page: &Page, glyphs: &dyn GlyphSource) -> String {
+    let (w, h) = (page.width as f64 / SP_PER_BP, page.height as f64 / SP_PER_BP);
+    let content = svg_content(page, glyphs, "");
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w:.3}pt\" height=\"{h:.3}pt\" viewBox=\"0 0 {w:.3} {h:.3}\">\n<rect width=\"100%\" height=\"100%\" fill=\"#fff\"/>\n{content}</svg>\n"
+    )
+}
+
+/// What `page` draws, with `prefix` before every id.
+fn svg_content(page: &Page, glyphs: &dyn GlyphSource, prefix: &str) -> String {
     let to_bp = Affine::scale(1.0 / SP_PER_BP, 1.0 / SP_PER_BP);
     let mut defs = String::new();
     let mut body = String::new();
     let mut defined = std::collections::HashSet::new();
     let mut clip_ids: HashMap<String, String> = HashMap::new();
-    let mut gradients = 0usize;
+    let (mut gradients, mut masks) = (0usize, 0usize);
     if let Some(bg) = page.background {
         let _ = writeln!(body, r#"<rect width="100%" height="100%" fill="{}"/>"#, css(bg));
     }
@@ -584,7 +706,7 @@ pub fn render_svg(page: &Page, glyphs: &dyn GlyphSource) -> String {
             let id = clip_ids
                 .entry(key)
                 .or_insert_with(|| {
-                    let id = format!("c{next}");
+                    let id = format!("{prefix}c{next}");
                     let inherit = parent.as_ref().map_or(String::new(), |p| format!(r#" clip-path="url(#{p})""#));
                     let _ = writeln!(
                         defs,
@@ -598,10 +720,24 @@ pub fn render_svg(page: &Page, glyphs: &dyn GlyphSource) -> String {
         let fill = css(drawn.color);
         let m = to_bp.then(&drawn.matrix);
         let element = match drawn.kind {
+            DrawnKind::GroupStart(mask) => {
+                let mask = mask.map_or(String::new(), |mask| {
+                    let id = format!("{prefix}m{masks}");
+                    masks += 1;
+                    let _ = writeln!(defs, "{}", svg_mask(&id, &mask, &to_bp, glyphs));
+                    format!(r#" mask="url(#{id})""#)
+                });
+                let _ = writeln!(body, "<g{}{mask}>", opacity_attribute("opacity", drawn.fill_opacity));
+                continue;
+            }
+            DrawnKind::GroupEnd => {
+                body.push_str("</g>\n");
+                continue;
+            }
             DrawnKind::Glyph { font, glyph, paint } => {
                 let Some(instance) = glyphs.font(font) else { continue };
                 let Some(outline) = glyphs.outline(instance.face, glyph) else { continue };
-                let id = format!("g{}-{}", instance.face.0, glyph.0);
+                let id = format!("{prefix}g{}-{}", instance.face.0, glyph.0);
                 if defined.insert(id.clone()) {
                     let _ = writeln!(defs, r#"<path id="{id}" d="{}"/>"#, outline.to_svg_path());
                 }
@@ -623,11 +759,18 @@ pub fn render_svg(page: &Page, glyphs: &dyn GlyphSource) -> String {
                 0.2 * SP_PER_BP,
                 svg_matrix(&m)
             ),
-            DrawnKind::Shape(shape) => {
-                let paint = match &shape.gradient {
-                    None => fill.clone(),
-                    Some(gradient) => {
-                        let id = format!("s{gradients}");
+            DrawnKind::Shape(shape, pattern) => {
+                let paint = match (&shape.gradient, pattern) {
+                    (None, None) if shape.pattern.is_some() => "none".to_string(),
+                    (None, None) => fill.clone(),
+                    (None, Some(pattern)) => {
+                        let id = format!("{prefix}s{gradients}");
+                        gradients += 1;
+                        let _ = writeln!(defs, "{}", svg_pattern(&id, &pattern, glyphs));
+                        format!("url(#{id})")
+                    }
+                    (Some(gradient), _) => {
+                        let id = format!("{prefix}s{gradients}");
                         gradients += 1;
                         let _ = writeln!(defs, "{}", svg_gradient(&id, gradient));
                         format!("url(#{id})")
@@ -646,19 +789,20 @@ pub fn render_svg(page: &Page, glyphs: &dyn GlyphSource) -> String {
                 svg_matrix(&m)
             ),
         };
-        match parent {
-            None => {
-                let _ = writeln!(body, "{element}");
+        let clip = parent.map(|id| format!(r#" clip-path="url(#{id})""#)).unwrap_or_default();
+        let opacity = match drawn.kind {
+            DrawnKind::Image { .. } => opacity_attribute("opacity", drawn.fill_opacity),
+            _ => {
+                opacity_attribute("fill-opacity", drawn.fill_opacity)
+                    + &opacity_attribute("stroke-opacity", drawn.stroke_opacity)
             }
-            Some(id) => {
-                let _ = writeln!(body, r#"<g clip-path="url(#{id})">{element}</g>"#);
-            }
-        }
+        };
+        let _ = match clip.is_empty() && opacity.is_empty() {
+            true => writeln!(body, "{element}"),
+            false => writeln!(body, "<g{clip}{opacity}>{element}</g>"),
+        };
     }
-    let (w, h) = (page.width as f64 / SP_PER_BP, page.height as f64 / SP_PER_BP);
-    format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w:.3}pt\" height=\"{h:.3}pt\" viewBox=\"0 0 {w:.3} {h:.3}\">\n<rect width=\"100%\" height=\"100%\" fill=\"#fff\"/>\n<defs>\n{defs}</defs>\n{body}</svg>\n"
-    )
+    format!("<defs>\n{defs}</defs>\n{body}")
 }
 
 #[cfg(test)]

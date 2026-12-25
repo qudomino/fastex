@@ -1,9 +1,10 @@
 //! The preview server: pushes the pages of each build to browsers and editor
-//! webviews over a WebSocket. A page is a list of placed runs (see [`fastex_display::runs`]), each
+//! webviews over a WebSocket, each as soon as it is made. A page is a list of placed runs (see [`fastex_display::runs`]), each
 //! named by the hash of its position-independent content. Each connection tracks
 //! which fonts, glyph outlines, runs and pages its client holds, so a rebuild sends
 //! only the runs that are new; a client keeps the DOM of every run it already shows
-//! and only moves it.
+//! and only moves it. It forgets pages and runs that are no longer shown when a `doc`
+//! message comes that is not `partial`, that is, when a build has ended.
 //!
 //! The same socket carries source-map queries from the client. Each carries an
 //! `id` that its reply repeats:
@@ -23,11 +24,11 @@
 //! The server also sends `{"t":"reveal","gen":…,"targets":[…]}` without being asked,
 //! when the client is to show the position the editor named; `targets` is never empty.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -38,18 +39,23 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Json, Response};
 use axum::routing::get;
 use crossbeam_channel::Sender;
+use fastex_core::display::PageSink;
 use fastex_display::graphics::{
     Affine, Drawn, DrawnKind, FillRule, ImageFormat, ImageRef, StrokeStyle, TransformIndex,
 };
+use fastex_display::mask::DrawnMask;
+use fastex_display::pattern::DrawnPattern;
 use fastex_display::runs::{Run, runs};
 use fastex_display::shading::GradientKind;
 use fastex_display::spans::SpanTable;
+use fastex_display::state::Opacity;
 use fastex_display::{
     ClipIndex, Color, FaceId, FontId, FontInstance, GlyphId, GlyphPaintIndex, GlyphSource, Item, ItemKind, Page,
+    StateIndex,
 };
 use fastex_dvi::Converter;
 use fastex_font::FontStore;
-use fastex_lsp::{Project, Revealed, SourceLocation};
+use fastex_lsp::{FromPreview, Project, Revealed, SourceLocation};
 use serde_json::json;
 use tokio::sync::watch;
 
@@ -70,7 +76,7 @@ struct PageEntry {
     images: HashMap<String, ImageRef>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Snapshot {
     generation: u64,
     ok: bool,
@@ -80,6 +86,9 @@ pub struct Snapshot {
     log: Arc<str>,
     engine: &'static str,
     pages: Vec<Arc<PageEntry>>,
+    /// The pages of a run that has not ended yet, or was interrupted. Everything else is
+    /// from the last run that ended.
+    early: BTreeSet<usize>,
     tex_ms: f64,
     convert_ms: f64,
     source_map: Arc<SourceMap>,
@@ -121,8 +130,7 @@ impl Cue {
 pub struct Preview {
     pub snapshots: watch::Receiver<Arc<Snapshot>>,
     pub cue: watch::Receiver<Option<Cue>>,
-    /// Takes the sources the editor is to show.
-    pub clicks: Sender<SourceLocation>,
+    pub to_editor: Sender<FromPreview>,
 }
 
 impl FromRef<Preview> for watch::Receiver<Arc<Snapshot>> {
@@ -151,9 +159,47 @@ impl Snapshot {
         self
     }
 
+    #[cfg(test)]
+    pub fn page_hashes(&self) -> Vec<u64> {
+        self.pages.iter().map(|page| page.hash).collect()
+    }
+
+    /// Whether pages of a run that has not ended are among those shown.
+    pub fn is_partial(&self) -> bool {
+        !self.early.is_empty()
+    }
+
     fn keep_pages_of(&mut self, previous: &Snapshot) {
         self.pages = previous.pages.clone();
         self.source_map = previous.source_map.clone();
+        self.early = previous.early.clone();
+    }
+
+    /// Puts a page that a run of `document` has just made at its place. Returns whether
+    /// that changes what is shown.
+    fn show_early(self: &mut Arc<Snapshot>, document: &Path, index: usize, page: Arc<PageEntry>) -> bool {
+        let is_of_another = self.document.as_deref() != Some(document);
+        let pages = if is_of_another { &[][..] } else { &self.pages };
+        if index > pages.len() || pages.get(index).is_some_and(|shown| shown.hash == page.hash) {
+            return false;
+        }
+        if is_of_another {
+            let document = Some(document.to_path_buf());
+            let generation = self.generation;
+            *self = Arc::new(Snapshot { generation, ok: true, engine: "fastex", document, ..Snapshot::default() });
+        }
+        let shown = Arc::make_mut(self);
+        match shown.pages.get_mut(index) {
+            Some(place) => *place = page,
+            None => shown.pages.push(page),
+        }
+        shown.early.insert(index);
+        true
+    }
+
+    /// The source behind a point. For a page of a run that has not ended it is not known yet.
+    fn inverse(&self, page: usize, x: i32, y: i32) -> Option<SourceLocation> {
+        (!self.early.contains(&page)).then(|| self.source_map.inverse(page, x, y)).flatten()
     }
 }
 
@@ -181,6 +227,7 @@ fn is_plain(item: &Item) -> bool {
     item.transform == TransformIndex::IDENTITY
         && item.clip == ClipIndex::NONE
         && item.paint == GlyphPaintIndex::FILL
+        && item.state == StateIndex::INITIAL
         && matches!(item.kind, ItemKind::Glyph { .. } | ItemKind::Rule { .. } | ItemKind::Placeholder { .. })
 }
 
@@ -201,7 +248,24 @@ fn vector(drawn: &Drawn, origin: (i32, i32), glyphs: &dyn GlyphSource) -> serde_
         .collect();
     let mut v = json!({"m": matrix(&drawn.matrix), "f": css(drawn.color), "clips": clips});
     let o = v.as_object_mut().unwrap();
+    for (key, opacity) in [("fo", drawn.fill_opacity), ("so", drawn.stroke_opacity)] {
+        if opacity != Opacity::OPAQUE {
+            o.insert(key.into(), json!((opacity.get() as f64 * 1e4).round() / 1e4));
+        }
+    }
     match drawn.kind {
+        DrawnKind::GroupStart(mask) => {
+            o.insert("group".into(), json!("start"));
+            if let Some(DrawnMask { page, of_brightness, matrix: to_page }) = mask {
+                let drawn: Vec<serde_json::Value> = page.drawn().iter().map(|d| vector(d, (0, 0), glyphs)).collect();
+                let mask = json!({"m": matrix(&to_page), "w": page.width, "h": page.height,
+                                  "brightness": of_brightness, "vectors": drawn});
+                o.insert("mask".into(), mask);
+            }
+        }
+        DrawnKind::GroupEnd => {
+            o.insert("group".into(), json!("end"));
+        }
         DrawnKind::Glyph { font, glyph, paint } => {
             o.insert("glyph".into(), json!([font.0, glyph.0]));
             o.insert("fill".into(), json!(paint.is_none_or(|p| p.fill).then_some(false)));
@@ -218,9 +282,15 @@ fn vector(drawn: &Drawn, origin: (i32, i32), glyphs: &dyn GlyphSource) -> serde_
         DrawnKind::Image { image, width, height } => {
             o.insert("image".into(), json!([image_id(image), width, height]));
         }
-        DrawnKind::Shape(shape) => {
+        DrawnKind::Shape(shape, pattern) => {
             o.insert("d".into(), json!(shape.to_svg_path()));
-            o.insert("fill".into(), json!(shape.fill.map(|r| r == FillRule::EvenOdd)));
+            let fill = shape.fill.filter(|_| shape.pattern.is_none() || pattern.is_some());
+            o.insert("fill".into(), json!(fill.map(|rule| rule == FillRule::EvenOdd)));
+            if let Some(DrawnPattern { tile, matrix }) = pattern {
+                let drawn: Vec<serde_json::Value> = tile.drawn().iter().map(|d| vector(d, (0, 0), glyphs)).collect();
+                let pattern = json!({"m": matrix.0, "w": tile.width, "h": tile.height, "vectors": drawn});
+                o.insert("pattern".into(), pattern);
+            }
             if let Some(stroke) = &shape.stroke {
                 o.insert("stroke".into(), stroke_value(stroke));
             }
@@ -333,13 +403,21 @@ pub struct Pages {
     /// itself borrows it for the run, so that font ids stay stable across builds.
     pub store: FontStore,
     converter: Converter,
+    preparer: Arc<Mutex<Preparer>>,
+    generation: u64,
+}
+
+/// Makes from pages what the clients get, reusing what was made for earlier ones.
+#[derive(Default)]
+struct Preparer {
     path_cache: HashMap<(FaceId, GlyphId), Arc<str>>,
     run_cache: HashMap<u64, Weak<str>>,
     page_cache: HashMap<u64, Arc<PageEntry>>,
     /// The pages of the last build by address. Holding a page keeps its address from being
     /// used again, so an engine's page that a build took over is found without reading it.
     prepared: HashMap<usize, (Arc<Page>, Prepared)>,
-    generation: u64,
+    /// The pages of the build that is running or was interrupted, in the same way.
+    early: HashMap<usize, (Arc<Page>, Prepared)>,
 }
 
 impl Pages {
@@ -424,15 +502,39 @@ impl Pages {
         );
     }
 
+    /// Publishes each page of the next build of `document` as soon as it is made. Clients
+    /// take the latest snapshot, so pages that are ready together are sent together.
+    pub fn sink(&self, document: &Path, publish: &watch::Sender<Arc<Snapshot>>) -> PageSink {
+        let (document, publish, preparer) = (document.to_path_buf(), publish.clone(), self.preparer.clone());
+        preparer.lock().unwrap_or_else(PoisonError::into_inner).early.clear();
+        Arc::new(move |index, page, store| {
+            let entry = preparer.lock().unwrap_or_else(PoisonError::into_inner).prepare_early(page, store);
+            publish.send_if_modified(|shown| shown.show_early(&document, index, entry))
+        })
+    }
+
     /// Puts `pages` into `snapshot` and returns their line boxes.
     fn fill(&mut self, snapshot: &mut Snapshot, pages: &[Arc<Page>]) -> Vec<LineBoxes> {
+        self.preparer.lock().unwrap_or_else(PoisonError::into_inner).fill(snapshot, pages, &self.store)
+    }
+}
+
+impl Preparer {
+    fn prepare_early(&mut self, page: &Arc<Page>, store: &FontStore) -> Arc<PageEntry> {
+        let made = self.prepare(page, store);
+        let entry = made.entry.clone();
+        self.early.insert(Arc::as_ptr(page) as usize, (page.clone(), made));
+        entry
+    }
+
+    fn fill(&mut self, snapshot: &mut Snapshot, pages: &[Arc<Page>], store: &FontStore) -> Vec<LineBoxes> {
         let mut page_cache = HashMap::new();
         let mut prepared = HashMap::with_capacity(pages.len());
         let mut line_boxes = Vec::with_capacity(pages.len());
         for page in pages {
             let address = Arc::as_ptr(page) as usize;
-            let known = self.prepared.get(&address).map(|(_, known)| known.clone());
-            let made = known.unwrap_or_else(|| self.prepare(page));
+            let known = self.prepared.get(&address).or_else(|| self.early.get(&address));
+            let made = known.map(|(_, known)| known.clone()).unwrap_or_else(|| self.prepare(page, store));
             let entry = made.entry.clone();
             line_boxes.push(made.line_boxes.clone());
             prepared.insert(address, (page.clone(), made));
@@ -441,39 +543,38 @@ impl Pages {
         }
         self.page_cache = page_cache;
         self.prepared = prepared;
+        self.early.clear();
         self.run_cache.retain(|_, body| body.strong_count() > 0);
         line_boxes
     }
 
-    fn prepare(&mut self, page: &Page) -> Prepared {
+    fn prepare(&mut self, page: &Page, store: &FontStore) -> Prepared {
         let hash = page.content_hash();
-        let line_boxes = line_boxes(page, &self.store);
+        let line_boxes = line_boxes(page, store);
         if let Some(entry) = self.page_cache.get(&hash) {
             return Prepared { entry: entry.clone(), line_boxes };
         }
         let mut fonts = HashMap::new();
         let mut glyphs = HashMap::new();
         let mut images = HashMap::new();
-        for drawn in page.drawn() {
-            match drawn.kind {
-                DrawnKind::Glyph { font, glyph, .. } => {
-                    if let Some(instance) = self.store.font(font) {
-                        fonts.insert(font, instance);
-                        let key = (instance.face, glyph);
-                        glyphs.entry(key).or_insert_with(|| self.glyph_path(key));
-                    }
+        page.visit_drawn(&mut |drawn| match drawn.kind {
+            DrawnKind::Glyph { font, glyph, .. } => {
+                if let Some(instance) = store.font(font) {
+                    fonts.insert(font, instance);
+                    let key = (instance.face, glyph);
+                    glyphs.entry(key).or_insert_with(|| self.glyph_path(key, store));
                 }
-                DrawnKind::Image { image, .. } => {
-                    images.insert(image_id(image), image.clone());
-                }
-                _ => {}
             }
-        }
-        let page_runs = runs(page, &self.store);
+            DrawnKind::Image { image, .. } => {
+                images.insert(image_id(image), image.clone());
+            }
+            _ => {}
+        });
+        let page_runs = runs(page, store);
         let entry = Arc::new(PageEntry {
             hash,
             head: page_head(page, hash, &page_runs).into(),
-            runs: page_runs.iter().map(|run| (run.hash, self.run_body(page, run))).collect(),
+            runs: page_runs.iter().map(|run| (run.hash, self.run_body(page, run, store))).collect(),
             fonts: fonts.into_iter().collect(),
             glyphs: glyphs.into_iter().collect(),
             images,
@@ -481,17 +582,17 @@ impl Pages {
         Prepared { entry, line_boxes }
     }
 
-    fn glyph_path(&mut self, (face, glyph): (FaceId, GlyphId)) -> Arc<str> {
+    fn glyph_path(&mut self, (face, glyph): (FaceId, GlyphId), store: &FontStore) -> Arc<str> {
         let path = self.path_cache.entry((face, glyph));
-        let read = || self.store.outline(face, glyph).map(|o| o.to_svg_path()).unwrap_or_default().into();
+        let read = || store.outline(face, glyph).map(|o| o.to_svg_path()).unwrap_or_default().into();
         path.or_insert_with(read).clone()
     }
 
-    fn run_body(&mut self, page: &Page, run: &Run) -> Arc<str> {
+    fn run_body(&mut self, page: &Page, run: &Run, store: &FontStore) -> Arc<str> {
         if let Some(body) = self.run_cache.get(&run.hash).and_then(Weak::upgrade) {
             return body;
         }
-        let body = run_body(page, run, &self.store).into();
+        let body = run_body(page, run, store).into();
         self.run_cache.insert(run.hash, Arc::downgrade(&body));
         body
     }
@@ -539,6 +640,7 @@ fn doc_value(s: &Snapshot) -> serde_json::Value {
         "t": "doc",
         "gen": s.generation,
         "ok": s.ok,
+        "partial": s.is_partial(),
         "pages": s.pages.iter().map(|p| hex(p.hash)).collect::<Vec<_>>(),
         "errors": s.errors,
         "warnings": s.warnings,
@@ -556,21 +658,21 @@ fn forward_reply(s: &Snapshot, file: &Path, line: u32, column: Option<u32>) -> s
 }
 
 /// The reply to a source-map query from a client, or an explanation of what is
-/// wrong with it. The source of an `open` query also goes to `clicks`.
+/// wrong with it. The source of an `open` query also goes to the editor.
 fn answer(
     s: &Snapshot,
     query: &serde_json::Value,
-    clicks: &Sender<SourceLocation>,
+    to_editor: &Sender<FromPreview>,
 ) -> Result<serde_json::Value, String> {
     let int =
         |name: &str| query[name].as_i64().ok_or_else(|| format!("a {} query needs an integer `{name}`", query["t"]));
     let mut reply = match query["t"].as_str() {
         Some(kind @ ("inverse" | "open")) => {
             let page = usize::try_from(int("page")?).map_err(|_| "`page` counts from 0".to_string())?;
-            let source = s.source_map.inverse(page, int("x")? as i32, int("y")? as i32);
+            let source = s.inverse(page, int("x")? as i32, int("y")? as i32);
             let reply = json!({ "t": kind, "gen": s.generation, "source": source });
             if let Some(source) = source.filter(|_| kind == "open") {
-                let _ = clicks.send(source);
+                let _ = to_editor.send(FromPreview::Clicked(source));
             }
             reply
         }
@@ -600,7 +702,7 @@ async fn inverse(
     let x = number(&query, "x").map_err(bad)?;
     let y = number(&query, "y").map_err(bad)?;
     let s = snapshots.borrow().clone();
-    Ok(Json(json!({ "t": "inverse", "gen": s.generation, "source": s.source_map.inverse(page, x, y) })))
+    Ok(Json(json!({ "t": "inverse", "gen": s.generation, "source": s.inverse(page, x, y) })))
 }
 
 async fn forward(
@@ -617,30 +719,34 @@ async fn forward(
 
 /// An image file the current pages draw, by the id their runs give it; PDF pages
 /// are rasterised to PNG at 192 dpi.
-async fn image(
-    State(snapshots): State<watch::Receiver<Arc<Snapshot>>>,
-    UrlPath(id): UrlPath<String>,
-) -> axum::response::Response {
-    let image = snapshots.borrow().pages.iter().find_map(|page| page.images.get(&id).cloned());
+async fn image(State(preview): State<Preview>, UrlPath(id): UrlPath<String>) -> axum::response::Response {
+    let image = preview.snapshots.borrow().pages.iter().find_map(|page| page.images.get(&id).cloned());
     let Some(image) = image else {
         return (axum::http::StatusCode::NOT_FOUND, "no such image in the current pages").into_response();
     };
-    let body = tokio::task::spawn_blocking(move || match image.format {
-        ImageFormat::Png => std::fs::read(&image.path).ok().map(|b| ("image/png", b)),
-        ImageFormat::Jpeg => std::fs::read(&image.path).ok().map(|b| ("image/jpeg", b)),
-        ImageFormat::Pdf => {
-            let px = |sp: u32| ((sp as f64 / fastex_display::SP_PER_INCH * 192.0).round() as u32).clamp(1, 4096);
-            let pixmap = fastex_render::rasterise_pdf(&image, px(image.pixel_width), px(image.pixel_height))?;
-            pixmap.encode_png().ok().map(|b| ("image/png", b))
+    let content = tokio::task::spawn_blocking(move || image_content(&image)).await;
+    match content.unwrap_or_else(|error| Err(error.to_string())) {
+        Ok((kind, bytes)) => ([(axum::http::header::CONTENT_TYPE, kind)], bytes).into_response(),
+        Err(why) => {
+            let _ = preview.to_editor.send(FromPreview::MissingPicture(why.clone()));
+            (axum::http::StatusCode::UNPROCESSABLE_ENTITY, why).into_response()
         }
-        ImageFormat::Jbig2 => None,
-    })
-    .await
-    .ok()
-    .flatten();
-    match body {
-        Some((kind, bytes)) => ([(axum::http::header::CONTENT_TYPE, kind)], bytes).into_response(),
-        None => (axum::http::StatusCode::UNPROCESSABLE_ENTITY, "the image cannot be shown").into_response(),
+    }
+}
+
+/// The type and the content of an image in a format that browsers know, or why there is none.
+fn image_content(image: &ImageRef) -> Result<(&'static str, Vec<u8>), String> {
+    let path = &image.path;
+    let read = || std::fs::read(path).map_err(|error| format!("{path} cannot be read: {error}"));
+    match (image.format, &image.part) {
+        (ImageFormat::Png, _) => Ok(("image/png", read()?)),
+        (ImageFormat::Jpeg, _) => Ok(("image/jpeg", read()?)),
+        (ImageFormat::Pdf, Some(part)) => {
+            let px = |sp: i32| ((sp as f64 / fastex_display::SP_PER_INCH * 192.0).round() as u32).clamp(1, 4096);
+            let pixmap = fastex_render::rasterise_pdf(path, part, px(part.width), px(part.height))?;
+            Ok(("image/png", pixmap.encode_png().map_err(|error| error.to_string())?))
+        }
+        (ImageFormat::Pdf, None) | (ImageFormat::Jbig2, _) => Err(format!("the format of {path} is not supported")),
     }
 }
 
@@ -709,8 +815,10 @@ impl ClientState {
             }
         }
         messages.push(doc_value(snapshot).to_string());
-        self.pages = snapshot.pages.iter().map(|p| p.hash).collect();
-        self.runs = snapshot.pages.iter().flat_map(|p| p.runs.iter().map(|&(run, _)| run)).collect();
+        if !snapshot.is_partial() {
+            self.pages = snapshot.pages.iter().map(|p| p.hash).collect();
+            self.runs = snapshot.pages.iter().flat_map(|p| p.runs.iter().map(|&(run, _)| run)).collect();
+        }
         messages
     }
 
@@ -735,19 +843,20 @@ impl ClientState {
 }
 
 async fn serve_client(mut socket: WebSocket, preview: Preview) {
-    let Preview { mut snapshots, mut cue, clicks } = preview;
+    let Preview { mut snapshots, mut cue, to_editor } = preview;
     cue.mark_unchanged();
     let mut reveal_due = true;
     let mut state = ClientState::default();
     let mut shown: Arc<Snapshot> = Arc::default();
     loop {
         let snapshot = snapshots.borrow_and_update().clone();
-        if snapshot.generation > 0 {
+        if snapshot.generation > 0 || !snapshot.pages.is_empty() {
             let mut messages = Vec::new();
             let wanted = cue.borrow().clone();
-            if snapshot.generation != shown.generation {
+            if !Arc::ptr_eq(&snapshot, &shown) {
                 messages = state.messages_for(&snapshot);
-                reveal_due |= wanted.as_ref().is_some_and(|cue| cue.is_newer_than(&shown));
+                let has_ended = snapshot.generation != shown.generation;
+                reveal_due |= has_ended && wanted.as_ref().is_some_and(|cue| cue.is_newer_than(&shown));
                 shown = snapshot;
             }
             if std::mem::take(&mut reveal_due) {
@@ -769,7 +878,7 @@ async fn serve_client(mut socket: WebSocket, preview: Preview) {
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
                 Some(Ok(Message::Text(text))) => {
                     let reply = match serde_json::from_str(&text) {
-                        Ok(query) => answer(&shown, &query, &clicks).unwrap_or_else(|error| json!({ "t": "error", "error": error })),
+                        Ok(query) => answer(&shown, &query, &to_editor).unwrap_or_else(|error| json!({ "t": "error", "error": error })),
                         Err(error) => json!({ "t": "error", "error": format!("a query must be JSON: {error}") }),
                     };
                     if socket.send(Message::Text(reply.to_string().into())).await.is_err() {
@@ -879,7 +988,7 @@ mod tests {
         assert!(Arc::ptr_eq(&boxes(&before, 1), &boxes(&after, 1)), "the page was read again");
         assert!(!Arc::ptr_eq(&boxes(&before, 0), &boxes(&after, 0)));
         assert_eq!([0, 1].map(|page| line(&after, page)), [Some(7), Some(8)]);
-        assert_eq!(pages.prepared.len(), 2, "pages of earlier builds are let go");
+        assert_eq!(pages.preparer.lock().unwrap().prepared.len(), 2, "pages of earlier builds are let go");
     }
 
     #[test]
@@ -888,7 +997,8 @@ mod tests {
         let mut canvas = Canvas::new(page.height, user_to_device());
         canvas.translate_sp(1_000_000, 1_000_000);
         canvas.rule(&mut page, 0, 0, 200_000, 100_000, false);
-        canvas.run(&mut page, b"q 0 0 20 20 re W n 1 0 0 RG 2 w 0 0 m 30 30 l S Q 0 0 1 rg 5 5 10 10 re f");
+        canvas.set_resources(b"/ExtGState <</half <</ca .5>>>>");
+        canvas.run(&mut page, b"q 0 0 20 20 re W n 1 0 0 RG 2 w 0 0 m 30 30 l S Q /half gs 0 0 1 rg 5 5 10 10 re f");
         let store = FontStore::new();
         let bodies: Vec<serde_json::Value> = runs(&page, &store)
             .iter()
@@ -900,5 +1010,6 @@ mod tests {
         assert_eq!(stroke["stroke"]["c"], "#ff0000");
         assert_eq!(stroke["clips"].as_array().unwrap().len(), 1);
         assert_eq!(vectors[1][0]["fill"], false);
+        assert_eq!([&stroke["fo"], &vectors[1][0]["fo"]], [&json!(null), &json!(0.5)]);
     }
 }

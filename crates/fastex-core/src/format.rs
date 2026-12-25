@@ -5,12 +5,12 @@ use crate::codes;
 use crate::cs::Interner;
 use crate::engine::{Engine, Interaction, Stop};
 use crate::fmtfile::{LoadError, Reader, Unsavable, Writer};
-use crate::font::Font;
 use crate::hash::H128;
 use crate::input::{FileSystem, Lookup};
 use crate::print::Selector;
 use crate::state::Loc;
 use crate::state::State;
+use crate::stretched::Fonts;
 use crate::trie::Hyphenation;
 
 /// The equivalents, control sequences, fonts and hyphenation tables of an engine
@@ -18,7 +18,7 @@ use crate::trie::Hyphenation;
 pub struct Format {
     cs: Interner,
     st: State,
-    fonts: Vec<Font>,
+    fonts: Fonts,
     hyphenation: Hyphenation,
     interaction: Interaction,
     printable: [bool; 256],
@@ -242,7 +242,8 @@ impl Engine {
         self.print_ln();
         self.print_int(self.cs.multiletter_count() as i32);
         self.print_raw(" multiletter control sequences");
-        for f in 0..self.fonts.len() {
+        let fonts: Vec<usize> = std::iter::once(0).chain(self.st.fonts_made.in_order()).collect();
+        for &f in &fonts {
             self.print_nl("\\font");
             let id = self.font_id_text(f);
             self.print_esc(&id);
@@ -259,12 +260,12 @@ impl Engine {
             }
         }
         self.print_ln();
-        let words: usize = self.fonts.iter().map(|f| f.mem_words).sum();
+        let words: usize = fonts.iter().map(|&f| self.fonts[f].mem_words).sum();
         self.print_int(words as i32);
         self.print_raw(" words of font info for ");
-        self.print_int(self.fonts.len() as i32 - 1);
+        self.print_int(fonts.len() as i32 - 1);
         self.print_raw(" preloaded font");
-        if self.fonts.len() != 2 {
+        if fonts.len() != 2 {
             self.print_char(b's' as u32);
         }
         let exceptions = self.hyphenation.exception_count();

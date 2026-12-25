@@ -292,8 +292,10 @@ function svgInk() {
     return `matrix(${num(m[0] * k)} ${num(m[1] * k)} ${num(m[2] * k)} ${num(m[3] * k)} ${num(m[4] / UNIT)} ${num(m[5] / UNIT)})`;
   }
 
-  function strokeAttributes(st) {
-    let a = ` stroke="${st.c}" stroke-width="${st.w}" stroke-linecap="${["butt", "round", "square"][st.cap] || "butt"}"` +
+  const opacity = (kind, value) => value === undefined ? "" : ` ${kind}opacity="${value}"`;
+
+  function strokeAttributes(st, so) {
+    let a = opacity("stroke-", so) + ` stroke="${st.c}" stroke-width="${st.w || 1}"${st.w ? "" : ` vector-effect="non-scaling-stroke"`} stroke-linecap="${["butt", "round", "square"][st.cap] || "butt"}"` +
       ` stroke-linejoin="${["miter", "round", "bevel"][st.join] || "miter"}" stroke-miterlimit="${Math.max(1, st.ml)}"`;
     if (st.dash.length) a += ` stroke-dasharray="${st.dash.join(" ")}" stroke-dashoffset="${st.off}"`;
     return a;
@@ -311,22 +313,43 @@ function svgInk() {
           ? `<radialGradient id="${id}" gradientUnits="userSpaceOnUse" cx="${x1}" cy="${y1}" r="${g.r}" fx="${x0}" fy="${y0}">${stops}</radialGradient>`
           : `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}">${stops}</linearGradient>`);
         fill = `url(#${id})`;
+      } else if (v.pattern) {
+        const id = "vp" + paintServers++;
+        const { m, w, h, vectors } = v.pattern;
+        const place = [m[0] * UNIT, m[1] * UNIT, m[2] * UNIT, m[3] * UNIT, m[4], m[5]].map(n => +n.toPrecision(7));
+        pending.push(`<pattern id="${id}" patternUnits="userSpaceOnUse" width="${w / UNIT}" height="${h / UNIT}"` +
+          ` patternTransform="matrix(${place.join(" ")})">${vectorMarkup(vectors, pending)}</pattern>`);
+        fill = `url(#${id})`;
       }
     }
     let a = ` fill="${fill}"` + (v.fill ? ` fill-rule="evenodd"` : "");
-    if (v.stroke) a += strokeAttributes(v.stroke);
+    a += opacity("fill-", v.fo);
+    if (v.stroke) a += strokeAttributes(v.stroke, v.so);
     return `<path d="${v.d}"${a} transform="${unitMatrix(v.m, false)}"/>`;
+  }
+
+  function maskFor({ m, w, h, brightness, vectors }, pending) {
+    const id = "vm" + paintServers++;
+    const edge = (a, b, e) => [Math.min(0, a * w) + Math.min(0, b * h) + e, (Math.abs(a) * w + Math.abs(b) * h)].map(u);
+    const [x, width] = edge(m[0], m[2], m[4]), [y, height] = edge(m[1], m[3], m[5]);
+    pending.push(`<mask id="${id}" maskUnits="userSpaceOnUse" x="${x}" y="${y}" width="${width}" height="${height}"` +
+      ` style="mask-type:${brightness ? "luminance" : "alpha"}"><g transform="${unitMatrix(m, true)}">${vectorMarkup(vectors, pending)}</g></mask>`);
+    return id;
   }
 
   function vectorMarkup(list, pending) {
     let s = "";
     for (const v of list) {
-      const at = ` transform="${unitMatrix(v.m, true)}"`;
+      if (v.group) {
+        s += v.group === "start" ? `<g${opacity("", v.fo)}${v.mask ? ` mask="url(#${maskFor(v.mask, pending)})"` : ""}>` : "</g>";
+        continue;
+      }
+      const at = ` transform="${unitMatrix(v.m, true)}"` + opacity("fill-", v.fo);
       let body;
-      if (v.glyph) body = `<use href="#${glyphRef(v.glyph[0], v.glyph[1], pending)}" fill="${v.fill === null ? "none" : v.f}"${v.stroke ? strokeAttributes(v.stroke) : ""}${at}/>`;
+      if (v.glyph) body = `<use href="#${glyphRef(v.glyph[0], v.glyph[1], pending)}" fill="${v.fill === null ? "none" : v.f}"${v.stroke ? strokeAttributes(v.stroke, v.so) : ""}${at}/>`;
       else if (v.rect) body = `<rect width="${v.rect[0] / UNIT}" height="${v.rect[1] / UNIT}" fill="${v.f}"${at}/>`;
       else if (v.outline) body = `<rect width="${v.outline[0] / UNIT}" height="${v.outline[1] / UNIT}" fill="none" stroke="${v.f}" stroke-width="${u(13107)}"${at}/>`;
-      else if (v.image) body = `<image href="image/${v.image[0]}" width="${v.image[1] / UNIT}" height="${v.image[2] / UNIT}" preserveAspectRatio="none"${at}/>`;
+      else if (v.image) body = `<image href="image/${v.image[0]}" width="${v.image[1] / UNIT}" height="${v.image[2] / UNIT}" preserveAspectRatio="none"${at}${opacity("", v.fo)}/>`;
       else body = shapeMarkup(v, pending);
       for (let k = v.clips.length - 1; k >= 0; k--) {
         const c = v.clips[k], id = "vc" + paintServers++;
@@ -558,34 +581,47 @@ function showPage(slot, page, previous) {
   }
 }
 
+// The page in view, with its place on the screen. While pages of a build arrive one by
+// one, it stays the page that was in view before the first of them, until the user scrolls.
+let anchor = null;
+
 function topPage() {
   const slot = slots.find(s => s.el.getBoundingClientRect().bottom > 0);
-  return slot && { index: slot.index, hash: slot.hash, top: slot.el.getBoundingClientRect().top };
+  if (!slot) return null;
+  const runs = new Set((model.pages.get(slot.hash)?.runs ?? []).map(([key]) => key));
+  return { index: slot.index, hash: slot.hash, top: slot.el.getBoundingClientRect().top, runs, shownAt: slot.index, scrollY };
 }
 
-function keepInView(anchor, doc) {
-  if (!anchor || slots[anchor.index]?.hash === anchor.hash) return;
-  const old = model.pages.get(anchor.hash);
-  if (!old) return;
-  const runs = new Set(old.runs.map(([key]) => key));
+function placeOf({ index: usual, hash: wanted, runs }, doc) {
+  if (doc.pages[usual] === wanted) return usual;
   let best = -1;
   let bestShared = 0;
   doc.pages.forEach((hash, index) => {
     const shared = (model.pages.get(hash)?.runs ?? []).filter(([key]) => runs.has(key)).length;
-    const closer = best < 0 || Math.abs(index - anchor.index) < Math.abs(best - anchor.index);
+    const closer = best < 0 || Math.abs(index - usual) < Math.abs(best - usual);
     if (shared > bestShared || (shared === bestShared && shared > 0 && closer)) {
       best = index;
       bestShared = shared;
     }
   });
-  if (best < 0 || best === anchor.index || bestShared < runs.size / 2) return;
-  window.scrollBy(0, slots[best].el.getBoundingClientRect().top - anchor.top);
+  return bestShared < runs.size / 2 ? -1 : best;
+}
+
+function keepInView(doc) {
+  if (!anchor) return;
+  const place = placeOf(anchor, doc);
+  if (place >= 0 && place !== anchor.shownAt) {
+    window.scrollBy(0, slots[place].el.getBoundingClientRect().top - anchor.top);
+    anchor.shownAt = place;
+  }
+  if (doc.partial) anchor.scrollY = scrollY;
+  else anchor = null;
 }
 
 function applyDoc(doc) {
   const started = performance.now();
-  const firstDoc = currentDoc === null;
-  const anchor = topPage();
+  if (currentDoc === null) restoring = true;
+  if (anchor?.scrollY !== scrollY) anchor = topPage();
   const nextWidest = Math.max(1, ...doc.pages.map(hash => model.pages.get(hash)?.w ?? 1));
   const widthChanged = nextWidest !== widest;
   widest = nextWidest;
@@ -604,12 +640,12 @@ function applyDoc(doc) {
     changed++;
   });
   while (slots.length > doc.pages.length) removeSlot(slots.pop());
-  keepInView(anchor, doc);
-  prune(doc);
+  keepInView(doc);
+  if (!doc.partial) prune(doc);
   currentDoc = doc;
   stats.lastDoc = { gen: doc.gen, changed, ms: performance.now() - started };
   showStatus(doc);
-  if (firstDoc) restorePosition();
+  if (restoring && (restorePosition() || !doc.partial)) restoring = false;
   document.dispatchEvent(new CustomEvent("fastex:doc", { detail: stats.lastDoc }));
 }
 
@@ -900,8 +936,11 @@ function positionKey() {
   return currentDoc?.document || "";
 }
 
+// Whether the saved position is still to be shown, because its page has not arrived yet.
+let restoring = false;
+
 function savePosition() {
-  if (!currentDoc) return;
+  if (!currentDoc || restoring) return;
   const state = host.state();
   const positions = state.positions || {};
   const slot = slots.find(s => s.el.getBoundingClientRect().bottom > 0);
@@ -914,9 +953,10 @@ function savePosition() {
 function restorePosition() {
   const saved = host.state().positions?.[positionKey()];
   const slot = saved && slots[saved.page];
-  if (!slot) return;
+  if (!slot) return false;
   const box = slot.el.getBoundingClientRect();
   window.scrollTo(0, scrollY + box.top + saved.offset * box.height);
+  return true;
 }
 
 let saveTimer = 0;

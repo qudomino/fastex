@@ -47,22 +47,29 @@ fn rows(output: &str) -> Vec<Row> {
         .collect()
 }
 
-/// Draws one-page `documents` with fastex in PDF mode and requires that they match
+/// Draws the one-page documents among `files` with fastex in PDF mode and requires that they match
 /// pdftoppm's rendering of pdfTeX's PDF as closely as pages of plain text do: at most
 /// 0.5% of the ink outside the comparison's 1px tolerance and, with `check_layout`,
 /// every glyph present, named as in the PDF and within 0.1bp of its origin there.
-fn assert_renders_like_pdftex(documents: &[(&str, String)], check_layout: bool) {
+fn assert_renders_like_pdftex(files: &[(&str, String)], check_layout: bool) {
+    assert_renders_like_pdftex_at(150, files, check_layout);
+}
+
+/// The same at `dpi` pixels per inch.
+fn assert_renders_like_pdftex_at(dpi: u32, files: &[(&str, String)], check_layout: bool) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
-    for (name, text) in documents {
+    for (name, text) in files {
         std::fs::write(root.join(name), text).unwrap();
     }
+    let documents: Vec<&str> = files.iter().map(|(name, _)| *name).filter(|name| name.ends_with(".tex")).collect();
     let output = Command::new(env!("CARGO_BIN_EXE_fastex"))
         .arg("compare")
         .arg("--fastex")
+        .args(["--dpi", &dpi.to_string()])
         .arg("--work-dir")
         .arg(root.join("work"))
-        .args(documents.iter().map(|(name, _)| root.join(name)))
+        .args(documents.iter().map(|name| root.join(name)))
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -146,4 +153,160 @@ Section~\ref{one} and \url{https://example.org}.
 #[test]
 fn link_borders_are_drawn_like_pdftoppm_draws_them() {
     assert_renders_like_pdftex(&[("links.tex", LINKS.to_string()), ("hidden.tex", HIDDEN_LINKS.to_string())], true);
+}
+
+const OPACITY: &str = r"\documentclass{article}
+\usepackage{tikz,transparent}
+\begin{document}
+\begin{tikzpicture}[line width=8pt]
+  \fill[black!40] (0,0) rectangle (2,1);
+  \fill[red,opacity=.3] (1,.5) rectangle (3,1.5);
+  \draw[blue,fill=green,draw opacity=.4,fill opacity=.7] (4,0) rectangle (6,1);
+  \begin{scope}[opacity=.5,transparency group]
+    \draw (7,0) -- (9,1) (7,1) -- (9,0);
+    \fill[opacity=.5] (9,0) rectangle (10,1);
+  \end{scope}
+  \node[fill=black,text=white,opacity=.4,scale=3] at (2,-2) {\bfseries Text $\frac{a}{b}$};
+  \shade[left color=black,right color=red,opacity=.3] (6,-3) rectangle (9,-1);
+\end{tikzpicture}
+
+Text {\transparent{.3}that is \texttransparent{.8}{hard} to read} and black again, on a line that is
+long enough for some ink.
+\end{document}
+";
+
+#[test]
+fn opacity_is_drawn_like_pdftoppm_draws_it() {
+    assert_renders_like_pdftex(&[("opacity.tex", OPACITY.to_string())], false);
+}
+
+/// A PDF file with one page of 200 by 100 big points that draws nothing on most of it.
+fn picture(attributes: &str) -> String {
+    let content =
+        "1 0 0 RG 4 w 20 10 160 80 re S 0 0 1 rg 50 20 50 30 re f 1 g 100 50 50 30 re f 0 1 0 rg 20 50 30 40 re f";
+    format!(
+        "%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /CropBox [20 10 180 90] /TrimBox [50 20 150 80]
+  /Resources << >> /Contents 4 0 R {attributes} >> endobj
+4 0 obj << /Length {} >> stream
+{content}
+endstream endobj
+trailer << /Root 1 0 R >>
+%%EOF
+",
+        content.len()
+    )
+}
+
+const PICTURES: &str = r"\documentclass{article}
+\usepackage{graphicx,xcolor}
+\setlength\parindent{0pt}
+\newcommand\onground[1]{\begingroup\setlength\fboxsep{0pt}\colorbox{black!40}{#1}\endgroup\ }
+\begin{document}
+\onground{\includegraphics{upright}}
+\onground{\includegraphics[pagebox=trimbox]{upright}}
+
+\bigskip
+\onground{\includegraphics[scale=.7]{turned}}
+\onground{\includegraphics[pagebox=trimbox]{turned}}
+\onground{\includegraphics[pagebox=mediabox,scale=.7]{turned}}
+
+\bigskip
+\onground{\includegraphics[angle=30,scale=.6]{upright}}
+\onground{\includegraphics[viewport=0 0 60 40,clip]{upright}}
+\end{document}
+";
+
+#[test]
+fn included_pdfs_are_drawn_like_pdftoppm_draws_them() {
+    let files =
+        [("pictures.tex", PICTURES.to_string()), ("upright.pdf", picture("")), ("turned.pdf", picture("/Rotate 90"))];
+    assert_renders_like_pdftex(&files, false);
+}
+
+/// hyperref sets a link once in colour for the screen and once more in black for paper, on
+/// layers of their own.
+const LAYERS: &str = r"\documentclass{article}
+\usepackage[ocgcolorlinks]{hyperref}
+\begin{document}
+\section{Layers}\label{one}
+Section~\ref{one} and \url{https://example.org/a/path}, which take their colour from a layer.
+\end{document}
+";
+
+#[test]
+fn layers_that_are_off_are_not_drawn() {
+    assert_renders_like_pdftex(&[("layers.tex", LAYERS.to_string())], true);
+}
+
+const PATTERNS: &str = r"\documentclass{article}
+\usepackage{tikz}
+\usetikzlibrary{patterns,patterns.meta}
+\begin{document}
+\begin{tikzpicture}[line width=2pt]
+  \draw[pattern={Lines[angle=45,distance=12pt,line width=4pt]}] (0,0) rectangle (3,2);
+  \draw[pattern={Dots[distance=12pt,radius=3pt]},pattern color=blue] (4.5,1) circle[radius=1];
+  \fill[pattern={Hatch[angle=30,distance=14pt,line width=3pt,xshift=3pt]},pattern color=black!80,opacity=.8] (6,0) rectangle (9,2);
+  \begin{scope}[shift={(1,-3)},rotate=20,scale=1.5]
+    \draw[pattern={Stars[points=5,distance=16pt,radius=6pt]},pattern color=red!50!black] (0,0) rectangle (3,1);
+  \end{scope}
+\end{tikzpicture}
+
+\sbox0{\tikz\fill[pattern={Lines[angle=60,distance=9pt,line width=4pt]}] (0,0) rectangle (4,1);}%
+\immediate\pdfxform resources{\the\pdfpageresources}0 \pdfrefxform\pdflastxform\ \pdfrefxform\pdflastxform
+\end{document}
+";
+
+#[test]
+fn tiling_patterns_are_drawn_like_pdftoppm_draws_them() {
+    assert_renders_like_pdftex(&[("patterns.tex", PATTERNS.to_string())], false);
+}
+
+const THIN_PATTERN: &str = r"\documentclass{article}
+\usepackage{tikz}
+\usetikzlibrary{patterns}
+\begin{document}
+\begin{tikzpicture}
+  \fill[pattern=north east lines] (0,0) rectangle (6,4);
+\end{tikzpicture}
+\end{document}
+";
+
+/// At lower resolutions, pdftoppm rounds the tile to whole pixels, which changes how far
+/// apart the lines are.
+#[test]
+fn thin_lines_of_a_pattern_are_drawn_like_pdftoppm_draws_them() {
+    assert_renders_like_pdftex_at(300, &[("thin.tex", THIN_PATTERN.to_string())], false);
+}
+
+const FADINGS: &str = r"\documentclass{article}
+\usepackage{tikz}
+\usetikzlibrary{fadings}
+\begin{tikzfadingfrompicture}[name=letters]
+  \node[transparent!20,scale=2] {FADING};
+\end{tikzfadingfrompicture}
+\begin{document}
+\begin{tikzpicture}
+  \fill[blue!60] (-.5,.4) rectangle (11.5,.6);
+  \fill[red,path fading=east] (0,0) rectangle (3,1);
+  \fill[red,path fading=circle with fuzzy edge 20 percent] (5,.5) circle[radius=1];
+  \fill[path fading=west,fading angle=30] (7,0) rectangle (10,1);
+  \begin{scope}[shift={(1,-3)},rotate=15,scale=1.5]
+    \fill[path fading=north,fading transform={rotate=45}] (0,0) rectangle (2,1);
+    \shade[path fading=letters,left color=blue,right color=black] (3,-.5) rectangle (6,1.5);
+  \end{scope}
+  \begin{scope}[opacity=.7]
+    \path[scope fading=east] (-2,-7) rectangle (8,-4);
+    \fill[black!60] (0,-6) rectangle (6,-5) (2,-6.5) rectangle (3,-4.5);
+    \node at (3,-5.5) {Words in a scope that fades};
+  \end{scope}
+\end{tikzpicture}
+\end{document}
+";
+
+#[test]
+fn fadings_are_drawn_like_pdftoppm_draws_them() {
+    assert_renders_like_pdftex(&[("fadings.tex", FADINGS.to_string())], false);
 }

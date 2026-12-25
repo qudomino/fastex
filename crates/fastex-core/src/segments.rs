@@ -10,6 +10,7 @@ use crate::hash::H128;
 use crate::input::{InputLevel, Source};
 use crate::nest::ListState;
 use crate::node::{BoxNode, InsNode, Node, list_hash};
+use crate::pdfobj::{LinkObjects, ObjectsBefore};
 use crate::print::{PrintedLine, PrintedUpTo};
 use crate::provenance::ProvenanceMark;
 use crate::reads::ReadSet;
@@ -99,6 +100,12 @@ pub(crate) struct Printed {
     pub file_offset: usize,
 }
 
+/// What a segment added to a file that was open for `\write`.
+pub(crate) struct WrittenToStream {
+    pub stream: usize,
+    pub text: Box<[u8]>,
+}
+
 /// A read position in a version of a text.
 #[derive(Clone)]
 pub(crate) struct Place {
@@ -123,14 +130,16 @@ pub struct Effect {
     pub uses: Uses,
     pub reads: ReadSet,
     pub writes: Box<[Written]>,
+    /// The stretched fonts that it asked for, and made if the run did not have them.
+    pub(crate) stretched: Box<[u16]>,
     /// The boxes it put back by ending groups that began before it.
     pub(crate) boxes_put_back: Box<[(Loc, Rc<BoxNode>)]>,
     /// The surroundings it started from, as a hash without positions and line numbers.
     pub(crate) surroundings: H128,
     /// The nodes that waited for the page builder when it started.
     pub(crate) waiting: H128,
-    /// The hyphenation patterns, fonts, colour stacks and open output files there were,
-    /// which nothing records reading.
+    /// The hyphenation patterns, fonts, colour stacks and names of open output files there
+    /// were, which nothing records reading.
     pub(crate) loaded: H128,
     pub(crate) before: Before,
     /// The line being read of each open text when it started.
@@ -144,9 +153,13 @@ pub struct Effect {
     pub(crate) after: Surroundings,
     pub(crate) badness: i32,
     pub(crate) printed: Option<Printed>,
+    pub(crate) written: Box<[WrittenToStream]>,
+    /// What it did with objects of the PDF file.
+    pub(crate) objects: Option<Box<LinkObjects>>,
     /// The epochs of the state in which it ran.
     pub(crate) epochs: RangeInclusive<u32>,
     pub steps: u64,
+    pub(crate) macro_calls: u64,
     pub line_numbers_read: u64,
     pub(crate) paragraph_ends: u64,
 }
@@ -155,6 +168,9 @@ pub struct Effect {
 #[derive(Clone)]
 pub struct Segment {
     pub effect: Rc<Effect>,
+    /// What the page builder read in the calls that the segment made. The effect leaves this
+    /// out, since it depends on the page and not on the segment.
+    pub page_builder_reads: Rc<ReadSet>,
     /// The open texts when it started, innermost last, and when it ended.
     pub(crate) start: Rc<[Place]>,
     pub(crate) end: Rc<[Place]>,
@@ -180,12 +196,14 @@ struct Start {
     provenance: ProvenanceMark,
     epoch: u32,
     steps: u64,
+    macro_calls: u64,
     line_numbers_read: u64,
     printed_lines: usize,
+    written: [usize; 16],
     line_numbers_scanned: u64,
     paragraph_ends: u64,
     group_level: crate::state::Level,
-    pdf_objects_used: usize,
+    objects: ObjectsBefore,
 }
 
 /// The record of the run in progress.
@@ -211,6 +229,7 @@ pub struct Segments {
     loaded: Option<H128>,
     conditionals_kept: usize,
     page_builder_call: Option<PageBuilderCall>,
+    pub(crate) page_builder_reads: Vec<Loc>,
     /// The run has taken segments over, after which it need not have the very same values
     /// in two places where a run from the start would, only equal ones.
     pub(crate) loses_identities: bool,
@@ -300,6 +319,17 @@ impl Segments {
     pub fn badness_read(&mut self) {
         if !self.uses.has(Uses::SETS_BADNESS) {
             self.uses.add(Uses::BADNESS);
+        }
+    }
+
+    /// What the page builder read since this was last asked. Segments in a row mostly share
+    /// the same set.
+    pub(crate) fn take_page_builder_reads(&mut self) -> Rc<ReadSet> {
+        let reads = ReadSet::of(&self.page_builder_reads);
+        self.page_builder_reads.clear();
+        match self.done.last() {
+            Some(last) if *last.page_builder_reads == reads => last.page_builder_reads.clone(),
+            _ => Rc::new(reads),
         }
     }
 
@@ -417,12 +447,16 @@ impl Engine {
             s.h(*f);
         }
         s.usize(self.pdf.colorstacks.len());
-        for w in &self.out.writes {
-            s.bool(w.is_some());
+        for (open, name) in self.out.writes.iter().zip(&self.write_names) {
+            s.opt_str(if open.is_some() { name } else { &None });
         }
         let h = s.finish();
         self.segments.loaded = Some(h);
         h
+    }
+
+    fn written_to_streams(&self) -> [usize; 16] {
+        std::array::from_fn(|j| self.out.writes[j].as_ref().map_or(0, Vec::len))
     }
 
     /// Begins recording at the state the engine is in, which must be the top of the
@@ -443,12 +477,14 @@ impl Engine {
             provenance: self.prov.mark(),
             epoch: self.st.epoch(),
             steps: self.steps,
+            macro_calls: self.macro_calls,
             line_numbers_read: self.line_numbers_read,
             printed_lines: self.out.printed_lines.len(),
+            written: self.written_to_streams(),
             line_numbers_scanned: self.input_line_numbers_scanned,
             paragraph_ends: self.paragraph_ends_seen,
             group_level: self.cur_level,
-            pdf_objects_used: self.pdf.objs.uses_ever(),
+            objects: self.pdf.objs.before(),
         };
         self.save.watch_floor();
         let scanned_tokens = self.reads_scanned_tokens();
@@ -458,6 +494,7 @@ impl Engine {
         r.uses = if scanned_tokens { Uses::OUTSIDE } else { Uses::default() };
         r.conditionals_kept = self.cond_stack.len();
         r.page_builder_call = None;
+        r.page_builder_reads.clear();
         r.due = false;
         r.output = false;
         r.contributions.clear();
@@ -525,9 +562,13 @@ impl Engine {
         if places.len() != start.places.len() || self.reads_scanned_tokens() || self.lists.pack_begin_line != 0 {
             uses.add(Uses::OUTSIDE);
         }
-        if self.pdf.objs.uses_ever() > start.pdf_objects_used {
-            uses.add(Uses::OUTSIDE);
-        }
+        let objects = match self.pdf.objs.link_objects_since(&start.objects) {
+            Some(objects) => (!objects.is_empty()).then(|| Box::new(objects)),
+            None => {
+                uses.add(Uses::OUTSIDE);
+                None
+            }
+        };
         if uses.has(Uses::OUTSIDE) {
             self.segments.loaded = None;
         }
@@ -544,6 +585,17 @@ impl Engine {
         if printed.is_some() {
             uses.add(Uses::PRINTER);
         }
+        let written = if uses.has(Uses::OUTSIDE) {
+            Box::default()
+        } else {
+            let files = self.out.writes.iter().zip(start.written).enumerate();
+            files
+                .filter_map(|(stream, (file, from))| {
+                    let text = file.as_ref()?.get(from..).filter(|t| !t.is_empty())?.into();
+                    Some(WrittenToStream { stream, text })
+                })
+                .collect()
+        };
         let waiting = self.segments.waiting.min(self.cur_list.len());
         let effect = Effect {
             output: self.segments.output,
@@ -551,6 +603,7 @@ impl Engine {
             uses,
             reads: record.reads,
             writes: record.writes,
+            stretched: record.stretched,
             boxes_put_back: std::mem::take(&mut self.segments.boxes_put_back).into(),
             surroundings: start.surroundings,
             waiting: start.waiting,
@@ -563,13 +616,18 @@ impl Engine {
             after: self.surroundings(),
             badness: self.last_badness,
             printed,
+            written,
+            objects,
             epochs: start.epoch..=epoch,
             steps: self.steps - start.steps,
+            macro_calls: self.macro_calls - start.macro_calls,
             line_numbers_read: self.line_numbers_read - start.line_numbers_read,
             paragraph_ends: self.paragraph_ends_seen - start.paragraph_ends,
         };
+        let page_builder_reads = self.segments.take_page_builder_reads();
         self.segments.done.push(Segment {
             effect: Rc::new(effect),
+            page_builder_reads,
             start: start.places,
             end: places.into(),
             call_sites: (start.call_site, self.spans.call_site),
@@ -577,6 +635,15 @@ impl Engine {
             marked: false,
             provenance_changed: false,
         });
+    }
+
+    /// Ends the segment in progress, if any, at the end of the run, which every run reaches
+    /// by itself.
+    pub(crate) fn end_last_segment(&mut self) {
+        if self.segments.in_progress() {
+            self.segments.uses(Uses::OUTSIDE);
+            self.end_segment(false);
+        }
     }
 
     /// Ends the segment in progress, unless it has done nothing yet, and begins one.
@@ -638,19 +705,19 @@ impl Engine {
         });
     }
 
-    /// Leaves what the page builder read out of the segment's record, since a run that
+    /// Keeps what the page builder read apart from what the segment read, since a run that
     /// takes the segment over calls the page builder itself.
     pub(crate) fn page_builder_returned(&mut self) {
         let Some(call) = self.segments.page_builder_call.take() else { return };
-        self.forget_page_builder_call(call);
+        self.set_page_builder_call_apart(call);
         if self.output_active {
             self.segments.uses(Uses::OUTSIDE);
         }
         self.segments.waiting = self.contrib_mut().len();
     }
 
-    fn forget_page_builder_call(&mut self, call: PageBuilderCall) {
-        self.st.forget_reads_since(call.reads);
+    fn set_page_builder_call_apart(&mut self, call: PageBuilderCall) {
+        self.segments.page_builder_reads.extend(self.st.take_reads_since(call.reads));
         let printed = (self.out.term.len(), self.out.log.len()) != call.printed;
         if printed || self.prov.mark() != call.provenance {
             self.segments.uses(Uses::OUTSIDE);
@@ -672,7 +739,7 @@ impl Engine {
             return;
         }
         if let Some(call) = self.segments.page_builder_call.take() {
-            self.forget_page_builder_call(call);
+            self.set_page_builder_call_apart(call);
         }
         if self.segments.in_progress() {
             self.end_segment(true);
@@ -687,6 +754,14 @@ impl Engine {
     pub(crate) fn abandon_segment_just_begun(&mut self) {
         self.segments.start = None;
         self.segments.page_builder_call = None;
+    }
+}
+
+impl Segment {
+    /// The locations, by [`index`](crate::reads::index), whose values when the segment
+    /// started were read while it ran.
+    pub fn reads(&self) -> impl Iterator<Item = u32> + '_ {
+        self.effect.reads.indices().chain(self.page_builder_reads.indices())
     }
 }
 

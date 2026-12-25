@@ -37,7 +37,7 @@ use crate::pdf::{PDF_REQUEST, PdfMaker, PdfRuns};
 use crate::root::{normalise, read_from_disk, root_of};
 use crate::source::{Doc, Text, byte_column, unit_column};
 use crate::trials::NotYet;
-use crate::{BuildOutcome, Builder, Host, Project, Settings, SourceLocation};
+use crate::{BuildOutcome, Builder, Cancel, FromPreview, Host, Project, Settings, SourceLocation};
 
 /// The request that answers with the preview's address, as `{"url": …}`.
 pub const PREVIEW_REQUEST: &str = "fastex/preview";
@@ -61,8 +61,7 @@ pub struct Options {
     /// precedence over those the editor sends.
     pub settings: Settings,
     pub preview_url: String,
-    /// The sources of the places clicked in a preview, which the editor is to show.
-    pub clicked: Receiver<SourceLocation>,
+    pub from_preview: Receiver<FromPreview>,
     /// Receives each position the editor asks the preview to show, and `None` when the
     /// preview is to forget the last one.
     pub reveal: Box<dyn Fn(Option<Revealed>) + Send>,
@@ -101,7 +100,7 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
     if let Some(value) = params.initialization_options {
         let sent: InitializationOptions = serde_json::from_value(value).context(
             "initializationOptions must look like \
-             {\"debounceMs\": 80, \"main\": \"path/to/main.tex\", \"format\": \"latex\", \"outputDirectory\": \"out\", \
+             {\"debounceMs\": 15, \"main\": \"path/to/main.tex\", \"format\": \"latex\", \"outputDirectory\": \"out\", \
              \"languageFeatures\": true}",
         )?;
         if let Some(ms) = sent.debounce_ms {
@@ -117,6 +116,7 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
     }
     let encoding =
         Encoding::negotiate(params.capabilities.general.as_ref().and_then(|g| g.position_encodings.as_deref()));
+    let mut missing_pictures = HashSet::new();
     let shows_documents =
         params.capabilities.window.as_ref().and_then(|w| w.show_document.as_ref()).is_some_and(|s| s.support);
     let sync = ServerCapabilities {
@@ -241,14 +241,17 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
                     connection.sender.send(response.into())?;
                 }
             }
-            recv(options.clicked) -> source => {
-                let Ok(source) = source else {
-                    options.clicked = crossbeam_channel::never();
-                    continue;
-                };
-                if shows_documents {
+            recv(options.from_preview) -> message => match message {
+                Ok(FromPreview::Clicked(source)) if shows_documents => {
                     show_document(&connection.sender, &session, &source);
                 }
+                Ok(FromPreview::Clicked(_)) => {}
+                Ok(FromPreview::MissingPicture(why)) => {
+                    if missing_pictures.insert(why.clone()) {
+                        warn(&connection.sender, format!("fastex: a picture is missing in the preview: {why}"));
+                    }
+                }
+                Err(_) => options.from_preview = crossbeam_channel::never(),
             }
         }
     }
@@ -894,7 +897,7 @@ impl Shared {
 }
 
 /// Runs builds on a thread of their own: each waits until the buffers have been
-/// quiet for the debounce interval, and is cancelled once a newer project has.
+/// quiet for the debounce interval, and is told once a newer project has.
 struct Scheduler {
     shared: Arc<Shared>,
     thread: std::thread::JoinHandle<()>,
@@ -1090,10 +1093,14 @@ fn build_loop_with(
         }
         let cancelled = || {
             let pending = shared.lock();
-            pending.stopping
-                || again && pending.woken
-                || pending.project.as_ref().is_some_and(|p| p.generation > project.generation)
-                    && shared.settled(&pending)
+            let newer_project = pending.project.as_ref().is_some_and(|p| p.generation > project.generation);
+            if pending.stopping {
+                Cancel::AtOnce
+            } else if again && pending.woken || newer_project && shared.settled(&pending) {
+                Cancel::ForNewer
+            } else {
+                Cancel::No
+            }
         };
         let started = Instant::now();
         let outcome = builder.build(&project, &cancelled);

@@ -25,7 +25,7 @@ Two newer engines compare states in different ways:
 
 fastex follows INCTEX, but takes its checkpoints at the ends of paragraphs. TeXpresso and retex get theirs from `fork()`, which offers no way to compare two states in time proportional to what changed. fastex instead keeps an undo journal of assignments, from which it derives a hash of everything assigned. Tests with random edits compare the result with a run from the start.
 
-If you type again during a re-run, fastex stops it and keeps the checkpoints it took. [salsa](https://github.com/salsa-rs/salsa), the library behind rust-analyzer, likewise cancels running queries when an input changes.
+If you type again during a re-run, fastex stops it once it has shown a changed page or has taken longer than a complete run, and keeps the checkpoints it took. [salsa](https://github.com/salsa-rs/salsa), the library behind rust-analyzer, cancels running queries whenever an input changes.
 
 ### Line numbers
 
@@ -63,7 +63,7 @@ Several previews are fast because they typeset only the part being edited and co
 - [Lode's Real-Time LuaTeX](https://www.tug.org/tug2026/preprints/lode-realtime.pdf) (2026) breaks only the edited paragraph into lines, in a LuaTeX process that keeps running. A full run in the background settles the pages. The reported time is about 0.7 ms per edit, whatever the length of the document.
 - **rtex** does the same around LuaLaTeX. It accepts a paragraph if all its commands are on a list of safe ones, or if typesetting the old text again reproduces the old glyphs.
 
-fastex shows no approximate pages. After a changed word, the exact re-run usually takes the engine a few milliseconds, and a second way of making pages could show some that differ from pdfTeX's.
+fastex has no second way of making pages, which could show some that differ from pdfTeX's. After a changed word, the exact re-run usually takes the engine a few milliseconds. When it takes longer, the preview shows each page as soon as the re-run has made it, next to later pages that are still those of the run before.
 
 The idea of keeping TeX running is older. [Fine's Instant Preview](https://tug.org/TUGboat/tb22-4/tb72fine.pdf) (2001) did so because start-up took 0.240 s of a 0.245 s run on two short paragraphs. He also warned that a document can change the shared state, for example with `\global\let\def\undefined`. fastex restores a checkpoint before each build, which undoes such assignments.
 

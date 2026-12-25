@@ -53,9 +53,42 @@ window.canvasInk = function canvasInk(model, cssPerSp) {
     return gradient;
   }
 
-  function stroke(ctx, p, st) {
+  // The tile is drawn at the size that it has on the canvas.
+  function pattern(ctx, slot, { m, w, h, vectors }) {
+    const t = ctx.getTransform().multiply(new DOMMatrix(m));
+    const pixels = (length, scale) => Math.min(4096, Math.max(1, Math.round(length * scale)));
+    const canvas = document.createElement("canvas");
+    canvas.width = pixels(w, Math.hypot(t.a, t.b));
+    canvas.height = pixels(h, Math.hypot(t.c, t.d));
+    drawVectors(canvas.getContext("2d"), slot, new DOMMatrix().scale(canvas.width / w, canvas.height / h), vectors);
+    const repeated = ctx.createPattern(canvas, "repeat");
+    repeated.setTransform(new DOMMatrix(m).scale(w / canvas.width, h / canvas.height));
+    return repeated;
+  }
+
+  // The opacities that a mask gives to what is drawn on `target`.
+  function softMask(target, slot, origin, { m, w, h, brightness, vectors }) {
+    const canvas = document.createElement("canvas");
+    canvas.width = target.width;
+    canvas.height = target.height;
+    const ctx = canvas.getContext("2d", { willReadFrequently: brightness });
+    if (brightness) ctx.fillRect(0, 0, canvas.width, canvas.height);
+    drawVectors(ctx, slot, origin.multiply(new DOMMatrix(m)), vectors);
+    if (brightness) {
+      const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height), p = pixels.data;
+      for (let i = 0; i < p.length; i += 4) p[i + 3] = 0.3 * p[i] + 0.59 * p[i + 1] + 0.11 * p[i + 2];
+      ctx.putImageData(pixels, 0, 0);
+    }
+    return canvas;
+  }
+
+  const opacity = value => value === undefined ? 1 : value;
+
+  function stroke(ctx, p, st, so) {
+    ctx.globalAlpha = opacity(so);
     ctx.strokeStyle = st.c;
-    ctx.lineWidth = st.w;
+    const t = ctx.getTransform();
+    ctx.lineWidth = st.w || 1 / Math.sqrt(Math.abs(t.a * t.d - t.b * t.c));
     ctx.lineCap = ["butt", "round", "square"][st.cap] || "butt";
     ctx.lineJoin = ["miter", "round", "bevel"][st.join] || "miter";
     ctx.miterLimit = Math.max(1, st.ml);
@@ -64,15 +97,42 @@ window.canvasInk = function canvasInk(model, cssPerSp) {
     ctx.stroke(p);
   }
 
-  function drawVectors(ctx, slot, s, ox, oy, list) {
+  // `origin` maps the origin of the vectors' matrices to pixels.
+  function drawVectors(target, slot, origin, list) {
+    const groups = [];
+    let ctx = target;
     for (const v of list) {
-      const place = m => ctx.setTransform(s * m[0], s * m[1], s * m[2], s * m[3], s * (ox + m[4]), s * (oy + m[5]));
+      if (v.group === "start") {
+        groups.push({ ctx, opacity: opacity(v.fo), mask: v.mask });
+        const canvas = document.createElement("canvas");
+        canvas.width = target.canvas.width;
+        canvas.height = target.canvas.height;
+        ctx = canvas.getContext("2d");
+        continue;
+      }
+      if (v.group === "end") {
+        const drawn = ctx.canvas, outside = groups.pop();
+        if (outside.mask) {
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.globalCompositeOperation = "destination-in";
+          ctx.drawImage(softMask(drawn, slot, origin, outside.mask), 0, 0);
+        }
+        ctx = outside.ctx;
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.globalAlpha = outside.opacity;
+        ctx.drawImage(drawn, 0, 0);
+        ctx.restore();
+        continue;
+      }
+      const place = m => ctx.setTransform(origin.multiply(new DOMMatrix(m)));
       ctx.save();
       for (const c of v.clips) {
         place(c.m);
         ctx.clip(shape(c.d), c.eo ? "evenodd" : "nonzero");
       }
       place(v.m);
+      ctx.globalAlpha = opacity(v.fo);
       if (v.glyph) {
         const font = model.fonts.get(v.glyph[0]);
         const p = font && path(font.face, v.glyph[1]);
@@ -83,7 +143,7 @@ window.canvasInk = function canvasInk(model, cssPerSp) {
             ctx.fillStyle = v.f;
             ctx.fill(p);
           }
-          if (v.stroke) stroke(ctx, p, v.stroke);
+          if (v.stroke) stroke(ctx, p, v.stroke, v.so);
         }
       } else if (v.rect) {
         ctx.fillStyle = v.f;
@@ -98,10 +158,10 @@ window.canvasInk = function canvasInk(model, cssPerSp) {
       } else {
         const p = shape(v.d);
         if (v.fill !== null) {
-          ctx.fillStyle = paint(ctx, v);
+          ctx.fillStyle = v.pattern ? pattern(ctx, slot, v.pattern) : paint(ctx, v);
           ctx.fill(p, v.fill ? "evenodd" : "nonzero");
         }
-        if (v.stroke) stroke(ctx, p, v.stroke);
+        if (v.stroke) stroke(ctx, p, v.stroke, v.so);
       }
       ctx.restore();
     }
@@ -124,7 +184,7 @@ window.canvasInk = function canvasInk(model, cssPerSp) {
         const kind = items[i];
         const color = colors[items[i + 5]];
         if (kind === 3) {
-          drawVectors(ctx, slot, s, ox, oy, vectors[items[i + 1]]);
+          drawVectors(ctx, slot, new DOMMatrix([s, 0, 0, s, s * ox, s * oy]), vectors[items[i + 1]]);
           continue;
         }
         if (kind === 0) {

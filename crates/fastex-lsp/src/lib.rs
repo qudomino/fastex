@@ -42,6 +42,15 @@ pub struct SourceLocation {
     pub column: Option<u32>,
 }
 
+/// What a preview tells the editor.
+#[derive(Clone, Debug)]
+pub enum FromPreview {
+    /// The source of a place that was clicked, which the editor is to show.
+    Clicked(SourceLocation),
+    /// Why a picture is missing.
+    MissingPicture(String),
+}
+
 /// The sources one build sees.
 #[derive(Clone, Debug)]
 pub struct Project {
@@ -67,6 +76,16 @@ impl Project {
     pub fn read(&self, path: &Path) -> Option<Arc<str>> {
         self.buffers.get(path).cloned().or_else(|| root::read_from_disk(path))
     }
+}
+
+/// Whether a running build is to stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cancel {
+    No,
+    /// Something newer waits to be built. The build may still finish if that is sure not to
+    /// take long.
+    ForNewer,
+    AtOnce,
 }
 
 #[derive(Debug)]
@@ -109,20 +128,21 @@ pub trait Builder: Send + 'static {
     }
 
     /// Builds `project` and publishes its pages. Long builds poll `cancelled` and stop
-    /// early once it returns true.
-    fn build(&mut self, project: &Project, cancelled: &dyn Fn() -> bool) -> BuildOutcome;
+    /// early as it says.
+    fn build(&mut self, project: &Project, cancelled: &dyn Fn() -> Cancel) -> BuildOutcome;
 
     /// Whether the project built last should be built again although its sources are
     /// the same, because it left files for the next build that differ from those it read,
     /// or something else the build reads has changed. It is asked after each build and
-    /// whenever the builder calls [`Host::wake`], which also cancels a build made because
-    /// this returned true.
+    /// whenever the builder calls [`Host::wake`], which to a build made because this
+    /// returned true is the same as a newer project.
     fn wants_another_build(&mut self) -> bool {
         false
     }
 
     /// Called when the project built last is not to be built again for now. Returns a
-    /// warning when formatting changed what the project's pages look like.
+    /// warning when formatting changed what the project's pages look like, or when the
+    /// preview cannot draw something on them.
     fn settled(&mut self, project: &Project) -> Option<String> {
         let _ = project;
         None

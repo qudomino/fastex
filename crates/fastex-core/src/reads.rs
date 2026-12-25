@@ -173,12 +173,19 @@ impl Reads {
 }
 
 /// The locations a segment read before writing them, by [`index`].
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReadSet {
     indices: Box<[u32]>,
 }
 
 impl ReadSet {
+    pub fn of(locations: &[Loc]) -> ReadSet {
+        let mut indices: Vec<u32> = locations.iter().map(|&loc| index(loc) as u32).collect();
+        indices.sort_unstable();
+        indices.dedup();
+        ReadSet { indices: indices.into() }
+    }
+
     pub fn reads(&self, loc: Loc) -> bool {
         let wanted = index(loc) as u32;
         matches!(loc, Loc::IntPar(code) if always_read(code as u32)) || self.indices.contains(&wanted)
