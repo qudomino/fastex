@@ -10,7 +10,7 @@ use crate::hash::{H128, h2};
 use crate::lists::tex_round;
 use crate::node::*;
 use crate::pack::end_lr_type;
-use crate::pdfobj::{Ident as ObjKey, ObjType, PdfObjects};
+use crate::pdfobj::{Ident as ObjKey, ObjType, PdfObjects, Written};
 use crate::pdfwhatsit::*;
 use crate::segments::Uses;
 use crate::state::FontExpansionField;
@@ -22,6 +22,7 @@ use fastex_display::{FontId, GlyphId, Page};
 use rustc_hash::FxHashSet;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 pub const ONE_BP: i32 = 65782;
 pub const ONE_HUNDRED_BP: i32 = 6578176;
@@ -815,13 +816,12 @@ impl Engine {
                 false => self.pdf.objs.xform(form).and_then(|f| f.resources.clone()),
             };
             if let Some(dict) = dict {
-                let text = self.tokens_to_string(&dict);
-                let bytes: Vec<u8> = text.iter().map(|&c| c as u8).collect();
-                canvas.set_resources(&bytes);
+                canvas.set_resources(&self.dictionary_entries(&dict));
             }
             if let Some(attr) = self.pdf.objs.xform(form).and_then(|f| f.attr.clone()) {
-                let entries: Vec<u8> = self.tokens_to_string(&attr).iter().map(|&c| c as u8).collect();
+                let entries = self.dictionary_entries(&attr);
                 page.transparency_group = is_transparency_group(&entries);
+                canvas.begin_xobject(&entries);
             }
             ship.canvas = Some(canvas);
             ship.page = Some(page);
@@ -898,13 +898,21 @@ impl Engine {
                     d.add_page(page);
                 }
             } else if let Some(x) = self.pdf.objs.xform_mut(form) {
-                x.display = Some(Rc::new(page));
+                let page = Arc::new(page);
+                x.display = Some(page.clone());
+                if let Some(d) = self.display.as_deref_mut() {
+                    d.pdf_objects.push((form, Written::Form(page)));
+                }
             }
         }
         if shipping_page {
             Rc::make_mut(&mut self.pdf.marks).push(Rc::new(std::mem::take(&mut ship.marks)));
         }
         Ok(lr_problems)
+    }
+
+    fn dictionary_entries(&mut self, tokens: &TokList) -> Vec<u8> {
+        self.tokens_to_string(tokens).iter().map(|&c| c as u8).collect()
     }
 
     fn new_ship(&self, cur_h: i32, cur_v: i32, page_height: i32, shipping_page: bool) -> Ship {
@@ -1192,8 +1200,22 @@ impl Engine {
         (auto && base != 0 && expand != 0).then_some((base as usize, expand))
     }
 
-    fn is_derived_font(&self, f: usize) -> bool {
-        self.fonts[f].letterspace.is_some() || self.auto_expanded_from(f).is_some()
+    /// The font whose characters `f` shows if it stretches or letterspaces others. pdfTeX
+    /// makes such a font virtual if it letterspaces a font or stretches a virtual one, and
+    /// a PDF object only for the font that it comes to.
+    fn font_drawn(&self, mut f: usize) -> usize {
+        loop {
+            let letterspaced = self.fonts[f].letterspace.map(|l| l.base);
+            match letterspaced.or_else(|| self.auto_expanded_from(f).map(|(base, _)| base)) {
+                Some(base) => f = base,
+                None => return f,
+            }
+        }
+    }
+
+    fn is_virtual_font(&mut self, f: usize) -> bool {
+        let store = self.pdf.caches.font_store.get_or_insert_with(fastex_font::FontStore::new);
+        store.virtual_font(&self.fonts[f].name).is_some()
     }
 
     fn display_font(&mut self, f: u32) -> DisplaySource {
@@ -1231,7 +1253,11 @@ impl Engine {
                 if d.store.virtual_font(&name).is_some() {
                     DisplayFont::Virtual { name, size, expand }
                 } else {
-                    match d.store.native(&name) {
+                    let native = match self.pdf.map_overrides.get(&name) {
+                        Some(entry) => entry.as_ref().and_then(|entry| d.store.native_as(&name, entry)),
+                        None => d.store.native(&name),
+                    };
+                    match native {
                         Some(native) => {
                             DisplayFont::Native(d.store.expanded_instance(native.face, size, expand), native.glyphs)
                         }
@@ -1282,6 +1308,9 @@ impl Engine {
                 }
                 let items = self.pdf.caches.vf_items[&key].clone();
                 if let (Some(canvas), Some(page)) = (s.canvas.as_mut(), s.page.as_mut()) {
+                    if items.iter().any(|item| matches!(item.kind, fastex_display::ItemKind::Placeholder { .. })) {
+                        canvas.note(&fastex_display::without_outlines(&self.fonts[f as usize].name));
+                    }
                     canvas.place(page, &items, ux + shift, uy);
                 }
             }
@@ -1289,6 +1318,7 @@ impl Engine {
                 if let Some(info) = self.font_char(f, c)
                     && let (Some(canvas), Some(page)) = (s.canvas.as_mut(), s.page.as_mut())
                 {
+                    canvas.note(&fastex_display::without_outlines(&self.fonts[f as usize].name));
                     canvas.placeholder(page, ux, uy - info.depth, info.width, info.height + info.depth);
                 }
             }
@@ -1500,19 +1530,17 @@ impl Engine {
     }
 
     fn output_char(&mut self, s: &mut Ship, f: u32, c: u32) -> R<()> {
-        let is_vf =
-            !self.is_derived_font(f as usize) && matches!(self.display_font(f).font, DisplayFont::Virtual { .. });
+        let drawn = self.font_drawn(f as usize) as u32;
+        let is_vf = matches!(self.display_font(drawn).font, DisplayFont::Virtual { .. });
         if !is_vf {
             if !s.doing_text {
                 self.pdf_begin_text(s);
             }
-            let stretched_from = self.auto_expanded_from(f as usize).map(|(base, _)| base as u32);
-            let scalable = stretched_from.unwrap_or(f);
-            self.pdf_use_font_object(scalable);
-            self.mark_char(scalable, c);
-            if stretched_from.is_some() {
+            self.pdf_use_font_object(drawn);
+            self.mark_char(drawn, c);
+            if self.auto_expanded_from(f as usize).is_some() {
                 self.draw_with_stretched_font(f);
-                if self.map_entry(scalable).is_none() {
+                if self.map_entry(drawn).is_none() && !self.is_virtual_font(drawn as usize) {
                     return Err(self.pdf_error("font expansion", "auto expansion is only possible with scalable fonts"));
                 }
             }
@@ -2233,7 +2261,10 @@ impl Engine {
         if !s.ximage_list.contains(&obj) {
             s.ximage_list.push(obj);
         }
-        let Some(img) = self.pdf.objs.ximage(obj).map(|x| x.info.clone()) else { return Ok(()) };
+        let Some((img, attr)) = self.pdf.objs.ximage(obj).map(|x| (x.info.clone(), x.attr.clone())) else {
+            return Ok(());
+        };
+        let entries = attr.map(|attr| self.dictionary_entries(&attr)).unwrap_or_default();
         if img.format == fastex_display::graphics::ImageFormat::Pdf {
             if img.has_group && self.pdf.page_group_val == 0 {
                 self.pdf.page_group_val = self.pdf.objs.new_objnum();
@@ -2253,7 +2284,9 @@ impl Engine {
             let reference = ImageRef { path: img.path.clone(), format: img.format, part };
             canvas.save();
             let (x, y) = (s.cur_h - s.origin_h, s.origin_v - s.cur_v);
+            canvas.begin_xobject(&entries);
             canvas.image(page, reference, x, y, dims.width, dims.height + dims.depth);
+            canvas.end_xobject();
             canvas.restore();
         }
         Ok(())
@@ -2262,7 +2295,7 @@ impl Engine {
     pub(crate) fn pdf_write_obj(&mut self, k: i32) -> R<()> {
         let Some(raw) = self.pdf.objs.raw(k).cloned() else { return Ok(()) };
         if let Some(d) = self.display.as_deref_mut() {
-            d.pdf_objects.push((k, Rc::new(raw.clone())));
+            d.pdf_objects.push((k, Written::Raw(Rc::new(raw.clone()))));
         }
         let level = if raw.is_stream { 0 } else { 1 };
         self.check_pdfversion()?;

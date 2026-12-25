@@ -32,9 +32,23 @@ pub struct Conversion {
 }
 
 enum Font {
-    Native { tfm: Arc<Tfm>, size: i32, expand: i32, outline: Option<(FontId, Arc<[Option<GlyphId>; 256]>)> },
-    Virtual { tfm: Arc<Tfm>, size: i32, expand: i32, vf: Arc<VirtualFont>, locals: Vec<(u32, Rc<Font>)> },
-    Missing { size: i32 },
+    Native {
+        name: String,
+        tfm: Arc<Tfm>,
+        size: i32,
+        expand: i32,
+        outline: Option<(FontId, Arc<[Option<GlyphId>; 256]>)>,
+    },
+    Virtual {
+        tfm: Arc<Tfm>,
+        size: i32,
+        expand: i32,
+        vf: Arc<VirtualFont>,
+        locals: Vec<(u32, Rc<Font>)>,
+    },
+    Missing {
+        size: i32,
+    },
 }
 
 impl Font {
@@ -392,7 +406,7 @@ impl Run<'_> {
                     let id = self.store.expanded_instance(native.face, self.to_sp(size), expand);
                     (id, native.glyphs)
                 });
-                Font::Native { tfm, size, expand, outline }
+                Font::Native { name: name.to_string(), tfm, size, expand, outline }
             }
             (None, _) => Font::Missing { size },
         }
@@ -468,7 +482,7 @@ impl Run<'_> {
         depth: usize,
     ) -> Result<(), DviError> {
         match font {
-            Font::Native { tfm, size, outline, .. } => {
+            Font::Native { name, tfm, size, outline, .. } => {
                 let glyph = outline.as_ref().and_then(|(id, glyphs)| Some((*id, (*glyphs.get(code as usize)?)?)));
                 let (x, y) = (self.to_sp(regs.h) + Self::origin(), self.to_sp(regs.v) + Self::origin());
                 let color = self.current_color(page);
@@ -485,6 +499,10 @@ impl Run<'_> {
                     None => {
                         if let Some(m) = tfm.scaled_metrics(code, *size) {
                             self.stats.placeholders += 1;
+                            let without_outlines = fastex_display::without_outlines(name);
+                            if !page.unsupported.contains(&without_outlines) {
+                                page.unsupported.push(without_outlines);
+                            }
                             let (h, d) = (self.to_sp(m.height), self.to_sp(m.depth));
                             page.items.push(Item::new(
                                 ItemKind::Placeholder { x, y: y - h, width: self.to_sp(m.width), height: h + d },

@@ -12,7 +12,9 @@ use serde::Serialize;
 pub mod annotation;
 mod compose;
 pub mod graphics;
+pub mod mask;
 mod object;
+pub mod pattern;
 pub mod runs;
 pub mod shading;
 pub mod spans;
@@ -198,10 +200,13 @@ pub struct Page {
     pub images: Vec<graphics::ImageRef>,
     pub groups: Vec<graphics::Group>,
     pub states: Vec<state::State>,
+    pub masks: Vec<mask::Mask>,
+    pub patterns: Vec<pattern::Pattern>,
     /// Whether a page that is a group is put together before it is drawn, so that its
     /// opacity holds for the whole and not for each part.
     pub transparency_group: bool,
-    /// What the page asks for that is not drawn, apart from [`Page::states`].
+    /// What the page asks for that is not drawn, apart from [`Page::states`] and
+    /// [`Page::patterns`].
     pub unsupported: Vec<String>,
 }
 
@@ -210,8 +215,13 @@ impl Hash for Page {
     fn hash<H: Hasher>(&self, state: &mut H) {
         (self.width, self.height, self.background, self.transparency_group).hash(state);
         (&self.colors, &self.items, &self.transforms, &self.shapes, &self.clips).hash(state);
-        (&self.glyph_paints, &self.images, &self.groups, &self.states).hash(state);
+        (&self.glyph_paints, &self.images, &self.groups, &self.states, &self.masks, &self.patterns).hash(state);
     }
+}
+
+/// Says that the font with this name has no outlines, for [`Page::unsupported`].
+pub fn without_outlines(font: &str) -> String {
+    format!("the letters of the font {font}, which has no outlines")
 }
 
 impl Page {
@@ -229,6 +239,8 @@ impl Page {
             images: Vec::new(),
             groups: Vec::new(),
             states: Vec::new(),
+            masks: Vec::new(),
+            patterns: Vec::new(),
             transparency_group: false,
             unsupported: Vec::new(),
         }
@@ -251,7 +263,9 @@ impl Page {
 
     /// Descriptions of what the page asks for that is not drawn.
     pub fn not_drawn(&self) -> impl Iterator<Item = &str> {
-        self.unsupported.iter().chain(self.states.iter().flat_map(|state| &state.unsupported)).map(String::as_str)
+        let states = self.states.iter().flat_map(|state| &state.unsupported);
+        let patterns = self.patterns.iter().flat_map(|pattern| &pattern.unsupported);
+        self.unsupported.iter().chain(states).chain(patterns).map(String::as_str)
     }
 
     /// Stable hash of everything that affects how the page looks.
