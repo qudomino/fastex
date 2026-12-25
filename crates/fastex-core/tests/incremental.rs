@@ -2236,8 +2236,8 @@ fn locations_that_show(
             let problems = differences_with_other_values(e, checkpoint, &locations[..count], expected, steps);
             problems.into_iter().next()
         };
-        assert_eq!(shows(0), None, "running on from a mark gives other output");
         let Some(mut how) = shows(locations.len()) else { return found };
+        assert_eq!(shows(0), None, "running on from a mark gives other output");
         let (mut without, mut with) = (0, locations.len());
         while with - without > 1 {
             let middle = usize::midpoint(without, with);
@@ -2349,14 +2349,14 @@ fn a_rerun_that_breaks_pages_elsewhere_records_what_the_page_builder_reads_now()
     });
 }
 
-#[test]
-#[ignore = "reads of the page builder, of a font's space once it is known and after the last segment are not recorded"]
-fn a_value_that_no_segment_reads_before_writing_it_does_not_show_in_the_output() {
+/// How the output of the documents changes with the values that their records say are not
+/// read before they are written.
+fn values_that_show_unread(make: impl FnOnce() -> Vec<Case> + Send + 'static) -> Vec<String> {
     const MARKS: usize = 5;
-    let failures = with_deep_stack(|| {
+    with_deep_stack(move || {
         let mut failures = Vec::new();
         let mut rng = SplitMix::new(0x9e);
-        for case in plain_cases().into_iter().chain([reading_state()]).chain(pdf_mode_cases()) {
+        for case in make() {
             for records_provenance in [true, false] {
                 let case = Case { records_provenance, ..case.clone() };
                 let mut e = case.engine();
@@ -2388,6 +2388,17 @@ fn a_value_that_no_segment_reads_before_writing_it_does_not_show_in_the_output()
             }
         }
         failures
-    });
+    })
+}
+
+#[test]
+fn no_value_that_a_plain_document_leaves_unread_shows_in_its_output() {
+    let failures = values_that_show_unread(|| plain_cases().into_iter().chain([reading_state()]).collect());
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn no_value_that_a_document_with_a_tex_live_format_leaves_unread_shows_in_its_output() {
+    let failures = values_that_show_unread(pdf_mode_cases);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
