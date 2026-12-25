@@ -449,6 +449,8 @@ impl Reader<'_, '_> {
             _ if first => Break::Never,
             Source::Paragraph(block) => {
                 let laid = layout.is_laid(place);
+                let group = layout.structure.closed_at(place).map(|f| layout.structure.frames[f].kind);
+                let ends_group = group.is_some_and(|kind| !kind.is_block());
                 indent = Indent::At(match layout.placed.breaks.get(&place) {
                     Some(&indent) => indent,
                     None => layout.indent_within(block, place),
@@ -459,7 +461,7 @@ impl Reader<'_, '_> {
                     _ if layout.placed.breaks.contains_key(&place) => Break::Always,
                     _ if laid => Break::Never,
                     White::Nothing if argument.is_none() => Break::Never,
-                    _ if stays || !(self.fills || before == White::Nothing) => Break::Never,
+                    _ if stays || ends_group || !(self.fills || before == White::Nothing) => Break::Never,
                     _ if layout.structure.stands_apart(layout.previous(place), place) => Break::Always,
                     _ => Break::Allowed(level),
                 }

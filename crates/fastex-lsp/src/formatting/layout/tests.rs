@@ -364,6 +364,12 @@ fn text_behind_what_begins_an_environment_continues_only_if_it_is_too_long() {
 }
 
 #[test]
+fn no_line_of_a_paragraph_begins_with_the_end_of_an_argument() {
+    let words = ["word"; 14].join(" ");
+    check(&format!("{words} \\emph{{abc }}\nand more.\n"), &format!("{words}\n\\emph{{abc }} and more.\n"));
+}
+
+#[test]
 fn a_comment_behind_what_begins_a_table_stays_there() {
     for between in ["", "\\hline\n"] {
         let indented = if between.is_empty() { String::new() } else { format!("  {between}") };
