@@ -61,7 +61,7 @@ enum Command {
         #[arg(long, default_value_t = 0)]
         port: u16,
         /// How long the buffers must stay unchanged before a rebuild starts.
-        #[arg(long, default_value_t = 80)]
+        #[arg(long, default_value_t = 15)]
         debounce_ms: u64,
         /// Accepted for language clients that always pass it; stdio is the only transport.
         #[arg(long)]

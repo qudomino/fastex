@@ -101,7 +101,7 @@ pub fn serve(connection: Connection, mut builder: impl Builder, mut options: Opt
     if let Some(value) = params.initialization_options {
         let sent: InitializationOptions = serde_json::from_value(value).context(
             "initializationOptions must look like \
-             {\"debounceMs\": 80, \"main\": \"path/to/main.tex\", \"format\": \"latex\", \"outputDirectory\": \"out\", \
+             {\"debounceMs\": 15, \"main\": \"path/to/main.tex\", \"format\": \"latex\", \"outputDirectory\": \"out\", \
              \"languageFeatures\": true}",
         )?;
         if let Some(ms) = sent.debounce_ms {

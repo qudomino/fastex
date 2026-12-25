@@ -202,7 +202,7 @@ async fn measure(document: &str, line: u32, debounce_ms: u64, edits: usize) -> (
 #[ignore = "measures latency; run with --ignored --nocapture"]
 async fn edit_to_page_latency() {
     for (document, line) in [("latex-ams.tex", 6), ("plain.tex", 5)] {
-        for debounce_ms in [80, 0] {
+        for debounce_ms in [15, 0] {
             let (p50, p95) = measure(document, line, debounce_ms, 50).await;
             println!("{document}, debounce {debounce_ms} ms: edit→page p50 {p50:.0} ms, p95 {p95:.0} ms over 50 edits");
         }
