@@ -630,6 +630,15 @@ impl Engine {
         });
     }
 
+    /// Ends the segment in progress, if any, at the end of the run, which every run reaches
+    /// by itself.
+    pub(crate) fn end_last_segment(&mut self) {
+        if self.segments.in_progress() {
+            self.segments.uses(Uses::OUTSIDE);
+            self.end_segment(false);
+        }
+    }
+
     /// Ends the segment in progress, unless it has done nothing yet, and begins one.
     pub(crate) fn cut_segment(&mut self) {
         let steps_before = self.segments.start.as_ref().map(|s| s.steps);

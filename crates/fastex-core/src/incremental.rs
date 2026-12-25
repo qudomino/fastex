@@ -599,6 +599,7 @@ impl Engine {
     }
 
     fn recorded(&mut self, marks: Vec<Mark>, result: &R<RunState>) -> Recorded {
+        self.end_last_segment();
         Recorded {
             marks,
             out: self.run_outputs(result.is_err()),
