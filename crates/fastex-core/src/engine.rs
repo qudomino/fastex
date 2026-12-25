@@ -9,6 +9,7 @@ use crate::primitives::{ETEX_PRIMITIVES, PRIMITIVES};
 use crate::print::{Out, Selector};
 use crate::state::{Glue, LEVEL_ONE, Level, Loc, Meaning, State};
 use crate::stretched::Fonts;
+use crate::text::Place;
 use crate::token::{CsId, TokList, Token};
 use crate::trie::Hyphenation;
 use rustc_hash::FxHashMap;
@@ -222,8 +223,7 @@ pub struct Unsupported {
 #[derive(Clone)]
 pub struct ReadFile {
     pub path: Rc<str>,
-    pub data: Rc<[u8]>,
-    pub pos: usize,
+    pub place: Place,
 }
 
 pub const MAX_IN_OPEN: usize = 15;

@@ -62,9 +62,9 @@ fn work_dir() -> PathBuf {
 
 fn engine() -> Engine {
     let mut fs = FileSystem::new(work_dir());
-    fs.overlay.insert("doc.tex".into(), Rc::from(DOC.as_bytes()));
-    fs.overlay.insert("settings.tex".into(), Rc::from(&b"\\def\\setting{1}\n"[..]));
-    fs.overlay.insert("trial.tex".into(), Rc::from(&b"A chapter.\n"[..]));
+    fs.add_overlay("doc.tex".into(), Rc::from(DOC.as_bytes()));
+    fs.add_overlay("settings.tex".into(), Rc::from(&b"\\def\\setting{1}\n"[..]));
+    fs.add_overlay("trial.tex".into(), Rc::from(&b"A chapter.\n"[..]));
     let mut e = Engine::new(fs);
     e.interaction = Interaction::Nonstop;
     e.date = DateTime::from_unix(1_700_000_000);
@@ -196,7 +196,7 @@ Last paragraph.\par
 /// after checking that it does the same at those where it does.
 fn holds(text: &str) -> Vec<Vec<bool>> {
     let mut e = engine();
-    e.fs.overlay.insert("doc.tex".into(), Rc::from(SWITCHED.as_bytes()));
+    e.fs.add_overlay("doc.tex".into(), Rc::from(SWITCHED.as_bytes()));
     e.fix_mark_spacing(1);
     let rec = e.run_recorded("doc").expect("not interrupted");
     let marks = marks(&rec);
@@ -248,12 +248,12 @@ fn a_trial_holds_as_long_as_the_same_files_are_found() {
     let holds = |e: &mut Engine| e.visit(last, |e| e.has_basis(&trial.basis)).unwrap();
     assert!(!holds(&mut e), "a missing file is an error, of which there is no record");
     assert!(e.fs.finds_as_before(trial.basis.lookups()));
-    e.fs.overlay.insert("qzx.png".into(), Rc::from(&b""[..]));
+    e.fs.add_overlay("qzx.png".into(), Rc::from(&b""[..]));
     assert!(!e.fs.finds_as_before(trial.basis.lookups()));
     let trial = try_at(&mut e, last, "\\show{qzx}.\n");
     let holds = |e: &mut Engine| e.visit(last, |e| e.has_basis(&trial.basis)).unwrap();
     assert!(holds(&mut e));
-    e.fs.overlay.remove("qzx.png");
+    e.fs.remove_overlay("qzx.png");
     assert!(!holds(&mut e));
 }
 
@@ -448,10 +448,10 @@ fn a_trial_leaves_the_segment_in_progress_as_it_was() {
 #[test]
 fn a_trial_leaves_the_macros_of_a_format_their_identities() {
     let mut fs = FileSystem::new(work_dir());
-    fs.overlay.insert("small.ini".into(), Rc::from(&b"\\input plain \\def\\old{x}\\dump"[..]));
+    fs.add_overlay("small.ini".into(), Rc::from(&b"\\input plain \\def\\old{x}\\dump"[..]));
     let format = Engine::new(fs).dump_format("small.ini").expect("a format");
     let mut fs = FileSystem::new(work_dir());
-    fs.overlay.insert("doc.tex".into(), Rc::from(&b"\\let\\new\\old A paragraph.\\par Another.\\par\\bye\n"[..]));
+    fs.add_overlay("doc.tex".into(), Rc::from(&b"\\let\\new\\old A paragraph.\\par Another.\\par\\bye\n"[..]));
     let mut e = Engine::from_format(&format, fs);
     e.interaction = Interaction::Nonstop;
     let rec = e.run_recorded("doc").expect("not interrupted");

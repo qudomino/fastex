@@ -449,7 +449,7 @@ impl Engine {
 
     fn open_tfm(&self, name: &str) -> Option<Rc<[u8]>> {
         let found = self.fs.find_tfm(name)?;
-        self.fs.read(&found)
+        self.fs.read(&found).map(|text| text.bytes())
     }
 
     fn font_not_loadable(&mut self) -> R<usize> {
@@ -517,7 +517,7 @@ mod tests {
     #[test]
     fn engine_restore_unloads_fonts_and_their_cells() {
         let mut fs = crate::input::FileSystem::without_search_paths("/nonexistent");
-        fs.overlay.insert("tiny.tfm".into(), tfm::tests::minimal(2).into());
+        fs.add_overlay("tiny.tfm".into(), tfm::tests::minimal(2).into());
         let mut e = Engine::new(fs);
         let u = e.cs.multi("tiny");
         let before = e.st.checkpoint();

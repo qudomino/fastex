@@ -44,8 +44,12 @@ impl FormatInputs {
         let mut seen = rustc_hash::FxHashSet::default();
         lookups.retain(|l| seen.insert(l.key.clone()));
         let reads = fs.reads_since(0).into_iter().filter(|r| !r.written);
-        let mut reads: Vec<(String, Option<H128>)> =
-            reads.map(|r| (r.name, r.data.as_ref().map(|d| contents_hash(d)))).collect();
+        let mut reads: Vec<(String, Option<H128>)> = reads
+            .map(|r| {
+                let hash = r.bytes().map(|b| contents_hash(&b));
+                (r.name, hash)
+            })
+            .collect();
         let mut seen = rustc_hash::FxHashSet::default();
         reads.retain(|r| seen.insert(r.clone()));
         FormatInputs { lookups, reads }

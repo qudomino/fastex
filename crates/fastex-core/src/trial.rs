@@ -15,6 +15,7 @@ use crate::page::PageBuilder;
 use crate::provenance::{Event, Provenance};
 use crate::segments::Uses;
 use crate::state::{Level, Loc, Meaning, Value};
+use crate::text::Text;
 use crate::token::{CsId, Token};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeSet;
@@ -296,7 +297,7 @@ impl Engine {
 
     fn read_trial_text(&mut self, text: &str) -> R<()> {
         self.lists.reswitch = false;
-        let source = Source::Text { data: Rc::from(text.as_bytes()), pos: 0 };
+        let source = Source::Text(Text::new(text.as_bytes().into()).at(0));
         self.begin_file_reading(FileName::File(TRIAL_FILE.into()), source)?;
         if let InputLevel::File(f) = &mut self.cur {
             f.state = LineState::NewLine;

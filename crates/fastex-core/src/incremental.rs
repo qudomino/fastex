@@ -14,6 +14,7 @@ use crate::reuse::{EarlierRun, LastReaders, Progress, share_identities};
 use crate::segments::{Segment, Segments};
 use crate::spans::{LineShift, line_moved_through, moves_by_file};
 use crate::stretched::FontsLoaded;
+use crate::text::{Place, Text};
 use fastex_display::Page;
 use fastex_display::spans::SpanTable;
 use fastex_display::state::ObjectTexts;
@@ -82,7 +83,7 @@ pub struct Mark {
     pub segments: usize,
     held: Held,
     input: H128,
-    texts: Vec<(Rc<[u8]>, usize)>,
+    texts: Vec<Place>,
     pdf_objects: Table,
     /// How the run used PDF objects between the mark before and this one.
     pdf_objects_used: Vec<ObjectUse>,
@@ -398,7 +399,7 @@ impl Engine {
         let mut levels = std::iter::once(&self.cur).chain(self.input_stack.iter().rev());
         match levels.find(|l| !l.exhausted_token_list()) {
             Some(InputLevel::File(f)) if matches!(f.name, FileName::File(_)) => match &f.source {
-                Source::Text { data, pos } => Some(data.len() - pos),
+                Source::Text(place) => Some(place.text_left()),
                 _ => None,
             },
             _ => None,
@@ -572,8 +573,8 @@ impl Engine {
     fn follow_edits(&self, rec: &mut Recorded) {
         for m in &mut rec.marks {
             let mut text_left_changed = false;
-            for (data, pos) in &mut m.texts {
-                text_left_changed |= self.fs.follow_edits(data, pos).unwrap_or(false);
+            for place in &mut m.texts {
+                text_left_changed |= place.follow_edits().unwrap_or(false);
             }
             if text_left_changed {
                 m.position = position_key(m.input, self.positions_hash(&m.texts));
@@ -1023,20 +1024,19 @@ impl Engine {
     fn read_a_changed_file_before(&self, cp: &EngineCheckpoint, reads: &[FileRead], changed: &ChangedNames) -> bool {
         let text_of = |l: &InputLevel| match l {
             InputLevel::File(f) => match &f.source {
-                Source::Text { data, .. } => Some(data.clone()),
+                Source::Text(place) => Some(place.text().clone()),
                 _ => None,
             },
             _ => None,
         };
-        let mut open: Vec<Rc<[u8]>> =
-            cp.input_levels().filter_map(text_of).chain(cp.read_files().map(|r| r.data.clone())).collect();
+        let mut open: Vec<Text> =
+            cp.input_levels().filter_map(text_of).chain(cp.read_files().map(|r| r.place.text().clone())).collect();
         let is_present_text = |r: &FileRead| {
             let present = self.fs.overlay_before_written_since(&r.name, 0);
-            r.data.as_ref().zip(present).is_some_and(|(read, present)| Rc::ptr_eq(read, &present))
+            r.text.as_ref().zip(present).is_some_and(|(read, present)| read.is_latest() && read.text().is(&present))
         };
         for r in reads[..cp.reads()].iter().filter(|r| changed.contains(&r.name) && !is_present_text(r)) {
-            let still_open =
-                r.data.as_ref().and_then(|d| open.iter().position(|o| self.fs.is_same_or_later_version(d, o)));
+            let still_open = r.text.as_ref().and_then(|read| open.iter().position(|o| o.is(read.text())));
             match still_open {
                 Some(i) => {
                     open.swap_remove(i);

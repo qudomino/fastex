@@ -57,6 +57,7 @@ pub mod state;
 pub mod stats;
 pub mod stretched;
 pub mod terminal;
+pub mod text;
 pub mod tfm;
 pub mod token;
 pub mod tounicode;

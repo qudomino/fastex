@@ -140,7 +140,7 @@ fn edits(doc: &Document) -> Vec<Edit> {
 fn engine(text: &str) -> Engine {
     let cwd = std::env::temp_dir();
     let mut fs = FileSystem::new(cwd);
-    fs.overlay.insert(format!("{JOB}.tex"), Rc::from(text.as_bytes()));
+    fs.add_overlay(format!("{JOB}.tex"), Rc::from(text.as_bytes()));
     let mut e = Engine::new(fs);
     e.interaction = Interaction::Batch;
     e.date = DateTime::from_unix(1_700_000_000);
@@ -163,8 +163,8 @@ fn quiescent_in_vertical_mode(e: &Engine) -> bool {
 
 fn remaining_in_main_file(e: &Engine) -> Option<(usize, usize)> {
     let InputLevel::File(f) = &e.cur else { return None };
-    let Source::Text { data, pos } = &f.source else { return None };
-    Some((e.fs.suffix_identity(data, *pos).1, f.loc))
+    let Source::Text(place) = &f.source else { return None };
+    Some((place.text_left(), f.loc))
 }
 
 fn eqtb_terms(e: &Engine) -> FxHashMap<Loc, H128> {

@@ -535,7 +535,7 @@ Another paragraph.\\par
     #[test]
     fn a_command_is_tried_again_only_when_what_its_trial_read_has_changed() {
         let mut fs = FileSystem::new(std::env::temp_dir());
-        fs.overlay.insert("doc.tex".into(), DOCUMENT.as_bytes().into());
+        fs.add_overlay("doc.tex".into(), DOCUMENT.as_bytes().into());
         let mut engine = Tex::new(fs);
         engine.prov.enabled = true;
         engine.fix_mark_spacing(1);
@@ -565,7 +565,7 @@ Another paragraph.\\par
     fn a_run_takes_over_the_results_whose_trials_would_do_the_same_in_it() {
         let dir = std::env::temp_dir();
         let mut fs = FileSystem::new(dir.clone());
-        fs.overlay.insert("doc.tex".into(), DOCUMENT.as_bytes().into());
+        fs.add_overlay("doc.tex".into(), DOCUMENT.as_bytes().into());
         let mut engine = Tex::new(fs);
         engine.prov.enabled = true;
         engine.fix_mark_spacing(1);

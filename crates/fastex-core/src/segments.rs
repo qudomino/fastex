@@ -17,6 +17,7 @@ use crate::reads::ReadSet;
 use crate::reuse::{EarlierRun, Trial};
 use crate::spans::SourcePos;
 use crate::state::{Glue, Loc, Written};
+use crate::text::Place;
 use std::ops::RangeInclusive;
 use std::rc::Rc;
 
@@ -104,19 +105,6 @@ pub(crate) struct Printed {
 pub(crate) struct WrittenToStream {
     pub stream: usize,
     pub text: Box<[u8]>,
-}
-
-/// A read position in a version of a text.
-#[derive(Clone)]
-pub(crate) struct Place {
-    pub data: Rc<[u8]>,
-    pub pos: usize,
-}
-
-impl Place {
-    pub fn same(&self, o: &Place) -> bool {
-        self.pos == o.pos && Rc::ptr_eq(&self.data, &o.data)
-    }
 }
 
 /// What a segment did. It holds for every run that reaches a state the segment cannot
@@ -256,7 +244,7 @@ fn insertion_registers(ins: &InsNode) -> [Loc; 4] {
 fn open_texts<'a>(input_stack: &'a [InputLevel], cur: &'a InputLevel) -> impl Iterator<Item = (Place, i32)> + 'a {
     input_stack.iter().chain(std::iter::once(cur)).filter_map(|level| match level {
         InputLevel::File(f) => match &f.source {
-            Source::Text { data, pos } => Some((Place { data: data.clone(), pos: *pos }, f.line)),
+            Source::Text(place) => Some((place.clone(), f.line)),
             _ => None,
         },
         _ => None,

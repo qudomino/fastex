@@ -2701,3 +2701,26 @@ fn no_value_that_a_document_with_a_tex_live_format_leaves_unread_shows_in_its_ou
     let failures = values_that_show_unread(pdf_mode_cases);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn no_version_of_a_text_is_kept_after_the_next_edit() {
+    with_deep_stack(|| {
+        let mut case = generated("versions", docs::plain_document(60, 5), PLAIN_SECTION, None);
+        let mut e = case.engine();
+        e.enable_display(FontStore::new());
+        e.fix_mark_spacing(1);
+        let mut rec = e.run_recorded("versions").unwrap();
+        let latest = |e: &Engine| Rc::downgrade(&e.fs.contents("versions.tex").unwrap());
+        let mut versions = vec![latest(&e)];
+        for (i, paragraph) in [40, 41, 10, 55, 3, 30].into_iter().enumerate() {
+            let at = case.paragraphs[paragraph] + i;
+            case.files.get_mut("versions.tex").unwrap().insert(at, 'x');
+            e.fs.apply_edit("versions.tex", at..at, b"x").unwrap();
+            let report = e.rerun_recorded(&mut rec, &["versions.tex".to_string()]);
+            assert!(report.cut_off.is_some(), "{report:?}");
+            versions.push(latest(&e));
+        }
+        let kept: Vec<bool> = versions.iter().map(|version| version.upgrade().is_some()).collect();
+        assert_eq!(kept, [false, false, false, false, false, false, true]);
+    });
+}

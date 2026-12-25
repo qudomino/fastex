@@ -31,7 +31,7 @@ Not all state is in locations. Each field of `Engine` is treated in one of four 
 
 ### Read positions after an edit
 
-An edit replaces part of a file's text and gives a new version of it (`FileSystem::apply_edit`). Read positions in checkpoints are moved to the newest version when they are restored. This works as long as every edit starts at or after the read position, which is the end of the last line TeX has loaded. Otherwise the restore is refused and changes nothing.
+An edit replaces part of a file's text and gives a new version of it (`FileSystem::apply_edit`). The engine keeps the newest version and a short record of each edit, but no older versions. A read position names the version it was made in, and the records say where that place is now (`text.rs`). Read positions in checkpoints are moved to the newest version when they are restored. This works as long as every edit starts at or after the read position, which is the end of the last line TeX has loaded. Otherwise the restore is refused and changes nothing.
 
 For comparisons, a read position is identified by the text that is left to read. A position after an edit is thus equal to the same position in the old text, although its line number and offset have changed.
 

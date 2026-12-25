@@ -968,15 +968,15 @@ impl Engine {
     pub fn start_input(&mut self) -> R<()> {
         self.uses_files();
         let name = self.scan_file_name()?;
-        let found = self.fs.find(&name).and_then(|f| self.fs.read(&f).map(|data| (f, data)));
-        let Some((full, data)) = found else {
+        let found = self.fs.find(&name).and_then(|f| self.fs.read(&f).map(|text| (f, text)));
+        let Some((full, text)) = found else {
             return Err(self.prompt_file_name("input file name", &name, ""));
         };
         if self.prov.enabled {
             let (site, end) = (self.prov_site(), self.read_position());
             self.note_open(&full, crate::provenance::OpenKind::Input, site, end);
         }
-        self.begin_file_reading(FileName::File(full.as_str().into()), Source::Text { data, pos: 0 })?;
+        self.begin_file_reading(FileName::File(full.as_str().into()), Source::Text(text.at(0)))?;
         if self.job_name.is_none() {
             let base = full.rsplit('/').next().unwrap_or(&full);
             let job = match base.rfind('.') {
@@ -1020,9 +1020,8 @@ impl Engine {
             f.state = LineState::NewLine;
             f.line = 1;
             self.line = 1;
-            if let Source::Text { data, pos } = &mut f.source {
-                let data = data.clone();
-                crate::input::next_text_line(&data, pos, &mut f.buf);
+            if let Source::Text(place) = &mut f.source {
+                place.next_line(&mut f.buf);
             }
             Self::firm_up_line(f, elc, inactive);
             if self.prov.enabled && f.span_file != 0 {

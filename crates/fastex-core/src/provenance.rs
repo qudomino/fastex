@@ -535,7 +535,7 @@ impl Engine {
     /// Records that `\read` is about to take the first line of stream `stream`.
     pub(crate) fn note_first_read(&mut self, stream: usize) {
         if self.prov.enabled
-            && let Some(path) = self.read_files[stream].as_ref().filter(|f| f.pos == 0).map(|f| f.path.clone())
+            && let Some(path) = self.read_files[stream].as_ref().filter(|f| f.place.pos() == 0).map(|f| f.path.clone())
         {
             let (site, end) = (self.prov_site(), self.read_position());
             self.note_open(&path, OpenKind::Lines, site, end);

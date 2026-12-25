@@ -855,7 +855,7 @@ impl Engine {
         let has_suffix = name.rsplit('/').next().is_some_and(|n| n.contains('.'));
         let name = if has_suffix { name.to_string() } else { format!("{name}.tcx") };
         let path = self.fs.find_web2c(&name).ok_or_else(|| format!("Could not open char translation file `{name}'"))?;
-        let data = self.fs.read(&path).ok_or_else(|| format!("cannot read {path}"))?;
+        let data = self.fs.read(&path).ok_or_else(|| format!("cannot read {path}"))?.bytes();
         for line in data.split(|&b| b == b'\n') {
             let line = line.split(|&b| b == b'%').next().unwrap_or_default();
             let Some((first, rest)) = tcx_number(line, 255) else { continue };

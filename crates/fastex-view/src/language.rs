@@ -350,12 +350,10 @@ impl Exporter {
         let mut sources = HashMap::new();
         for r in reads {
             let path = resolve(dir, &r.name);
-            if let Some(data) = &r.data
+            if let Some(bytes) = r.bytes()
                 && path.starts_with(dir)
             {
-                let edits = std::iter::successors(engine.fs.edit_of(data), |edit| engine.fs.edit_of(&edit.to));
-                let data = edits.last().map_or(data, |edit| &edit.to);
-                sources.entry(path).or_insert_with(|| Arc::from(String::from_utf8_lossy(data).as_ref()));
+                sources.entry(path).or_insert_with(|| Arc::from(String::from_utf8_lossy(&bytes).as_ref()));
             }
         }
         Some(Analysis {
