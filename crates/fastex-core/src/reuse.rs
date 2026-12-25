@@ -12,7 +12,7 @@ use crate::page::PageBuilder;
 use crate::print::PrintedUpTo;
 use crate::provenance::{ProvenanceLog, ProvenanceMark};
 use crate::reads::{self, ReadSet};
-use crate::segments::{Effect, OpenedIn, Place, ReadStream, Segment, Uses, places_in_files, rests_of_lines};
+use crate::segments::{self, Effect, OpenedIn, Place, ReadStream, Segment, Uses, places_in_files, rests_of_lines};
 use crate::spans::{LineShift, Spans, moved_through, moves_by_file};
 use crate::state::{Glue, Level, Loc, MacroRef, Meaning, State, Value};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -168,7 +168,7 @@ pub struct EarlierRun {
     segments: Vec<Option<Segment>>,
     /// The segments that start at each place, by the address of its text and its position.
     starting_at: FxHashMap<(usize, usize), Vec<u32>>,
-    /// Those that read on in no text, by their surroundings.
+    /// Those that did not read on in the innermost text, by their surroundings.
     staying: FxHashMap<H128, Vec<u32>>,
     /// The segments before this one have been passed in the recorded run.
     next: usize,
@@ -220,7 +220,9 @@ impl Segment {
         for site in self.outer_call_sites.0.iter_mut().chain(&mut self.outer_call_sites.1) {
             *site = moved_through(moves, *site);
         }
-        self.stayed_at = self.stayed_at.take().map(|at| at.iter().map(|&p| moved_through(moves, p)).collect());
+        for at in self.stayed_at.iter_mut().flatten() {
+            *at = moved_through(moves, *at);
+        }
     }
 
     /// The segment in the texts' latest versions, unless it must run again there.
@@ -231,18 +233,13 @@ impl Segment {
         let mut start = Vec::with_capacity(self.start.len());
         let mut end = Vec::with_capacity(self.end.len());
         let (kept, ended) = self.start.split_at(self.texts_kept);
-        for (from, to) in kept.iter().zip(&*self.end) {
-            match moved_through_edits(fs, from, to) {
-                Some((from, to)) => {
-                    start.push(from);
-                    end.push(to);
-                }
-                None if self.stayed_at.is_some() => {
-                    start.push(from.clone());
-                    end.push(from.clone());
-                }
-                None => return None,
-            }
+        for ((from, to), stayed_at) in kept.iter().zip(&*self.end).zip(&self.stayed_at) {
+            let (from, to) = match stayed_at {
+                Some(_) => (from.clone(), to.clone()),
+                None => moved_through_edits(fs, from, to)?,
+            };
+            start.push(from);
+            end.push(to);
         }
         for from in ended {
             start.push(moved_through_edits(fs, from, &from.at(from.data.len()))?.0);
@@ -274,7 +271,7 @@ impl EarlierRun {
         let mut staying: FxHashMap<H128, Vec<u32>> = FxHashMap::default();
         for (i, s) in segments.iter().enumerate().skip(progress.next) {
             let Some(s) = s else { continue };
-            if s.stayed_at.is_some() {
+            if s.stays_in_innermost() {
                 staying.entry(s.effect.surroundings).or_default().push(i as u32);
             } else if let Some(place) = s.start.last() {
                 starting_at.entry(key(place)).or_default().push(i as u32);
@@ -437,11 +434,8 @@ impl Engine {
         let mut calls_page_builder = false;
         let mut at_place = false;
         while let Some(i) = self.next_to_take_over(&mut run, after) {
-            let mut segment = run.segments[i].clone().expect("a segment found to be taken over");
-            if segment.stayed_at.is_some() {
-                segment.start = places_in_files(&self.input_stack, &self.cur).map(|(place, _)| place).collect();
-                segment.end = segment.start.clone();
-            }
+            let places: Vec<Place> = places_in_files(&self.input_stack, &self.cur).map(|(place, _)| place).collect();
+            let segment = run.segments[i].as_ref().expect("a segment found to be taken over").taken_over_at(&places);
             if !self.page_builder_goes_on(&segment.effect) {
                 break;
             }
@@ -488,17 +482,13 @@ impl Engine {
         let starting_here = run.starting_at.get(&key(here.places.last()?));
         let staying = run.staying.get(&here.surroundings);
         let before = self.before();
-        let file_stack = staying.map(|_| self.file_stack());
+        let reached: Vec<_> = segments::text_files(&self.input_stack, &self.cur).map(FileLevel::reached).collect();
         let outer_call_sites = self.outer_call_sites();
         let may_be_next = |i: usize| {
             let Some(s) = &run.segments[i] else { return false };
             let e = &s.effect;
-            s.start.len() == here.places.len()
+            s.starts_at(&here.places, &reached)
                 && s.call_sites.0 == self.spans.call_site
-                && match &s.stayed_at {
-                    Some(at) => Some(at) == file_stack.as_ref(),
-                    None => s.start.iter().zip(&here.places).all(|(a, b)| a.same(b)),
-                }
                 && (e.surroundings, e.waiting, e.loaded) == (here.surroundings, here.waiting, here.loaded)
                 && e.rests_of_lines.iter().zip(&here.rests_of_lines).all(|(then, now)| then.is_none_or(|t| t == *now))
                 && s.outer_call_sites.0[..] == outer_call_sites[s.texts_kept..]
@@ -513,8 +503,10 @@ impl Engine {
         run.pass(&self.st, &self.spans, found);
         let s = run.segments[found].as_ref()?;
         let uses = s.effect.uses;
-        let read_other_lines =
-            uses.has(Uses::LINE_NUMBERS) && !self.lines_being_read().eq(s.effect.lines.iter().copied());
+        let numbered_lines = s.effect.numbered_lines;
+        let is_used = |f: &FileLevel| uses.has(Uses::LINE_NUMBERS) || numbered_lines.has(f.index);
+        let mut lines = segments::text_files(&self.input_stack, &self.cur).zip(&s.effect.lines);
+        let read_other_lines = lines.any(|(f, then)| f.line != *then && is_used(f));
         let other_objects = s.effect.objects.as_ref().is_some_and(|o| !self.pdf.objs.would_make_same(o));
         let depends_on_change = read_other_lines || other_objects || run.differing.meets(&s.effect.reads);
         let goes_on = !depends_on_change

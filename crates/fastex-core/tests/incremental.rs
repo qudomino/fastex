@@ -1596,7 +1596,7 @@ fn edits_of_a_preamble_take_packages_over(files: BTreeMap<String, String>, edite
             e.fs.apply_edit(edited, at..at + old.len(), new.as_bytes()).unwrap();
             text.replace_range(at..at + old.len(), new);
             let report = e.rerun_recorded(&mut rec, &[edited.to_string()]);
-            assert!(3 * report.steps_run < 2 * steps_of_whole_run, "{old:?} to {new:?}: {report:?}");
+            assert!(4 * report.steps_run < steps_of_whole_run, "{old:?} to {new:?}: {report:?}");
             let (expected, store) = fresh_outputs(&case, store_of(&mut e));
             put_store(&mut e, store);
             let provenance = e.describe_provenance(&rec.out.provenance);

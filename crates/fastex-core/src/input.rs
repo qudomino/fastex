@@ -5,6 +5,7 @@ use crate::engine::{Engine, Interaction, R, STACK_SIZE, ScannerStatus};
 use crate::hash::H128;
 use crate::print::Selector;
 use crate::segments::Uses;
+use crate::spans::SourcePos;
 use crate::state::Meaning;
 use crate::token::{CsId, TokList, Token};
 use fastex_kpse::{Format, Kpse};
@@ -86,7 +87,7 @@ pub struct FileLevel {
     pub document: bool,
     /// The call site when the file was opened, put back when it ends, since the
     /// expansion that opened it is still the one above the file below.
-    pub outer_call_site: crate::spans::SourcePos,
+    pub outer_call_site: SourcePos,
 }
 
 impl FileLevel {
@@ -99,6 +100,12 @@ impl FileLevel {
             FileName::Pseudo { .. } => Some(Some(0)),
             FileName::Terminal | FileName::Read(_) => None,
         }
+    }
+
+    /// Up to where the level has been read, unless the files of source positions leave it out.
+    pub(crate) fn reached(&self) -> Option<SourcePos> {
+        let at = SourcePos { file: self.span_file, line: self.line as u32, column: self.loc as u32 };
+        (self.span_file != 0).then_some(at)
     }
 
     #[inline]
@@ -139,7 +146,7 @@ impl InputLevel {
             source: Source::None,
             span_file: 0,
             document: false,
-            outer_call_site: crate::spans::SourcePos::default(),
+            outer_call_site: SourcePos::default(),
         }))
     }
 

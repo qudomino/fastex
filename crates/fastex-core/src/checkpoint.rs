@@ -1703,9 +1703,7 @@ impl Engine {
     /// Notes that the number of the line being read is used.
     pub fn number_of_this_line_read(&mut self) {
         self.line_numbers_read += 1;
-        if !self.reads_a_text_begun_in_this_segment() {
-            self.segments.uses(Uses::LINE_NUMBERS);
-        }
+        self.segment_uses_number_of_this_line();
     }
 
     /// Counts using a macro body expanded from a line number as reading one. The macro is

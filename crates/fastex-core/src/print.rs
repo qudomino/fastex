@@ -290,9 +290,7 @@ impl Engine {
     }
 
     pub(crate) fn print_number_of_this_line(&mut self) {
-        if !self.reads_a_text_begun_in_this_segment() {
-            self.segments.uses(Uses::LINE_NUMBERS);
-        }
+        self.segment_uses_number_of_this_line();
         self.print_correctable_line_number(self.line, self.line_file);
     }
 

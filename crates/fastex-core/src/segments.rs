@@ -5,7 +5,7 @@
 use crate::checkpoint::{Conditions, Grouping, Input, Scanner, Sink};
 use crate::cmd::Cmd;
 use crate::codes;
-use crate::engine::{Engine, ReadFile, ScannerStatus};
+use crate::engine::{Engine, MAX_IN_OPEN, ReadFile, ScannerStatus};
 use crate::hash::H128;
 use crate::input::{AskedOfFile, FileLevel, FileQuestion, InputLevel, LineState, Source};
 use crate::nest::ListState;
@@ -19,7 +19,6 @@ use crate::spans::SourcePos;
 use crate::state::{Glue, Loc, Written};
 use std::ops::RangeInclusive;
 use std::rc::Rc;
-use std::sync::Arc;
 
 /// How a segment depends on state that is neither a location of the table of equivalents
 /// nor compared whole.
@@ -41,8 +40,8 @@ impl Uses {
     /// It issued a warning, or wrote diagnostics to the log alone, which the run's
     /// history keeps.
     pub const WARNS: Uses = Uses(64);
-    /// It read the number of a line of a text that was open when it started, or left a
-    /// meaning that holds one.
+    /// It used the number of an earlier line, or left a meaning that holds one, which may
+    /// be of any text that was open when it started.
     pub const LINE_NUMBERS: Uses = Uses(128);
 
     #[inline]
@@ -125,6 +124,33 @@ pub(crate) struct Place {
     pub pos: usize,
 }
 
+impl Segment {
+    /// Whether it did the same wherever the innermost text goes on.
+    pub(crate) fn stays_in_innermost(&self) -> bool {
+        self.start.len() == self.texts_kept && self.stayed_at.last().is_some_and(Option::is_some)
+    }
+
+    /// Whether it starts at `places` in the open texts, which have been read as far as
+    /// `reached` says.
+    pub(crate) fn starts_at(&self, places: &[Place], reached: &[Option<SourcePos>]) -> bool {
+        self.start.len() == places.len()
+            && (0..places.len()).all(|i| match self.stayed_at.get(i) {
+                Some(Some(at)) => reached[i] == Some(*at),
+                _ => self.start[i].same(&places[i]),
+            })
+    }
+
+    /// The segment as a run that is at `places` takes it over.
+    pub(crate) fn taken_over_at(&self, places: &[Place]) -> Segment {
+        let mut segment = self.clone();
+        for (i, _) in self.stayed_at.iter().enumerate().filter(|(_, at)| at.is_some()) {
+            Rc::make_mut(&mut segment.start)[i] = places[i].clone();
+            Rc::make_mut(&mut segment.end)[i] = places[i].clone();
+        }
+        segment
+    }
+}
+
 impl Place {
     pub fn same(&self, o: &Place) -> bool {
         self.pos == o.pos && Rc::ptr_eq(&self.data, &o.data)
@@ -162,6 +188,8 @@ pub struct Effect {
     pub(crate) before: Before,
     /// The number of the line being read of each open text when it started.
     pub(crate) lines: Box<[i32]>,
+    /// The texts of which it used the number of the line being read.
+    pub(crate) numbered_lines: Texts,
     /// What was left of each of these lines, if it read on there or ended the text.
     pub(crate) rests_of_lines: Box<[Option<H128>]>,
     /// The texts whose lines the conditionals and the groups that it leaves open began on.
@@ -207,9 +235,9 @@ pub struct Segment {
     pub(crate) outer_call_sites: (Box<[SourcePos]>, Box<[SourcePos]>),
     /// The call sites when it started and when it ended.
     pub(crate) call_sites: (SourcePos, SourcePos),
-    /// If it read on in no text, how far each of them had been read, where that is known. It
-    /// then does the same wherever the texts go on.
-    pub(crate) stayed_at: Option<Arc<[SourcePos]>>,
+    /// How far each text that stayed open had been read, if the segment did not read on in
+    /// it and this is known. It then does the same wherever that text goes on.
+    pub(crate) stayed_at: Box<[Option<SourcePos>]>,
     pub(crate) provenance: (ProvenanceMark, ProvenanceMark),
     /// A mark was taken where the segment ends.
     pub(crate) marked: bool,
@@ -270,6 +298,7 @@ pub struct Segments {
     conditionals_kept: usize,
     conditionals: OpenedIn,
     groups: OpenedIn,
+    numbered_lines: Texts,
     /// The fewest files that were being read at once.
     pub(crate) files_kept: usize,
     files_at_start: usize,
@@ -307,11 +336,30 @@ pub(crate) fn places_in_files<'a>(
     })
 }
 
-fn text_files<'a>(input_stack: &'a [InputLevel], cur: &'a InputLevel) -> impl Iterator<Item = &'a FileLevel> {
+pub(crate) fn text_files<'a>(
+    input_stack: &'a [InputLevel],
+    cur: &'a InputLevel,
+) -> impl Iterator<Item = &'a FileLevel> {
     input_stack.iter().chain(std::iter::once(cur)).filter_map(|level| match level {
         InputLevel::File(f) if matches!(f.source, Source::Text { .. }) => Some(&**f),
         _ => None,
     })
+}
+
+/// Some of the open texts, by their numbers among these.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Texts(u16);
+
+const _: () = assert!(MAX_IN_OPEN < u16::BITS as usize);
+
+impl Texts {
+    fn add(&mut self, index: usize) {
+        self.0 |= 1 << index;
+    }
+
+    pub(crate) fn has(self, index: usize) -> bool {
+        self.0 & (1 << index) != 0
+    }
 }
 
 /// In which texts the innermost of the open conditionals, or of the entries of the save
@@ -609,6 +657,7 @@ impl Engine {
         r.conditionals_kept = self.cond_stack.len();
         r.conditionals = OpenedIn::none_above(self.cond_stack.len());
         r.groups = OpenedIn::none_above(self.save.len());
+        r.numbered_lines = Texts::default();
         r.files_kept = self.in_open;
         r.files_at_start = self.in_open;
         r.page_builder_call = None;
@@ -634,24 +683,24 @@ impl Engine {
         self.save.watch_floor();
     }
 
-    /// Whether the line being read is one of a text that the segment in progress has begun.
-    pub(crate) fn reads_a_text_begun_in_this_segment(&self) -> bool {
+    /// Notes that the segment uses the number of the line being read. If it began the text
+    /// itself, the number does not depend on where the segment starts.
+    pub(crate) fn segment_uses_number_of_this_line(&mut self) {
         let mut levels = std::iter::once(&self.cur).chain(self.input_stack.iter().rev());
         let numbered = levels.find_map(|level| match level {
             InputLevel::File(f) if f.numbers_lines_of().is_some() => Some(f.index),
             _ => None,
         });
-        numbered.is_some_and(|index| index > self.segments.files_kept)
+        match numbered {
+            Some(index) if index <= self.segments.files_kept => self.segments.numbered_lines.add(index),
+            Some(_) => {}
+            None => self.segments.uses(Uses::LINE_NUMBERS),
+        }
     }
 
     /// The call site that each open text goes back to when it ends.
     pub(crate) fn outer_call_sites(&self) -> Box<[SourcePos]> {
         text_files(&self.input_stack, &self.cur).map(|f| f.outer_call_site).collect()
-    }
-
-    /// The line being read of each open text.
-    pub(crate) fn lines_being_read(&self) -> impl Iterator<Item = i32> + '_ {
-        places_in_files(&self.input_stack, &self.cur).map(|(_, line)| line)
     }
 
     /// Forgets the segment in progress and what it read, as when a checkpoint has been
@@ -773,6 +822,7 @@ impl Engine {
             loaded: start.loaded,
             before: start.before,
             lines: start.lines,
+            numbered_lines: self.segments.numbered_lines,
             rests_of_lines,
             conditionals: std::mem::take(&mut self.segments.conditionals),
             groups: std::mem::take(&mut self.segments.groups),
@@ -793,11 +843,12 @@ impl Engine {
             paragraph_ends: self.paragraph_ends_seen - start.paragraph_ends,
         };
         let page_builder_reads = self.segments.take_page_builder_reads();
-        let stayed = effect.rests_of_lines.iter().all(Option::is_none) && places.len() == texts_kept;
+        let kept = text_files(&self.input_stack, &self.cur).zip(&effect.rests_of_lines).take(texts_kept);
+        let stayed_at = kept.map(|(f, read_on)| f.reached().filter(|_| read_on.is_none())).collect();
         let ended = start.outer_call_sites[texts_kept..].into();
         let begun = self.outer_call_sites()[texts_kept..].into();
         self.segments.done.push(Segment {
-            stayed_at: stayed.then(|| self.file_stack()).filter(|at| at.len() == places.len()),
+            stayed_at,
             effect: Rc::new(effect),
             page_builder_reads,
             start: start.places,
