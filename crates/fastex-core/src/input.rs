@@ -632,9 +632,13 @@ impl FileSystem {
         let text = self.read_unlogged(found);
         let start = text.as_ref().map(|text| text.at(0));
         self.note_contents(asked, found, &start);
-        let written = self.written_by_job(found);
-        self.reads.borrow_mut().push(FileRead { name: found.to_string(), text: start, written });
+        self.log_read(found, start);
         text
+    }
+
+    fn log_read(&self, found: &str, text: Option<Place>) {
+        let written = self.written_by_job(found);
+        self.reads.borrow_mut().push(FileRead { name: found.to_string(), text, written });
     }
 
     pub(crate) fn note_contents(&self, asked: AskedOfFile, file: &str, text: &Option<Place>) {
@@ -706,13 +710,16 @@ impl FileSystem {
         same
     }
 
-    /// Logs the reads of a segment that asked these questions.
-    pub(crate) fn read_again(&self, questions: &[FileQuestion]) {
-        for question in questions {
-            if let FileQuestion::Contents { file, asked, .. } = question {
-                self.read_to_ask(*asked, file);
-            }
+    /// Logs the reads of these files, for a segment that is taken over.
+    pub(crate) fn log_reads_again(&self, files: &[Box<str>]) {
+        for file in files {
+            self.log_read(file, self.read_unlogged(file).map(|text| text.at(0)));
         }
+    }
+
+    /// The names of the files read since, one for each read.
+    pub(crate) fn files_read_since(&self, mark: usize) -> Box<[Box<str>]> {
+        self.reads.borrow()[mark..].iter().map(|read| read.name.as_str().into()).collect()
     }
 
     pub fn reads_mark(&self) -> usize {

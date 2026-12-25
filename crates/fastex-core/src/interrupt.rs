@@ -86,14 +86,24 @@ impl Engine {
         if self.trial.is_some() {
             return self.spend_on_trial();
         }
+        if self.may_go_on_for_now() { Ok(()) } else { Err(self.stop_for_host()) }
+    }
+
+    fn may_go_on_for_now(&mut self) -> bool {
         let work = self.work();
-        if let Some(Reprieve { work: allowed, revoked, due_at }) = &mut self.reprieve
-            && work - *due_at.get_or_insert(work) < *allowed
-            && !revoked.load(Ordering::Relaxed)
-        {
-            return Ok(());
-        }
+        self.reprieve.as_mut().is_some_and(|Reprieve { work: allowed, revoked, due_at }| {
+            work - *due_at.get_or_insert(work) < *allowed && !revoked.load(Ordering::Relaxed)
+        })
+    }
+
+    /// Whether the run is to end here with [`Engine::stop_for_host`], for a caller that has
+    /// something to finish before the message of that error is printed and recorded.
+    pub(crate) fn must_stop_for_host(&mut self) -> bool {
+        self.interrupt.as_ref().is_some_and(|request| request.is_due(self.steps)) && !self.may_go_on_for_now()
+    }
+
+    pub(crate) fn stop_for_host(&mut self) -> Stop {
         self.fatal_error("*** (job interrupted by its host)");
-        Err(Stop::Interrupted)
+        Stop::Interrupted
     }
 }

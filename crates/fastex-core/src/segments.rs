@@ -197,6 +197,8 @@ pub struct Effect {
     pub(crate) printed: Option<Printed>,
     pub(crate) stream_changes: Box<[StreamChange]>,
     pub(crate) questions: Box<[FileQuestion]>,
+    /// The file of each read that it made, in order. Checkpoints count the reads before them.
+    pub(crate) files_read: Box<[Box<str>]>,
     pub(crate) read_streams: Box<[ReadStream]>,
     /// What it did with objects of the PDF file.
     pub(crate) objects: Option<Box<MadeObjects>>,
@@ -261,6 +263,7 @@ struct Start {
     line_numbers_read: u64,
     printed_lines: usize,
     written: [usize; 16],
+    reads: usize,
     paragraph_ends: u64,
     group_level: crate::state::Level,
     objects: ObjectsBefore,
@@ -669,6 +672,7 @@ impl Engine {
             line_numbers_read: self.line_numbers_read,
             printed_lines: self.out.printed_lines.len(),
             written: self.written_to_streams(),
+            reads: self.fs.reads_mark(),
             paragraph_ends: self.paragraph_ends_seen,
             group_level: self.cur_level,
             objects: self.pdf.objs.before(),
@@ -860,6 +864,7 @@ impl Engine {
             printed,
             stream_changes: stream_changes.into(),
             questions: self.fs.take_questions(),
+            files_read: self.fs.files_read_since(start.reads),
             read_streams,
             objects,
             last_raw_object: self.pdf.last_obj,

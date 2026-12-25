@@ -551,7 +551,7 @@ impl Engine {
         let mut after: Option<usize> = None;
         let mut calls_page_builder = false;
         let mut at_place = false;
-        let mut interrupt = Ok(());
+        let mut must_stop = false;
         while let Some(i) = self.next_to_take_over(&mut run, after) {
             let places: Vec<Place> = places_in_files(&self.input_stack, &self.cur).map(|(place, _)| place).collect();
             let segment = run.reusable[i].as_ref().expect("a segment found to be taken over").taken_over_at(&places);
@@ -573,14 +573,16 @@ impl Engine {
             if at_place || self.paused {
                 break;
             }
-            interrupt = self.check_interrupt();
-            if interrupt.is_err() {
+            must_stop = self.must_stop_for_host();
+            if must_stop {
                 break;
             }
         }
         self.append_provenance(&run, provenance);
         self.segments.earlier = Some(run);
-        interrupt?;
+        if must_stop {
+            return Err(self.stop_for_host());
+        }
         if after.is_none() {
             return Ok(false);
         }
@@ -784,7 +786,7 @@ impl Engine {
         if effect.splits_a_box {
             self.forget_last_split();
         }
-        self.fs.read_again(&effect.questions);
+        self.fs.log_reads_again(&effect.files_read);
         for change in &effect.stream_changes {
             match change {
                 StreamChange::Opened { stream, file } => self.open_stream(*stream, file),
