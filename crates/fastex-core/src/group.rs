@@ -117,27 +117,32 @@ impl SaveStack {
         self.floor = self.entries.len();
     }
 
-    /// The entries above those that have stayed since [`SaveStack::watch_floor`].
-    pub fn above_floor(&self) -> SaveStack {
+    pub fn floor(&self) -> usize {
+        self.floor
+    }
+
+    /// The entries above the first `floor`.
+    pub fn above(&self, floor: usize) -> SaveStack {
         SaveStack {
-            entries: self.entries[self.floor..].to_vec(),
+            entries: self.entries[floor..].to_vec(),
             sa_chain: self.sa_chain.clone(),
             sa_level: self.sa_level,
-            floor: self.floor,
+            floor,
         }
     }
 
-    /// Replaces the entries above `recorded`'s floor with its own, the lines of their
-    /// groups moved by `lines`.
-    pub fn continue_with(&mut self, recorded: &SaveStack, lines: i32) {
+    /// Replaces the entries above `recorded`'s floor with its own. `lines_added` says by how
+    /// much the line of the group that begins at an entry moves.
+    pub fn continue_with(&mut self, recorded: &SaveStack, lines_added: impl Fn(usize) -> i32) {
         self.entries.truncate(recorded.floor);
-        self.entries.extend(recorded.entries.iter().map(|e| e.for_another_run(lines)));
+        let entries = recorded.entries.iter().zip(recorded.floor..);
+        self.entries.extend(entries.map(|(e, i)| e.for_another_run(lines_added(i))));
         self.sa_chain = recorded.sa_chain.iter().map(SparseSave::for_another_run).collect();
         self.sa_level = recorded.sa_level;
     }
 
     /// The macros saved in each of the entries, and the number of the first entry, which
-    /// is not 0 in what [`SaveStack::above_floor`] gives.
+    /// is not 0 in what [`SaveStack::above`] gives.
     pub fn saved_macros(&self) -> (usize, impl Iterator<Item = Option<&MacroRef>>) {
         let macros = self.entries.iter().map(|e| match e {
             SaveEntry::Restore { old: Value::Meaning(Meaning::Macro(m)), .. } => Some(m),

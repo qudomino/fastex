@@ -283,6 +283,7 @@ impl Engine {
         let init_l_hyf = pg / 0o20000000;
         let init_r_hyf = (pg / 0o200000) % 0o100;
         self.pop_nest();
+        self.prev_graf_read();
 
         b.no_shrink_error_yet = true;
         let q = self.check_shrinkage_par(b, codes::LEFT_SKIP_CODE)?;
@@ -1464,6 +1465,7 @@ impl Engine {
             return Err(self.confusion("line breaking"));
         }
         self.prev_graf = best_line - 1;
+        self.prev_graf_set();
         self.lists.lr_save = lr_ptr;
         Ok(())
     }

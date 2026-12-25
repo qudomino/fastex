@@ -289,9 +289,19 @@ impl Engine {
         self.print_raw(&s);
     }
 
+    pub(crate) fn print_number_of_this_line(&mut self) {
+        self.segment_uses_number_of_this_line();
+        self.print_correctable_line_number(self.line, self.line_file);
+    }
+
+    pub(crate) fn print_earlier_line_number(&mut self, line: i32, file: Option<u32>) {
+        self.segments.uses(Uses::LINE_NUMBERS);
+        self.print_correctable_line_number(line, file);
+    }
+
     /// Prints the number of a line of the file that `file` numbers, so that a cut-off can
     /// correct it.
-    pub(crate) fn print_line_number(&mut self, line: i32, file: Option<u32>) {
+    fn print_correctable_line_number(&mut self, line: i32, file: Option<u32>) {
         let (term, log) = (self.out.term.len(), self.out.log.len());
         self.print_int(line);
         let (term, log) = (term..self.out.term.len(), log..self.out.log.len());
@@ -299,7 +309,7 @@ impl Engine {
             (Some(file), Ok(line)) if !(term.is_empty() && log.is_empty()) => {
                 self.out.printed_lines.push(PrintedLine { file, line, term, log, message: None });
             }
-            _ => self.line_number_read(),
+            _ => self.line_numbers_read += 1,
         }
     }
 

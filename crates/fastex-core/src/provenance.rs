@@ -351,9 +351,7 @@ impl Engine {
         let levels = self.input_stack.iter().chain(std::iter::once(&self.cur));
         levels
             .filter_map(|l| match l {
-                InputLevel::File(f) if f.span_file != 0 => {
-                    Some(SourcePos { file: f.span_file, line: f.line as u32, column: f.loc as u32 })
-                }
+                InputLevel::File(f) => f.reached(),
                 _ => None,
             })
             .collect()

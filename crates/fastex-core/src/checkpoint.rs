@@ -17,7 +17,7 @@ use crate::node::{BoxNode, Node, list_hash};
 use crate::page::{EMPTY, PageBuilder};
 use crate::pdfstr::LastMatch;
 use crate::print::{MAX_ERROR_LINE, PrintedLine, Selector};
-use crate::segments::Segments;
+use crate::segments::{Segments, Uses};
 use crate::spans::{SpansAside, SpansMark};
 use crate::state::{Checkpoint, Glue, Left, Level, RecordAside};
 use crate::text::{EditedBefore, Place, Text};
@@ -1344,7 +1344,7 @@ impl Engine {
         }
     }
 
-    fn input_level_hash(&self, s: &mut Sink, level: &InputLevel) {
+    fn input_level_hash(&self, s: &mut Sink, level: &InputLevel, rest_of_line: bool) {
         match level {
             InputLevel::Tokens(t) => {
                 s.u32(0);
@@ -1362,10 +1362,12 @@ impl Engine {
             InputLevel::File(f) => {
                 s.u32(2);
                 file_name(s, &f.name);
-                s.chars(&f.buf);
-                s.usize(f.loc);
-                s.u64(f.limit as u64);
-                s.u32(f.state as u32);
+                if rest_of_line || !matches!(f.source, Source::Text(_)) {
+                    s.chars(&f.buf);
+                    s.usize(f.loc);
+                    s.u64(f.limit as u64);
+                    s.u32(f.state as u32);
+                }
                 s.usize(f.index);
                 s.bool(f.eof_seen);
                 match &f.source {
@@ -1383,15 +1385,12 @@ impl Engine {
         }
     }
 
-    /// Each open text with its read position: the input stack's files, innermost last, then
+    /// What each open text has left to read: the input stack's files, innermost last, then
     /// the files open for `\read`.
     pub(crate) fn open_texts(&self) -> Vec<Place> {
         let levels = self.input_stack.iter().chain(std::iter::once(&self.cur));
         let inputs = levels.filter_map(|level| match level {
-            InputLevel::File(f) => match &f.source {
-                Source::Text(place) => Some(place.clone()),
-                _ => None,
-            },
+            InputLevel::File(f) => f.unread_text(),
             _ => None,
         });
         let reads = self.read_files.iter().flatten().map(|r| r.place.clone());
@@ -1412,14 +1411,15 @@ impl Engine {
 
     fn input_hash(&self) -> H128 {
         let mut s = Sink::new("input");
-        self.input_into(&mut s);
+        self.input_into(&mut s, true);
         s.finish()
     }
 
-    pub(crate) fn input_into(&self, s: &mut Sink) {
+    /// `rest_of_lines` says whether that includes the lines of the texts being read.
+    pub(crate) fn input_into(&self, s: &mut Sink, rest_of_lines: bool) {
         s.usize(self.input_stack.len());
         for level in self.input_stack.iter().chain(std::iter::once(&self.cur)) {
-            self.input_level_hash(s, level);
+            self.input_level_hash(s, level, rest_of_lines);
         }
         s.usize(self.param_stack.len());
         for p in &self.param_stack {
@@ -1713,14 +1713,23 @@ impl Engine {
         s.finish()
     }
 
+    /// Notes that a line number stored earlier is used.
     pub fn line_number_read(&mut self) {
         self.line_numbers_read += 1;
+        self.segments.uses(Uses::LINE_NUMBERS);
     }
 
-    /// Counts using a macro body expanded from a line number as reading one.
+    /// Notes that the number of the line being read is used.
+    pub fn number_of_this_line_read(&mut self) {
+        self.line_numbers_read += 1;
+        self.segment_uses_number_of_this_line();
+    }
+
+    /// Counts using a macro body expanded from a line number as reading one. The macro is
+    /// among what the segment reads.
     pub fn note_macro_body_read(&mut self, m: &crate::token::Macro) {
         if m.holds_line_number {
-            self.line_number_read();
+            self.line_numbers_read += 1;
         }
     }
 

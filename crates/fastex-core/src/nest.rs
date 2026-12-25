@@ -163,18 +163,39 @@ impl Engine {
         Some(i.expect("the outermost semantic level is vertical"))
     }
 
-    pub fn enclosing_prev_graf(&self) -> i32 {
+    pub fn enclosing_prev_graf(&mut self) -> i32 {
         match self.enclosing_vertical_level() {
-            None => self.prev_graf,
-            Some(i) => self.lists.nest[i].prev_graf,
+            None => {
+                self.prev_graf_read();
+                self.prev_graf
+            }
+            Some(i) => {
+                self.segments.prev_graf_read_at(i);
+                self.lists.nest[i].prev_graf
+            }
         }
     }
 
     pub fn set_enclosing_prev_graf(&mut self, v: i32) {
         match self.enclosing_vertical_level() {
-            None => self.prev_graf = v,
-            Some(i) => self.lists.nest[i].prev_graf = v,
+            None => {
+                self.prev_graf = v;
+                self.prev_graf_set();
+            }
+            Some(i) => {
+                self.lists.nest[i].prev_graf = v;
+                self.segments.prev_graf_set_at(i);
+            }
         }
+    }
+
+    /// Notes that `\prevgraf` of the list being built is used.
+    pub(crate) fn prev_graf_read(&mut self) {
+        self.segments.prev_graf_read_at(self.lists.nest.len());
+    }
+
+    pub(crate) fn prev_graf_set(&mut self) {
+        self.segments.prev_graf_set_at(self.lists.nest.len());
     }
 
     pub fn show_activities(&mut self) {
@@ -216,6 +237,7 @@ impl Engine {
                     } else {
                         self.print_scaled(l.prev_depth);
                     }
+                    self.segments.prev_graf_read_at(p);
                     if l.prev_graf != 0 {
                         self.print_raw(", prevgraf ");
                         self.print_int(l.prev_graf);

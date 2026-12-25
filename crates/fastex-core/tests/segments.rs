@@ -7,7 +7,7 @@ use fastex_core::segments::{Segment, Uses};
 use fastex_core::state::{FontCharCodeKind, FontExpansionField, Loc};
 use std::rc::Rc;
 
-const FIRST_PARAGRAPH: &str = "The first paragraph.\\par\n";
+const FIRST_PARAGRAPH: &str = "The first paragraph.\\count201=1 \\par\n";
 
 /// Runs `setup`, a paragraph, then `body` in plain TeX, and returns the engine with the
 /// segments that followed the first paragraph.
@@ -19,7 +19,9 @@ fn run(setup: &str, body: &str) -> (Engine, Vec<Segment>) {
     let mut e = Engine::new(fs);
     e.interaction = Interaction::Batch;
     let mut rec = e.run_recorded("record").expect("not interrupted");
-    let later = rec.segments.split_off(1);
+    let sets_count = |s: &Segment| s.effect.writes.iter().any(|w| w.loc == Loc::Count(201));
+    let first = rec.segments.iter().position(sets_count).expect("the first paragraph sets it");
+    let later = rec.segments.split_off(first + 1);
     (e, later)
 }
 
@@ -181,9 +183,8 @@ fn a_segment_that_depends_on_state_outside_the_locations_is_marked() {
             "\\setbox0\\hbox{\\splitbotmark}",
             "\\setbox0\\vbox{\\mark{x}\\hbox{y}}\\setbox1\\vsplit0 to 9pt ",
             "\\savingvdiscards1 \\setbox0\\vbox{\\hbox{x}\\vskip3pt\\hbox{y}}\\setbox1\\vsplit0 to 9pt ",
-            "\\immediate\\openout3=x.tmp \\immediate\\closeout3 ",
+            "\\immediate\\openout3=x \\immediate\\closeout3 \\input x ",
             "\\message{\\pdffilemoddate{read-by-a-segment.tex}}",
-            "\\font\\another=cmr5 ",
             "\\hyphenation{ab-cd}",
             "\\count255=\\pdfuniformdeviate 5 ",
             "\\count255=\\pdfelapsedtime",
@@ -191,7 +192,9 @@ fn a_segment_that_depends_on_state_outside_the_locations_is_marked() {
             "\\undefinedcommand",
             "\\showthe\\count1 ",
         ];
-        let asking_about_files = [
+        let on_record = [
+            "\\font\\another=cmr5 ",
+            "\\immediate\\openout3=x.tmp \\immediate\\write3{x}\\immediate\\closeout3 ",
             "\\openin3=x.tmp \\closein3 ",
             "\\openin3=read-by-a-segment \\read3 to\\line \\ifeof3 \\fi",
             "\\setbox0\\hbox{\\pdffilesize{read-by-a-segment.tex}\\pdfmdfivesum file{read-by-a-segment.tex}}",
@@ -206,7 +209,7 @@ fn a_segment_that_depends_on_state_outside_the_locations_is_marked() {
             let (_, segments) = run("", &format!("A {body} paragraph.\\par"));
             assert!(count(&segments, Uses::OUTSIDE) > baseline, "{body}");
         }
-        for body in asking_about_files {
+        for body in on_record {
             let (_, segments) = run("", &format!("A {body} paragraph.\\par"));
             assert_eq!(count(&segments, Uses::OUTSIDE), baseline, "{body}");
         }

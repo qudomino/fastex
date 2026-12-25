@@ -2,18 +2,18 @@
 //! rules are in `docs/core-design.md` ("Reuse of unaffected segments").
 
 use crate::codes;
-use crate::engine::{Engine, R, ReadFile};
+use crate::engine::{Engine, MAX_IN_OPEN, R, ReadFile};
 use crate::group::SaveStack;
 use crate::hash::H128;
-use crate::input::{FileSystem, InputLevel, Source};
+use crate::input::{FileLevel, FileSystem, InputLevel, Source};
 use crate::nest::ListState;
 use crate::node::{BoxNode, Node, Span, from_same_places, list_hash};
 use crate::page::PageBuilder;
 use crate::print::PrintedUpTo;
 use crate::provenance::{ProvenanceLog, ProvenanceMark};
 use crate::reads::{self, ReadSet};
-use crate::segments::{Effect, ReadStream, Segment, Uses, places_in_files};
-use crate::spans::{LineShift, SourcePos, Spans, moved_through, moves_by_file};
+use crate::segments::{self, Effect, OpenedIn, ReadStream, Segment, StreamChange, Uses, rests_of_lines, unread_texts};
+use crate::spans::{LineShift, Spans, moved_through, moves_by_file};
 use crate::state::{Glue, Level, Loc, MacroRef, Meaning, State, Value};
 use crate::text::Place;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -169,6 +169,8 @@ pub struct EarlierRun {
     reusable: Vec<Option<Segment>>,
     /// The segments that start at each position of any text.
     starting_at: FxHashMap<usize, Vec<u32>>,
+    /// Those that did not read on in the innermost text, by their surroundings.
+    staying: FxHashMap<H128, Vec<u32>>,
     /// The segments before this one have been passed in the recorded run.
     next: usize,
     differing: Differing,
@@ -192,8 +194,18 @@ pub struct Progress {
 impl Segment {
     /// Keeps the segment for a run that was cut off before it.
     pub(crate) fn follow_cut_off(&mut self, moves: &[Vec<LineShift>], old: &ProvenanceMark, new: &ProvenanceMark) {
-        self.call_sites = (moved_through(moves, self.call_sites.0), moved_through(moves, self.call_sites.1));
+        self.move_positions(moves);
         self.provenance = (self.provenance.0.rebased(old, new), self.provenance.1.rebased(old, new));
+    }
+
+    fn move_positions(&mut self, moves: &[Vec<LineShift>]) {
+        self.call_sites = (moved_through(moves, self.call_sites.0), moved_through(moves, self.call_sites.1));
+        for site in self.outer_call_sites.0.iter_mut().chain(&mut self.outer_call_sites.1) {
+            *site = moved_through(moves, *site);
+        }
+        for at in self.stayed_at.iter_mut().flatten() {
+            *at = moved_through(moves, *at);
+        }
     }
 
     /// Moves the segment to where it is in the texts' latest versions, and returns it as it
@@ -204,14 +216,25 @@ impl Segment {
         }
         let mut start = Vec::with_capacity(self.start.len());
         let mut end = Vec::with_capacity(self.end.len());
-        for (i, place) in self.start.iter().enumerate() {
-            let (from, to) = place.moved_with(self.end.get(i))?;
+        let (kept, ended) = self.start.split_at(self.texts_kept);
+        for ((from, to), stayed_at) in kept.iter().zip(&*self.end).zip(&self.stayed_at) {
+            let (from, to) = match stayed_at {
+                Some(_) => (from.clone(), to.clone()),
+                None => from.moved_with(to)?,
+            };
             start.push(from);
-            end.extend(to);
+            end.push(to);
+        }
+        for from in ended {
+            start.push(from.moved_with(&from.end_of_text())?.0);
+        }
+        for to in &self.end[self.texts_kept..] {
+            end.push(to.start_of_text().moved_with(to)?.1);
         }
         (self.start, self.end) = (start.into(), end.into());
-        let call_sites = (moved_through(moves, self.call_sites.0), moved_through(moves, self.call_sites.1));
-        Some(Segment { call_sites, ..self.clone() })
+        let mut followed = self.clone();
+        followed.move_positions(moves);
+        Some(followed)
     }
 }
 
@@ -229,8 +252,12 @@ impl EarlierRun {
         let moves = moves_by_file(files, &fs.edits()[edits]);
         let reusable: Vec<Option<Segment>> = segments.iter_mut().map(|s| s.followed(&moves)).collect();
         let mut starting_at: FxHashMap<usize, Vec<u32>> = FxHashMap::default();
+        let mut staying: FxHashMap<H128, Vec<u32>> = FxHashMap::default();
         for (i, s) in reusable.iter().enumerate().skip(progress.next) {
-            if let Some(place) = s.as_ref().and_then(|s| s.start.last()) {
+            let Some(s) = s else { continue };
+            if s.stays_in_innermost() {
+                staying.entry(s.effect.surroundings).or_default().push(i as u32);
+            } else if let Some(place) = s.start.last() {
                 starting_at.entry(place.pos()).or_default().push(i as u32);
             }
         }
@@ -243,6 +270,7 @@ impl EarlierRun {
             segments,
             reusable,
             starting_at,
+            staying,
             next: progress.next,
             differing,
             next_uses: FxHashMap::default(),
@@ -490,32 +518,21 @@ struct PageBefore {
 
 /// The present state in the terms in which segments are compared.
 struct Here {
-    places: Vec<Place>,
+    unread: Vec<Place>,
+    rests_of_lines: Vec<H128>,
     surroundings: H128,
     waiting: H128,
     loaded: H128,
 }
 
-fn text_levels<'a>(input_stack: &'a mut [InputLevel], cur: &'a mut InputLevel) -> impl Iterator<Item = TextLevel<'a>> {
+fn text_files<'a>(
+    input_stack: &'a mut [InputLevel],
+    cur: &'a mut InputLevel,
+) -> impl Iterator<Item = &'a mut FileLevel> {
     input_stack.iter_mut().chain(std::iter::once(cur)).filter_map(|level| match level {
-        InputLevel::File(f) => match &mut f.source {
-            Source::Text(place) => Some(TextLevel {
-                place,
-                line: &mut f.line,
-                saved_line: &mut f.saved_line,
-                outer_call_site: &mut f.outer_call_site,
-            }),
-            _ => None,
-        },
+        InputLevel::File(f) if matches!(f.source, Source::Text(_)) => Some(&mut **f),
         _ => None,
     })
-}
-
-struct TextLevel<'a> {
-    place: &'a mut Place,
-    line: &'a mut i32,
-    saved_line: &'a mut i32,
-    outer_call_site: &'a mut SourcePos,
 }
 
 impl Engine {
@@ -534,7 +551,8 @@ impl Engine {
         let mut at_place = false;
         let mut must_stop = false;
         while let Some(i) = self.next_to_take_over(&mut run, after) {
-            let segment = run.reusable[i].clone().expect("a segment found to be taken over");
+            let segment = run.reusable[i].as_ref().expect("a segment found to be taken over");
+            let segment = segment.taken_over_at(&self.input_stack, &self.cur);
             if !self.page_builder_goes_on(&segment.effect) {
                 break;
             }
@@ -584,27 +602,38 @@ impl Engine {
     /// is the segment that the run has just taken over, if any.
     fn next_to_take_over(&mut self, run: &mut EarlierRun, after: Option<usize>) -> Option<usize> {
         let here = self.here(run, after);
-        let candidates = run.starting_at.get(&here.places.last()?.pos())?;
+        let starting_here = run.starting_at.get(&here.unread.last()?.pos());
+        let staying = run.staying.get(&here.surroundings);
         let before = self.before();
-        let found = candidates.iter().map(|&i| i as usize).find(|&i| {
-            let Some(s) = run.reusable[i].as_ref().filter(|_| i >= run.next) else { return false };
+        let reached: Vec<_> = segments::text_files(&self.input_stack, &self.cur).map(FileLevel::reached).collect();
+        let outer_call_sites = self.outer_call_sites();
+        let may_be_next = |i: usize| {
+            let Some(s) = &run.reusable[i] else { return false };
             let e = &s.effect;
-            s.start.len() == here.places.len()
+            s.starts_at(&here.unread, &reached)
                 && s.call_sites.0 == self.spans.call_site
-                && s.start.iter().zip(&here.places).all(|(a, b)| a.is_same(b))
                 && (e.surroundings, e.waiting, e.loaded) == (here.surroundings, here.waiting, here.loaded)
+                && e.rests_of_lines.iter().zip(&here.rests_of_lines).all(|(then, now)| then.is_none_or(|t| t == *now))
+                && s.outer_call_sites.0[..] == outer_call_sites[s.texts_kept..]
                 && e.before.looks_like(&before, e.uses)
                 && self.puts_back_same_boxes(e)
-        })?;
+        };
+        let first_of = |candidates: Option<&Vec<u32>>| {
+            let not_passed = candidates.map(|c| &c[c.partition_point(|&i| (i as usize) < run.next)..]);
+            not_passed?.iter().map(|&i| i as usize).find(|&i| may_be_next(i))
+        };
+        let found = first_of(starting_here).into_iter().chain(first_of(staying)).min()?;
         run.pass(&self.st, &self.spans, found);
         let s = run.reusable[found].as_ref()?;
         let uses = s.effect.uses;
-        let read_other_lines =
-            uses.has(Uses::LINE_NUMBERS) && !self.lines_being_read().eq(s.effect.lines.iter().copied());
+        let numbered_lines = s.effect.numbered_lines;
+        let is_used = |f: &FileLevel| uses.has(Uses::LINE_NUMBERS) || numbered_lines.has(f.index);
+        let mut lines = segments::text_files(&self.input_stack, &self.cur).zip(&s.effect.lines);
+        let read_other_lines = lines.any(|(f, then)| f.line != *then && is_used(f));
         let other_objects = s.effect.objects.as_ref().is_some_and(|o| !self.pdf.objs.would_make_same(o));
         let depends_on_change = read_other_lines || other_objects || run.differing.meets(&s.effect.reads);
         let goes_on = !depends_on_change
-            && self.has_room_for_stretched_fonts(&s.effect.stretched)
+            && self.has_room_for_fonts(&s.effect.fonts_loaded, &s.effect.stretched)
             && self.finds_read_streams(&s.effect.read_streams)
             && self.fs.answers_as_before(&s.effect.questions);
         goes_on.then_some(found)
@@ -635,7 +664,8 @@ impl Engine {
             Some(i) => run.segments.get(i + 1).map(|next| next.effect.surroundings),
         };
         Here {
-            places: places_in_files(&self.input_stack, &self.cur).map(|(place, _)| place).collect(),
+            unread: unread_texts(&self.input_stack, &self.cur).collect(),
+            rests_of_lines: rests_of_lines(&self.input_stack, &self.cur).map(|rest| rest.text).collect(),
             surroundings: surroundings.unwrap_or_else(|| self.surroundings_hash()),
             waiting: list_hash(&self.cur_list),
             loaded: self.loaded_hash(),
@@ -711,6 +741,10 @@ impl Engine {
     fn apply(&mut self, run: &mut EarlierRun, segment: &Segment, provenance: &mut Range<usize>) {
         let effect = &*segment.effect;
         run.differing.counterparts.epochs_passed.extend(effect.epochs.clone());
+        if !effect.fonts_loaded.is_empty() {
+            effect.fonts_loaded.iter().for_each(|font| self.load_font(font));
+            self.segments.loaded = None;
+        }
         self.have_stretched_fonts(&effect.stretched);
         for w in &effect.writes {
             if let Some(m) = macro_in(&w.value) {
@@ -747,13 +781,21 @@ impl Engine {
             self.out.term_offset = printed.term_offset;
             self.out.file_offset = printed.file_offset;
         }
-        for w in &effect.written {
-            self.out.writes[w.stream].as_mut().expect("a stream that was open then").extend_from_slice(&w.text);
-        }
         if effect.splits_a_box {
             self.forget_last_split();
         }
         self.fs.log_reads_again(&effect.files_read);
+        for change in &effect.stream_changes {
+            match change {
+                StreamChange::Opened { stream, file } => self.open_stream(*stream, file),
+                StreamChange::Written { stream, text } => {
+                    self.out.writes[*stream].as_mut().expect("a stream that was open then").extend_from_slice(text);
+                    continue;
+                }
+                StreamChange::Closed { stream } => self.close_write(*stream),
+            }
+            self.segments.loaded = None;
+        }
         for s in &effect.read_streams {
             let after = s.after.as_ref().map(|then| {
                 let open = self.read_files[s.stream].as_ref().filter(|_| !s.opened).map(|now| now.place.text().clone());
@@ -764,6 +806,10 @@ impl Engine {
         }
         if let Some(objects) = &effect.objects {
             self.pdf.last_link = self.pdf.objs.make_again(objects).unwrap_or(self.pdf.last_link);
+            self.pdf.mem_ptr += objects.memory();
+            if objects.has_raw() {
+                self.pdf.last_obj = effect.last_raw_object;
+            }
         }
         self.steps += effect.steps;
         self.macro_calls += effect.macro_calls;
@@ -803,41 +849,62 @@ impl Engine {
     fn put_surroundings(&mut self, segment: &Segment) {
         let effect = &*segment.effect;
         let after = &effect.after;
-        let live: Vec<(i32, i32, SourcePos)> = text_levels(&mut self.input_stack, &mut self.cur)
-            .map(|l| (*l.line, *l.saved_line, *l.outer_call_site))
-            .collect();
-        let lines: Vec<i32> = live.iter().zip(&effect.lines).map(|(l, then)| l.0 - then).collect();
-        let innermost = lines.last().copied().unwrap_or(0);
+        let (mut cur, mut input_stack) = (after.input.cur.clone(), after.input.input_stack.clone());
+        let mut innermost = 0;
+        let mut lines_added = [0; MAX_IN_OPEN + 1];
+        for (f, then) in text_files(&mut self.input_stack, &mut self.cur).zip(&effect.lines) {
+            lines_added[f.index] = f.line - then;
+        }
+        let added_to = |opened: &OpenedIn, level| opened.text_of(level).map_or(0, |text| lines_added[text]);
+        let live = text_files(&mut self.input_stack, &mut self.cur);
+        let mut texts = text_files(&mut input_stack, &mut cur);
+        for (i, (file, live)) in texts.by_ref().take(segment.texts_kept).zip(live).enumerate() {
+            file.source = Source::Text(segment.end[i].clone());
+            innermost = lines_added[live.index];
+            file.line += innermost;
+            (file.saved_line, file.outer_call_site) = (live.saved_line, live.outer_call_site);
+            if effect.rests_of_lines[i].is_none() {
+                std::mem::swap(&mut file.buf, &mut live.buf);
+                (file.loc, file.limit, file.state) = (live.loc, live.limit, live.state);
+            }
+        }
+        let begun = segment.end[segment.texts_kept..].iter().zip(&segment.outer_call_sites.1);
+        let mut line_of_outer = innermost;
+        for (file, (place, call_site)) in texts.zip(begun) {
+            file.source = Source::Text(place.clone());
+            file.saved_line += std::mem::take(&mut line_of_outer);
+            file.outer_call_site = *call_site;
+        }
 
-        self.save.continue_with(&after.grouping.save, innermost);
+        self.save.continue_with(&after.grouping.save, |entry| added_to(&effect.groups, entry));
         self.cur_level = after.grouping.cur_level;
         self.cur_group = after.grouping.cur_group;
         self.cur_boundary = after.grouping.cur_boundary;
         self.grp_stack = after.grouping.grp_stack;
         self.if_stack = after.grouping.if_stack;
 
-        let kept: Vec<i32> = (0..=effect.conditionals_kept)
-            .map(|i| self.cond_stack.get(i).map_or(self.if_line, |outer| outer.if_line))
-            .collect();
+        let lines_before: Vec<i32> = self.cond_stack.iter().map(|c| c.if_line).chain([self.if_line]).collect();
         self.restore_conditions(&after.conditions);
         let lines_of_conditionals = self.cond_stack.iter_mut().map(|c| &mut c.if_line).chain([&mut self.if_line]);
-        for (i, line) in lines_of_conditionals.enumerate() {
-            *line = kept.get(i).copied().unwrap_or(*line + innermost);
+        for (open, line) in lines_of_conditionals.enumerate() {
+            if open <= effect.conditionals.kept {
+                *line = lines_before[open];
+            } else {
+                *line += added_to(&effect.conditionals, open - 1);
+            }
         }
 
-        let (mut cur, mut input_stack) = (after.input.cur.clone(), after.input.input_stack.clone());
-        for (i, level) in text_levels(&mut input_stack, &mut cur).enumerate() {
-            *level.place = segment.end[i].clone();
-            *level.line += lines[i];
-            (*level.saved_line, *level.outer_call_site) = (live[i].1, live[i].2);
-        }
         self.restore_input(&after.input, cur, input_stack);
-        self.line += segment.end.len().checked_sub(1).map_or(0, |i| lines[i]);
+        if segment.end.len() == segment.texts_kept {
+            self.line += innermost;
+        }
 
         self.restore_scanner(&after.scanner);
         let list = std::mem::take(&mut self.cur_list);
         let (mode_line, mode_line_file) = (self.lists.mode_line, self.lists.mode_line_file);
-        self.install_list_state(ListState { list, mode_line, mode_line_file, ..after.level.clone() });
+        let sets_prev_graf = effect.uses.has(Uses::SETS_PREV_GRAF);
+        let prev_graf = if sets_prev_graf { after.level.prev_graf } else { self.prev_graf };
+        self.install_list_state(ListState { list, prev_graf, mode_line, mode_line_file, ..after.level.clone() });
         self.in_paragraph = after.in_paragraph;
         self.lists.reswitch = after.reswitch;
         self.error_count = after.error_count;

@@ -152,6 +152,21 @@ impl Place {
         crate::input::next_text_line(&self.text.0.borrow().latest, &mut self.pos, out)
     }
 
+    /// The place before the last `count` characters of the line that ends here, not counting
+    /// the spaces at its end.
+    pub(crate) fn before_last_of_line(&self, count: usize) -> Place {
+        if count == 0 {
+            return self.clone();
+        }
+        assert!(self.is_latest(), "only the latest version is kept");
+        let bytes = self.text.bytes();
+        let read = &bytes[..self.pos];
+        let read = read.strip_suffix(b"\n").unwrap_or(read);
+        let read = read.strip_suffix(b"\r").unwrap_or(read);
+        let spaces = read.iter().rev().take_while(|&&b| b == b' ').count();
+        Place { pos: (read.len() - spaces).saturating_sub(count), ..self.clone() }
+    }
+
     /// Moves the place through the edits made since, to the same place in the latest
     /// version. Returns `None` when an edit replaced text around the position, and
     /// otherwise whether some edit came after the position, which changes the text left to
@@ -180,20 +195,30 @@ impl Place {
         }
     }
 
-    /// Where text read from here on, up to `end` in the same version if that is given,
-    /// lies in the latest version, or `None` if an edit since touched it.
-    pub(crate) fn moved_with(&self, end: Option<&Place>) -> Option<(Place, Option<Place>)> {
+    /// Where text read from here up to `end`, in the same version, lies in the latest
+    /// version, or `None` if an edit since touched it.
+    pub(crate) fn moved_with(&self, end: &Place) -> Option<(Place, Place)> {
         let versions = self.text.0.borrow();
-        let (mut from, mut to) = (self.pos, end.map(|p| p.pos));
+        let (mut from, mut to) = (self.pos, end.pos);
         for edit in &versions.edits[self.version as usize..] {
             let start = edit.range.start;
-            if !to.is_some_and(|to| to < start || to == start && edit.at_later_line) {
+            if !(to < start || to == start && edit.at_later_line) {
                 from = edit.shift(from)?;
-                to = to.map(|to| edit.shift(to).expect("a segment ends after it starts"));
+                to = edit.shift(to).expect("a segment ends after it starts");
             }
         }
         let latest = |pos| Place { text: self.text.clone(), version: versions.edits.len() as u32, pos };
-        Some((latest(from), to.map(latest)))
+        Some((latest(from), latest(to)))
+    }
+
+    /// The start of the same version of the text.
+    pub(crate) fn start_of_text(&self) -> Place {
+        Place { pos: 0, ..self.clone() }
+    }
+
+    /// The end of the same version of the text.
+    pub(crate) fn end_of_text(&self) -> Place {
+        Place { pos: self.pos + self.text_left(), ..self.clone() }
     }
 
     /// Identifies the text left to read, so that a position after an edit has the identity
@@ -208,5 +233,36 @@ impl Place {
             version -= 1;
         }
         (versions.identity(version), versions.len(version).saturating_sub(pos))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn places_after_two_with_the_same_text_left_have_the_same_text_left_too() {
+        const LEN: usize = 12;
+        let edited = |earlier: &Range<usize>, inserted: usize| {
+            let text = Text::new((*b"abcdefghijkl").into());
+            text.edit(earlier.clone(), &b"xyz"[..inserted]);
+            text
+        };
+        let ranges = |len: usize| (0..=len).flat_map(move |from| (from..=len).map(move |to| from..to));
+        for (earlier, inserted) in ranges(LEN).flat_map(|range| (0..3).map(move |inserted| (range.clone(), inserted))) {
+            let len = LEN - earlier.len() + inserted;
+            for replaced in ranges(len) {
+                let text = edited(&earlier, inserted);
+                let before = text.at(0);
+                let same_bytes = text.bytes()[replaced.clone()].to_vec();
+                text.edit(replaced.clone(), &same_bytes);
+                let same = |pos: usize| {
+                    let recorded = Place { pos, ..before.clone() };
+                    recorded.identity_of_text_left() == text.at(pos).identity_of_text_left()
+                };
+                let first = (0..=len).find(|&pos| same(pos)).expect("nothing is left to read at the end");
+                assert!((first..=len).all(same), "after {earlier:?} became {inserted} bytes and {replaced:?} itself");
+            }
+        }
     }
 }

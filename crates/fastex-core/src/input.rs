@@ -3,13 +3,15 @@ use crate::codes;
 use crate::cs::Frozen;
 use crate::engine::{Engine, Interaction, R, STACK_SIZE, ScannerStatus};
 use crate::print::Selector;
+use crate::segments::Uses;
 use crate::spans::LineShift;
+use crate::spans::SourcePos;
 use crate::state::Meaning;
 use crate::text::{Place, Text};
 use crate::token::{CsId, TokList, Token};
 use fastex_kpse::{Format, Kpse};
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -85,7 +87,7 @@ pub struct FileLevel {
     pub document: bool,
     /// The call site when the file was opened, put back when it ends, since the
     /// expansion that opened it is still the one above the file below.
-    pub outer_call_site: crate::spans::SourcePos,
+    pub outer_call_site: SourcePos,
 }
 
 impl FileLevel {
@@ -98,6 +100,21 @@ impl FileLevel {
             FileName::Pseudo { .. } => Some(Some(0)),
             FileName::Terminal | FileName::Read(_) => None,
         }
+    }
+
+    /// Up to where the level has been read, unless the files of source positions leave it out.
+    pub(crate) fn reached(&self) -> Option<SourcePos> {
+        let at = SourcePos { file: self.span_file, line: self.line as u32, column: self.loc as u32 };
+        (self.span_file != 0).then_some(at)
+    }
+
+    /// Where the text begins that the level has not read yet, within the line being read or
+    /// after it. Within a line it may be one character too early, since the one that TeX adds
+    /// at the end counts as part of the text.
+    pub(crate) fn unread_text(&self) -> Option<Place> {
+        let Source::Text(place) = &self.source else { return None };
+        let left_in_line = usize::try_from(self.limit + 1 - self.loc as isize).unwrap_or(0);
+        Some(place.before_last_of_line(left_in_line))
     }
 
     #[inline]
@@ -148,7 +165,7 @@ impl InputLevel {
             source: Source::None,
             span_file: 0,
             document: false,
-            outer_call_site: crate::spans::SourcePos::default(),
+            outer_call_site: SourcePos::default(),
         }))
     }
 
@@ -182,6 +199,10 @@ pub struct FileSystem {
     lookups: RefCell<Vec<Lookup>>,
     /// What the segment in progress has asked, if there is one.
     questions: RefCell<Option<Vec<FileQuestion>>>,
+    /// How many texts the job had written when these began to be noted, and whether one of
+    /// them is about a text written since.
+    written_before_questions: Cell<usize>,
+    asks_about_written_since: Cell<bool>,
     /// Files are looked up, but read as if they were empty.
     looks_up_only: bool,
 }
@@ -313,6 +334,8 @@ impl FileSystem {
             reads: RefCell::default(),
             lookups: RefCell::default(),
             questions: RefCell::default(),
+            written_before_questions: Cell::default(),
+            asks_about_written_since: Cell::default(),
             looks_up_only: false,
         }
     }
@@ -628,7 +651,13 @@ impl FileSystem {
     }
 
     pub(crate) fn note_contents(&self, asked: AskedOfFile, file: &str, text: &Option<Place>) {
-        self.note_question(|| FileQuestion::Contents { file: file.to_string(), asked, text: text.clone() });
+        self.note_question(|| {
+            let mut written = self.written_overlays.iter().skip(self.written_before_questions.get());
+            if written.any(|(name, _)| name == file) {
+                self.asks_about_written_since.set(true);
+            }
+            FileQuestion::Contents { file: file.to_string(), asked, text: text.clone() }
+        });
     }
 
     fn note_question(&self, question: impl FnOnce() -> FileQuestion) {
@@ -640,6 +669,14 @@ impl FileSystem {
     /// Notes the questions asked from here on, for a segment that begins.
     pub(crate) fn begin_noting_questions(&self) {
         self.questions.borrow_mut().get_or_insert_default().clear();
+        self.written_before_questions.set(self.written_overlays.len());
+        self.asks_about_written_since.set(false);
+    }
+
+    /// Whether one of the questions is about a file that the job has written since they
+    /// are noted, whose answer another run may give only after writing it too.
+    pub(crate) fn asks_about_written_since(&self) -> bool {
+        self.asks_about_written_since.get()
     }
 
     pub(crate) fn set_questions_aside(&self) -> Option<Vec<FileQuestion>> {
@@ -900,6 +937,7 @@ impl Engine {
         if self.in_open == crate::engine::MAX_IN_OPEN {
             return Err(self.overflow("text input levels", crate::engine::MAX_IN_OPEN));
         }
+        self.note_texts_of_open_levels();
         self.in_open += 1;
         self.grp_stack[self.in_open] = self.cur_boundary;
         self.if_stack[self.in_open] = self.cond_stack.len();
@@ -930,7 +968,9 @@ impl Engine {
             source,
             span_file,
         };
-        self.line_file = level.numbers_lines_of().unwrap_or(self.line_file);
+        if let Some(file) = level.numbers_lines_of() {
+            self.line_file = file;
+        }
         self.push_input(InputLevel::File(Box::new(level)))
     }
 
@@ -943,6 +983,7 @@ impl Engine {
             read_a_file = matches!(f.name, FileName::File(_));
         }
         self.pop_input();
+        self.note_texts_of_open_levels();
         self.in_open -= 1;
         self.segments.files_kept = self.segments.files_kept.min(self.in_open);
         if read_a_file {
@@ -1485,7 +1526,10 @@ impl Engine {
         self.show_token_list(&toks, None, self.out.error_line - 10);
     }
 
+    /// Shows how far each level has been read, which includes text that the segment in
+    /// progress has not read.
     pub fn show_context(&mut self) {
+        self.segments.uses(Uses::OUTSIDE);
         let depth = self.input_stack.len();
         let mut nn: i32 = -1;
         let mut bottom_line = false;

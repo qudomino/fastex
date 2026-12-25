@@ -329,7 +329,8 @@ impl Engine {
         w
     }
 
-    fn display_line_size(&self) -> (i32, i32) {
+    fn display_line_size(&mut self) -> (i32, i32) {
+        self.prev_graf_read();
         let hsize = self.st.eqtb.dimen(codes::HSIZE_CODE);
         let prev_graf = self.prev_graf;
         match self.st.eqtb.par_shape() {
@@ -973,7 +974,9 @@ impl Engine {
             return Err(self.confusion("display"));
         }
         self.unsave()?;
+        self.prev_graf_read();
         self.prev_graf += 3;
+        self.prev_graf_set();
         self.push_nest()?;
         self.mode = codes::HMODE as i32;
         self.space_factor = 1000;

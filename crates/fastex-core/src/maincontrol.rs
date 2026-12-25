@@ -46,8 +46,8 @@ fn makes_only_a_node(code: u32) -> bool {
 }
 
 /// Whether a segment has a record of the objects that an extension command uses and makes.
-fn makes_a_link_or_destination(code: u32) -> bool {
-    matches!(code, codes::PDF_START_LINK_NODE | codes::PDF_DEST_NODE)
+fn makes_objects_on_record(code: u32) -> bool {
+    matches!(code, codes::PDF_START_LINK_NODE | codes::PDF_DEST_NODE | codes::PDF_OBJ_CODE)
 }
 
 impl Engine {
@@ -1161,7 +1161,6 @@ impl Engine {
     fn immediate_extension(&mut self) -> R<()> {
         match self.cur_chr {
             codes::OPEN_NODE => {
-                self.uses_files();
                 self.scan_four_bit_int()?;
                 let j = self.cur_val as usize;
                 self.scan_optional_equals()?;
@@ -1178,7 +1177,6 @@ impl Engine {
                 self.write_out(j, &TokList::new(toks), site)?;
             }
             _ => {
-                self.uses_files();
                 self.scan_four_bit_int()?;
                 let j = self.cur_val as usize;
                 self.close_write(j);
@@ -1283,7 +1281,7 @@ impl Engine {
     }
 
     fn pdf_extension(&mut self) -> R<()> {
-        let is_on_record = self.trial.is_none() && makes_a_link_or_destination(self.cur_chr);
+        let is_on_record = self.trial.is_none() && makes_objects_on_record(self.cur_chr);
         if !makes_only_a_node(self.cur_chr) && !is_on_record {
             self.segments.uses(Uses::OUTSIDE);
         }

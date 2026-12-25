@@ -1,5 +1,5 @@
-//! Counts the instructions that another process of the same user executes. Neither way
-//! needs special rights.
+//! Counts the instructions that another process of the same user executes, and tells
+//! whether it wants to execute more. Neither way needs special rights.
 
 #[cfg(target_os = "linux")]
 mod counter {
@@ -33,7 +33,10 @@ mod counter {
 
     /// An event for each thread the process has now, which also counts the threads that
     /// one starts later.
-    pub struct Counter(Vec<File>);
+    pub struct Counter {
+        process: u32,
+        events: Vec<File>,
+    }
 
     impl Counter {
         pub fn of(process: u32) -> Result<Counter, String> {
@@ -62,12 +65,12 @@ mod counter {
                 // SAFETY: the call has just opened the descriptor.
                 Ok(unsafe { File::from_raw_fd(fd as i32) })
             };
-            ids.map(open).collect::<Result<_, _>>().map(Counter)
+            Ok(Counter { process, events: ids.map(open).collect::<Result<_, _>>()? })
         }
 
         pub fn read(&self) -> Result<u64, String> {
             let mut sum = 0;
-            for mut event in &self.0 {
+            for mut event in &self.events {
                 let mut bytes = [0; 24];
                 event.read_exact(&mut bytes).map_err(|e| e.to_string())?;
                 let [count, enabled, running] =
@@ -78,6 +81,16 @@ mod counter {
                 sum += count;
             }
             Ok(sum)
+        }
+
+        /// Whether a thread runs, waits for a processor or waits for a disk.
+        pub fn has_work(&self) -> Result<bool, String> {
+            let threads = std::fs::read_dir(format!("/proc/{}/task", self.process)).map_err(|e| e.to_string())?;
+            let mut states = threads.filter_map(|t| {
+                let stat = std::fs::read_to_string(t.ok()?.path().join("stat")).ok()?;
+                stat.rsplit_once(") ")?.1.chars().next()
+            });
+            Ok(states.any(|state| matches!(state, 'R' | 'D')))
         }
     }
 }
@@ -104,6 +117,17 @@ mod counter {
             };
             if status == 0 { Ok(usage.ri_instructions) } else { Err(std::io::Error::last_os_error().to_string()) }
         }
+
+        /// Whether a thread runs or waits for a processor.
+        pub fn has_work(&self) -> Result<bool, String> {
+            // SAFETY: the structure is one of plain numbers, which the call fills in.
+            let (written, task) = unsafe {
+                let mut task: libc::proc_taskinfo = std::mem::zeroed();
+                let size = size_of_val(&task) as libc::c_int;
+                (libc::proc_pidinfo(self.0, libc::PROC_PIDTASKINFO, 0, (&raw mut task).cast(), size), task)
+            };
+            if written > 0 { Ok(task.pti_numrunning > 0) } else { Err(std::io::Error::last_os_error().to_string()) }
+        }
     }
 }
 
@@ -117,6 +141,10 @@ mod counter {
         }
 
         pub fn read(&self) -> Result<u64, String> {
+            unreachable!("there is no counter")
+        }
+
+        pub fn has_work(&self) -> Result<bool, String> {
             unreachable!("there is no counter")
         }
     }

@@ -5,12 +5,13 @@
 use crate::checkpoint::{Conditions, Grouping, Input, Scanner, Sink};
 use crate::cmd::Cmd;
 use crate::codes;
-use crate::engine::{Engine, ReadFile, ScannerStatus};
+use crate::engine::{Engine, MAX_IN_OPEN, ReadFile, ScannerStatus};
+use crate::font::LoadedFont;
 use crate::hash::H128;
-use crate::input::{AskedOfFile, FileQuestion, InputLevel, Source};
+use crate::input::{AskedOfFile, FileLevel, FileQuestion, InputLevel, LineState, Source};
 use crate::nest::ListState;
 use crate::node::{BoxNode, InsNode, Node, list_hash};
-use crate::pdfobj::{LinkObjects, ObjectsBefore};
+use crate::pdfobj::{MadeObjects, ObjectsBefore};
 use crate::print::{PrintedLine, PrintedUpTo};
 use crate::provenance::ProvenanceMark;
 use crate::reads::ReadSet;
@@ -24,7 +25,7 @@ use std::rc::Rc;
 /// How a segment depends on state that is neither a location of the table of equivalents
 /// nor compared whole.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Uses(u8);
+pub struct Uses(u16);
 
 impl Uses {
     /// It read or changed something no record describes, so it is always run.
@@ -41,8 +42,12 @@ impl Uses {
     /// It issued a warning, or wrote diagnostics to the log alone, which the run's
     /// history keeps.
     pub const WARNS: Uses = Uses(64);
-    /// It read a line number, or left a meaning that holds one.
+    /// It used the number of an earlier line, or left a meaning that holds one, which may
+    /// be of any text that was open when it started.
     pub const LINE_NUMBERS: Uses = Uses(128);
+    /// It read `\prevgraf` of the main vertical list before setting it.
+    pub const PREV_GRAF: Uses = Uses(256);
+    pub const SETS_PREV_GRAF: Uses = Uses(512);
 
     #[inline]
     pub fn add(&mut self, u: Uses) {
@@ -69,7 +74,8 @@ pub(crate) struct Surroundings {
     pub error_count: i32,
 }
 
-/// What a segment may read of the page builder and the printer, as it found them.
+/// What a segment may read of the main vertical list, the page builder and the printer, as
+/// it found them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Before {
     pub last_penalty: i32,
@@ -77,6 +83,7 @@ pub(crate) struct Before {
     pub last_glue: Option<Glue>,
     pub last_node_type: i32,
     pub badness: i32,
+    pub prev_graf: i32,
     pub term_offset: usize,
     pub file_offset: usize,
 }
@@ -87,6 +94,7 @@ impl Before {
         let item = |b: &Before| (b.last_penalty, b.last_kern, b.last_glue, b.last_node_type);
         (!uses.has(Uses::LAST_ITEM) || item(self) == item(o))
             && (!uses.has(Uses::BADNESS) || self.badness == o.badness)
+            && (!uses.has(Uses::PREV_GRAF) || self.prev_graf == o.prev_graf)
             && (!uses.has(Uses::PRINTER) || (self.term_offset, self.file_offset) == (o.term_offset, o.file_offset))
     }
 }
@@ -111,10 +119,41 @@ pub(crate) struct ReadStream {
     pub opened: bool,
 }
 
-/// What a segment added to a file that was open for `\write`.
-pub(crate) struct WrittenToStream {
-    pub stream: usize,
-    pub text: Box<[u8]>,
+/// What a segment did with a stream for `\write`.
+pub(crate) enum StreamChange {
+    Opened { stream: usize, file: Box<str> },
+    Written { stream: usize, text: Box<[u8]> },
+    Closed { stream: usize },
+}
+
+impl Segment {
+    /// Whether it did the same wherever the innermost text goes on.
+    pub(crate) fn stays_in_innermost(&self) -> bool {
+        self.start.len() == self.texts_kept && self.stayed_at.last().is_some_and(Option::is_some)
+    }
+
+    /// Whether it starts where the open texts, which have been read as far as `reached`
+    /// says, go on at `unread`.
+    pub(crate) fn starts_at(&self, unread: &[Place], reached: &[Option<SourcePos>]) -> bool {
+        self.start.len() == unread.len()
+            && (0..unread.len()).all(|i| match self.stayed_at.get(i) {
+                Some(Some(at)) => reached[i] == Some(*at),
+                _ => self.start[i].is_same(&unread[i]),
+            })
+    }
+
+    /// The segment as a run with these open texts takes it over.
+    pub(crate) fn taken_over_at(&self, input_stack: &[InputLevel], cur: &InputLevel) -> Segment {
+        let mut segment = self.clone();
+        let places = unread_texts(input_stack, cur).zip(read_up_to(input_stack, cur));
+        for (i, (unread, read)) in
+            places.enumerate().filter(|&(i, _)| self.stayed_at.get(i).is_some_and(Option::is_some))
+        {
+            Rc::make_mut(&mut segment.start)[i] = unread;
+            Rc::make_mut(&mut segment.end)[i] = read;
+        }
+        segment
+    }
 }
 
 /// What a segment did. It holds for every run that reaches a state the segment cannot
@@ -132,6 +171,7 @@ pub struct Effect {
     pub(crate) splits_a_box: bool,
     /// The stretched fonts that it asked for, and made if the run did not have them.
     pub(crate) stretched: Box<[u16]>,
+    pub(crate) fonts_loaded: Box<[Rc<LoadedFont>]>,
     /// The boxes it put back by ending groups that began before it.
     pub(crate) boxes_put_back: Box<[(Loc, Rc<BoxNode>)]>,
     /// The surroundings it started from, as a hash without positions and line numbers.
@@ -142,10 +182,15 @@ pub struct Effect {
     /// were, which nothing records reading.
     pub(crate) loaded: H128,
     pub(crate) before: Before,
-    /// The line being read of each open text when it started.
+    /// The number of the line being read of each open text when it started.
     pub(crate) lines: Box<[i32]>,
-    /// The fewest conditionals open during the segment.
-    pub(crate) conditionals_kept: usize,
+    /// The texts of which it used the number of the line being read.
+    pub(crate) numbered_lines: Texts,
+    /// What was left of each of these lines, if it read on there or ended the text.
+    pub(crate) rests_of_lines: Box<[Option<H128>]>,
+    /// The texts whose lines the conditionals and the groups that it leaves open began on.
+    pub(crate) conditionals: OpenedIn,
+    pub(crate) groups: OpenedIn,
     /// What each call of the page builder found added to the contributions.
     pub(crate) contributions: Box<[Box<[Node]>]>,
     /// What was added after the last call.
@@ -153,13 +198,15 @@ pub struct Effect {
     pub(crate) after: Surroundings,
     pub(crate) badness: i32,
     pub(crate) printed: Option<Printed>,
-    pub(crate) written: Box<[WrittenToStream]>,
+    pub(crate) stream_changes: Box<[StreamChange]>,
     pub(crate) questions: Box<[FileQuestion]>,
     /// The file of each read that it made, in order. Checkpoints count the reads before them.
     pub(crate) files_read: Box<[Box<str>]>,
     pub(crate) read_streams: Box<[ReadStream]>,
     /// What it did with objects of the PDF file.
-    pub(crate) objects: Option<Box<LinkObjects>>,
+    pub(crate) objects: Option<Box<MadeObjects>>,
+    /// What `\pdflastobj` is after it.
+    pub(crate) last_raw_object: i32,
     /// The epochs of the state in which it ran.
     pub(crate) epochs: RangeInclusive<u32>,
     pub steps: u64,
@@ -175,11 +222,21 @@ pub struct Segment {
     /// What the page builder read in the calls that the segment made. The effect leaves this
     /// out, since it depends on the page and not on the segment.
     pub page_builder_reads: Rc<ReadSet>,
-    /// The open texts when it started, innermost last, and when it ended.
+    /// What was left of the open texts to read when it started, innermost last, and after
+    /// the lines that had been read when it ended.
     pub(crate) start: Rc<[Place]>,
     pub(crate) end: Rc<[Place]>,
+    /// How many of the texts stayed open. It ended the others that were open when it
+    /// started, and began the others that were open when it ended.
+    pub(crate) texts_kept: usize,
+    /// The call sites that each text which it ended goes back to, and those of the texts
+    /// that it began.
+    pub(crate) outer_call_sites: (Box<[SourcePos]>, Box<[SourcePos]>),
     /// The call sites when it started and when it ended.
     pub(crate) call_sites: (SourcePos, SourcePos),
+    /// How far each text that stayed open had been read, if the segment did not read on in
+    /// it and this is known. It then does the same wherever that text goes on.
+    pub(crate) stayed_at: Box<[Option<SourcePos>]>,
     pub(crate) provenance: (ProvenanceMark, ProvenanceMark),
     /// It grows from each segment of a run to the next.
     pub(crate) order: u64,
@@ -196,9 +253,11 @@ struct Start {
     waiting: H128,
     loaded: H128,
     before: Before,
-    places: Rc<[Place]>,
+    unread: Rc<[Place]>,
     lines: Box<[i32]>,
+    rests_of_lines: Box<[RestOfLine]>,
     call_site: SourcePos,
+    outer_call_sites: Box<[SourcePos]>,
     term: usize,
     log: usize,
     provenance: ProvenanceMark,
@@ -209,7 +268,6 @@ struct Start {
     printed_lines: usize,
     written: [usize; 16],
     reads: usize,
-    line_numbers_scanned: u64,
     paragraph_ends: u64,
     group_level: crate::state::Level,
     objects: ObjectsBefore,
@@ -236,11 +294,18 @@ pub struct Segments {
     contributions: Vec<Box<[Node]>>,
     boxes_put_back: Vec<(Loc, Rc<BoxNode>)>,
     read_streams: Vec<ReadStream>,
+    stream_changes: Vec<StreamChange>,
+    fonts_loaded: Vec<Rc<LoadedFont>>,
     waiting: usize,
-    loaded: Option<H128>,
+    pub(crate) loaded: Option<H128>,
+    /// The fewest conditionals there have been since a text began or ended.
     conditionals_kept: usize,
+    conditionals: OpenedIn,
+    groups: OpenedIn,
+    numbered_lines: Texts,
     /// The fewest files that were being read at once.
     pub(crate) files_kept: usize,
+    files_at_start: usize,
     page_builder_call: Option<PageBuilderCall>,
     pub(crate) page_builder_reads: Vec<Loc>,
     /// The run has taken segments over, after which it need not have the very same values
@@ -264,23 +329,102 @@ fn insertion_registers(ins: &InsNode) -> [Loc; 4] {
     [Loc::Count(n), Loc::Dimen(n), Loc::Skip(n), Loc::Box(n)]
 }
 
-/// The place and the line at which each file being read is.
-pub(crate) fn places_in_files<'a>(
+/// Where each open text has been read up to, by whole lines.
+fn read_up_to<'a>(input_stack: &'a [InputLevel], cur: &'a InputLevel) -> impl Iterator<Item = Place> + 'a {
+    text_files(input_stack, cur).filter_map(|f| match &f.source {
+        Source::Text(place) => Some(place.clone()),
+        _ => None,
+    })
+}
+
+/// Where in each open text the part begins that has not been read.
+pub(crate) fn unread_texts<'a>(input_stack: &'a [InputLevel], cur: &'a InputLevel) -> impl Iterator<Item = Place> + 'a {
+    text_files(input_stack, cur).filter_map(FileLevel::unread_text)
+}
+
+pub(crate) fn text_files<'a>(
     input_stack: &'a [InputLevel],
     cur: &'a InputLevel,
-) -> impl Iterator<Item = (Place, i32)> + 'a {
+) -> impl Iterator<Item = &'a FileLevel> {
     input_stack.iter().chain(std::iter::once(cur)).filter_map(|level| match level {
-        InputLevel::File(f) => match &f.source {
-            Source::Text(place) => Some((place.clone(), f.line)),
-            _ => None,
-        },
+        InputLevel::File(f) if matches!(f.source, Source::Text(_)) => Some(&**f),
         _ => None,
+    })
+}
+
+/// Some of the open texts, by their numbers among these.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Texts(u16);
+
+const _: () = assert!(MAX_IN_OPEN < u16::BITS as usize);
+
+impl Texts {
+    fn add(&mut self, index: usize) {
+        self.0 |= 1 << index;
+    }
+
+    pub(crate) fn has(self, index: usize) -> bool {
+        self.0 & (1 << index) != 0
+    }
+}
+
+/// In which texts the innermost of the open conditionals, or of the entries of the save
+/// stack, began. The first `kept` were there before the segment.
+#[derive(Default, Clone)]
+pub(crate) struct OpenedIn {
+    pub(crate) kept: usize,
+    /// The first level that began in each text, in order. The text is the number that it
+    /// had among the open ones, or none if the segment itself began it.
+    texts: Vec<(usize, Option<usize>)>,
+}
+
+impl OpenedIn {
+    fn none_above(kept: usize) -> OpenedIn {
+        OpenedIn { kept, texts: Vec::new() }
+    }
+
+    /// Notes that of `open` levels all but the first `kept` began in `text`.
+    fn note(&mut self, kept: usize, open: usize, text: Option<usize>) {
+        self.kept = self.kept.min(kept);
+        self.texts.retain(|&(first, _)| first < kept);
+        if open > kept {
+            self.texts.push((kept, text));
+        }
+    }
+
+    pub(crate) fn text_of(&self, level: usize) -> Option<usize> {
+        self.texts.iter().rev().find(|&&(first, _)| first <= level)?.1
+    }
+}
+
+/// How far the line being read of a text has been read, and what is left of it.
+#[derive(Clone, Copy)]
+pub(crate) struct RestOfLine {
+    loc: usize,
+    state: LineState,
+    pub text: H128,
+}
+
+pub(crate) fn rests_of_lines<'a>(
+    input_stack: &'a [InputLevel],
+    cur: &'a InputLevel,
+) -> impl Iterator<Item = RestOfLine> + 'a {
+    text_files(input_stack, cur).map(|f| {
+        let mut s = Sink::new("rest of line");
+        s.u32(f.state as u32);
+        s.chars(f.buf.get(f.loc..(f.limit + 1) as usize).unwrap_or_default());
+        RestOfLine { loc: f.loc, state: f.state, text: s.finish() }
     })
 }
 
 impl Segments {
     pub fn recording() -> Segments {
         Segments { recording: true, ..Segments::default() }
+    }
+
+    /// Whether the segment in progress has made the PDF object `n`.
+    pub(crate) fn have_made_object(&self, n: i32) -> bool {
+        self.start.as_ref().is_some_and(|start| n > start.objects.highest)
     }
 
     pub fn in_progress(&self) -> bool {
@@ -321,6 +465,12 @@ impl Segments {
         self.uses.add(u);
     }
 
+    /// Whether the text being read is another than when the segment in progress started,
+    /// where `in_open` are open now.
+    fn has_begun_or_ended_a_text(&self, in_open: usize) -> bool {
+        self.files_kept < self.files_at_start.max(in_open)
+    }
+
     pub(crate) fn puts_box_back(&mut self, loc: Loc, b: &Rc<BoxNode>) {
         if self.recording {
             self.boxes_put_back.push((loc, b.clone()));
@@ -336,6 +486,19 @@ impl Segments {
     pub fn badness_read(&mut self) {
         if !self.uses.has(Uses::SETS_BADNESS) {
             self.uses.add(Uses::BADNESS);
+        }
+    }
+
+    /// Notes that `\prevgraf` of the list `level` levels within the main one is used.
+    pub fn prev_graf_read_at(&mut self, level: usize) {
+        if level == 0 && !self.uses.has(Uses::SETS_PREV_GRAF) {
+            self.uses.add(Uses::PREV_GRAF);
+        }
+    }
+
+    pub fn prev_graf_set_at(&mut self, level: usize) {
+        if level == 0 {
+            self.uses.add(Uses::SETS_PREV_GRAF);
         }
     }
 
@@ -394,6 +557,7 @@ impl Engine {
             last_glue: self.last_glue,
             last_node_type: self.last_node_type,
             badness: self.last_badness,
+            prev_graf: self.prev_graf,
             term_offset: self.out.term_offset,
             file_offset: self.out.file_offset,
         }
@@ -401,7 +565,7 @@ impl Engine {
 
     pub(crate) fn surroundings_hash(&self) -> H128 {
         let mut s = Sink::new("surroundings");
-        self.input_into(&mut s);
+        self.input_into(&mut s, false);
         self.surroundings_but_input_into(&mut s);
         s.finish()
     }
@@ -409,7 +573,7 @@ impl Engine {
     pub(crate) fn surroundings_but_input_into(&self, s: &mut Sink) {
         self.grouping_into(s);
         self.conditions_into(s);
-        for x in [self.mag_set, self.shown_mode, self.mode, self.prev_depth, self.space_factor, self.prev_graf] {
+        for x in [self.mag_set, self.shown_mode, self.mode, self.prev_depth, self.space_factor] {
             s.i32(x);
         }
         s.i32(self.lists.clang);
@@ -443,7 +607,7 @@ impl Engine {
 
     fn surroundings(&self) -> Surroundings {
         Surroundings {
-            grouping: Grouping { save: self.save.above_floor(), ..self.grouping_snapshot() },
+            grouping: Grouping { save: self.save.above(self.segments.groups.kept), ..self.grouping_snapshot() },
             conditions: self.conditions_snapshot(),
             input: self.input_snapshot(),
             scanner: self.scanner_snapshot(),
@@ -472,6 +636,20 @@ impl Engine {
         h
     }
 
+    fn written_since(&self, stream: usize, starts: &[usize; 16]) -> Option<StreamChange> {
+        let text = self.out.writes[stream].as_ref()?.get(starts[stream]..).filter(|t| !t.is_empty())?.into();
+        Some(StreamChange::Written { stream, text })
+    }
+
+    /// Notes that the file of a stream for `\write` is about to be opened or closed.
+    pub(crate) fn note_stream_change(&mut self, stream: usize, change: StreamChange) {
+        let Some(mut start) = self.segments.start.take() else { return };
+        let written = self.written_since(stream, &start.written);
+        self.segments.stream_changes.extend(written.into_iter().chain([change]));
+        start.written[stream] = 0;
+        self.segments.start = Some(start);
+    }
+
     fn written_to_streams(&self) -> [usize; 16] {
         std::array::from_fn(|j| self.out.writes[j].as_ref().map_or(0, Vec::len))
     }
@@ -480,15 +658,16 @@ impl Engine {
     /// command loop.
     pub(crate) fn begin_segment(&mut self) {
         self.settle_scratch_state();
-        let (places, lines): (Vec<Place>, Vec<i32>) = places_in_files(&self.input_stack, &self.cur).unzip();
         let start = Start {
             surroundings: self.surroundings_hash(),
             waiting: list_hash(&self.cur_list),
             loaded: self.loaded_hash(),
             before: self.before(),
-            places: places.into(),
-            lines: lines.into(),
+            unread: unread_texts(&self.input_stack, &self.cur).collect(),
+            lines: text_files(&self.input_stack, &self.cur).map(|f| f.line).collect(),
+            rests_of_lines: rests_of_lines(&self.input_stack, &self.cur).collect(),
             call_site: self.spans.call_site,
+            outer_call_sites: self.outer_call_sites(),
             term: self.out.term.len(),
             log: self.out.log.len(),
             provenance: self.prov.mark(),
@@ -499,7 +678,6 @@ impl Engine {
             printed_lines: self.out.printed_lines.len(),
             written: self.written_to_streams(),
             reads: self.fs.reads_mark(),
-            line_numbers_scanned: self.input_line_numbers_scanned,
             paragraph_ends: self.paragraph_ends_seen,
             group_level: self.cur_level,
             objects: self.pdf.objs.before(),
@@ -511,7 +689,11 @@ impl Engine {
         r.may_take_over = true;
         r.uses = if scanned_tokens { Uses::OUTSIDE } else { Uses::default() };
         r.conditionals_kept = self.cond_stack.len();
+        r.conditionals = OpenedIn::none_above(self.cond_stack.len());
+        r.groups = OpenedIn::none_above(self.save.len());
+        r.numbered_lines = Texts::default();
         r.files_kept = self.in_open;
+        r.files_at_start = self.in_open;
         r.page_builder_call = None;
         r.page_builder_reads.clear();
         r.due = false;
@@ -520,13 +702,41 @@ impl Engine {
         r.contributions.clear();
         r.boxes_put_back.clear();
         r.read_streams.clear();
+        r.fonts_loaded.clear();
+        r.stream_changes.clear();
         r.waiting = self.cur_list.len();
         self.fs.begin_noting_questions();
     }
 
-    /// The line being read of each open text.
-    pub(crate) fn lines_being_read(&self) -> impl Iterator<Item = i32> + '_ {
-        places_in_files(&self.input_stack, &self.cur).map(|(_, line)| line)
+    /// Notes that the groups and conditionals begun since a text last began or ended were
+    /// begun in the one being read. Must be called before another is.
+    pub(crate) fn note_texts_of_open_levels(&mut self) {
+        let r = &mut self.segments;
+        let text = (self.in_open <= r.files_kept).then_some(self.in_open);
+        r.conditionals.note(r.conditionals_kept, self.cond_stack.len(), text);
+        r.conditionals_kept = self.cond_stack.len();
+        r.groups.note(self.save.floor(), self.save.len(), text);
+        self.save.watch_floor();
+    }
+
+    /// Notes that the segment uses the number of the line being read. If it began the text
+    /// itself, the number does not depend on where the segment starts.
+    pub(crate) fn segment_uses_number_of_this_line(&mut self) {
+        let mut levels = std::iter::once(&self.cur).chain(self.input_stack.iter().rev());
+        let numbered = levels.find_map(|level| match level {
+            InputLevel::File(f) if f.numbers_lines_of().is_some() => Some(f.index),
+            _ => None,
+        });
+        match numbered {
+            Some(index) if index <= self.segments.files_kept => self.segments.numbered_lines.add(index),
+            Some(_) => {}
+            None => self.segments.uses(Uses::LINE_NUMBERS),
+        }
+    }
+
+    /// The call site that each open text goes back to when it ends.
+    pub(crate) fn outer_call_sites(&self) -> Box<[SourcePos]> {
+        text_files(&self.input_stack, &self.cur).map(|f| f.outer_call_site).collect()
     }
 
     /// Forgets the segment in progress and what it read, as when a checkpoint has been
@@ -553,6 +763,11 @@ impl Engine {
             self.end_segment(false);
             self.begin_segment();
             self.keep_place_after_paragraph();
+        } else if self.mode == codes::VMODE as i32
+            && self.segments.has_begun_or_ended_a_text(self.in_open)
+            && self.between_commands_of_a_file()
+        {
+            self.cut_segment();
         }
     }
 
@@ -569,30 +784,38 @@ impl Engine {
         let record = self.st.take_record(self.save.saved_in(opened), self.cur_level);
         let start = self.segments.start.take().expect("a segment is in progress");
         let mut uses = self.segments.uses;
-        if opened > 0 || self.cur_level < start.group_level || self.cond_stack.len() > self.segments.conditionals_kept {
+        self.note_texts_of_open_levels();
+        let opened_conditional = self.cond_stack.len() > self.segments.conditionals.kept;
+        if opened > 0 || self.cur_level < start.group_level || opened_conditional {
             uses.add(Uses::LEAVES_OPEN);
         }
         let printed_lines = &self.out.printed_lines[start.printed_lines..];
-        if self.line_numbers_read > start.line_numbers_read
-            || !printed_lines.is_empty()
-            || self.input_line_numbers_scanned > start.line_numbers_scanned
-            || record.writes.iter().any(|w| w.value.holds_line_number())
-        {
+        if record.writes.iter().any(|w| w.value.holds_line_number_from_before(start.epoch)) {
             uses.add(Uses::LINE_NUMBERS);
         }
-        let (places, _): (Vec<Place>, Vec<i32>) = places_in_files(&self.input_stack, &self.cur).unzip();
-        let ends_in_another_text = places.len() != start.places.len() || self.segments.files_kept < self.in_open;
-        if ends_in_another_text || self.reads_scanned_tokens() || self.lists.pack_begin_line != 0 {
+        let unread: Vec<Place> = unread_texts(&self.input_stack, &self.cur).collect();
+        if self.reads_scanned_tokens() || self.lists.pack_begin_line != 0 || self.fs.asks_about_written_since() {
             uses.add(Uses::OUTSIDE);
         }
-        let objects = match self.pdf.objs.link_objects_since(&start.objects) {
+        let texts_kept =
+            text_files(&self.input_stack, &self.cur).filter(|f| f.index <= self.segments.files_kept).count();
+        let mut rests_of_lines: Box<[Option<H128>]> = start.rests_of_lines.iter().map(|rest| Some(rest.text)).collect();
+        let kept = text_files(&self.input_stack, &self.cur).zip(&unread).take(texts_kept);
+        for (i, (f, now)) in kept.enumerate() {
+            let rest = &start.rests_of_lines[i];
+            if (now.pos(), f.loc, f.state) == (start.unread[i].pos(), rest.loc, rest.state) {
+                rests_of_lines[i] = None;
+            }
+        }
+        let objects = match self.pdf.objs.made_since(&start.objects) {
             Some(objects) => (!objects.is_empty()).then(|| Box::new(objects)),
             None => {
                 uses.add(Uses::OUTSIDE);
                 None
             }
         };
-        if uses.has(Uses::OUTSIDE) {
+        let fonts_loaded: Box<[_]> = std::mem::take(&mut self.segments.fonts_loaded).into();
+        if uses.has(Uses::OUTSIDE) || !fonts_loaded.is_empty() {
             self.segments.loaded = None;
         }
         let printed = (self.out.term.len() > start.term || self.out.log.len() > start.log).then(|| Printed {
@@ -608,19 +831,18 @@ impl Engine {
         if printed.is_some() {
             uses.add(Uses::PRINTER);
         }
-        let written = if uses.has(Uses::OUTSIDE) {
-            Box::default()
+        let mut stream_changes = std::mem::take(&mut self.segments.stream_changes);
+        if stream_changes.iter().any(|c| !matches!(c, StreamChange::Written { .. })) {
+            self.segments.loaded = None;
+        }
+        if uses.has(Uses::OUTSIDE) {
+            stream_changes.clear();
         } else {
-            let files = self.out.writes.iter().zip(start.written).enumerate();
-            files
-                .filter_map(|(stream, (file, from))| {
-                    let text = file.as_ref()?.get(from..).filter(|t| !t.is_empty())?.into();
-                    Some(WrittenToStream { stream, text })
-                })
-                .collect()
-        };
+            stream_changes.extend((0..start.written.len()).filter_map(|j| self.written_since(j, &start.written)));
+        }
         let waiting = self.segments.waiting.min(self.cur_list.len());
         let read_streams = self.take_read_streams();
+        let after = self.surroundings();
         let effect = Effect {
             output: self.segments.output,
             splits_a_box: self.segments.splits_a_box,
@@ -629,23 +851,28 @@ impl Engine {
             reads: record.reads,
             writes: record.writes,
             stretched: record.stretched,
+            fonts_loaded,
             boxes_put_back: std::mem::take(&mut self.segments.boxes_put_back).into(),
             surroundings: start.surroundings,
             waiting: start.waiting,
             loaded: start.loaded,
             before: start.before,
             lines: start.lines,
-            conditionals_kept: self.segments.conditionals_kept,
+            numbered_lines: self.segments.numbered_lines,
+            rests_of_lines,
+            conditionals: std::mem::take(&mut self.segments.conditionals),
+            groups: std::mem::take(&mut self.segments.groups),
             contributions: std::mem::take(&mut self.segments.contributions).into(),
             uncalled: if in_call { Box::default() } else { self.cur_list[waiting..].into() },
-            after: self.surroundings(),
+            after,
             badness: self.last_badness,
             printed,
-            written,
+            stream_changes: stream_changes.into(),
             questions: self.fs.take_questions(),
             files_read: self.fs.files_read_since(start.reads),
             read_streams,
             objects,
+            last_raw_object: self.pdf.last_obj,
             epochs: start.epoch..=epoch,
             steps: self.steps - start.steps,
             macro_calls: self.macro_calls - start.macro_calls,
@@ -653,11 +880,18 @@ impl Engine {
             paragraph_ends: self.paragraph_ends_seen - start.paragraph_ends,
         };
         let page_builder_reads = self.segments.take_page_builder_reads();
+        let kept = text_files(&self.input_stack, &self.cur).zip(&effect.rests_of_lines).take(texts_kept);
+        let stayed_at = kept.map(|(f, read_on)| f.reached().filter(|_| read_on.is_none())).collect();
+        let ended = start.outer_call_sites[texts_kept..].into();
+        let begun = self.outer_call_sites()[texts_kept..].into();
         self.segments.done.push(Segment {
+            stayed_at,
             effect: Rc::new(effect),
             page_builder_reads,
-            start: start.places,
-            end: places.into(),
+            start: start.unread,
+            end: read_up_to(&self.input_stack, &self.cur).collect(),
+            texts_kept,
+            outer_call_sites: (ended, begun),
             call_sites: (start.call_site, self.spans.call_site),
             provenance: (start.provenance, self.prov.mark()),
             order: 0,
@@ -733,6 +967,17 @@ impl Engine {
         let opened = self.segments.read_streams.iter().any(|s| s.stream == stream && s.opened);
         if let Some(file) = self.read_files[stream].as_ref().filter(|_| opened) {
             self.fs.note_contents(AskedOfFile::Text, &file.path, &Some(file.place.text().at(0)));
+        }
+    }
+
+    /// Notes that a font is about to be loaded. pdfTeX numbers fonts in the order in which
+    /// they are made, of which the record does not keep how loaded and stretched ones mix.
+    pub(crate) fn note_font_loaded(&mut self, font: &Rc<LoadedFont>) {
+        if self.st.fonts_made.has_asked_in_segment() {
+            self.segments.uses(Uses::OUTSIDE);
+        }
+        if self.segments.recording {
+            self.segments.fonts_loaded.push(font.clone());
         }
     }
 

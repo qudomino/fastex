@@ -1006,7 +1006,7 @@ impl Engine {
     fn fetch_last_item_int(&mut self, m: u32) -> R<()> {
         self.cur_val = match m {
             codes::INPUT_LINE_NO_CODE => {
-                self.line_number_read();
+                self.number_of_this_line_read();
                 self.input_line_numbers_scanned += 1;
                 self.line
             }
@@ -1052,8 +1052,12 @@ impl Engine {
                 if m == codes::GLUE_STRETCH_ORDER_CODE { g.stretch_order as i32 } else { g.shrink_order as i32 }
             }
             _ => {
-                self.segments.uses(Uses::OUTSIDE);
-                self.pdf_last_item(m).unwrap_or(0)
+                let item = self.pdf_last_item(m).unwrap_or(0);
+                let is_an_object = matches!(m, codes::PDF_LAST_OBJ_CODE | codes::PDF_LAST_LINK_CODE);
+                if self.trial.is_some() || !is_an_object || !self.segments.have_made_object(item) {
+                    self.segments.uses(Uses::OUTSIDE);
+                }
+                item
             }
         };
         Ok(())

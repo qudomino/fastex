@@ -136,7 +136,7 @@ impl Session {
         while idle < LOOKS {
             self.server.drain_for(LOOK);
             let now = self.counter.read()?;
-            idle = if now - before < IDLE { idle + 1 } else { 0 };
+            idle = if now - before < IDLE && !self.counter.has_work()? { idle + 1 } else { 0 };
             before = now;
         }
         Ok(before as f64 / 1e6)

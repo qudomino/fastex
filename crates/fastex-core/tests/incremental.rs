@@ -25,6 +25,7 @@ use fastex_display::spans::SpanTable;
 use fastex_font::FontStore;
 use fastex_kpse::Kpse;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -330,6 +331,82 @@ fn splitting_boxes() -> Case {
     with_commands_in_paragraphs("splitting", 37, &commands)
 }
 
+/// Paragraphs that typeset others when they have read the first word of a line, before
+/// they read on in it.
+fn looking_ahead() -> Case {
+    let commands = [
+        "\\def\\following{One.\\par Two.\\par Three.\\par}\\futurelet\\next\\following ",
+        "\\def\\following{One.\\par Two \\the\\inputlineno.\\par\\ifx\\next T\\else Three.\\fi\\par}\\futurelet\\next\\following ",
+        "\\def\\following#1#2 {#1.\\par #2.\\par Three.\\par}\\following ",
+        "\\def\\following{One.\\par\\input part Three.\\par}\\futurelet\\next\\following ",
+    ];
+    let mut case = with_commands_in_paragraphs("looking", 41, &commands);
+    case.files.insert("part.tex".into(), "Two.\n\nMore of two.\n\n".into());
+    case
+}
+
+/// Paragraphs before which files begin and end, some of which begin others, leave groups and
+/// conditionals open or end those of others.
+fn beginning_files() -> Case {
+    let commands = [
+        "\\input part ",
+        "\\input parts \\message{\\the\\inputlineno}",
+        "\\input opens \\message{\\lineofgroup}",
+        "\\input closes ",
+        "\\begingroup\\input ends ",
+        "\\input asks \\advance\\count205 by 1 \\fi ",
+        "\\def\\following{\\input part \\input part }\\futurelet\\next\\following ",
+        "\\everypar{\\message{\\lineofpart}}\\input part \\everypar{}",
+    ];
+    let mut case = with_commands_in_paragraphs("nesting", 43, &commands);
+    let files = [
+        ("part", "\\global\\advance\\count204 by 1 \n\\edef\\lineofpart{\\the\\inputlineno}%\n"),
+        ("parts", "\\input part\n\\def\\between{\\number\\count204}\n\\input part \\message{\\between}\n"),
+        ("opens", "%\n\\begingroup\n\\edef\\lineofgroup{\\the\\inputlineno}\n"),
+        ("closes", "\\input part\n\\endgroup \\setbox1\\hbox to 1pt{wide}\n"),
+        ("ends", "\\def\\between{}\n\\endgroup\\endinput never\nread\n"),
+        ("asks", "\\input part\n\\ifodd\\count204 \n"),
+    ];
+    case.files.extend(files.map(|(name, text)| (format!("{name}.tex"), text.to_string())));
+    case
+}
+
+/// Paragraphs that open and close files to write to, some of which they read or look for.
+fn opening_streams() -> Case {
+    let commands = [
+        "\\advance\\count205 by 1 \\immediate\\openout4=own \\immediate\\write4{Note \\the\\count205.}",
+        "\\immediate\\write4{Another note.}\\immediate\\closeout4 ",
+        "\\immediate\\openout4=own \\immediate\\write4{New.}\\immediate\\closeout4 \\input own ",
+        "\\openin3=own \\ifeof3 \\message{none}\\else \\read3 to\\line \\message{\\line}\\fi\\closein3 ",
+        "\\immediate\\openout5=other \\immediate\\write5{\\the\\count205}\\immediate\\openout5=own \\immediate\\write5{x}",
+        "\\immediate\\closeout5 \\input own \\input other ",
+        "\\openout4=\\ifodd\\count205 own\\else other\\fi \\write4{Later.}",
+    ];
+    with_commands_in_paragraphs("streams", 45, &commands)
+}
+
+/// Paragraphs that load fonts, some of which have been loaded before, and change them.
+fn loading_fonts() -> Case {
+    let commands = [
+        "\\advance\\dimen205 by 1pt \\font\\new=cmr7 at \\dimen205 \\new ",
+        "\\font\\new=cmr7 \\message{\\fontname\\new}",
+        "\\font\\new=cmr7 at \\dimen205 \\hyphenchar\\new=-1 \\fontdimen2\\new=4pt ",
+        "\\ifdim\\dimen205<8pt \\dimen205=8pt \\else \\ifdim\\dimen205>14pt \\dimen205=9pt \\fi\\fi ",
+        "\\font\\other=cmti8 at \\dimen205 \\fontdimen20\\other=1pt {\\other Words.} ",
+        "\\message{\\the\\hyphenchar\\new, \\the\\fontdimen2\\new}",
+        "\\setbox1\\vbox{Words. \\font\\new=cmbx9 scaled \\count205 \\new Bold.}\\advance\\count205 by 100 ",
+        "\\ifnum\\count205<500 \\count205=900 \\fi ",
+    ];
+    with_commands_in_paragraphs("loading", 44, &commands)
+}
+
+/// `beginning_files` in a file that another one begins.
+fn beginning_files_within_another() -> Case {
+    let mut case = beginning_files();
+    case.files.insert("within.tex".into(), "\\input nesting\n\\end\n".into());
+    Case { name: "within", ..case }
+}
+
 /// Paragraphs that write to a file, which one of them ends and begins again.
 fn writing_notes() -> Case {
     let mut text = String::from("\\input plain\n\\newcount\\notes \\immediate\\openout3=notes\n\n");
@@ -571,15 +648,48 @@ fn linked_chapters_with_irregular_links(format: Rc<Format>) -> Case {
     }
 }
 
+/// `linked_chapters` with paragraphs that make raw objects, some of which others have
+/// reserved, that refer to them, and that show their numbers.
+fn chapters_with_raw_objects(format: Rc<Format>) -> Case {
+    let case = linked_chapters(format);
+    let mut text = case.files["links.tex"].clone();
+    let commands = [
+        "\\pdfobj{[1 2]}\\message{\\the\\pdflastobj}",
+        "\\pdfobj reserveobjnum \\count210=\\pdflastobj ",
+        "\\pdfobj stream attr{/Kind /Note}{text}\\pdfrefobj\\pdflastobj ",
+        "\\pdfobj reserveobjnum \\count211=\\pdflastobj \\pdfobj{[3]}\\pdfobj useobjnum\\count211{[4]}",
+        "\\message{\\the\\pdflastobj}\\pdfrefobj\\pdflastobj ",
+        "\\pdfobj useobjnum\\count210{[\\the\\count210]}",
+        "\\immediate\\pdfobj{[5]}",
+    ];
+    for c in 0..10 {
+        for (p, command) in commands.iter().enumerate() {
+            let start = format!("Paragraph {}, \\target{{p{c}.{}}}", p + 1, p + 1);
+            assert!(text.contains(&start));
+            text = text.replacen(&start, &format!("{command}{start}"), 1);
+        }
+    }
+    Case {
+        name: "raw",
+        paragraphs: paragraph_starts_after(&text, text.find("\n\n").unwrap() + 2),
+        files: BTreeMap::from([("raw.tex".into(), text)]),
+        edited: "raw.tex".into(),
+        ..case
+    }
+}
+
 struct Fresh {
     out: RunOutputs,
     spans: SpanTable,
     provenance: Vec<String>,
-    files_read: Vec<String>,
+    files_read: Vec<ReadText>,
 }
 
-fn names_of(reads: &[FileRead]) -> Vec<String> {
-    reads.iter().map(|read| read.name.clone()).collect()
+/// The name of a file read, its text and whether the job had written it.
+type ReadText = (String, Option<Rc<[u8]>>, bool);
+
+fn texts_of(reads: &[FileRead]) -> Vec<ReadText> {
+    reads.iter().map(|read| (read.name.clone(), read.bytes(), read.written)).collect()
 }
 
 fn fresh_outputs(case: &Case, store: FontStore) -> (Fresh, FontStore) {
@@ -589,7 +699,7 @@ fn fresh_outputs(case: &Case, store: FontStore) -> (Fresh, FontStore) {
     let r = e.run(&case.first_line());
     let out = e.run_outputs(r.is_err());
     let provenance = e.describe_provenance(&out.provenance);
-    let fresh = Fresh { out, spans: e.span_table(), provenance, files_read: names_of(&e.fs.reads_since(0)) };
+    let fresh = Fresh { out, spans: e.span_table(), provenance, files_read: texts_of(&e.fs.reads_since(0)) };
     (fresh, e.display.take().unwrap().store)
 }
 
@@ -809,9 +919,8 @@ fn check_edit_sequence(
     }
     let mut e = case.engine();
     e.enable_display(FontStore::new());
-    if seed % 4 < 3 {
-        e.fix_mark_spacing(1 << (seed % 4));
-    }
+    let spacing_varies = seed % 4 == 3;
+    e.fix_mark_spacing(1 << if spacing_varies { typing.below(4) } else { seed % 4 });
     e.takes_over_segments = builds != Builds::TakingNothingOver;
     let start = e.checkpoint();
     let mut rec: Recorded = e.run_recorded(&case.first_line()).expect("not interrupted");
@@ -890,6 +999,9 @@ fn check_edit_sequence(
                 changed.insert(name);
             }
         }
+        if spacing_varies {
+            e.fix_mark_spacing(1 << typing.below(4));
+        }
         if builds == Builds::Interrupted && !comes_or_goes && i + 1 < edits && typing.below(3) > 0 {
             stop_after(&mut e, typing.below(commands_of_last_run));
             tally.asked_to_stop += 1;
@@ -927,13 +1039,19 @@ fn check_edit_sequence(
                 problems.join("\n")
             ));
         }
-        let files_read = names_of(&rec.reads);
+        let files_read = texts_of(&rec.reads);
         if files_read != expected.files_read {
+            let described = |reads: &[ReadText]| {
+                let sizes =
+                    reads.iter().map(|(name, text, written)| (name.clone(), text.as_ref().map(|t| t.len()), *written));
+                sizes.collect::<Vec<_>>()
+            };
             return Err(format!(
-                "{} (seed {seed:#x}), edit {} of {edits} ({report:?}): a run reads {:?}, but {files_read:?} are recorded",
+                "{} (seed {seed:#x}), edit {} of {edits} ({report:?}): a run reads {:?}, but {:?} are recorded",
                 case.name,
                 i + 1,
-                expected.files_read
+                described(&expected.files_read),
+                described(&files_read)
             ));
         }
     }
@@ -1014,6 +1132,11 @@ fn plain_cases() -> Vec<Case> {
         writing_notes(),
         stretching_lines("stretching", "", None),
         splitting_boxes(),
+        looking_ahead(),
+        loading_fonts(),
+        opening_streams(),
+        beginning_files(),
+        beginning_files_within_another(),
         asking_about_files("asking", ""),
         asking_about_files("askingout", "out"),
         chapters(1),
@@ -1033,6 +1156,7 @@ fn pdf_mode_cases() -> Vec<Case> {
         pdf_plain(plain.clone()),
         linked_chapters(plain.clone()),
         linked_chapters_with_irregular_links(plain.clone()),
+        chapters_with_raw_objects(plain.clone()),
         stretching_lines("pdfstretching", "\\pdfoutput=1 ", Some(plain)),
     ]
 }
@@ -1362,6 +1486,17 @@ fn a_file_opened_for_read_is_known_by_its_name_and_not_only_its_text() {
 const SIMILAR_PARAGRAPHS: usize = 60;
 const SHOWN_LAST: &str = "\\message{\\the\\count201}";
 
+/// The part of `before` in which it differs from `after`, and what is there instead. Both
+/// are ASCII.
+fn change_between<'a>(before: &str, after: &'a str) -> (Range<usize>, &'a str) {
+    let same =
+        |a: &mut dyn Iterator<Item = u8>, b: &mut dyn Iterator<Item = u8>| a.zip(b).take_while(|(a, b)| a == b).count();
+    let start = same(&mut before.bytes(), &mut after.bytes());
+    let (before, after) = (&before[start..], &after[start..]);
+    let end = same(&mut before.bytes().rev(), &mut after.bytes().rev());
+    (start..start + before.len() - end, &after[..after.len() - end])
+}
+
 /// Edits a document that begins with `setup`, goes on with paragraphs that `command` is
 /// in and closes with `end`, checks the re-run against a run from scratch and returns its
 /// report. `edit` gives what to replace in `setup`, and by what.
@@ -1413,7 +1548,10 @@ fn edit_beside_similar_paragraphs(
     let mut changed = vec!["similar.tex".to_string()];
     for (name, before, after) in others.iter().filter(|(_, before, after)| *before != Some(after)) {
         match before {
-            Some(before) => e.fs.apply_edit(name, 0..before.len(), after.as_bytes()).unwrap(),
+            Some(before) => {
+                let (at, new) = change_between(before, after);
+                e.fs.apply_edit(name, at, new.as_bytes()).unwrap();
+            }
             None => e.fs.add_overlay(name.to_string(), after.as_bytes().into()),
         }
         case.files.insert(name.to_string(), after.to_string());
@@ -1508,6 +1646,8 @@ fn paragraphs_that_write_to_a_file_are_taken_over() {
     assert!(report.segments_taken_over < SIMILAR_PARAGRAPHS / 2, "what they write has changed: {report:?}");
     let report = after(("notes", "other"), "\\immediate\\write3{A note.}");
     assert!(report.segments_taken_over < SIMILAR_PARAGRAPHS / 2, "they write to another file: {report:?}");
+    let report = after(unrelated, "\\immediate\\openout4=own \\immediate\\write4{A note.}\\immediate\\closeout4 ");
+    assert!(report.segments_taken_over > SIMILAR_PARAGRAPHS / 2, "each has a file of its own: {report:?}");
     after(("\\immediate\\openout3=notes", ""), "\\immediate\\write3{A note.}");
     after(("First words.", "\\immediate\\openout4=other "), "\\immediate\\write4{A note.}");
 }
@@ -1541,6 +1681,41 @@ fn an_edit_is_followed_after_catching_up_past_paragraphs_that_were_taken_over() 
                 differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
             assert!(problems.is_empty(), "{new} ({report:?}): {}", problems.join("\n"));
             while matches!(e.catch_up(&mut rec), CatchUp::Advanced) {}
+        }
+    });
+}
+
+#[test]
+fn paragraphs_begun_within_a_line_that_an_edit_replaces_by_the_same_have_their_new_places() {
+    const LAST_LINE: &str =
+        "\\def\\following{One.\\par Two.\\par}\\futurelet\\next\\following $$x+y$$ Three.\\par Four.";
+    const FIRST_LINES: [&str; 3] =
+        ["Some words\nand others.\n", "Some words and others.\n", "Some\nwords\nand others.\n"];
+    const BEFORE: &str = "\\input plain\n\nFirst words.\n\n";
+    let text = |first_lines| format!("{BEFORE}{first_lines}{LAST_LINE}\n\n{SHOWN_LAST}Last words.\n\n\\bye\n");
+    with_deep_stack(move || {
+        for edits in (0..9).map(|i| [FIRST_LINES[i / 3], FIRST_LINES[i % 3]]) {
+            let mut case = Case {
+                files: BTreeMap::from([("replaced.tex".into(), text(FIRST_LINES[0]))]),
+                edited: "replaced.tex".into(),
+                ..with_commands_in_paragraphs("replaced", 1, &[""])
+            };
+            let mut e = case.engine();
+            e.enable_display(FontStore::new());
+            e.fix_mark_spacing(1);
+            let mut rec = e.run_recorded("replaced").unwrap();
+            for first_lines in edits {
+                let now = &case.files["replaced.tex"];
+                let replaced = BEFORE.len()..now.find(LAST_LINE).unwrap() + LAST_LINE.len();
+                e.fs.apply_edit("replaced.tex", replaced, format!("{first_lines}{LAST_LINE}").as_bytes()).unwrap();
+                case.files.insert("replaced.tex".into(), text(first_lines));
+                let report = e.rerun_recorded(&mut rec, &["replaced.tex".into()]);
+                let (expected, store) = fresh_outputs(&case, store_of(&mut e));
+                put_store(&mut e, store);
+                let problems =
+                    differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+                assert!(problems.is_empty(), "{edits:?} ({report:?}): {}", problems.join("\n"));
+            }
         }
     });
 }
@@ -1592,6 +1767,217 @@ fn paragraphs_that_ask_about_files_are_taken_over_if_the_answers_are_the_same() 
             [("\\openin7=lines ", "\\openin7=lines \\read7 to\\line "), ("\\openin7=lines", "\\openin7=fragment")]
         {
             assert!(!taken_over(edit, NEXT_LINE, Some(&lines), &lines), "{edit:?}: another place or file");
+        }
+    });
+}
+
+#[test]
+fn paragraphs_made_before_the_rest_of_an_edited_line_is_read_are_taken_over() {
+    const MADE: usize = 40;
+    let setup = format!(
+        "\\input plain\n\nFirst words.\n\n\\def\\following{{{}}}\\def\\look{{\\futurelet\\next\\following}}\n\
+         \\look and one more.",
+        "Some words.\\par ".repeat(MADE)
+    );
+    with_deep_stack(move || {
+        let after = |edit| edit_before_similar_paragraphs(&setup, edit, "", "", None);
+        let unread = after(("one more", "another"));
+        assert!(unread.segments_taken_over >= MADE - 1, "all but the first: {unread:?}");
+        let added_line = after(("one more.", "one more.\n"));
+        assert!(added_line.segments_taken_over >= MADE - 1, "the next line has moved: {added_line:?}");
+        let read = after(("\\look and", "\\look or"));
+        assert!(read.steps_run >= unread.steps_run + 2 * MADE as u64, "what they start with has changed: {read:?}");
+    });
+}
+
+#[test]
+fn a_warning_that_shows_the_line_being_read_shows_an_edit_of_the_rest_of_it() {
+    const SETUP: &str = "First words.\n\n\\count201=1 \\tracingnesting=2 \\def\\following{Some words.\\par \
+         Some words.\\endgroup\\par Some words.\\par}\\def\\look{\\futurelet\\next\\following}%\n\
+         \\begingroup\\input ends ";
+    const ENDS: &str = "Some words.\n\n\\look and one more.\n";
+    with_deep_stack(|| {
+        let edited = ENDS.replace("one more", "another");
+        let plain = Some(format("pdfetex.ini", "pdftex"));
+        edit_beside_similar_paragraphs(
+            SETUP,
+            ("\\count201=1", "\\count201=1"),
+            "",
+            SHOWN_LAST,
+            plain,
+            &[("ends.tex", Some(ENDS), &edited)],
+        );
+    });
+}
+
+/// Edits the preamble of a document again and again, and compares each re-run with a run
+/// from the start. The commands of the packages after the edit are nearly all there are.
+#[test]
+fn packages_after_an_edit_in_the_preamble_are_taken_over() {
+    let document = format!("\\documentclass{{article}}\n{PREAMBLE}{BODY}");
+    edits_of_a_preamble_take_packages_over(BTreeMap::from([("main.tex".into(), document)]), "main.tex");
+}
+
+#[test]
+fn packages_after_an_edit_in_a_preamble_with_a_file_of_its_own_are_taken_over() {
+    let document = format!("\\documentclass{{article}}\n\\input{{settings}}\n{BODY}");
+    let files = BTreeMap::from([("main.tex".into(), document), ("settings.tex".into(), PREAMBLE.into())]);
+    edits_of_a_preamble_take_packages_over(files, "settings.tex");
+}
+
+const PREAMBLE: &str = "\\newlength\\wide\\settowidth\\wide{wide}\n\\newcommand\\first{one}\n\\usepackage{amsmath}\n\
+     % A comment.\n\\newcommand\\second{two}\n\\usepackage{xcolor}\n\\usepackage{graphicx}\n\
+     \\newcommand\\third{three}\n";
+const BODY: &str = "\\begin{document}\nThe \\first, the \\second and the \\third.\n\n\
+     \\begin{equation}\\text{\\color{red}Red}\\end{equation}\n\\end{document}\n";
+
+fn edits_of_a_preamble_take_packages_over(files: BTreeMap<String, String>, edited: &'static str) {
+    const EDITS: [(&str, &str); 9] = [
+        ("{one}", "{another}"),
+        ("{two}\n", "{two}\n\\newcommand\\further{an added line}\n"),
+        ("% A comment.\n", ""),
+        ("{two}", "{\\further}"),
+        ("\\newcommand\\first", "\n\\newcommand\\unused{}\\newcommand\\first"),
+        ("{three}", "{\\textbf{three}}"),
+        ("{another}\n", "{another}%\n"),
+        ("\\newcommand\\unused{}", ""),
+        ("{\\further}\n", "{\\further}\n\n"),
+    ];
+    with_deep_stack(move || {
+        let mut case = Case {
+            name: "main",
+            files,
+            edited: edited.into(),
+            paragraphs: Vec::new(),
+            section: LATEX_SECTION,
+            format: Some(format("pdflatex.ini", "pdflatex")),
+            records_provenance: true,
+            comes_and_goes: None,
+            output_directory: "",
+        };
+        let places_in_preamble = |e: &Engine| -> Vec<u64> {
+            e.places_to_visit.iter().filter(|p| !p.typeset_anything()).map(EngineCheckpoint::steps).collect()
+        };
+        let mut e = case.engine();
+        e.enable_display(FontStore::new());
+        e.fix_mark_spacing(1);
+        let mut rec = e.run_recorded(&case.first_line()).unwrap();
+        let steps_of_whole_run = e.steps;
+        for (old, new) in EDITS {
+            let text = case.files.get_mut(edited).unwrap();
+            let at = text.find(old).unwrap();
+            e.fs.apply_edit(edited, at..at + old.len(), new.as_bytes()).unwrap();
+            text.replace_range(at..at + old.len(), new);
+            let report = e.rerun_recorded(&mut rec, &[edited.to_string()]);
+            assert!(4 * report.steps_run < steps_of_whole_run, "{old:?} to {new:?}: {report:?}");
+            let (expected, store) = fresh_outputs(&case, store_of(&mut e));
+            put_store(&mut e, store);
+            let provenance = e.describe_provenance(&rec.out.provenance);
+            let problems = differences(&expected, &rec.out, &e.span_table(), &provenance);
+            assert!(problems.is_empty(), "{old:?} to {new:?} ({report:?}): {problems:?}");
+            let mut fresh = case.engine();
+            fresh.run_recorded(&case.first_line()).unwrap();
+            let (places, expected) = (places_in_preamble(&e), places_in_preamble(&fresh));
+            let reached = if report.cut_off.is_some() { places.len() } else { expected.len() };
+            assert_eq!(places, expected[..reached], "{old:?} to {new:?}: {report:?}");
+        }
+    });
+}
+
+#[test]
+fn paragraphs_that_load_fonts_are_taken_over_after_the_same_fonts() {
+    const SETUP: &str = "\\input plain\n\nFirst words.\n\n\\dimen202=5pt \\count201=1 More words.";
+    const LOADED_BEFORE: &str = "\\font\\new=cmr7 ";
+    const NEW: &str = "\\advance\\dimen202 by 1sp \\font\\new=cmr7 at \\dimen202 \\hyphenchar\\new=-1 \\new ";
+    let after = |edit, command: &'static str| {
+        with_deep_stack(move || edit_before_similar_paragraphs(SETUP, edit, command, SHOWN_LAST, None))
+    };
+    for command in [LOADED_BEFORE, NEW] {
+        let report = after(("\\count201=1", "\\count201=2"), command);
+        assert!(report.segments_taken_over > SIMILAR_PARAGRAPHS / 2, "{command}: {report:?}");
+        let report = after(("\\count201=1", "\\font\\another=cmr5 at 6pt"), command);
+        assert!(report.segments_taken_over < SIMILAR_PARAGRAPHS / 2, "{command} after another font: {report:?}");
+    }
+}
+
+/// The edit adds a line to the paragraph before the one that starts with these commands.
+#[test]
+fn a_paragraph_depends_on_the_length_of_the_one_before_it_only_if_it_asks() {
+    let taken_over_before = |commands: &str| {
+        let setup = format!("\\input plain\n\nFirst words.\n\n\\count201=1 More words.\n\n{commands}");
+        with_deep_stack(move || {
+            let edit = ("\\count201=1 More", "\\count201=2 More\\hfil\\penalty-10000 ");
+            let inner = "\\advance\\count202 by 1 ";
+            edit_beside_similar_paragraphs(&setup, edit, "", SHOWN_LAST, None, &[("inner.tex", Some(inner), inner)])
+        })
+        .segments_taken_over
+    };
+    assert_eq!(taken_over_before("\\message{\\the\\prevgraf}") + 1, taken_over_before("\\message{Any number}"));
+    let after_files = "\\input inner \\input inner ";
+    let asking_after_files = format!("{after_files}\\message{{\\the\\prevgraf}}");
+    assert_eq!(taken_over_before(&asking_after_files) + 1, taken_over_before(after_files));
+}
+
+/// `\\count201` keeps the runs apart, so that every paragraph is taken over or run again.
+#[test]
+fn line_numbers_of_a_text_that_a_paragraph_begins_do_not_depend_on_lines_before_it() {
+    const SETUP: &str = "\\input plain\n\nFirst words.\n\n\\count201=1 More words.";
+    const ADDED_LINE: (&str, &str) = ("\\count201=1", "\\count201=2\n");
+    let after = |command: &'static str, inner: &'static str| {
+        with_deep_stack(move || {
+            edit_beside_similar_paragraphs(
+                SETUP,
+                ADDED_LINE,
+                command,
+                SHOWN_LAST,
+                None,
+                &[("inner.tex", Some(inner), inner)],
+            )
+        })
+    };
+    let taken_over = [
+        ("\\input inner ", "\\message{\\the\\inputlineno}\n\\edef\\stored{\\the\\inputlineno}\\message{\\stored}\n"),
+        ("\\input inner ", "%\n\\setbox1=\\hbox to 1pt{wide}\n"),
+    ];
+    for (command, inner) in taken_over {
+        let report = after(command, inner);
+        assert!(report.segments_taken_over > SIMILAR_PARAGRAPHS / 2, "{command}, {inner}: {report:?}");
+    }
+    let run_again = [
+        ("\\input inner \\message{\\the\\inputlineno}", "Words.\n"),
+        ("\\edef\\stored{\\the\\inputlineno}\\input inner ", "\\message{\\stored}\n"),
+        ("\\setbox1=\\hbox to 1pt\\bgroup\\input inner ", "\\showgroups wide\\egroup\n"),
+    ];
+    for (command, inner) in run_again {
+        let report = after(command, inner);
+        assert!(report.segments_taken_over < SIMILAR_PARAGRAPHS / 2, "{command}, {inner}: {report:?}");
+    }
+}
+
+/// The groups and conditionals that are open keep the lines on which they began, some in
+/// a file that begins after them or has ended since.
+#[test]
+fn lines_of_groups_that_a_text_leaves_open_are_kept() {
+    const SETUP: &str = "First words.\n\n\\count201=1 More words.";
+    const BEGINS_WITHIN: &str = "\\par\\begingroup\\iftrue \\input inner \\par\\showgroups\\showifs ";
+    const BEGINS_BEFORE: &str = "\\input inner \\par\\showgroups\\showifs ";
+    with_deep_stack(|| {
+        for (command, inner) in [
+            (BEGINS_BEFORE, "%\n%\n\\begingroup\n"),
+            (BEGINS_BEFORE, "%\n%\n\\iftrue\n"),
+            (BEGINS_WITHIN, "%\n%\n\\begingroup\n\\iftrue\n"),
+            (BEGINS_WITHIN, "%\n\\fi\n\\endgroup\n\\begingroup\n\\iftrue\n\\begingroup\n"),
+        ] {
+            let others = [("inner.tex", Some(inner), inner)];
+            let plain = Some(format("pdfetex.ini", "pdftex"));
+            edit_beside_similar_paragraphs(
+                SETUP,
+                ("\\count201=1", "\\count201=2\n"),
+                command,
+                SHOWN_LAST,
+                plain,
+                &others,
+            );
         }
     });
 }
@@ -1775,6 +2161,27 @@ fn paragraphs_with_links_and_destinations_are_taken_over() {
         let made_before = ("First words.", "\\pdfdest name{p40} xyz \\count201=3 ");
         let report = after(made_before, DESTINATION);
         assert!(report.segments_taken_over > SIMILAR_PARAGRAPHS / 2, "one destination is a duplicate: {report:?}");
+    });
+}
+
+#[test]
+fn paragraphs_that_make_raw_objects_are_taken_over_if_their_numbers_are_the_same() {
+    const SETUP: &str = "\\pdfoutput=1 Opening words.\n\n\\count201=1 \\pdfobj reserveobjnum First words.";
+    const OBJECT: &str = "\\pdfobj{[1]}\\count202=\\pdflastobj ";
+    const RESERVED: &str =
+        "\\pdfobj reserveobjnum \\count202=\\pdflastobj \\pdfobj{[2]}\\pdfobj useobjnum\\count202{[3]}";
+    const SHOWN: &str = "\\ifnum\\count203=30 \\message{\\the\\pdflastobj}\\fi \\global\\advance\\count203 by 1 ";
+    with_deep_stack(|| {
+        let plain = format("pdfetex.ini", "pdftex");
+        let after =
+            |edit, command: &str| edit_before_similar_paragraphs(SETUP, edit, command, SHOWN_LAST, Some(plain.clone()));
+        let unrelated = ("\\count201=1", "\\count201=2");
+        for command in [OBJECT.to_string(), RESERVED.to_string(), [SHOWN, RESERVED].concat()] {
+            let report = after(unrelated, &command);
+            assert!(report.segments_taken_over > SIMILAR_PARAGRAPHS / 2, "{command}: {report:?}");
+        }
+        let report = after(("First words.", OBJECT), &[OBJECT, SHOWN].concat());
+        assert!(report.segments_taken_over < SIMILAR_PARAGRAPHS / 2, "the objects have other numbers: {report:?}");
     });
 }
 
@@ -2987,7 +3394,7 @@ fn values_that_show_unread(make: impl FnOnce() -> Vec<Case> + Send + 'static) ->
                 let provenance = e.describe_provenance(&rec.out.provenance);
                 let Recorded { marks, segments, out, .. } = rec;
                 let expected =
-                    Fresh { out, spans: e.span_table(), provenance, files_read: names_of(&e.fs.reads_since(0)) };
+                    Fresh { out, spans: e.span_table(), provenance, files_read: texts_of(&e.fs.reads_since(0)) };
                 let mut chosen: Vec<usize> = (0..MARKS).map(|_| rng.below(marks.len() as u64) as usize).collect();
                 chosen.sort_unstable();
                 for &m in chosen.iter().rev() {
