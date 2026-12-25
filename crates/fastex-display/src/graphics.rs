@@ -927,7 +927,8 @@ impl Canvas {
         self.concat(Matrix::translate(x as f64 / SP_PER_BP, y as f64 / SP_PER_BP));
     }
 
-    fn note(&mut self, what: &str) {
+    /// Notes that something is not drawn.
+    pub fn note(&mut self, what: &str) {
         *self.unsupported.entry(what.to_string()).or_default() += 1;
     }
 

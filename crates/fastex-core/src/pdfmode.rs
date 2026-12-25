@@ -1264,6 +1264,9 @@ impl Engine {
                 }
                 let items = self.pdf.caches.vf_items[&key].clone();
                 if let (Some(canvas), Some(page)) = (s.canvas.as_mut(), s.page.as_mut()) {
+                    if items.iter().any(|item| matches!(item.kind, fastex_display::ItemKind::Placeholder { .. })) {
+                        canvas.note(&fastex_display::without_outlines(&self.fonts[f as usize].name));
+                    }
                     canvas.place(page, &items, ux + shift, uy);
                 }
             }
@@ -1271,6 +1274,7 @@ impl Engine {
                 if let Some(info) = self.font_char(f, c)
                     && let (Some(canvas), Some(page)) = (s.canvas.as_mut(), s.page.as_mut())
                 {
+                    canvas.note(&fastex_display::without_outlines(&self.fonts[f as usize].name));
                     canvas.placeholder(page, ux, uy - info.depth, info.width, info.height + info.depth);
                 }
             }

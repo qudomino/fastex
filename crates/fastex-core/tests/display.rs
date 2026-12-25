@@ -203,4 +203,5 @@ fn glyphs_come_from_the_files_that_the_document_maps_its_fonts_to() {
         })
         .collect();
     assert_eq!(faces, ["CMTT10", "none"]);
+    assert_eq!(page.not_drawn().collect::<Vec<_>>(), ["the letters of the font cmti10, which has no outlines"]);
 }

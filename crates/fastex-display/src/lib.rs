@@ -219,6 +219,11 @@ impl Hash for Page {
     }
 }
 
+/// Says that the font with this name has no outlines, for [`Page::unsupported`].
+pub fn without_outlines(font: &str) -> String {
+    format!("the letters of the font {font}, which has no outlines")
+}
+
 impl Page {
     pub fn new(width: Sp, height: Sp) -> Page {
         Page {
