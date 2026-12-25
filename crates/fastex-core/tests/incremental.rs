@@ -1043,6 +1043,7 @@ const SHOWN_STATE: &[(&str, &str, &str)] = &[
     ("interaction mode", "\\scrollmode", "\\message{\\the\\interactionmode}"),
     ("hyphenation exceptions", "\\hyphenation{hy-phen-a-tion}", "\\showhyphens{hyphenation}"),
     ("\\tracingassigns", "\\global\\tracingassigns=1", "\\def\\probe{same}\\def\\probe{same}"),
+    ("\\globaldefs", "\\global\\globaldefs=1", "{\\def\\probe{local}}\\message{\\probe}"),
     ("\\pagetotal", "\\vskip1sp", "\\message{\\the\\pagetotal}"),
     ("\\parshape", "\\global\\parshape 1 10pt 200pt", ""),
     ("a line number", "%\n", "\\message{\\the\\inputlineno}"),
@@ -1273,6 +1274,30 @@ fn a_value_read_long_after_an_edit_that_changed_it_is_the_new_one() {
                 assert!(problems.is_empty(), "{group:?} ({report:?}): {problems:?}");
                 assert!(report.blocked.values_read_later > 0, "{group:?}: {report:?}");
             }
+        }
+    });
+}
+
+#[test]
+fn a_value_that_an_earlier_edit_began_to_read_keeps_a_rerun_from_stopping() {
+    with_deep_stack(|| {
+        let mut case = generated("readers", docs::plain_document(60, 5), PLAIN_SECTION, None);
+        let mut e = case.engine();
+        e.enable_display(FontStore::new());
+        e.fix_mark_spacing(1);
+        let mut rec = e.run_recorded(&case.first_line()).unwrap();
+        let (early, late) = (case.paragraphs[10], case.paragraphs[40]);
+        for (at, inserted) in [(late, "\\ifnum\\count200=7 seven \\fi "), (early, "\\count200=7 ")] {
+            case.files.get_mut(&case.edited).unwrap().insert_str(at, inserted);
+            e.fs.apply_edit(&case.edited, at..at, inserted.as_bytes()).unwrap();
+            let report = e.rerun_recorded(&mut rec, std::slice::from_ref(&case.edited));
+            assert!(report.cut_off.is_some(), "{inserted}: {report:?}");
+            assert_eq!(report.blocked.values_read_later > 0, at == early, "{inserted}: {report:?}");
+            let (expected, store) = fresh_outputs(&case, store_of(&mut e));
+            put_store(&mut e, store);
+            let record = e.describe_provenance(&rec.out.provenance);
+            let problems = differences(&expected, &rec.out, &e.span_table(), &record);
+            assert!(problems.is_empty(), "{inserted}: {}", problems.join("\n"));
         }
     });
 }
