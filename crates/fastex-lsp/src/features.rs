@@ -2,7 +2,7 @@
 //! build ([`Index`]) and the documents as they are now. How each is derived is
 //! in `docs/language-server.md`.
 
-use std::cell::RefCell;
+use std::cell::{LazyCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -1752,7 +1752,7 @@ impl<'a> Context<'a> {
             if toks.is_empty() {
                 continue;
             }
-            let time = self.index.and_then(|i| doc.time(i, line, 0));
+            let time = LazyCell::new(|| self.index.and_then(|i| doc.time(i, line, 0)));
             let text = doc.text.line(line);
             for tok in toks.iter() {
                 let typ = match &tok.kind {
@@ -1761,7 +1761,7 @@ impl<'a> Context<'a> {
                     TokKind::Char { cat: syntax::PARAMETER, .. } => Some(7),
                     TokKind::Cs(_) | TokKind::Active(_) => {
                         let name = token_name(tok).unwrap_or_default();
-                        let kind = match (self.index, time) {
+                        let kind = match (self.index, *time) {
                             (Some(index), Some(t)) => {
                                 index.name_id(&name).and_then(|id| self.meaning_at(id, t)).map(|(_, m)| m.kind)
                             }
