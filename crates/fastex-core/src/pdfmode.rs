@@ -6,6 +6,7 @@
 use crate::arith::{Arith, MAX_DIMEN, ext_xn_over_d};
 use crate::codes;
 use crate::engine::{Engine, R};
+use crate::hash::{H128, h2};
 use crate::lists::tex_round;
 use crate::node::*;
 use crate::pack::end_lr_type;
@@ -13,10 +14,12 @@ use crate::pdfobj::{Ident as ObjKey, ObjType, PdfObjects};
 use crate::pdfwhatsit::*;
 use crate::segments::Uses;
 use crate::state::FontExpansionField;
+use crate::stretched::{FIRST_STRETCHED, outlives_restore};
 use crate::token::TokList;
 use fastex_display::annotation::{self, Border};
 use fastex_display::graphics::{Canvas, Group, ImageRef, Matrix, PdfPart, is_transparency_group, user_to_device};
 use fastex_display::{FontId, GlyphId, Page};
+use rustc_hash::FxHashSet;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -167,6 +170,7 @@ struct LinkLevel {
 struct PdfCaches {
     font_store: Option<fastex_font::FontStore>,
     display_fonts: Vec<Option<DisplaySource>>,
+    display_stretched_fonts: Vec<Option<DisplaySource>>,
     vf_items: HashMap<(u32, u32), Vec<fastex_display::Item>>,
     vf_stream: Option<fastex_dvi::convert::PageStream>,
 }
@@ -182,7 +186,12 @@ impl PdfCaches {
     /// may load again as different fonts.
     fn forget_fonts_from(&mut self, count: usize) {
         self.display_fonts.truncate(count);
-        self.vf_items.retain(|&(f, _), _| (f as usize) < count);
+        self.vf_items.retain(|&(f, _), _| outlives_restore(f as usize, count));
+    }
+
+    fn forget_stretched_fonts_after(&mut self, count: usize) {
+        self.display_stretched_fonts.truncate(count);
+        self.vf_items.retain(|&(f, _), _| (f as usize) < FIRST_STRETCHED + count);
     }
 }
 
@@ -228,6 +237,9 @@ pub struct PdfState {
     min_bp_val: i32,
     init_output: bool,
     fonts: Vec<FontRecord>,
+    /// The stretched fonts that have been drawn. No hash has them, since a document can
+    /// only tell by a warning (`Engine::font_order_hash`).
+    stretched_fonts_drawn: Rc<FxHashSet<u32>>,
     map_read: bool,
     map_flushed: bool,
     map_overrides: HashMap<String, Option<fastex_font::map::MapEntry>>,
@@ -302,6 +314,7 @@ impl Default for PdfState {
             min_bp_val: 66,
             init_output: false,
             fonts: Vec::new(),
+            stretched_fonts_drawn: Rc::default(),
             map_read: false,
             map_flushed: false,
             map_overrides: HashMap::new(),
@@ -365,6 +378,10 @@ impl PdfState {
         caches.forget_fonts_from(font_count);
         *self = saved.clone();
         self.caches = caches;
+    }
+
+    pub(crate) fn forget_stretched_fonts_after(&mut self, count: usize) {
+        self.caches.forget_stretched_fonts_after(count);
     }
 
     pub(crate) fn hash(&self) -> crate::hash::H128 {
@@ -614,7 +631,9 @@ impl Engine {
             self.open_log_file();
         }
         let job = self.job_name.clone().unwrap_or_else(|| "texput".into());
-        self.pdf.output_file_name = Some(format!("{job}.pdf"));
+        let name = format!("{job}.pdf");
+        self.create_empty_file(&name);
+        self.pdf.output_file_name = Some(name);
     }
 
     fn fix_pdfoutput(&mut self) -> R<()> {
@@ -1178,16 +1197,24 @@ impl Engine {
     }
 
     fn display_font(&mut self, f: u32) -> DisplaySource {
-        let fi = f as usize;
-        if self.pdf.caches.display_fonts.len() <= fi {
-            self.pdf.caches.display_fonts.resize(fi + 1, None);
+        let caches = &mut self.pdf.caches;
+        let (cache, i) = match (f as usize).checked_sub(FIRST_STRETCHED) {
+            None => (&mut caches.display_fonts, f as usize),
+            Some(i) => (&mut caches.display_stretched_fonts, i),
+        };
+        if cache.len() <= i {
+            cache.resize(i + 1, None);
         }
-        if let Some(d) = &self.pdf.caches.display_fonts[fi] {
+        if let Some(d) = &cache[i] {
             return d.clone();
         }
-        let (base, expand) = self.auto_expanded_from(fi).unwrap_or((fi, 0));
+        let (base, expand) = self.auto_expanded_from(f as usize).unwrap_or((f as usize, 0));
         let resolved = self.resolve_display_font(base, expand);
-        self.pdf.caches.display_fonts[fi] = Some(resolved.clone());
+        let caches = &mut self.pdf.caches;
+        match (f as usize).checked_sub(FIRST_STRETCHED) {
+            None => caches.display_fonts[i] = Some(resolved.clone()),
+            Some(_) => caches.display_stretched_fonts[i] = Some(resolved.clone()),
+        }
         resolved
     }
 
@@ -1402,12 +1429,13 @@ impl Engine {
             return;
         }
         let entry = self.map_entry(f);
-        let scalable = entry.is_some();
-        if scalable {
+        if entry.is_some() {
             let name = self.fonts[f as usize].name.clone();
             for k in self.pdf.objs.list(ObjType::Font) {
                 let owner = self.pdf.objs.info_num(k) as u32;
-                if self.fonts.get(owner as usize).is_some_and(|o| o.name == name) && self.map_entry(owner) == entry {
+                if self.fonts.loaded().get(owner as usize).is_some_and(|o| o.name == name)
+                    && self.map_entry(owner) == entry
+                {
                     let n = self.pdf.font(owner).num;
                     let num = if n < 0 { n } else { -(owner as i32) };
                     self.pdf_use_font(f, num);
@@ -1428,9 +1456,37 @@ impl Engine {
         r.num = num;
         self.pdf.font_num[f as usize] = num;
         if self.int_par(codes::PDF_MOVE_CHARS_CODE) > 0 {
-            self.pdf_warning("", "Primitive \\pdfmovechars is obsolete.", true, true);
-            self.set_int(codes::PDF_MOVE_CHARS_CODE, 0);
+            self.reject_moving_chars();
         }
+    }
+
+    fn reject_moving_chars(&mut self) {
+        self.pdf_warning("", "Primitive \\pdfmovechars is obsolete.", true, true);
+        self.set_int(codes::PDF_MOVE_CHARS_CODE, 0);
+    }
+
+    fn draw_with_stretched_font(&mut self, f: u32) {
+        let moves_chars = self.int_par(codes::PDF_MOVE_CHARS_CODE) > 0;
+        if moves_chars {
+            self.font_order_is_used();
+        }
+        if !self.pdf.stretched_fonts_drawn.contains(&f) {
+            Rc::make_mut(&mut self.pdf.stretched_fonts_drawn).insert(f);
+            if moves_chars {
+                self.reject_moving_chars();
+            }
+        }
+    }
+
+    /// A hash of the order in which the run has made its fonts and of which stretched ones
+    /// it has drawn.
+    pub(crate) fn font_order_hash(&self) -> H128 {
+        let drawn = self.pdf.stretched_fonts_drawn.iter().fold(H128::default(), |h, &f| h ^ h2(f as u64, 0));
+        self.st.fonts_made.order_hash() ^ drawn
+    }
+
+    pub(crate) fn font_has_object(&mut self, f: u32) -> bool {
+        self.pdf.font(f).used
     }
 
     /// `pdf_mark_char`. Of the characters marked, pdfTeX's log shows only whether the font
@@ -1443,17 +1499,26 @@ impl Engine {
         }
     }
 
-    fn output_char(&mut self, s: &mut Ship, f: u32, c: u32) {
+    fn output_char(&mut self, s: &mut Ship, f: u32, c: u32) -> R<()> {
         let is_vf =
             !self.is_derived_font(f as usize) && matches!(self.display_font(f).font, DisplayFont::Virtual { .. });
         if !is_vf {
             if !s.doing_text {
                 self.pdf_begin_text(s);
             }
-            self.pdf_use_font_object(f);
-            self.mark_char(f, c);
+            let stretched_from = self.auto_expanded_from(f as usize).map(|(base, _)| base as u32);
+            let scalable = stretched_from.unwrap_or(f);
+            self.pdf_use_font_object(scalable);
+            self.mark_char(scalable, c);
+            if stretched_from.is_some() {
+                self.draw_with_stretched_font(f);
+                if self.map_entry(scalable).is_none() {
+                    return Err(self.pdf_error("font expansion", "auto expansion is only possible with scalable fonts"));
+                }
+            }
         }
         self.draw_char(s, f, c);
+        Ok(())
     }
 
     fn pdf_set_rule(&mut self, s: &mut Ship, x: i32, y: i32, w: i32, h: i32) {
@@ -1505,11 +1570,11 @@ impl Engine {
             match p {
                 Node::Char { font, c, span } => {
                     s.span = *span;
-                    self.hlist_char(s, *font, *c)
+                    self.hlist_char(s, *font, *c)?
                 }
                 Node::Ligature(l) => {
                     s.span = l.span;
-                    self.hlist_char(s, l.font, l.c)
+                    self.hlist_char(s, l.font, l.c)?
                 }
                 Node::Box(b) => {
                     if b.list.is_empty() {
@@ -1642,14 +1707,15 @@ impl Engine {
         Ok(())
     }
 
-    fn hlist_char(&mut self, s: &mut Ship, f: u32, c: u32) {
+    fn hlist_char(&mut self, s: &mut Ship, f: u32, c: u32) -> R<()> {
         match self.font_char(f, c) {
             Some(info) => {
-                self.output_char(s, f, c);
+                self.output_char(s, f, c)?;
                 s.cur_h += info.width;
             }
             None => self.char_warning(f, c),
         }
+        Ok(())
     }
 
     fn pdf_vlist_out(&mut self, s: &mut Ship, this_box: &Rc<BoxNode>) -> R<()> {

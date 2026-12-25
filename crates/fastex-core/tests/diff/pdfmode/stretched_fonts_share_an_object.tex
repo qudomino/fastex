@@ -1,0 +1,19 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+\pdfoutput=1
+\font\f=cmr10 \font\g=cmr12 \font\h=cmr10
+\def\see#1{\immediate\pdfobj{x}\message{[#1: \the\pdflastobj]}}
+\def\text{one two three four five six seven eight nine ten eleven twelve thirteen fourteen\par}
+\hsize=100pt \parindent=0pt \parfillskip=0pt plus1fil \tolerance=9999 \baselineskip=12pt
+\pdfadjustspacing=2 \pdffontexpand\f 30 30 5 autoexpand
+\see{start}
+\setbox1=\vbox{\f\text}
+\shipout\copy1 \see{stretched}
+\pdfmovechars=1 \shipout\copy1 \see{again}
+\setbox2=\vbox{\f another text \text}
+\shipout\copy2 \see{other amounts}
+\shipout\hbox{\g a}\see{another font}
+\pdffontexpand\g 30 30 5 autoexpand
+\message{[\pdffontobjnum\f, \pdffontobjnum\g, \pdffontobjnum\h]}
+\pdffontexpand\h 30 30 5 autoexpand
+\shipout\vbox{\h\text}\see{the same font}
+\end

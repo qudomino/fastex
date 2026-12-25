@@ -106,8 +106,13 @@ pub fn plain_document(paragraphs: usize, seed: u64) -> Generated {
 /// A LaTeX article of sections with labels and references, lists, numbered
 /// equations and footnotes; about six paragraphs make a page.
 pub fn latex_document(paragraphs: usize, seed: u64) -> Generated {
+    latex_document_with("\\usepackage{amsmath}\n", paragraphs, seed)
+}
+
+/// As [`latex_document`], with another preamble.
+pub fn latex_document_with(preamble: &str, paragraphs: usize, seed: u64) -> Generated {
     let mut rng = SplitMix::new(seed);
-    let mut text = String::from("\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\n\n");
+    let mut text = format!("\\documentclass{{article}}\n{preamble}\\begin{{document}}\n\n");
     let mut paragraph_starts = Vec::new();
     for p in 0..paragraphs {
         if p % 10 == 0 {
@@ -145,6 +150,7 @@ pub enum EditKind {
     InsertSection,
     BreakLinesElsewhere,
     AssignValue,
+    SwapParagraphs,
 }
 
 const ASSIGNMENTS: [&str; 6] = [
@@ -156,7 +162,7 @@ const ASSIGNMENTS: [&str; 6] = [
     "\\def\\normal{the other size}",
 ];
 
-pub const EDIT_KINDS: [EditKind; 10] = [
+pub const EDIT_KINDS: [EditKind; 11] = [
     EditKind::RetypeWord,
     EditKind::ChangeWord,
     EditKind::InsertWords,
@@ -167,6 +173,7 @@ pub const EDIT_KINDS: [EditKind; 10] = [
     EditKind::InsertSection,
     EditKind::BreakLinesElsewhere,
     EditKind::AssignValue,
+    EditKind::SwapParagraphs,
 ];
 
 pub struct TextEditSpec {
@@ -252,6 +259,12 @@ pub fn edit_in_paragraph(rng: &mut SplitMix, text: &str, p: usize, kind: EditKin
         EditKind::AssignValue => {
             let start = word(rng).start;
             (start..start, ASSIGNMENTS[rng.below(ASSIGNMENTS.len() as u64) as usize].to_string())
+        }
+        EditKind::SwapParagraphs => {
+            let next = (paragraph_end + 2).min(text.len());
+            let end = next + text[next..].find("\n\n").map_or(0, |i| i + 2);
+            let next = if text[next..].starts_with('\\') { end } else { next };
+            (p..end, [&text[next..end], &text[p..next]].concat())
         }
         EditKind::InsertSection => (p..p, section.replace("TITLE", &format!("Inserted {}", new_word(rng)))),
     };

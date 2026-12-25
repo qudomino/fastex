@@ -222,6 +222,35 @@ fn repeating_assignments() -> Case {
     with_commands_in_paragraphs("repeating", 34, &commands)
 }
 
+/// Plain TeX's text font with its lines stretched by many amounts. Some paragraphs show how
+/// many fonts there are or change what a stretched font copies.
+fn stretching_lines(name: &'static str, output: &str, format: Option<Rc<Format>>) -> Case {
+    let commands = [
+        "\\message{[\\pdffontname\\tenbf]}",
+        "{\\font\\sized=cmr9 scaled \\number\\numexpr1000+\\count200\\relax \\sized A font. }",
+        "\\global\\advance\\count200 by 1 ",
+        "{\\font\\again=cmr10 \\ifnum\\count200=4 \\pdffontexpand\\again 30 30 1 autoexpand\\fi\\again Again. }",
+        "\\setbox200=\\hbox{\\unhcopy200 Held.}",
+        "\\ifnum\\count200=7 \\hyphenchar\\tenrm=`= \\fi ",
+        "\\ifodd\\count200 \\unhbox200 \\else \\unhcopy200 \\fi ",
+        "\\message{[\\the\\hyphenchar\\tenrm]}",
+    ];
+    let mut case = with_commands_in_paragraphs(name, 35, &commands);
+    let text = case.files.get_mut(&case.edited).unwrap();
+    let setup = format!(
+        "{output}\\hsize=300pt \\pdfadjustspacing=2 \\pdfprotrudechars=2 \\rpcode\\tenrm`.=500 \\tolerance=2000 \
+         \\pdffontexpand\\tenrm 30 30 1 autoexpand \\pdffontexpand\\tenit 30 30 1 autoexpand\n"
+    );
+    let start = if format.is_some() { "\\input plain\n" } else { "" };
+    let before = text.len();
+    *text = text.replacen(start, "", 1);
+    let at = text.find("\n\n").unwrap() + 1;
+    text.insert_str(at, &setup);
+    let added = text.len() as isize - before as isize;
+    case.paragraphs.iter_mut().for_each(|p| *p = p.strict_add_signed(added));
+    Case { format, ..case }
+}
+
 fn chapters(edited: usize) -> Case {
     let g1 = docs::plain_document(40, 41);
     let g2 = docs::plain_document(40, 42);
@@ -828,6 +857,7 @@ fn plain_cases() -> Vec<Case> {
         sharing_macros(),
         repeating_assignments(),
         writing_notes(),
+        stretching_lines("stretching", "", None),
         chapters(1),
         chapters(2),
         reported_chapters("chap1.tex"),
@@ -844,7 +874,8 @@ fn pdf_mode_cases() -> Vec<Case> {
         latex_features(latex),
         pdf_plain(plain.clone()),
         linked_chapters(plain.clone()),
-        linked_chapters_with_irregular_links(plain),
+        linked_chapters_with_irregular_links(plain.clone()),
+        stretching_lines("pdfstretching", "\\pdfoutput=1 ", Some(plain)),
     ]
 }
 
@@ -1263,6 +1294,49 @@ fn paragraphs_that_write_to_a_file_are_taken_over() {
 }
 
 #[test]
+fn another_text_in_a_written_file_counts_only_if_it_is_read_later() {
+    const SETUP: &str = "\\input plain\n\nFirst words.\n\n\\immediate\\openout3=notes \
+         \\immediate\\write3{A note.}\\immediate\\closeout3 ";
+    let after = |command| {
+        with_deep_stack(move || edit_before_similar_paragraphs(SETUP, ("A note.", "Two notes."), command, "", None))
+    };
+    let report = after("");
+    assert!(report.cut_off.is_some_and(|mark| mark < 5), "{report:?}");
+    let report = after("\\advance\\count202 by 1 \\ifnum\\count202=50 \\input notes \\fi ");
+    assert!(report.cut_off.is_none_or(|mark| mark >= 50), "the text is read: {report:?}");
+}
+
+#[test]
+fn a_file_written_to_an_output_directory_and_read_later_keeps_a_rerun_from_stopping() {
+    let words = "Some words that fill a paragraph of this document. ".repeat(6);
+    let filler = format!("{words}\n\n").repeat(30);
+    let text = format!(
+        "\\input plain\n\n\\immediate\\openout3=notes \\immediate\\write3{{A note.}}{filler}\
+         \\immediate\\closeout3 {filler}\\input notes.tex \\bye\n"
+    );
+    let edited = text.replace("A note.", "Two notes.");
+    let engine = |text: &str| {
+        let mut fs = FileSystem::new(work_dir());
+        fs.set_output_directory("out");
+        fs.add_overlay("notebook.tex".into(), text.as_bytes().into());
+        let mut e = Engine::new(fs);
+        e.interaction = Interaction::Nonstop;
+        e.enable_display(FontStore::new());
+        e.fix_mark_spacing(1);
+        e
+    };
+    let (mut fresh, mut e) = (engine(&edited), engine(&text));
+    let expected = fresh.run_recorded("notebook").unwrap().out;
+    let mut rec = e.run_recorded("notebook").unwrap();
+    let at = text.find("A note.").unwrap();
+    e.fs.apply_edit("notebook.tex", at..at + "A note.".len(), b"Two notes.").unwrap();
+    let report = e.rerun_recorded(&mut rec, &["notebook.tex".to_string()]);
+    assert!(report.restored.is_some(), "{report:?}");
+    let differing = first_differing_page(&expected.pages, &fresh.span_table(), &rec.out.pages, &e.span_table());
+    assert_eq!(differing, None, "{report:?}");
+}
+
+#[test]
 fn pages_keep_the_opacities_that_the_end_of_the_document_defines() {
     const SETUP: &str = "\\pdfoutput=1 Opening words.\n\n\\def\\half{.5}\\pdfobj reserveobjnum \\count200=\\pdflastobj \
         \\edef\\next{\\pdfpageresources{/ExtGState \\the\\count200 \\space 0 R}}\\next \
@@ -1276,6 +1350,101 @@ fn pages_keep_the_opacities_that_the_end_of_the_document_defines() {
         assert!(report.cut_off.is_some(), "{report:?}");
         after(("half{.5}", "half{.25}"));
         after(("First words.", "\\pdfobj{<<>>}"));
+    });
+}
+
+/// Text that needs more than one amount of stretch, none of them that of other `n`.
+fn narrow_lines(n: usize) -> String {
+    let words = ["an", "example", "of", "text", "which", "fills", "several", "narrow", "lines", "unevenly"];
+    let text: Vec<&str> = (0..60).map(|i| words[(i * (n + 1) + i * i / (n + 2)) % words.len()]).collect();
+    format!("{}.\n\n", text.join(" "))
+}
+
+fn boxed_narrow_lines(command: &str, n: usize) -> String {
+    format!("{command}\\leavevmode\\vbox to99pt{{{}\\vss}}\n\n", narrow_lines(n))
+}
+
+/// Edits a document whose paragraphs are `boxed_narrow_lines` and checks the re-run
+/// against a run from scratch. `edit` gives what to replace, and by what.
+fn edit_stretched_lines(output: &str, command: &str, edit: (&str, &str)) -> RerunReport {
+    let paragraphs: String = (0..80).map(|n| boxed_narrow_lines(command, n)).collect();
+    let text = format!(
+        "{output}\\input plain\n\\parindent=0pt \\hsize=200pt \\tolerance=9999 \\emergencystretch=9pt \
+         \\pdfadjustspacing=2 \\pdffontexpand\\tenrm 100 100 1 autoexpand\n\nFirst words.\n\n{paragraphs}\\bye\n"
+    );
+    let mut case = Case {
+        name: "stretched",
+        files: BTreeMap::from([("stretched.tex".into(), text.clone())]),
+        edited: "stretched.tex".into(),
+        paragraphs: Vec::new(),
+        section: PLAIN_SECTION,
+        format: None,
+        records_provenance: true,
+    };
+    let mut e = case.engine();
+    e.enable_display(FontStore::new());
+    e.fix_mark_spacing(1);
+    let mut rec = e.run_recorded("stretched").unwrap();
+    let at = text.find(edit.0).unwrap();
+    e.fs.apply_edit("stretched.tex", at..at + edit.0.len(), edit.1.as_bytes()).unwrap();
+    case.files.insert("stretched.tex".into(), text.replacen(edit.0, edit.1, 1));
+    let report = e.rerun_recorded(&mut rec, &["stretched.tex".to_string()]);
+    let (expected, _) = fresh_outputs(&case, store_of(&mut e));
+    let problems = differences(&expected, &rec.out, &e.span_table(), &e.describe_provenance(&rec.out.provenance));
+    assert!(problems.is_empty(), "{command} after {edit:?} ({report:?}): {problems:?}");
+    report
+}
+
+/// Edits of paragraphs with `command` after which some stretched fonts are made earlier,
+/// later or not at all, each with what it does.
+fn edits_of_stretched_lines(command: &str) -> [(&'static str, String, String); 3] {
+    let [first, second] = [1, 2].map(|n| boxed_narrow_lines(command, n));
+    [
+        ("text deleted", narrow_lines(1), String::new()),
+        ("text replaced", narrow_lines(1), narrow_lines(1000)),
+        ("paragraphs exchanged", [&*first, &second].concat(), [second, first].concat()),
+    ]
+}
+
+#[test]
+fn stretched_fonts_made_earlier_or_later_do_not_keep_a_rerun_from_stopping() {
+    with_deep_stack(|| {
+        for (kind, old, new) in edits_of_stretched_lines("") {
+            let report = edit_stretched_lines("\\pdfoutput=1 ", "", (&old, &new));
+            assert!(report.cut_off.is_some_and(|mark| mark < 20), "{kind}: {report:?}");
+        }
+    });
+}
+
+#[test]
+fn paragraphs_are_taken_over_whichever_stretched_fonts_there_are() {
+    with_deep_stack(|| {
+        let edit = ("First words.", &*["\\count201=7 ", &narrow_lines(1000)].concat());
+        let report = edit_stretched_lines("\\pdfoutput=1 ", "", edit);
+        assert!(report.cut_off.is_none() && report.segments_taken_over > 40, "{report:?}");
+    });
+}
+
+#[test]
+fn an_edit_that_changes_the_order_of_fonts_changes_what_shows_it() {
+    const COMMANDS: [&str; 7] = [
+        "",
+        "\\message{[\\pdffontname\\tenbf]}",
+        "\\font\\more=cmr9 at 9.5pt \\message{[\\pdffontname\\more]}",
+        "\\ifnum\\count203=40 \\hyphenchar\\tenrm=-1 \\fi\\advance\\count203 by 1 ",
+        "\\ifnum\\count203=40 \\font\\again=cmr10 \\pdffontexpand\\again 90 90 1 autoexpand \\again\\fi \
+         \\advance\\count203 by 1 ",
+        "\\ifnum\\count203=40 \\fontdimen30\\tenrm=1pt \\fi\\advance\\count203 by 1 ",
+        "\\pdfmovechars=1 ",
+    ];
+    with_deep_stack(|| {
+        for output in ["", "\\pdfoutput=1 "] {
+            for command in COMMANDS {
+                for (_, old, new) in edits_of_stretched_lines(command) {
+                    edit_stretched_lines(output, command, (&old, &new));
+                }
+            }
+        }
     });
 }
 

@@ -83,7 +83,8 @@ A re-run may stop at a mark if all of the following hold:
 - The recorded run reads none of the locations whose values differ before it writes them again (see [Values that nothing reads](#values-that-nothing-reads)).
 - The line numbers are equal, or the recorded run used none after this mark other than by printing one in a box warning, and each of these keeps its number of digits.
 - The recorded run opened no changed file after this mark.
-- If a file that is still being written is read back later, both runs have written the same to it so far.
+- If the recorded run read a file later that it had written itself, both runs have written the same to it so far.
+- The two runs made their fonts in the same order, or the recorded run did not use that order after this mark (see [Stretched fonts](#stretched-fonts)).
 - What the two runs hold for later pages comes from the same places in the source (see [Source spans](#source-spans)).
 - In DVI mode, the size of the file, which TeX prints in the log, keeps its number of digits.
 
@@ -130,9 +131,25 @@ Taking a segment over writes the values it left and gives its material to the pa
 
 A segment that uses or stores a line number also runs again if it now starts on another line than when it was recorded, be it through this edit or an earlier one. In LaTeX this is every segment with a `\begin` after an added line.
 
+**Fonts that a line stretches.** A segment records which stretched fonts it asked for. A run that takes it over makes those that it does not have yet.
+
 **The same macro.** A document can find out whether two names have the very same macro, not only an equal one: assigning one to the other then changes nothing, and the record for the language server has no entry for it. Each macro therefore has an identity, and one made in a re-run takes that of the recorded macro it stands for. The identities of token lists and glue are not followed. Only traces of assignments show them, and a re-run that prints such a trace after taking a segment over is given up.
 
 **Cost.** In generated documents of 109 and 133 pages, recording adds 5% (plain TeX) and 10% (LaTeX) to a run's instructions. An edit that adds lines and moves a page break, or adds a numbered item, costs 0.46 to 0.63 of what it costs without segments.
+
+### Stretched fonts
+
+With font expansion (`\pdfadjustspacing`), pdfTeX makes a new font whenever a line needs an amount of stretch that no line before it did, and numbers it after the fonts it has. An edit that breaks a paragraph into other lines would therefore give other numbers to all fonts made later, although the pages show the same.
+
+In fastex a stretched font is an entry of a cache that lasts as long as the engine (`stretched.rs`). It is found by what it is made from, which is the font, the amount and what it copies from the font, and its number lies above all of pdfTeX's. Neither the number nor whether the run has made the font counts as a part of the state. The run keeps apart in which order it has made its fonts, because a few things show it:
+
+- pdfTeX's number of a font, in the DVI file and as the result of `\pdffontname`,
+- `\fontdimen`, which can add parameters only to the font made last,
+- a warning that pdfTeX prints when `\pdfmovechars` is set and a font is drawn for the first time.
+
+The engine counts these uses like those of line numbers, and segments with one always run again. pdfTeX's limits on the number of fonts and their size also depend on what the run has made. A run stops early or takes a segment over only if it stays within them.
+
+Whether a stretched font exists already can matter in two other cases. It copies `\hyphenchar` and `\skewchar` when it is made, so a later change of these reaches only fonts made after it. And if two fonts have the same name and size, pdfTeX finds the stretched fonts of the one for the other, and passes the character codes of the one on to them. The engine then keeps pdfTeX's list of stretched fonts for these fonts, as ordinary values of the state (`FontExpansionField::Listed`). It does the same for fonts that are expanded without `autoexpand`, whose stretched forms are read from files.
 
 ## Source spans
 
@@ -194,7 +211,7 @@ A trial that used state for which reads are not recorded (see [What always runs 
 pdfTeX's output depends on its memory layout, or on memory it never initialised, in a few places. fastex differs there:
 
 - `\tracingstats` above 1 prints memory usage at each `\shipout`. fastex prints the line with zeros, since matching the numbers would mean imitating pdfTeX's allocator.
-- A file that is still being written reads as empty. In pdfTeX it reads as the blocks that the C library has passed on by then, usually whole multiples of 4096 bytes, so a file shorter than that also reads as empty.
+- A file that is still being written, such as the log, reads as empty. In pdfTeX it reads as the blocks that the C library has passed on by then, usually whole multiples of 4096 bytes, so a file shorter than that also reads as empty.
 - pdfTeX never sets the checksum in the DVI file of a font made by `autoexpand` or `\pdfcopyfont`, and writes what happens to be in memory. fastex writes zeros.
 - With font expansion, pdfTeX leaves the glue of a line uninitialised if the line's expansion ratio rounds to zero. fastex sets no glue.
 - `\pdfappendkern` and `\pdfprependkern` insert a kern before an empty discretionary at the end of the list. pdfTeX does so only if the discretionary follows the node it calls `prev_tail`. fastex has no such pointer and tests only for the discretionary.

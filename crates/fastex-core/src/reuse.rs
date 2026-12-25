@@ -620,7 +620,7 @@ impl Engine {
             uses.has(Uses::LINE_NUMBERS) && !self.lines_being_read().eq(s.effect.lines.iter().copied());
         let other_objects = s.effect.objects.as_ref().is_some_and(|o| !self.pdf.objs.would_make_same(o));
         let depends_on_change = read_other_lines || other_objects || run.differing.meets(&s.effect.reads);
-        (!depends_on_change).then_some(found)
+        (!depends_on_change && self.has_room_for_stretched_fonts(&s.effect.stretched)).then_some(found)
     }
 
     /// Whether the boxes that the segment put back when it ended earlier groups are also
@@ -716,6 +716,7 @@ impl Engine {
     fn apply(&mut self, run: &mut EarlierRun, segment: &Segment, provenance: &mut Range<usize>) {
         let effect = &*segment.effect;
         run.differing.counterparts.epochs_passed.extend(effect.epochs.clone());
+        self.have_stretched_fonts(&effect.stretched);
         for w in &effect.writes {
             if let Some(m) = macro_in(&w.value) {
                 run.differing.counterparts.take(m);
