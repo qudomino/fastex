@@ -1046,6 +1046,7 @@ fn build_loop_with(
     indexes: &Sender<Finished>,
 ) {
     let mut built = 0;
+    let mut told = 0;
     loop {
         let (project, again) = {
             let mut pending = shared.lock();
@@ -1082,9 +1083,12 @@ fn build_loop_with(
                 || pending.woken
                 || pending.project.as_ref().is_some_and(|p| p.generation > project.generation)
         };
-        let export = |builder: &mut _| {
-            if !export(builder, &superseded, analyses) && !superseded() {
-                let _ = indexes.send(Finished::Unrecorded(project.generation));
+        let mut export = |builder: &mut _| {
+            if export(builder, &superseded, analyses) {
+                told = project.generation;
+            } else if told != project.generation && !superseded() {
+                told = project.generation;
+                let _ = indexes.send(Finished::Unrecorded(told));
             }
         };
         if again && !builder.wants_another_build() {
@@ -1136,6 +1140,47 @@ fn build_loop_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Records each build once, and reports when it is asked for the record.
+    struct Recording {
+        record: Option<crate::analysis::Analysis>,
+        asked: Sender<()>,
+    }
+
+    impl Builder for Recording {
+        fn build(&mut self, project: &Project, _: &dyn Fn() -> Cancel) -> BuildOutcome {
+            self.record = Some(crate::analysis::Analysis { generation: project.generation, ..Default::default() });
+            BuildOutcome::Built(String::new())
+        }
+
+        fn analysis(&mut self, _: &dyn Fn() -> bool) -> Option<crate::analysis::Analysis> {
+            let _ = self.asked.send(());
+            self.record.take()
+        }
+    }
+
+    #[test]
+    fn a_record_counts_until_the_next_build() {
+        let (sender, _messages) = crossbeam_channel::unbounded();
+        let (asked, was_asked) = crossbeam_channel::unbounded();
+        let (indexes, finished) = crossbeam_channel::unbounded();
+        let scheduler = Scheduler::start(Recording { record: None, asked }, Duration::ZERO, sender, indexes);
+        scheduler.submit(Project {
+            main: PathBuf::from("/main.tex"),
+            buffers: BTreeMap::new(),
+            settings: Ok(Settings::default()),
+            generation: 1,
+            reformats: None,
+        });
+        was_asked.recv().unwrap();
+        assert!(matches!(finished.recv(), Ok(Finished::Indexed(_))));
+        for _ in 0..2 {
+            scheduler.shared.wake();
+            was_asked.recv().unwrap();
+        }
+        assert!(finished.try_recv().is_err(), "the build has its record although nothing new was made");
+        scheduler.stop();
+    }
 
     #[test]
     fn a_client_gets_only_what_it_says_it_supports() {
