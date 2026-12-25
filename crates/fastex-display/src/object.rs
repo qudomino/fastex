@@ -48,6 +48,12 @@ impl Object {
         }
     }
 
+    /// The numbers of the objects that an array names.
+    pub fn references(&self) -> Vec<i32> {
+        let Object::Array(items) = self else { return Vec::new() };
+        items.iter().filter_map(|o| if let Object::Reference(number) = o { Some(*number) } else { None }).collect()
+    }
+
     pub fn number(&self) -> Option<f32> {
         match self {
             Object::Number(n) => Some(*n as f32),

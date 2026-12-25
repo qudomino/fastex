@@ -219,3 +219,22 @@ fn included_pdfs_are_drawn_like_pdftoppm_draws_them() {
         [("pictures.tex", PICTURES.to_string()), ("upright.pdf", picture("")), ("turned.pdf", picture("/Rotate 90"))];
     assert_renders_like_pdftex(&files, false);
 }
+
+/// hyperref sets a link once in colour for the screen and once more in black for paper, on
+/// layers of their own.
+const LAYERS: &str = r"\documentclass{article}
+\usepackage[ocgcolorlinks]{hyperref}
+\begin{document}
+\section{Layers}\label{one}
+Section~\ref{one} and \url{https://example.org/a/path}, which take their colour from a layer.
+
+{\bfseries Some more words for some more ink on this page, which should not depend on how large letters are
+placed. Some more words for some more ink on this page, in a second line and in a third one, so that a few
+dark pixels at the edges of the picture do not count for much. And that is all.}
+\end{document}
+";
+
+#[test]
+fn layers_that_are_off_are_not_drawn() {
+    assert_renders_like_pdftex(&[("layers.tex", LAYERS.to_string())], true);
+}

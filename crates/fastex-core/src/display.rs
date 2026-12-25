@@ -1,7 +1,7 @@
 use crate::engine::Engine;
-use crate::pdfobj::WrittenObjects;
+use crate::pdfobj::{RawObj, WrittenObjects};
 use fastex_display::Page;
-use fastex_display::state::{ObjectTexts, Objects, read_objects};
+use fastex_display::state::{CATALOG, ObjectTexts, Objects, read_objects};
 use fastex_dvi::Converter;
 use fastex_dvi::convert::PageStream;
 use fastex_font::FontStore;
@@ -95,8 +95,16 @@ impl Engine {
         }
         let written: FxHashMap<i32, _> = objects.iter().map(|(number, raw)| (*number, raw)).collect();
         let mut text = |number| {
-            let data = written.get(&number).filter(|raw| !raw.is_stream && !raw.is_file)?.data.as_ref()?;
-            let text: Rc<[u8]> = self.tokens_to_string(data).into_iter().map(|c| c as u8).collect();
+            let mut bytes = |raw: &RawObj| {
+                let data = raw.data.as_ref().filter(|_| !raw.is_stream && !raw.is_file)?;
+                Some(self.tokens_to_string(data).into_iter().map(|c| c as u8).collect::<Vec<u8>>())
+            };
+            let text: Rc<[u8]> = if number == CATALOG {
+                let entries = objects.iter().filter(|(number, _)| *number == CATALOG);
+                entries.filter_map(|(_, raw)| bytes(raw)).collect::<Vec<_>>().join(&b' ').into()
+            } else {
+                bytes(written.get(&number)?)?.into()
+            };
             read.insert(number, text.clone());
             Some(text)
         };

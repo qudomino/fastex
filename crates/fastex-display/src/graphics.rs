@@ -10,7 +10,7 @@ use std::hash::{Hash, Hasher};
 use serde::Serialize;
 
 use crate::object::Object;
-use crate::state::{Opacity, Parameters, StateIndex};
+use crate::state::{Opacity, Parameters, Place, StateIndex};
 use crate::{Color, Item, ItemKind, Page, PathCommand, SP_PER_BP, Sp};
 
 /// Index into [`Page::transforms`], offset by one; 0 is the identity.
@@ -545,6 +545,9 @@ impl Page {
             let mut clips = outside.clips.clone();
             self.clip_chain(outer, item.clip, &mut clips);
             let parameters = self.parameters(item.state).after(outside.parameters);
+            if parameters.hidden {
+                continue;
+            }
             let (x, y) = crate::runs::item_origin(&item.kind);
             let place = outer
                 .then(&Affine::translate(x as f64, y as f64))
@@ -728,6 +731,8 @@ pub struct Canvas {
     text_size: f64,
     leading: f64,
     resources: Object,
+    /// The marked content around what is drawn now, with the layer that it belongs to.
+    marked: Vec<Option<Place>>,
     unsupported: std::collections::BTreeMap<String, usize>,
 }
 
@@ -767,6 +772,7 @@ impl Canvas {
             text_size: 0.0,
             leading: 0.0,
             resources: Object::Other,
+            marked: Vec::new(),
             unsupported: Default::default(),
         }
     }
@@ -776,7 +782,7 @@ impl Canvas {
         &self.unsupported
     }
 
-    /// Makes the entries of a PDF resource dictionary available to `sh` and `gs`.
+    /// Makes the entries of a PDF resource dictionary available to `sh`, `gs` and `BDC`.
     pub fn set_resources(&mut self, entries: &[u8]) {
         self.resources = Object::dictionary(entries);
     }
@@ -830,6 +836,11 @@ impl Canvas {
         v as f64 / SP_PER_BP
     }
 
+    /// The state of an item that is drawn now.
+    fn item_state(&self, page: &mut Page) -> StateIndex {
+        self.marked.iter().flatten().fold(self.state.parameters, |state, layer| page.on_layer(state, layer))
+    }
+
     fn push(&self, page: &mut Page, kind: ItemKind, color: Color) {
         let item = Item {
             kind,
@@ -838,7 +849,7 @@ impl Canvas {
             transform: page.intern_transform(self.page_linear()),
             clip: self.state.clip,
             paint: GlyphPaintIndex::FILL,
-            state: self.state.parameters,
+            state: self.item_state(page),
         };
         page.items.push(item);
     }
@@ -889,8 +900,8 @@ impl Canvas {
         let color = if stroked { self.state.stroke } else { self.state.fill };
         self.push(page, ItemKind::Rule { x: px, y: py, width, height }, color);
         if stroked {
-            let state = page.stroke_for_fill(self.state.parameters);
-            page.items.last_mut().expect("the rule just pushed").state = state;
+            let last = page.items.len() - 1;
+            page.items[last].state = page.stroke_for_fill(page.items[last].state);
         }
     }
 
@@ -1112,7 +1123,14 @@ impl Canvas {
             }
             b"Do" => self.note("XObject drawn by name (Do)"),
             b"sh" => self.shade(page, operands),
-            b"BMC" | b"BDC" | b"EMC" | b"MP" | b"DP" | b"BX" | b"EX" | b"d0" | b"d1" => {}
+            b"BMC" | b"BDC" => self.marked.push(match operands {
+                [Operand::Name(tag), Operand::Name(name)] if tag == b"OC" => {
+                    self.resources.get(b"Properties").and_then(|layers| Place::of(layers, name))
+                }
+                _ => None,
+            }),
+            b"EMC" => _ = self.marked.pop(),
+            b"MP" | b"DP" | b"BX" | b"EX" | b"d0" | b"d1" => {}
             other => {
                 let name = String::from_utf8_lossy(other).into_owned();
                 self.note(&format!("operator {name}"));
@@ -1158,7 +1176,7 @@ impl Canvas {
                 self.note("text shown by a literal (BT ... ET)");
             }
             b"q" | b"Q" | b"cm" | b"w" | b"J" | b"j" | b"M" | b"d" | b"Tr" | b"g" | b"G" | b"rg" | b"RG" | b"k"
-            | b"K" | b"cs" | b"CS" | b"sc" | b"SC" | b"scn" | b"SCN" | b"gs" => {
+            | b"K" | b"cs" | b"CS" | b"sc" | b"SC" | b"scn" | b"SCN" | b"gs" | b"BMC" | b"BDC" | b"EMC" => {
                 self.in_text = false;
                 self.operator(page, op, operands);
                 self.in_text = true;
@@ -1224,6 +1242,7 @@ impl Canvas {
             let stroke = stroke.then(|| self.stroke_style());
             let shape = page.push_shape(Shape { commands: commands.clone(), fill, stroke, gradient: None });
             let color = page.intern_color(self.state.fill);
+            let state = self.item_state(page);
             page.items.push(Item {
                 kind: ItemKind::Path { shape, x, y },
                 color,
@@ -1231,7 +1250,7 @@ impl Canvas {
                 transform,
                 clip: self.state.clip,
                 paint: GlyphPaintIndex::FILL,
-                state: self.state.parameters,
+                state,
             });
         }
         if let Some(rule) = clip {

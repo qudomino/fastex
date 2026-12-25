@@ -28,7 +28,7 @@ use fastex_core::format::Format as Dumped;
 use fastex_core::incremental::{CatchUp, HeldUp, Recorded, Recording, RerunReport, RunOutputs, first_differing_page};
 use fastex_core::input::{FileRead, FileSystem, Lookup};
 use fastex_display::spans::SpanTable;
-use fastex_display::state::{ObjectTexts, Objects, read_objects};
+use fastex_display::state::{CATALOG, ObjectTexts, Objects, read_objects};
 use fastex_font::FontStore;
 use fastex_lsp::analysis::{Analysis, MeaningInfo};
 use fastex_lsp::format::Format;
@@ -733,7 +733,10 @@ fn complete_pages(done: &mut Done, out: &RunOutputs, last: &mut ObjectTexts) {
         last.clone_from(&out.objects_of_pages);
         return;
     }
-    let mut text = |number| out.objects_of_pages.get(&number).or_else(|| last.get(&number)).cloned();
+    let mut text = |number| match number {
+        CATALOG => last.get(&CATALOG).or_else(|| out.objects_of_pages.get(&CATALOG)).cloned(),
+        _ => out.objects_of_pages.get(&number).or_else(|| last.get(&number)).cloned(),
+    };
     read_objects(&mut done.pages, &mut Objects::new(&mut text));
 }
 

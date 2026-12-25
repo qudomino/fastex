@@ -1,7 +1,8 @@
-//! What the operator `gs` sets: parameters of the graphics state that a document keeps in
-//! `/ExtGState` dictionaries. Documents may write these dictionaries as objects of their
-//! own after the pages that name them, so a page can hold states that are still to be
-//! read; [`Page::resolved_states`] reads them.
+//! What applies to the items of a page beyond the page itself: the parameters that the
+//! operator `gs` takes from `/ExtGState` dictionaries, and whether the item's layer
+//! (optional content) is shown. Documents may write what this depends on as objects of
+//! their own after the pages that name them, so a page can hold states that are still to
+//! be read; [`read_objects`] reads them.
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -10,8 +11,8 @@ use std::sync::Arc;
 
 use serde::Serialize;
 
-use crate::Page;
 use crate::object::{Object, Parser};
+use crate::{Item, Page};
 
 /// Index into [`Page::states`], offset by one; 0 is the state in which a page or group
 /// begins.
@@ -43,6 +44,8 @@ impl Opacity {
 pub struct Parameters {
     pub fill_opacity: Option<Opacity>,
     pub stroke_opacity: Option<Opacity>,
+    /// On a layer that is not shown.
+    pub hidden: bool,
 }
 
 impl Parameters {
@@ -50,6 +53,7 @@ impl Parameters {
         Parameters {
             fill_opacity: self.fill_opacity.or(before.fill_opacity),
             stroke_opacity: self.stroke_opacity.or(before.stroke_opacity),
+            hidden: self.hidden || before.hidden,
         }
     }
 
@@ -58,15 +62,47 @@ impl Parameters {
     }
 }
 
+/// Where a dictionary is: in the object with this number, or in the entry with the name of
+/// the dictionary there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Place {
+    number: i32,
+    name: Option<Vec<u8>>,
+}
+
+impl Place {
+    /// The place of the entry `name` of `dictionary`, unless it is right there.
+    pub(crate) fn of(dictionary: &Object, name: &[u8]) -> Option<Place> {
+        match dictionary {
+            Object::Reference(number) => Some(Place { number: *number, name: Some(name.to_vec()) }),
+            _ => match dictionary.get(name)? {
+                Object::Reference(number) => Some(Place { number: *number, name: None }),
+                _ => None,
+            },
+        }
+    }
+
+    /// The number of the object that is the dictionary.
+    fn number(&self, objects: &mut Objects) -> Option<i32> {
+        let Some(name) = &self.name else { return Some(self.number) };
+        match objects.get(self.number)?.get(name)? {
+            Object::Reference(number) => Some(*number),
+            _ => None,
+        }
+    }
+
+    fn dictionary(&self, objects: &mut Objects) -> Option<Rc<Object>> {
+        let object = objects.get(self.number)?;
+        let Some(name) = &self.name else { return Some(object) };
+        objects.follow(object.get(name)?)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 enum Source {
     Read(Parameters),
-    /// The object with this number is the dictionary itself, or one that has it under the
-    /// name.
-    Object {
-        number: i32,
-        name: Option<Vec<u8>>,
-    },
+    Dictionary(Place),
+    Layer(Place),
     /// The state before, with its opacity of strokes also for fills.
     StrokeForFill,
 }
@@ -102,7 +138,7 @@ const NOT_DRAWN: [(&[u8], &str); 8] = [
 
 fn read(dictionary: &Object) -> (Parameters, Vec<String>) {
     let opacity = |key: &[u8]| dictionary.get(key).and_then(Object::number).map(Opacity::new);
-    let parameters = Parameters { fill_opacity: opacity(b"ca"), stroke_opacity: opacity(b"CA") };
+    let parameters = Parameters { fill_opacity: opacity(b"ca"), stroke_opacity: opacity(b"CA"), hidden: false };
     let is_initial =
         |value: &Object| matches!(value, Object::Name(n) if [&b"Normal"[..], b"Compatible", b"None"].contains(&&n[..]));
     let unsupported = NOT_DRAWN
@@ -112,6 +148,10 @@ fn read(dictionary: &Object) -> (Parameters, Vec<String>) {
         .collect();
     (parameters, unsupported)
 }
+
+/// The number under which [`ObjectTexts`] have the entries of the document's catalog, which
+/// no object has.
+pub const CATALOG: i32 = 0;
 
 /// The texts of PDF objects by their numbers.
 pub type ObjectTexts = HashMap<i32, Rc<[u8]>>;
@@ -129,7 +169,60 @@ impl<'a> Objects<'a> {
 
     fn get(&mut self, number: i32) -> Option<Rc<Object>> {
         let text = &mut self.text;
-        self.read.entry(number).or_insert_with(|| Parser::new(&text(number)?).object().map(Rc::new)).clone()
+        let read = || {
+            let text = text(number)?;
+            let object = if number == CATALOG { Object::dictionary(&text) } else { Parser::new(&text).object()? };
+            Some(Rc::new(object))
+        };
+        self.read.entry(number).or_insert_with(read).clone()
+    }
+
+    fn follow(&mut self, object: &Object) -> Option<Rc<Object>> {
+        match object {
+            Object::Reference(number) => self.get(*number),
+            object => Some(Rc::new(object.clone())),
+        }
+    }
+
+    fn entry(&mut self, dictionary: &Object, key: &[u8]) -> Option<Rc<Object>> {
+        self.follow(dictionary.get(key)?)
+    }
+
+    /// Whether the document's default configuration shows this layer.
+    fn shows_layer(&mut self, number: i32) -> bool {
+        let Some(catalog) = self.get(CATALOG) else { return true };
+        let Some(layers) = self.entry(&catalog, b"OCProperties") else { return true };
+        let Some(defaults) = self.entry(&layers, b"D") else { return true };
+        let mut names = |key| self.entry(&defaults, key).is_some_and(|list| list.references().contains(&number));
+        let (on, off) = (names(b"ON"), names(b"OFF"));
+        let is_off = |base: &Object| matches!(base, Object::Name(name) if name == b"OFF");
+        !off && (on || !defaults.get(b"BaseState").is_some_and(is_off))
+    }
+
+    /// Whether what belongs to the layer or to the combination of layers with this number
+    /// is shown.
+    fn shows(&mut self, number: i32) -> bool {
+        let Some(dictionary) = self.get(number) else { return true };
+        let Some(members) = dictionary.get(b"OCGs") else { return self.shows_layer(number) };
+        let mut members = match members {
+            Object::Reference(member) => match self.get(*member).as_deref() {
+                Some(Object::Array(_)) => self.get(*member).map(|list| list.references()).unwrap_or_default(),
+                _ => vec![*member],
+            },
+            list => list.references(),
+        }
+        .into_iter()
+        .map(|member| self.shows_layer(member))
+        .peekable();
+        if members.peek().is_none() {
+            return true;
+        }
+        match dictionary.get(b"P") {
+            Some(Object::Name(policy)) if policy == b"AllOn" => members.all(|on| on),
+            Some(Object::Name(policy)) if policy == b"AnyOff" => members.any(|on| !on),
+            Some(Object::Name(policy)) if policy == b"AllOff" => members.all(|on| !on),
+            _ => members.any(|on| on),
+        }
     }
 }
 
@@ -143,31 +236,6 @@ pub fn read_objects(pages: &mut [Arc<Page>], objects: &mut Objects) {
     }
 }
 
-impl Source {
-    fn named(states: &Object, name: &[u8]) -> Option<(Source, Vec<String>)> {
-        let object = |number, name| Some((Source::Object { number, name }, Vec::new()));
-        match states {
-            Object::Reference(number) => object(*number, Some(name.to_vec())),
-            _ => match states.get(name)? {
-                Object::Reference(number) => object(*number, None),
-                dictionary => {
-                    let (parameters, unsupported) = read(dictionary);
-                    Some((Source::Read(parameters), unsupported))
-                }
-            },
-        }
-    }
-}
-
-fn read_from(objects: &mut Objects, number: i32, name: Option<&[u8]>) -> Option<(Parameters, Vec<String>)> {
-    let object = objects.get(number)?;
-    let Some(name) = name else { return Some(read(&object)) };
-    match object.get(name)? {
-        Object::Reference(number) => Some(read(&*objects.get(*number)?)),
-        dictionary => Some(read(dictionary)),
-    }
-}
-
 impl Page {
     /// The parameters in force in this state, as far as something set them.
     pub fn parameters(&self, state: StateIndex) -> Parameters {
@@ -177,17 +245,27 @@ impl Page {
     /// The state after `gs` with this name from the `/ExtGState` entry `states` of the
     /// resources, or `None` if they have no such name.
     pub(crate) fn state_after(&mut self, before: StateIndex, states: &Object, name: &[u8]) -> Option<StateIndex> {
-        let (source, unsupported) = Source::named(states, name)?;
         let in_force = self.parameters(before);
-        let state = match source {
-            Source::Read(set) if self.is_read(before) => {
-                let parameters = set.after(in_force);
-                State { before: StateIndex::INITIAL, source: Source::Read(parameters), parameters, unsupported }
-            }
-            Source::Read(set) => State { before, source, parameters: set.after(in_force), unsupported },
-            _ => State { before, source, parameters: in_force, unsupported },
-        };
-        Some(self.intern_state(state))
+        if let Some(place) = Place::of(states, name) {
+            let source = Source::Dictionary(place);
+            return Some(self.intern_state(State { before, source, parameters: in_force, unsupported: Vec::new() }));
+        }
+        let (set, unsupported) = read(states.get(name)?);
+        let parameters = set.after(in_force);
+        let (before, set) = if self.is_read(before) { (StateIndex::INITIAL, parameters) } else { (before, set) };
+        Some(self.intern_state(State { before, source: Source::Read(set), parameters, unsupported }))
+    }
+
+    /// The state `before` on this layer.
+    pub(crate) fn on_layer(&mut self, before: StateIndex, layer: &Place) -> StateIndex {
+        let source = Source::Layer(layer.clone());
+        let parameters = self.parameters(before);
+        self.intern_state(State { before, source, parameters, unsupported: Vec::new() })
+    }
+
+    /// Whether the item is on no layer that is hidden.
+    pub fn shows(&self, item: &Item) -> bool {
+        !self.parameters(item.state).hidden
     }
 
     /// The state for a filled area that a PDF file draws as a line.
@@ -221,7 +299,11 @@ impl Page {
             let (set, unsupported) = match &state.source {
                 Source::Read(set) => (*set, state.unsupported.clone()),
                 Source::StrokeForFill => (before.stroke_for_fill(), Vec::new()),
-                Source::Object { number, name } => read_from(objects, *number, name.as_deref()).unwrap_or_default(),
+                Source::Dictionary(place) => place.dictionary(objects).map(|d| read(&d)).unwrap_or_default(),
+                Source::Layer(place) => {
+                    let hidden = place.number(objects).is_some_and(|number| !objects.shows(number));
+                    (Parameters { hidden, ..Parameters::default() }, Vec::new())
+                }
             };
             resolved.push(State { parameters: set.after(before), unsupported, ..state.clone() });
         }
@@ -271,6 +353,35 @@ mod tests {
             let half_again = page.state_after(both, &states, b"half").unwrap();
             assert_eq!(half_again, both, "states that set the same are one");
         }
+    }
+
+    #[test]
+    fn layers_are_shown_as_the_default_configuration_says() {
+        let mut page = Page::new(1, 1);
+        let properties = object(b"<</a 5 0 R /b 6 0 R /any 7 0 R /none 8 0 R>>");
+        let states = [&b"a"[..], b"b", b"any", b"none"]
+            .map(|name| page.on_layer(StateIndex::INITIAL, &Place::of(&properties, name).unwrap()));
+        let mut shown = |defaults: &str| {
+            let catalog = "/OCProperties <</OCGs [5 0 R 6 0 R] /D 9 0 R>>";
+            let mut text = |number| {
+                let text = match number {
+                    CATALOG => catalog,
+                    5 | 6 => "<</Type /OCG>>",
+                    7 => "<</Type /OCMD /OCGs [5 0 R 6 0 R]>>",
+                    8 => "<</Type /OCMD /OCGs 10 0 R /P /AllOff>>",
+                    9 => defaults,
+                    10 => "[5 0 R 6 0 R]",
+                    _ => return None,
+                };
+                Some(Rc::from(text.as_bytes()))
+            };
+            page.states = page.resolved_states(&mut Objects::new(&mut text));
+            states.map(|state| !page.parameters(state).hidden)
+        };
+        assert_eq!(shown("<<>>"), [true, true, true, false]);
+        assert_eq!(shown("<</OFF [6 0 R]>>"), [true, false, true, false]);
+        assert_eq!(shown("<</BaseState /OFF /ON 10 0 R>>"), [true, true, true, false]);
+        assert_eq!(shown("<</BaseState /OFF>>"), [false, false, false, true]);
     }
 
     #[test]
