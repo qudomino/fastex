@@ -341,10 +341,24 @@ impl Engine {
         }
     }
 
+    /// Whether the record has an entry for each assignment to `loc` at `level`.
+    pub(crate) fn records_assignments_to(&self, loc: Loc, level: Level) -> bool {
+        match loc {
+            Loc::Meaning(cs) => !self.cs.is_frozen(cs),
+            Loc::Cat(c) => c < 256,
+            Loc::IntPar(p) => p as u32 == codes::END_LINE_CHAR_CODE,
+            Loc::Count(_) => level == LEVEL_ONE && !self.output_active,
+            _ => false,
+        }
+    }
+
     /// Records an assignment `define` just made to `loc`.
     pub(crate) fn note_assignment(&mut self, loc: Loc, level: Level) {
+        if !self.records_assignments_to(loc, level) {
+            return;
+        }
         match loc {
-            Loc::Meaning(cs) if !self.cs.is_frozen(cs) => {
+            Loc::Meaning(cs) => {
                 let site = match self.prov.name_site.take() {
                     Some((named, site)) if named == cs => site,
                     _ => self.prov_site(),
@@ -354,9 +368,9 @@ impl Engine {
                 let meaning = self.prov.meaning(RecordedMeaning { meaning, text });
                 self.note(Event::Define { name: cs.0, site, level, meaning, implicit: false });
             }
-            Loc::Cat(c) if c < 256 => self.note_catcodes(),
-            Loc::IntPar(p) if p as u32 == codes::END_LINE_CHAR_CODE => self.note_line_end(),
-            Loc::Count(register) if level == LEVEL_ONE && !self.output_active => {
+            Loc::Cat(_) => self.note_catcodes(),
+            Loc::IntPar(_) => self.note_line_end(),
+            Loc::Count(register) => {
                 let value = self.st.eqtb.count(register);
                 let (site, end) = (self.prov_site(), self.read_position());
                 let level = self.cur_level;
