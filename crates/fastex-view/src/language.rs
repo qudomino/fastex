@@ -188,7 +188,7 @@ impl Exporter {
     }
 
     #[inline]
-    fn name(&mut self, engine: &Tex, cs: CsId) -> Option<NameId> {
+    pub(crate) fn name(&mut self, engine: &Tex, cs: CsId) -> Option<NameId> {
         match self.names_of.get(cs.0 as usize) {
             Some(&name) if name != UNNAMED => Some(name),
             _ => self.add_name(engine, cs),
@@ -216,8 +216,7 @@ impl Exporter {
 
     /// Whether an analysis would give `meaning` as `wanted`.
     pub(crate) fn spells_out_as(&mut self, engine: &mut Tex, meaning: &Meaning, wanted: &MeaningInfo) -> bool {
-        let info = self.spell_out(engine, &RecordedMeaning { meaning: meaning.clone(), text: None });
-        info.kind == wanted.kind && info.text == wanted.text && info.refs == wanted.refs
+        self.spell_out(engine, &RecordedMeaning { meaning: meaning.clone(), text: None }).reads_as(wanted)
     }
 
     fn add_meaning(&mut self, engine: &mut Tex, id: MeaningId) {
@@ -403,6 +402,7 @@ impl Exporter {
             bibliographies: Vec::new(),
             library: self.library.clone(),
             trials: None,
+            tried: HashMap::new(),
         })
     }
 }

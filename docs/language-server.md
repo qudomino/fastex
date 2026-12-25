@@ -19,10 +19,12 @@ flowchart TD
 ```
 
 1. **The record** says what happened during the build: which meaning was assigned where, which macros were called, which names were built, which files were read and written, and so on. [The engine design](core-design.md#provenance-record) describes it. After an incremental build it equals the record of a build from scratch.
-2. **The index** (`analysis.rs` in `fastex-lsp`) makes the record searchable. It is built on a thread of its own, after the pages have reached the preview.
+2. **The index** (`analysis.rs` in `fastex-lsp`) makes the record searchable. It is built on a thread of its own, after the pages have reached the preview. If builds are faster than that, the records that a newer one has made out of date are left out.
 3. **The text layer** (`source.rs`, `syntax.rs`) matches the lines that have not changed since the build, wherever they have moved to, and places each changed line after the nearest unchanged one before it.
 
 Requests are answered from the last finished build, also while the next one runs. A build that stops at an error before the end of the document, for example at an unclosed brace, supplies only its diagnostics. The last build that reached the end goes on answering everything else.
+
+Requests and edits are taken in the order in which the editor sent them, so each request is answered from the text it was sent for. The server reads ahead only to learn of cancellations (`requests.rs`). A request that the editor has cancelled before its turn is not worked out, so in fast typing the answers for outdated texts do not hold up the edits after them.
 
 ### Finding a macro's meaning at the cursor
 
@@ -39,6 +41,8 @@ The index drops every assignment that no source position can observe. Most of th
 
 The text layer tokenises each line as TeX would, with the category codes in force where the engine read it, including changes part-way through the line. Text that TeX has not read takes the category codes in force after the nearest line before it that TeX did read.
 
+A line keeps its tokens from one edit or build to the next as long as its text and its category codes are the same. The codes are compared each time, since they can change without the text, for example after a new `\catcode` further up.
+
 ## Commands the document has not used
 
 If the document's own calls do not show what a command does with its argument, the engine tries the command out. It runs it on a dummy argument, as in `\cite{qzxdummy}`, at a place of the last run where the command has the meaning in question, and discards the result ([how this works](core-design.md#trials)). The server reads the record of the trial by the same rules as the document's own calls. The argument is
@@ -48,7 +52,7 @@ If the document's own calls do not show what a command does with its argument, t
 - a key of a `.bib` file, or the name of a database, if the trial wrote it on a line that asks BibTeX or biber for one
 - the title of a heading, if the trial added one to a counter and set others to zero, or made an entry of the PDF outline ([Outline and symbols](#outline-and-symbols))
 
-A completion waits up to 40 ms for its trial. If the engine is busy for longer, the answer is an empty list marked as incomplete, which tells the editor to ask again when more is typed. After each build, the commands to which the document gives an argument are tried as well, for the outline. A result is kept as long as [everything the trial read](core-design.md#trials) is unchanged.
+A trial needs the engine, so it has to wait while a build runs. A request that depends on one stays open until the trial has ended (`pending.rs`), and the server answers everything else in the meantime. A request about an argument that is already written, such as a hover, waits only if the text of the argument is part of a defined name, since the trial could not add anything otherwise. If the text changes first, the request is answered with what is known without the trial. For a completion that is an empty list marked as incomplete, which tells the editor to ask again when more is typed. After each build, the commands to which the document gives an argument are tried as well, for the outline. A result is kept as long as [everything the trial read](core-design.md#trials) is unchanged. The engine checks this after each build, and the results that still hold become part of the new index, so that a request needs no trial. The others are tried again when a request needs them, for example if the page number was read and the trial would now run on another page.
 
 ## Language features
 
