@@ -267,6 +267,14 @@ fn a_command_that_names_the_environment_of_the_document_begins_none() {
 }
 
 #[test]
+fn a_cell_over_several_columns_counts_them_on_a_line_of_its_own() {
+    check(
+        "\\[\n  \\begin{array}{rrr}\n    a & b & c \\\\\n    \\multicolumn{2}{c}{$d$}\n    & e\n  \\end{array}\n\\]\n",
+        "\\[\n  \\begin{array}{rrr}\n    a & b                   & c \\\\\n    \\multicolumn{2}{c}{$d$}\n                            & e\n  \\end{array}\n\\]\n",
+    );
+}
+
+#[test]
 fn an_argument_carried_out_later_keeps_the_lines_that_begin_with_commands() {
     check(
         &format!("so \\parbox{{9cm}}{{%\n\\emph{{{WORDS} a}}\n\\vskip2pt\n\\noindent\\emph{{a}}\nb}}\n"),

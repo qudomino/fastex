@@ -412,7 +412,9 @@ impl Reader<'_, '_> {
         let word = self.words.len() - 1;
         if self.is_own() {
             let spans = line.marks_of(token).map(|m| if let Meant::Span(count) = m.meant { count } else { 0 });
-            self.words[word].span += spans.sum::<usize>();
+            let span = spans.sum::<usize>();
+            self.words[word].span += span;
+            self.words[word].typesets |= span > 0;
         }
         self.note_atoms(line, token, word);
         self.note_typeset(line, token, word, follows_space);
