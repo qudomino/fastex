@@ -1,0 +1,6 @@
+\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\^=7
+\def\see#1{\openin1=\jobname.#1 \message{[#1: \ifeof1 missing\else there\fi]}\closein1 }
+\pdfoutput=1 \see{log}\see{dvi}\see{pdf}
+\setbox1=\hbox{\vrule height 5pt width 5pt}
+\see{dvi}\shipout\copy1 \see{log}\see{dvi}\see{pdf}
+\end

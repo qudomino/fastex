@@ -1317,7 +1317,7 @@ impl Engine {
                 self.pdf_use_font_object(f);
                 let owner = self.pdf.font_owner(f);
                 if c == codes::PDF_FONT_NAME_CODE {
-                    owner.to_string()
+                    self.font_number_in_pdftex(owner).to_string()
                 } else {
                     self.pdf.font_num.get(owner as usize).copied().unwrap_or(0).to_string()
                 }

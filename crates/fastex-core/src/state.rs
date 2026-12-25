@@ -4,6 +4,7 @@ use crate::hash::{Domain, H128, Stream, h2, h3};
 use crate::node::BoxRef;
 use crate::reads::{self, NEVER_READ, ReadSet, ReadStamp, Reads};
 use crate::stats::{Counter, bump};
+use crate::stretched::{FIRST_STRETCHED, FontsMade, FontsUnmade, outlives_restore};
 use crate::token::{CsId, IdentityNumbers, Macro, TokList};
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use std::hash::{Hash, Hasher};
@@ -497,6 +498,9 @@ pub enum FontExpansionField {
     BaseFont,
     NextExpanded,
     CodesOf,
+    /// Whether pdfTeX's list of the fonts expanded from this one is kept, as
+    /// `NextExpanded`. See [`crate::stretched`].
+    Listed,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -512,7 +516,7 @@ pub enum FontCharCodeKind {
     TagRemoved,
 }
 
-const FONT_EXPANSION_FIELDS: usize = 8;
+const FONT_EXPANSION_FIELDS: usize = 9;
 const FONT_CHAR_CODE_KINDS: usize = 9;
 
 impl FontCharCodeKind {
@@ -565,6 +569,8 @@ pub struct Eqtb {
     par_shape: Cell<Option<ParShape>>,
     etex_pens: Vec<Cell<Option<ParShape>>>,
     fonts: Vec<FontCells>,
+    /// Those that have been stretched from others, by number from [`FIRST_STRETCHED`].
+    stretched: Vec<FontCells>,
 }
 
 #[derive(Clone)]
@@ -577,6 +583,7 @@ pub struct FontCells {
     expansion: [Cell<i32>; FONT_EXPANSION_FIELDS],
     char_codes: Vec<Cell<i32>>,
     loaded: FontDefaults,
+    expansion_when_made: [i32; FONT_EXPANSION_FIELDS],
     /// The stamp of the last segment that read any of these cells.
     read: ReadStamp,
 }
@@ -590,7 +597,7 @@ pub struct FontDefaults {
 }
 
 impl FontDefaults {
-    fn hash_with(&self, content: H128) -> H128 {
+    pub(crate) fn hash_with(&self, content: H128) -> H128 {
         let mut h = Stream::new(Domain::Font);
         h.push(content.0);
         h.push(content.1);
@@ -604,16 +611,21 @@ impl FontDefaults {
 }
 
 impl FontCells {
-    pub fn new(loaded: FontDefaults) -> FontCells {
+    pub fn new(loaded: FontDefaults, expansion: &[(FontExpansionField, i32)]) -> FontCells {
+        let mut expansion_when_made = [0; FONT_EXPANSION_FIELDS];
+        for &(field, v) in expansion {
+            expansion_when_made[field as usize] = v;
+        }
         FontCells {
             params: loaded.params.iter().map(|&v| Cell::new(v, LEVEL_ONE)).collect(),
             param_count: Cell::new(loaded.params.len() as i32 - 1, LEVEL_ONE),
             hyphen_char: Cell::new(loaded.hyphen_char, LEVEL_ONE),
             skew_char: Cell::new(loaded.skew_char, LEVEL_ONE),
             id_text: Cell::new(loaded.id_text.clone(), LEVEL_ONE),
-            expansion: std::array::from_fn(|_| Cell::new(0, LEVEL_ONE)),
+            expansion: expansion_when_made.map(|v| Cell::new(v, LEVEL_ONE)),
             char_codes: Vec::new(),
             loaded,
+            expansion_when_made,
             read: ReadStamp::default(),
         }
     }
@@ -660,6 +672,7 @@ const FONT_EXPANSION_FIELD_ORDER: [FontExpansionField; FONT_EXPANSION_FIELDS] = 
     FontExpansionField::BaseFont,
     FontExpansionField::NextExpanded,
     FontExpansionField::CodesOf,
+    FontExpansionField::Listed,
 ];
 
 const FONT_CHAR_CODE_KIND_ORDER: [FontCharCodeKind; FONT_CHAR_CODE_KINDS] = [
@@ -802,7 +815,8 @@ impl Eqtb {
             math_fonts: cells(MATH_FONTS, 0),
             par_shape: Cell::new(None, LEVEL_ONE),
             etex_pens: (0..ETEX_PENS).map(|_| Cell::new(None, LEVEL_ONE)).collect(),
-            fonts: vec![FontCells::new(null_font_defaults())],
+            fonts: vec![FontCells::new(null_font_defaults(), &[])],
+            stretched: Vec::new(),
         }
     }
 
@@ -970,9 +984,39 @@ impl Eqtb {
 
     #[inline]
     fn font(&self, f: usize) -> &FontCells {
-        let font = &self.fonts[f];
-        self.reads.note(&font.read, Loc::FontParams(f as u16));
+        match self.fonts.get(f) {
+            Some(font) => {
+                self.reads.note(&font.read, Loc::FontParams(f as u16));
+                font
+            }
+            None => self.stretched_font(f),
+        }
+    }
+
+    /// What such a font holds depends on whether pdfTeX's list of them is kept, which the
+    /// font that it was stretched from says, and changes only if so.
+    fn stretched_font(&self, f: usize) -> &FontCells {
+        let font = &self.stretched[f - FIRST_STRETCHED];
+        let stretched_from = font.expansion_when_made[FontExpansionField::BaseFont as usize] as usize;
+        if self.font(stretched_from).expansion(FontExpansionField::Listed) != 0 {
+            self.reads.note(&font.read, Loc::FontParams(f as u16));
+        }
         font
+    }
+
+    fn cells_of_font(&self, f: usize) -> &FontCells {
+        self.fonts.get(f).unwrap_or_else(|| &self.stretched[f - FIRST_STRETCHED])
+    }
+
+    fn cells_of_font_mut(&mut self, f: usize) -> &mut FontCells {
+        match self.fonts.get_mut(f) {
+            Some(font) => font,
+            None => &mut self.stretched[f - FIRST_STRETCHED],
+        }
+    }
+
+    fn has_font(&self, f: usize) -> bool {
+        f < self.fonts.len() || (FIRST_STRETCHED..FIRST_STRETCHED + self.stretched.len()).contains(&f)
     }
 
     #[inline]
@@ -1061,12 +1105,12 @@ impl Slot<i32> for Slots {
             Loc::Del(c) => e.del.cell_mut(c),
             Loc::CurFont => &mut e.cur_font,
             Loc::MathFont(i) => &mut e.math_fonts[i as usize],
-            Loc::FontDimen(f, n) => e.fonts[f as usize].param_cell(n as usize),
-            Loc::FontParams(f) => &mut e.fonts[f as usize].param_count,
-            Loc::HyphenChar(f) => &mut e.fonts[f as usize].hyphen_char,
-            Loc::SkewChar(f) => &mut e.fonts[f as usize].skew_char,
-            Loc::FontExpansion(f, field) => &mut e.fonts[f as usize].expansion[field as usize],
-            Loc::FontCharCode(f, kind, c) => e.fonts[f as usize].char_code_cell(kind, c),
+            Loc::FontDimen(f, n) => e.cells_of_font_mut(f as usize).param_cell(n as usize),
+            Loc::FontParams(f) => &mut e.cells_of_font_mut(f as usize).param_count,
+            Loc::HyphenChar(f) => &mut e.cells_of_font_mut(f as usize).hyphen_char,
+            Loc::SkewChar(f) => &mut e.cells_of_font_mut(f as usize).skew_char,
+            Loc::FontExpansion(f, field) => &mut e.cells_of_font_mut(f as usize).expansion[field as usize],
+            Loc::FontCharCode(f, kind, c) => e.cells_of_font_mut(f as usize).char_code_cell(kind, c),
             _ => unreachable!("{loc:?} does not hold an integer"),
         }
     }
@@ -1084,12 +1128,14 @@ impl Slot<i32> for Slots {
             Loc::Del(c) => e.del.peek_cell(c),
             Loc::CurFont => Some(&e.cur_font),
             Loc::MathFont(i) => e.math_fonts.get(i as usize),
-            Loc::FontDimen(f, n) => e.fonts[f as usize].params.get(n as usize),
-            Loc::FontParams(f) => Some(&e.fonts[f as usize].param_count),
-            Loc::HyphenChar(f) => Some(&e.fonts[f as usize].hyphen_char),
-            Loc::SkewChar(f) => Some(&e.fonts[f as usize].skew_char),
-            Loc::FontExpansion(f, field) => Some(&e.fonts[f as usize].expansion[field as usize]),
-            Loc::FontCharCode(f, kind, c) => e.fonts[f as usize].char_codes.get(kind as usize * 256 + c as usize),
+            Loc::FontDimen(f, n) => e.cells_of_font(f as usize).params.get(n as usize),
+            Loc::FontParams(f) => Some(&e.cells_of_font(f as usize).param_count),
+            Loc::HyphenChar(f) => Some(&e.cells_of_font(f as usize).hyphen_char),
+            Loc::SkewChar(f) => Some(&e.cells_of_font(f as usize).skew_char),
+            Loc::FontExpansion(f, field) => Some(&e.cells_of_font(f as usize).expansion[field as usize]),
+            Loc::FontCharCode(f, kind, c) => {
+                e.cells_of_font(f as usize).char_codes.get(kind as usize * 256 + c as usize)
+            }
             _ => unreachable!("{loc:?} does not hold an integer"),
         }
     }
@@ -1103,11 +1149,11 @@ impl Slot<i32> for Slots {
             Loc::Sf(c) => e.sf.default_for(c),
             Loc::Math(c) => e.math.default_for(c),
             Loc::Del(c) => e.del.default_for(c),
-            Loc::FontDimen(f, n) => e.fonts[f as usize].default_param(n as usize),
-            Loc::FontParams(f) => e.fonts[f as usize].loaded.params.len() as i32 - 1,
-            Loc::HyphenChar(f) => e.fonts[f as usize].loaded.hyphen_char,
-            Loc::SkewChar(f) => e.fonts[f as usize].loaded.skew_char,
-            Loc::FontExpansion(f, FontExpansionField::CodesOf) => f as i32,
+            Loc::FontDimen(f, n) => e.cells_of_font(f as usize).default_param(n as usize),
+            Loc::FontParams(f) => e.cells_of_font(f as usize).loaded.params.len() as i32 - 1,
+            Loc::HyphenChar(f) => e.cells_of_font(f as usize).loaded.hyphen_char,
+            Loc::SkewChar(f) => e.cells_of_font(f as usize).loaded.skew_char,
+            Loc::FontExpansion(f, field) => e.cells_of_font(f as usize).expansion_when_made[field as usize],
             Loc::FontCharCode(_, kind, _) => kind.default_value(),
             _ => 0,
         };
@@ -1219,19 +1265,19 @@ impl Slot<Option<ParShape>> for Slots {
 impl Slot<Rc<str>> for Slots {
     fn cell(e: &mut Eqtb, loc: Loc) -> &mut Cell<Rc<str>> {
         match loc {
-            Loc::FontIdText(f) => &mut e.fonts[f as usize].id_text,
+            Loc::FontIdText(f) => &mut e.cells_of_font_mut(f as usize).id_text,
             _ => unreachable!("{loc:?} does not hold a string"),
         }
     }
     fn peek(e: &Eqtb, loc: Loc) -> Option<&Cell<Rc<str>>> {
         match loc {
-            Loc::FontIdText(f) => Some(&e.fonts[f as usize].id_text),
+            Loc::FontIdText(f) => Some(&e.cells_of_font(f as usize).id_text),
             _ => unreachable!("{loc:?} does not hold a string"),
         }
     }
     fn default_of(e: &Eqtb, loc: Loc) -> (Rc<str>, Level) {
         match loc {
-            Loc::FontIdText(f) => (e.fonts[f as usize].loaded.id_text.clone(), LEVEL_ONE),
+            Loc::FontIdText(f) => (e.cells_of_font(f as usize).loaded.id_text.clone(), LEVEL_ONE),
             _ => unreachable!("{loc:?} does not hold a string"),
         }
     }
@@ -1278,6 +1324,8 @@ impl SavedBase {
 pub struct SegmentRecord {
     pub reads: ReadSet,
     pub writes: Box<[Written]>,
+    /// The stretched fonts it asked for, in order.
+    pub stretched: Box<[u16]>,
 }
 
 /// A location a segment wrote, with the value and level it left there.
@@ -1292,6 +1340,7 @@ pub struct Written {
 pub struct Checkpoint {
     journal_len: usize,
     fonts: usize,
+    fonts_made: usize,
     hash: H128,
 }
 
@@ -1312,6 +1361,7 @@ pub struct Left {
     values: Vec<(Value, Level)>,
     fonts: Vec<FontCells>,
     font_contents: Vec<H128>,
+    fonts_made: FontsUnmade,
     kept_fonts: usize,
     segment: Option<Segment>,
 }
@@ -1321,13 +1371,14 @@ pub struct RecordAside {
     segment: Option<Segment>,
     open_since_start: Level,
     reads: Vec<Loc>,
+    stretched: Vec<u16>,
     next_spec: u32,
     identity_numbers: IdentityNumbers,
 }
 
 impl Left {
     fn is_kept(kept_fonts: usize, e: &JournalEntry) -> bool {
-        !e.undone && e.loc.font().is_none_or(|f| f < kept_fonts)
+        !e.undone && e.loc.font().is_none_or(|f| outlives_restore(f, kept_fonts))
     }
 }
 
@@ -1338,6 +1389,9 @@ pub struct State {
     epoch: u32,
     segment: Option<Segment>,
     font_contents: Vec<H128>,
+    pub(crate) fonts_made: FontsMade,
+    /// The numbers of the stretched fonts, by a hash of what each is made from.
+    stretched_from: FxHashMap<H128, u16>,
     next_spec: u32,
     identity_numbers: IdentityNumbers,
     pub journaling: bool,
@@ -1416,7 +1470,8 @@ impl Eqtb {
     pub fn locations(&self) -> impl Iterator<Item = Loc> + '_ {
         let registers = (0..REGISTERS as u16)
             .flat_map(|i| [Loc::Count(i), Loc::Dimen(i), Loc::Skip(i), Loc::MuSkip(i), Loc::Toks(i), Loc::Box(i)]);
-        let fonts = (0..self.fonts.len()).flat_map(|f| self.font_locations(f));
+        let stretched = FIRST_STRETCHED..FIRST_STRETCHED + self.stretched.len();
+        let fonts = (0..self.fonts.len()).chain(stretched).flat_map(|f| self.font_locations(f));
         (0..self.meanings.len() as u32)
             .map(|i| Loc::Meaning(CsId(i)))
             .chain((0..self.int_pars.len() as u16).map(Loc::IntPar))
@@ -1437,7 +1492,7 @@ impl Eqtb {
     }
 
     fn font_locations(&self, font: usize) -> impl Iterator<Item = Loc> + '_ {
-        let (f, cells) = (font as u16, &self.fonts[font]);
+        let (f, cells) = (font as u16, self.cells_of_font(font));
         (0..cells.params.len() as u32)
             .map(move |n| Loc::FontDimen(f, n))
             .chain([Loc::FontParams(f), Loc::HyphenChar(f), Loc::SkewChar(f), Loc::FontIdText(f)])
@@ -1472,6 +1527,8 @@ impl State {
             epoch: 0,
             segment: None,
             font_contents: vec![H128::default()],
+            fonts_made: FontsMade::default(),
+            stretched_from: FxHashMap::default(),
             next_spec: SpecId::FIRST_FRESH,
             identity_numbers: IdentityNumbers::default(),
             journaling: true,
@@ -1623,8 +1680,9 @@ impl State {
             .collect();
         self.open_since_start = level;
         let reads = self.eqtb.take_reads();
+        let stretched = self.fonts_made.take_asked_in_segment().into();
         self.start_segment();
-        SegmentRecord { reads, writes }
+        SegmentRecord { reads, writes, stretched }
     }
 
     fn start_segment(&mut self) -> Segment {
@@ -1731,7 +1789,7 @@ impl State {
 
     /// What `loc` holds, asked without reading it, or `None` for a font not loaded.
     pub fn held(&self, loc: Loc) -> Option<(Value, Level)> {
-        loc.font().is_none_or(|f| f < self.eqtb.fonts.len()).then(|| self.eqtb.value(loc))
+        loc.font().is_none_or(|f| self.eqtb.has_font(f)).then(|| self.eqtb.value(loc))
     }
 
     /// The number of the current epoch. It never goes back.
@@ -1776,13 +1834,19 @@ impl State {
     /// level `level`.
     pub fn discard_record(&mut self, level: Level) {
         self.eqtb.take_reads();
+        self.fonts_made.take_asked_in_segment();
         self.open_since_start = level;
         self.start_segment();
     }
 
     pub fn checkpoint(&mut self) -> Checkpoint {
         let Segment { base_hash, journal_start, fonts_start } = self.start_segment();
-        Checkpoint { journal_len: journal_start, fonts: fonts_start, hash: base_hash }
+        Checkpoint {
+            journal_len: journal_start,
+            fonts: fonts_start,
+            fonts_made: self.fonts_made.len(),
+            hash: base_hash,
+        }
     }
 
     pub fn restore(&mut self, cp: &Checkpoint) {
@@ -1796,12 +1860,13 @@ impl State {
         );
         while self.journal.len() > cp.journal_len {
             let JournalEntry { loc, old, level, undone, .. } = self.journal.pop().unwrap();
-            if !undone && loc.font().is_none_or(|f| f < cp.fonts) {
+            if !undone && loc.font().is_none_or(|f| outlives_restore(f, cp.fonts)) {
                 self.put(loc, old, level, NEVER_READ);
             }
         }
         self.eqtb.fonts.truncate(cp.fonts);
         self.font_contents.truncate(cp.fonts);
+        self.fonts_made.truncate(cp.fonts_made);
         self.epoch += 1;
         self.segment = Some(Segment { base_hash: cp.hash, journal_start: cp.journal_len, fonts_start: cp.fonts });
     }
@@ -1818,10 +1883,11 @@ impl State {
         }
         let fonts = self.eqtb.fonts.split_off(cp.fonts);
         let font_contents = self.font_contents.split_off(cp.fonts);
+        let fonts_made = self.fonts_made.split_off(cp.fonts_made);
         self.epoch += 1;
         let segment =
             self.segment.replace(Segment { base_hash: cp.hash, journal_start: cp.journal_len, fonts_start: cp.fonts });
-        Left { entries, values, fonts, font_contents, kept_fonts: cp.fonts, segment }
+        Left { entries, values, fonts, font_contents, fonts_made, kept_fonts: cp.fonts, segment }
     }
 
     /// Returns from the state [`State::leave`] went to, which must have been restored,
@@ -1834,6 +1900,7 @@ impl State {
         self.journal.extend(left.entries);
         self.eqtb.fonts.extend(left.fonts);
         self.font_contents.extend(left.font_contents);
+        self.fonts_made.make_again(left.fonts_made);
         self.epoch += 1;
         self.segment = left.segment;
     }
@@ -1845,6 +1912,7 @@ impl State {
             segment: self.segment,
             open_since_start: self.open_since_start,
             reads: self.eqtb.reads.split_off(0),
+            stretched: self.fonts_made.take_asked_in_segment(),
             next_spec: self.next_spec,
             identity_numbers: std::mem::take(&mut self.identity_numbers),
         };
@@ -1866,6 +1934,7 @@ impl State {
             self.eqtb.set_stamp(loc, stamp);
         }
         self.eqtb.reads.resume(aside.reads);
+        self.fonts_made.take_back_asked(aside.stretched);
         let start = self.segment.map_or(self.journal.len(), |s| s.journal_start);
         for e in self.journal[start..].iter().filter(|e| !e.undone) {
             self.eqtb.set_written(e, self.epoch, stamp);
@@ -1881,11 +1950,31 @@ impl State {
     pub fn load_font(&mut self, loaded: FontDefaults, content: H128) -> usize {
         let f = self.eqtb.fonts.len();
         let content = loaded.hash_with(content);
-        let mut cells = FontCells::new(loaded);
-        cells.expansion[FontExpansionField::CodesOf as usize].v = f as i32;
-        self.eqtb.fonts.push(cells);
+        self.eqtb.fonts.push(FontCells::new(loaded, &[(FontExpansionField::CodesOf, f as i32)]));
         self.font_contents.push(content);
         f
+    }
+
+    pub(crate) fn stretched_font(&self, made_from: H128) -> Option<usize> {
+        self.stretched_from.get(&made_from).map(|&k| k as usize)
+    }
+
+    pub(crate) fn truncate_stretched_fonts(&mut self, len: usize) {
+        self.eqtb.stretched.truncate(len);
+        self.stretched_from.retain(|_, k| (*k as usize) < FIRST_STRETCHED + len);
+    }
+
+    pub(crate) fn add_stretched_font(
+        &mut self,
+        made_from: H128,
+        copied: FontDefaults,
+        expansion: &[(FontExpansionField, i32)],
+    ) -> usize {
+        let k = FIRST_STRETCHED + self.eqtb.stretched.len();
+        self.stretched_from
+            .insert(made_from, u16::try_from(k).expect("a run is given room for the fonts it stretches"));
+        self.eqtb.stretched.push(FontCells::new(copied, expansion));
+        k
     }
 
     /// Notes that the font just loaded was changed into another one, told by `change`.
@@ -2000,7 +2089,7 @@ impl Eqtb {
         for table in [&mut self.cat, &mut self.lc, &mut self.uc, &mut self.sf, &mut self.math, &mut self.del] {
             table.pages.iter_mut().flatten().for_each(|page| reset(page.iter_mut()));
         }
-        self.fonts.iter().for_each(|f| f.read.set(NEVER_READ));
+        self.fonts.iter().chain(&self.stretched).for_each(|f| f.read.set(NEVER_READ));
     }
 
     fn stamp(&self, loc: Loc) -> Option<&ReadStamp> {
@@ -2017,7 +2106,7 @@ impl Eqtb {
             Loc::Box(_) => at::<BoxRef>(self, loc),
             Loc::ParShape | Loc::EtexPen(_) => at::<Option<ParShape>>(self, loc),
             _ => match loc.font() {
-                Some(f) => Some(&self.fonts[f].read),
+                Some(f) => Some(&self.cells_of_font(f).read),
                 None => at::<i32>(self, loc),
             },
         }
@@ -2304,6 +2393,7 @@ mod saved {
         expansion,
         char_codes,
         loaded,
+        expansion_when_made,
         read
     });
 
@@ -2328,6 +2418,7 @@ mod saved {
             w.save(&self.par_shape);
             w.save(&self.etex_pens);
             w.save(&self.fonts);
+            w.save(&self.stretched);
         }
     }
 
@@ -2353,6 +2444,7 @@ mod saved {
             e.par_shape = r.load()?;
             e.etex_pens = r.load()?;
             e.fonts = r.load()?;
+            e.stretched = r.load()?;
             Ok(e)
         }
     }
@@ -2365,6 +2457,10 @@ mod saved {
             w.save(&self.eqtb);
             w.save(&self.epoch);
             w.save(&self.font_contents);
+            w.save(&self.fonts_made);
+            let mut stretched_from: Vec<(H128, u16)> = self.stretched_from.iter().map(|(&h, &k)| (h, k)).collect();
+            stretched_from.sort_unstable_by_key(|&(_, k)| k);
+            w.save(&stretched_from);
             w.save(&self.next_spec);
             w.save(&self.journaling);
             let mut line_number_meanings: Vec<CsId> = self.line_number_meanings.iter().copied().collect();
@@ -2381,6 +2477,8 @@ mod saved {
                 epoch: r.load()?,
                 segment: None,
                 font_contents: r.load()?,
+                fonts_made: r.load()?,
+                stretched_from: r.load::<Vec<(H128, u16)>>()?.into_iter().collect(),
                 next_spec: r.load()?,
                 identity_numbers: IdentityNumbers::default(),
                 journaling: r.load()?,

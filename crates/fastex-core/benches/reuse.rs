@@ -15,6 +15,9 @@ use std::time::Instant;
 const JOB: &str = "edited";
 const PASSES: usize = 3;
 const PLACES: [f64; 3] = [0.25, 0.5, 0.75];
+const INSERTED_EQUATION: &str = "An inserted equation\n\\begin{equation}\n  a = b\n\\end{equation}\nstands here.\n\n";
+/// Lines are justified by stretching their characters too.
+const STRETCHED_FONTS: &str = "\\usepackage{amsmath}\n\\usepackage{microtype}\n";
 
 struct Document {
     label: String,
@@ -151,7 +154,8 @@ fn measure(d: &Document, store: &mut FontStore) {
                     let from = checkpoint.expect("a restored mark has its checkpoint").steps();
                     rest = report.steps_run as f64 / (total - from) as f64;
                     if takes_over {
-                        taken_over = format!(", {} segments taken over", report.segments_taken_over);
+                        let end = if report.cut_off.is_some() { "stopped early" } else { "ran to the end" };
+                        taken_over = format!(", {} segments taken over, {end}", report.segments_taken_over);
                     }
                     costs.push(cost);
                     take_store(&mut e, store);
@@ -192,8 +196,14 @@ fn run() {
         Document {
             label: format!("latex-{pages}"),
             generated: docs::latex_document(pages * 6, 1),
+            format: latex.clone(),
+            numbered_item: INSERTED_EQUATION,
+        },
+        Document {
+            label: format!("stretched-{pages}"),
+            generated: docs::latex_document_with(STRETCHED_FONTS, pages * 6, 1),
             format: latex,
-            numbered_item: "An inserted equation\n\\begin{equation}\n  a = b\n\\end{equation}\nstands here.\n\n",
+            numbered_item: INSERTED_EQUATION,
         },
     ];
     let wanted = std::env::var("FASTEX_BENCH_DOCS").unwrap_or_default();

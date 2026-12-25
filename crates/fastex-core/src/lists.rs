@@ -214,7 +214,7 @@ impl Engine {
 
     fn short_display_char(&mut self, font: u32, c: u32) {
         if font != self.lists.font_in_short_display {
-            if font as usize >= self.fonts.len() {
+            if !self.fonts.has(font as usize) {
                 self.print_char(b'*' as u32);
             } else {
                 self.print_font_identifier(font);
