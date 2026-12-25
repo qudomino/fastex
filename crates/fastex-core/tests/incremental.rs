@@ -2153,7 +2153,7 @@ fn not_read_before_written(segments: &[Segment], locations: impl Iterator<Item =
     }
     let mut written = Vec::new();
     for s in segments {
-        s.effect.reads.indices().for_each(|i| drop(waiting.remove(&i)));
+        s.reads().for_each(|i| drop(waiting.remove(&i)));
         for w in &s.effect.writes {
             if let Some(alike) = waiting.get_mut(&(reads::index(w.loc) as u32))
                 && let Some(i) = alike.iter().position(|&loc| loc == w.loc)
@@ -2300,6 +2300,53 @@ fn reading_state() -> Case {
         format: None,
         records_provenance: true,
     }
+}
+
+/// Nothing but the page builder reads the `\skip` of the insertion class, and only at the
+/// first insertion on a page.
+#[test]
+fn a_rerun_that_breaks_pages_elsewhere_records_what_the_page_builder_reads_now() {
+    const INSERTIONS: usize = 20;
+    const SETUP: &str = "\\count200=1000 \\dimen200=300pt \\output={\\shipout\\box255 \\setbox200\\box201 }";
+    const EDITS: usize = 12;
+    let text_after = |edits: usize| {
+        let added = "An added paragraph.\n\n".repeat(edits);
+        let without = "A paragraph without one.\n\n".repeat(3);
+        let body = format!("A paragraph\\insert200{{\\hbox{{x}}}} with an insertion.\n\n{without}").repeat(INSERTIONS);
+        (format!("\\input plain\n{SETUP}\n\nOpening words.\n\n{added}"), format!("{body}\\bye\n"))
+    };
+    let run = |text: String| {
+        let mut fs = FileSystem::new(work_dir());
+        fs.add_overlay("breaks.tex".into(), Rc::from(text.as_bytes()));
+        let mut e = Engine::new(fs);
+        e.interaction = Interaction::Batch;
+        e.fix_mark_spacing(1);
+        let rec = e.run_recorded("breaks").expect("not interrupted");
+        (e, rec)
+    };
+    let marks_before_a_read = |rec: &Recorded| {
+        let read_after =
+            |first: usize| not_read_before_written(&rec.segments[first..], [Loc::Skip(200)].into_iter()).is_empty();
+        rec.marks.iter().map(|m| read_after(m.segments)).collect::<Vec<bool>>()
+    };
+    with_deep_stack(move || {
+        let (before, after) = text_after(0);
+        let (mut e, mut rec) = run(format!("{before}{after}"));
+        let mut last_reads = Vec::new();
+        for edit in 1..=EDITS {
+            let (longer, after) = text_after(edit);
+            let at = text_after(edit - 1).0.len();
+            e.fs.apply_edit("breaks.tex", at..at, &longer.as_bytes()[at..]).unwrap();
+            let report = e.rerun_recorded(&mut rec, &["breaks.tex".to_string()]);
+            assert!(report.segments_taken_over > INSERTIONS, "{report:?}");
+            let (_, fresh) = run(format!("{longer}{after}"));
+            let now = marks_before_a_read(&rec);
+            assert_eq!(now, marks_before_a_read(&fresh), "after {edit} edits: {report:?}");
+            last_reads.push(now.iter().rposition(|&read| read).expect("the last page has an insertion") - edit);
+        }
+        last_reads.dedup();
+        assert!(last_reads.len() > 1, "no edit moved the first insertion of the last page to another paragraph");
+    });
 }
 
 #[test]

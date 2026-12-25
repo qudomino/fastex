@@ -1745,9 +1745,17 @@ impl State {
 
     /// Takes back the reads logged since `reads_so_far` returned `mark`.
     pub fn forget_reads_since(&mut self, mark: usize) {
-        for loc in self.eqtb.reads.split_off(mark) {
+        self.take_reads_since(mark);
+    }
+
+    /// Takes the reads logged since `reads_so_far` returned `mark` out of the segment's
+    /// record.
+    pub fn take_reads_since(&mut self, mark: usize) -> Vec<Loc> {
+        let taken = self.eqtb.reads.split_off(mark);
+        for &loc in &taken {
             self.eqtb.set_stamp(loc, NEVER_READ);
         }
+        taken
     }
 
     /// Takes back the last read logged if it is one of `loc` made since `reads_so_far`
